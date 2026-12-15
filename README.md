@@ -1,0 +1,32 @@
+# Secure 3D Render API
+
+Python 3.14，独立虚拟环境安装 requirements.txt。先启动 Render，再启动 API。开发时只监听 127.0.0.1，不对局域网开放。
+
+```powershell
+python -m pip install -r requirements.txt
+$env:LOCAL_DEMO='1'
+# WORKER_TOKEN 与 Render 进程一致，从同一父终端继承
+python -m uvicorn api:app --host 127.0.0.1 --port 8920
+```
+
+演示用 .local 下的 SQLite 和文件对象。正式模式禁止 LOCAL_DEMO，配置 DATABASE_URL、MINIO_ENDPOINT（不含协议，HTTPS）、MINIO_BUCKET、MINIO_ACCESS_KEY、MINIO_SECRET_KEY、RENDER_URL、WORKER_TOKEN 和 GATEWAY_TOKEN。预建私有桶。仅允许受信网关调用，覆盖外来身份头，注入 X-Gateway-Token、X-Workshop-Project（YYYY/team/project）、X-Workshop-Role（editor 或 judge）。网关负责 SSO、请求体限制、速率限制及审计。当前实现未做企业联调。
+
+## HTTP
+
+变更请求带 X-Workshop: 1。GET /api/state 返回资产、节点和 revision。POST /api/upload 用 multipart(file,name,revision)。POST /api/edit 接收 revision、action 和参数，支持 add/remove/pose/resize/rename/undo/redo/submit。实例 ID 用于 pose/remove，资产 ID 用于 add/resize/rename。POST /api/frame 传 revision、view、span、center 和可选 selected、points。0/1/2 个归一化点分别为渲染、拾取、量测。GET /api/preview/{id}/{view} 首次按需生成，后续复用。视角 iso/front/top/right/left/back。前端无模型下载路由。
+
+## 内部 AI 适配契约（需与部署方对齐）
+
+设置 AI_URL 与 AI_TOKEN，服务端附带 Bearer 和 X-Project。未配置时返回 503。上游仅接收选定帧，浏览器不上传整段视频。
+
+| 请求 | 响应 |
+|---|---|
+| POST /segment，frame 为 JPEG Base64，points 为 x,y,positive 数组 | maskId、maskPng 灰度 PNG Base64。上游保存同一帧与掩膜绑定 |
+| POST /reconstruct，maskId、requestId | jobId |
+| POST /generate，prompt、requestId | jobId |
+| GET /jobs/{jobId} | status 为 queued/running/succeeded/failed |
+| GET /jobs/{jobId}/model | 图像任务返回独立 GLB，文本任务可返回 GLB、URDF 或含单个 URDF 及 STL/OBJ 的 ZIP。由 API 归档源文件并调用 Render 转换 |
+
+前端通过 /api/segment、/api/generate、/api/jobs、/api/jobs/{本地ID}/sync 使用。外部标识不用于拼接浏览器 URL。生产上线前将慢调用移出写事务，补偿失败任务、确认幂等和超时规则。
+
+测试需运行 Render，使用隔离的本地目录，取消生产存储环境变量。执行 python -m pip install pytest 和 python -m pytest -q。
