@@ -168,3 +168,61 @@ def test_urdf_upload(client, tmp_path):
     assert next(tmp_path.rglob("source.urdf")).read_bytes() == xml
     assert next(tmp_path.rglob("source.zip")).read_bytes() == buf.getvalue()
     edit(client, "submit", name="Combined")
+
+
+def test_interaction_proxy(client, tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    import api
+
+    # A shallow curved grid with shared vertices, no Render dependencies in API tests.
+    n = 65
+    rows = [f"v {x / n} {y / n} {(x / n) ** 2 / 10}" for y in range(n) for x in range(n)]
+    rows += [f"f {i} {i + 1} {i + n + 1} {i + n}" for i in range(1, n * (n - 1)) if i % n]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("grid.obj", "\n".join(rows))
+        archive.writestr(
+            "arm.urdf",
+            '<robot name="arm"><link name="base"><visual>'
+            '<geometry><mesh filename="grid.obj"/></geometry></visual></link></robot>',
+        )
+    r = client.post(
+        "/api/upload",
+        files={"file": ("arm.zip", buf.getvalue())},
+        data={"name": "Grid", "revision": 0},
+    )
+    assert r.status_code == 200, r.text
+    asset_id = r.json()["id"]
+    edit(client, "add", id=asset_id)
+    source = next(tmp_path.rglob("model.glb")).read_bytes()
+    proxy = next(tmp_path.rglob("interaction.glb"))
+    assert proxy.stat().st_size < len(source)
+    seen = []
+    original = api.worker
+
+    def trace(op, files=None, **opts):
+        if op in ("frame", "export"):
+            seen.append(files[asset_id])
+        return original(op, files, **opts)
+
+    monkeypatch.setattr(api, "worker", trace)
+
+    def frame(**opts):
+        return client.post("/api/frame", json={"revision": 2, **opts})
+
+    assert frame(interactive=True).status_code == 200
+    assert seen[-1] == proxy.read_bytes()
+    assert frame().status_code == 200
+    assert seen[-1] == source
+    for points in [[[0.5, 0.5]], [[0.5, 0.5], [0.6, 0.5]]]:
+        frame(interactive=True, points=points)
+        assert seen[-1] == source
+    proxy.write_bytes(b"broken")
+    assert frame(interactive=True).status_code == 200
+    assert seen[-1] == source
+    edit(client, "submit", name="Snapshot")
+    assert seen[-1] == source
+    edit(client, "resize", id=asset_id, dimensions=[400, 300, 200])
+    assert proxy.read_bytes().startswith(b"glTF")

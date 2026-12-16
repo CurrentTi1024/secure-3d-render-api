@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -15,9 +16,8 @@ import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
-
 from generation import install
+from pydantic import BaseModel, ConfigDict, Field
 from store import get, project, put
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -145,18 +145,41 @@ def asset(key, s, name, data, source, calibrated=False):
 
 
 def save_file(key, a, data):
-    a["dimensions"] = worker("inspect", {"asset": data})["dimensions"]
+    info = worker("inspect", {"asset": data}, interactionProxy=True)
+    a["dimensions"] = info["dimensions"]
+    a.pop("proxyDigest", None)
+    if info.get("proxy"):
+        try:
+            proxy = base64.b64decode(info["proxy"], validate=True)
+            if proxy.startswith(b"glTF") and len(proxy) < len(data):
+                put(path(key, a) + "interaction.glb", proxy)
+                a["proxyDigest"] = hashlib.sha256(proxy).hexdigest()
+        except Exception:
+            logging.getLogger(__name__).exception("Optional interaction GLB not saved")
     a["digest"] = hashlib.sha256(data).hexdigest()
     put(path(key, a) + "model.glb", data)
 
 
-def files(key, s):
+def interaction_file(key, a):
+    if a.get("proxyDigest"):
+        try:
+            data = get(path(key, a) + "interaction.glb")
+            if hashlib.sha256(data).hexdigest() == a["proxyDigest"]:
+                return data
+        except Exception:
+            logging.getLogger(__name__).warning("Interaction GLB unavailable")
+    return None
+
+
+def files(key, s, preview=False):
     result = {}
     for id in dict.fromkeys(n["asset"] for n in s["nodes"]):
         a = find(s["assets"], id)
-        data = get(path(key, a) + "model.glb")
-        if hashlib.sha256(data).hexdigest() != a["digest"]:
-            raise HTTPException(409, "资产发生变化，请重新加载")
+        data = interaction_file(key, a) if preview else None
+        if data is None:
+            data = get(path(key, a) + "model.glb")
+            if hashlib.sha256(data).hexdigest() != a["digest"]:
+                raise HTTPException(409, "资产发生变化，请重新加载")
         result[id] = data
         if sum(map(len, result.values())) > 64 * 1024**2:
             raise HTTPException(413, "场景过大")
@@ -317,6 +340,7 @@ class Frame(Strict):
     span: float = Field(default=0, ge=0, le=1000000)
     center: Vec = (0, 0, 0)
     selected: str = Field(default="", max_length=32)
+    interactive: bool = False
     previewRotation: Vec | None = None
     points: list[tuple[Unit, Unit]] = Field(default_factory=list, max_length=2)
 
@@ -330,14 +354,15 @@ def frame(f: Frame, key=Depends(editor)):
             raise HTTPException(422, "空场景")
         if f.selected:
             find(s["nodes"], f.selected)
-        options = f.model_dump(exclude={"previewRotation"})
+        options = f.model_dump(exclude={"previewRotation", "interactive"})
         if f.previewRotation is not None:
             if not f.selected or f.points:
                 raise HTTPException(422, "旋转预览需要单一选中实例")
             # Mutate only the in-memory read snapshot, never the saved project.
             find(s["nodes"], f.selected)["rotation"] = f.previewRotation
             options["selected"] = ""  # A single composited image suffices while dragging.
-        result = worker("frame", files(key, s), nodes=s["nodes"], **options)
+        preview = (f.interactive or f.previewRotation is not None) and not f.points
+        result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
         if "distance" in result:
             result["calibrated"] = all(
                 find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]

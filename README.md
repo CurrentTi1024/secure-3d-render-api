@@ -30,3 +30,9 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8920
 前端通过 /api/segment、/api/generate、/api/jobs、/api/jobs/{本地ID}/sync 使用。外部标识不用于拼接浏览器 URL。生产上线前将慢调用移出写事务，补偿失败任务、确认幂等和超时规则。
 
 测试需运行 Render，使用隔离的本地目录，取消生产存储环境变量。执行 python -m pip install pytest 和 python -m pytest -q。
+
+## 交互预览
+
+先升级 Render，再升级 API 和前端。上传 GLB、URDF、含 STL/OBJ 的 URDF ZIP，或生成、校准、提交快照时，在保存完整 model.glb 的同一次请求中尝试生成 interaction.glb。副本摘要保存在项目内部，浏览器仅获取 PNG。既有资产继续使用原件，重新校准后生成副本。
+
+POST /api/frame 在拖动环视时传 interactive=true，旋转实例的 previewRotation 自动启用。带 points 的请求始终使用完整模型。松手重绘省略 interactive。副本缺失或摘要不符时使用原件，提交导出只读原件。生成同步占用 Worker，高面数模型上线前需复测导入时延。
