@@ -50,7 +50,9 @@ def test_editor(client, tmp_path):
     s = c.get("/api/state").json()
     assert s["nodes"][1]["position"] == [900, 0, 50]
     assert s["assets"][-1]["locked"]
-    assert len(list(tmp_path.rglob("model.glb"))) == 3
+    assert (
+        len(list(tmp_path.rglob("model.glb"))) == 4
+    )  # Includes pinned pre-calibration version
     for v in ["front", "iso", "left", "right", "top", "back"]:
         r = c.get("/api/preview/" + s["assets"][-1]["id"] + "/" + v)
         assert r.content.startswith(b"\x89PNG") and "no-store" in r.headers["cache-control"]
@@ -225,4 +227,103 @@ def test_interaction_proxy(client, tmp_path, monkeypatch):
     edit(client, "submit", name="Snapshot")
     assert seen[-1] == source
     edit(client, "resize", id=asset_id, dimensions=[400, 300, 200])
-    assert proxy.read_bytes().startswith(b"glTF")
+    assert proxy.read_bytes() == b"broken"
+    with api.project("2027/demo/local") as s:
+        current = api.find(s["assets"], asset_id)
+        new_proxy = tmp_path / api.path("2027/demo/local", current) / "interaction.glb"
+    assert new_proxy.read_bytes().startswith(b"glTF")
+
+
+def test_working_copy_and_snapshot(client):
+    edit(client, "demo")
+    assets = client.get("/api/catalog?scope=single").json()
+    assets["items"] += client.get("/api/catalog?scope=library").json()["items"]
+    assert len(assets["items"]) == 2
+    machine = next(a for a in assets["items"] if not a["locked"])
+    assert client.get("/api/thumb/" + machine["id"] + "?v=1").content.startswith(b"\x89PNG")
+    single = client.get("/api/drafts/" + machine["id"]).json()["scene"]
+    n = single["instances"][0]
+    n["dimensionsMm"] = [150, 80, 60]
+    scene = dict(
+        schemaVersion=1,
+        instances=[n, dict(n, id="copy", dimensionsMm=None, positionMm=[300, 0, 0])],
+    )
+    body = dict(revision=1, scene=scene, frameSeq=7, view="bottom")
+    frame = client.post("/api/drafts/frame", json=body)
+    assert frame.status_code == 200 and frame.json()["frameSeq"] == 7
+    assert client.get("/api/state").json()["revision"] == 1
+    locked = next(a for a in assets["items"] if a["locked"])
+    bad = dict(schemaVersion=1, instances=[dict(n, assetId=locked["id"])])
+    assert client.post("/api/drafts/frame", json=dict(body, scene=bad)).status_code == 403
+    save = dict(
+        expectedRevision=1, requestId="create", kind="assembly", name="Cell", scene=scene
+    )
+    result = client.post("/api/drafts/save", json=save)
+    assert result.status_code == 200
+    assert client.post("/api/drafts/save", json=save).json() == result.json()
+    assert (
+        client.post("/api/drafts/save", json=dict(save, requestId="stale")).status_code == 409
+    )
+    id = result.json()["id"]
+    calibrated = dict(
+        save,
+        expectedRevision=2,
+        requestId="resize",
+        kind="single",
+        id=machine["id"],
+        scene=single,
+    )
+    assert client.post("/api/drafts/save", json=calibrated).status_code == 200
+    reopened = client.get("/api/drafts/" + id).json()
+    assert reopened["sources"][0]["version"] == 1
+    assert reopened["scene"] == scene
+    assert (
+        client.post("/api/drafts/frame", json=dict(body, revision=3)).json()["image"]
+        == frame.json()["image"]
+    )
+    publish = dict(
+        save, expectedRevision=3, requestId="pub", kind="publish", name="Final", id=id
+    )
+    published = client.post("/api/drafts/save", json=publish).json()["id"]
+    image = client.get("/api/preview/" + published + "/iso").content
+    n["positionMm"] = [800, 0, 0]
+    update = dict(save, expectedRevision=4, requestId="overwrite", id=id)
+    assert client.post("/api/drafts/save", json=update).json()["id"] == id
+    assert client.get("/api/preview/" + published + "/iso").content == image
+    import api
+
+    api.app.dependency_overrides[api.identity] = lambda: ("2027/demo/local", "judge")
+    assert [a["id"] for a in client.get("/api/catalog?scope=published").json()["items"]] == [
+        published
+    ]
+    assert client.get("/api/thumb/" + id + "?v=2").status_code == 404
+    assert client.get("/api/preview/" + id + "/iso").status_code == 404
+    assert client.get("/api/preview/" + published + "/iso").content == image
+    assert client.post("/api/drafts/save", json=save).status_code == 403
+
+
+def test_catalog_pages_and_rollback(client, tmp_path):
+    import api
+    import store
+
+    key = "2027/demo/local"
+    for rev, count in enumerate((0, 9, 10, 18, 19)):
+        with store.project(key, rev) as s:
+            s["assets"] = [
+                dict(id=str(i), name="arm" + str(i), source="library") for i in range(count)
+            ]
+        ids = []
+        for page in range(1, 5):
+            result = client.get(f"/api/catalog?scope=all&page={page}").json()
+            assert result["total"] == count and len(result["items"]) <= 9
+            ids.extend(n["id"] for n in result["items"])
+        assert ids == [str(i) for i in reversed(range(count))]
+    assert client.get("/api/catalog?scope=all&query=ARM18").json()["total"] == 1
+    with pytest.raises(RuntimeError):
+        with store.project(key, 5):
+            store.put("candidate.glb", b"temporary")
+            raise RuntimeError("failed validation")
+    assert not (tmp_path / "candidate.glb").exists()
+    api.app.dependency_overrides[api.identity] = lambda: (key, "judge")
+    assert client.get("/api/catalog?scope=all").status_code == 403
+    assert client.get("/api/drafts/0").status_code == 403

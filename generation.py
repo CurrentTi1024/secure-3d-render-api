@@ -11,7 +11,8 @@ import uuid
 from typing import Literal
 
 import httpx
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
+from store import get, put, remove
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -38,7 +39,14 @@ class Generate(Input):
     prompt: str = Field(default="", max_length=4000)
 
 
-def install(app, editor, project, asset, name_for):
+class Decision(Input):
+    action: Literal["save", "discard"]
+    requestId: str = Field(min_length=1, max_length=64)
+    expectedRevision: int
+    name: str = ""
+
+
+def install(app, editor, project, asset, name_for, worker, asset_path, node):
     url = os.getenv("AI_URL", "").rstrip("/")
     token = os.getenv("AI_TOKEN", "")
 
@@ -70,9 +78,7 @@ def install(app, editor, project, asset, name_for):
         return x
 
     def sign(k, x):
-        return hmac.new(
-            token.encode(), (k + "|" + x).encode(), hashlib.sha256
-        ).hexdigest()
+        return hmac.new(token.encode(), (k + "|" + x).encode(), hashlib.sha256).hexdigest()
 
     @app.post("/api/segment")
     def segment(body: Segment, key=Depends(editor)):
@@ -96,9 +102,7 @@ def install(app, editor, project, asset, name_for):
                     raise ValueError
                 out = io.BytesIO()
                 overlay = Image.new("RGBA", shape, (0, 170, 255, 0))
-                overlay.putalpha(
-                    mask.convert("L").point(lambda n: 112 if n >= 128 else 0)
-                )
+                overlay.putalpha(mask.convert("L").point(lambda n: 112 if n >= 128 else 0))
                 overlay.save(out, format="PNG")
         except Exception:
             raise HTTPException(502, "掩膜与原帧不匹配") from None
@@ -136,9 +140,92 @@ def install(app, editor, project, asset, name_for):
                 ).get("jobId")
             )
             s.setdefault("jobs", {})[job] = dict(
-                name=name, remote=remote, status="pending", kind=body.kind
+                name=name, remote=remote, status="pending", kind=body.kind, payload=payload
             )
         return {"id": job}
+
+    @app.get("/api/tasks")
+    def tasks(page: int = 1, status: str = "", key=Depends(editor)):
+        if page < 1:
+            raise HTTPException(422)
+        with project(key) as s:
+            rows = [
+                dict(
+                    id=id,
+                    name=j["name"],
+                    status="saved" if j["status"] == "succeeded" else j["status"],
+                    kind=j["kind"],
+                    stage=j.get("stage", j["status"]),
+                    error=j.get("error"),
+                )
+                for id, j in reversed(list(s.get("jobs", {}).items()))
+                if not status
+                or status == j["status"]
+                or status == j.get("stage")
+                and j["status"] == "pending"
+            ]
+            return dict(
+                items=rows[(page - 1) * 9 : page * 9],
+                total=len(rows),
+                page=page,
+                pageSize=9,
+                revision=s["revision"],
+            )
+
+    @app.get("/api/jobs/{job}/preview")
+    def preview(job: str, key=Depends(editor)):
+        with project(key) as s:
+            j = s.get("jobs", {}).get(job)
+            if not j or j["status"] != "ready":
+                raise HTTPException(404)
+            return Response(get(j["preview"]), media_type="image/png")
+
+    @app.post("/api/jobs/{job}/decide")
+    def decide(job: str, body: Decision, key=Depends(editor)):
+        with project(key) as s:
+            j = s.get("jobs", {}).get(job)
+            if not j:
+                raise HTTPException(404)
+            if j.get("decision") == body.model_dump():
+                for filename in j["cleanup"]:
+                    remove(filename)
+                return j["response"]
+            if j["status"] != "ready":
+                raise HTTPException(409)
+        with project(key, body.expectedRevision) as s:
+            j = s["jobs"][job]
+            candidate = j.pop("candidate")
+            cleanup = [j.pop("preview")]
+            if body.action == "save":
+                candidate["name"] = name_for(s, body.name or j["name"])
+                s["assets"].append(candidate)
+                j.update(asset=candidate["id"], status="saved")
+            else:
+                j["status"] = "discarded"
+                cleanup.extend(j["objects"])
+            j.pop("objects")
+            j["decision"] = body.model_dump()
+            j["response"] = dict(status=j["status"], assetId=j.get("asset"))
+            j["cleanup"] = cleanup
+        for filename in cleanup:
+            remove(filename)
+        return j["response"]
+
+    @app.post("/api/jobs/{job}/retry", status_code=202)
+    def retry(job: str, key=Depends(editor)):
+        with project(key) as s:
+            j = s.get("jobs", {}).get(job)
+            if not j or j["status"] != "failed" or not j.get("payload"):
+                raise HTTPException(409)
+            payload = j["payload"]
+            mask = payload.get("maskId", "")
+            return_body = Generate(
+                name=j["name"],
+                kind=j["kind"],
+                prompt=payload.get("prompt", ""),
+                mask=mask + "." + sign(key, mask) if mask else "",
+            )
+        return generate(return_body, key)
 
     @app.get("/api/jobs")
     def jobs(key=Depends(editor)):
@@ -158,17 +245,36 @@ def install(app, editor, project, asset, name_for):
                 return {"status": j["status"]}
             rev = s["revision"]
         path = "/jobs/" + safe(j["remote"])
-        status = call(path, key).get("status")
+        report = call(path, key)
+        status = report.get("status")
         if status in ("queued", "running"):
+            if status != j.get("stage"):
+                with project(key, rev) as s:
+                    s["jobs"][job]["stage"] = status
             return {"status": "pending"}
         if status not in ("succeeded", "failed"):
             raise HTTPException(502)
-        data = (
-            call(path + "/model", key, binary=True) if status == "succeeded" else None
-        )
+        data = call(path + "/model", key, binary=True) if status == "succeeded" else None
         with project(key, rev) as s:
             if data is not None:
-                a = asset(key, s, j["name"], data, j["kind"])
-                s["jobs"][job]["asset"] = a["id"]
-            s["jobs"][job]["status"] = status
+                candidate = asset(key, {"assets": []}, j["name"], data, j["kind"])
+                prefix = asset_path(key, candidate)
+                image = worker(
+                    "frame",
+                    {candidate["id"]: get(prefix + "model.glb")},
+                    nodes=[node(candidate)],
+                    view="iso",
+                )
+                preview_key = prefix + "pending.png"
+                put(preview_key, base64.b64decode(image["image"]), "image/png")
+                objects = [prefix + "model.glb"]
+                if candidate.get("sourceFile"):
+                    objects.append(prefix + candidate["sourceFile"])
+                if candidate.get("proxyDigest"):
+                    objects.append(prefix + "interaction.glb")
+                status = "ready"
+                s["jobs"][job].update(candidate=candidate, preview=preview_key, objects=objects)
+            else:
+                s["jobs"][job]["error"] = "生成失败，请检查输入后重试"
+            s["jobs"][job].update(status=status, stage=status)
         return {"status": status}

@@ -107,7 +107,7 @@ def find(items, id):
 
 def path(key, a):
     folder = "assemblies" if a["source"] == "assembly" else "assets"
-    return key.rsplit("/", 1)[0] + "/" + folder + "/" + a["id"] + "/"
+    return key.rsplit("/", 1)[0] + "/" + folder + "/" + a.get("objectId", a["id"]) + "/"
 
 
 def name_for(s, value, skip=""):
@@ -128,9 +128,12 @@ def asset(key, s, name, data, source, calibrated=False):
         calibrated=calibrated,
         version=1,
     )
-    if source == "urdf" or (source == "text" and not data.startswith(b"glTF")):
+    if source == "urdf" or (
+        source in ("text", "library", "image") and not data.startswith(b"glTF")
+    ):
         original = data
         data = worker("urdf", {"file": original})
+        a.update(worker("rig", {"file": original}))
         zipped = original.startswith(b"PK")
         suffix, mime = ("zip", "application/zip") if zipped else ("urdf", "application/xml")
         a["sourceFile"] = "source." + suffix
@@ -205,7 +208,7 @@ def public(s, role):
             )
         }
         for a in s["assets"]
-        if role == "editor" or a["source"] == "assembly"
+        if role == "editor" or (a["source"] == "assembly" and "manifest" not in a)
     ]
     return dict(
         assets=assets,
@@ -311,6 +314,7 @@ def change(e: Edit, key=Depends(editor)):
                 raise HTTPException(422, "尺寸必须为正数")
             data = get(path(key, a) + "model.glb")
             result = worker("resize", {"asset": data}, dimensions=e.dimensions)
+            archive(key, s, a)
             save_file(key, a, result)
             a.update(calibrated=True, version=a["version"] + 1)
         elif act == "submit":
@@ -334,7 +338,7 @@ def change(e: Edit, key=Depends(editor)):
 
 class Frame(Strict):
     revision: int
-    view: Literal["iso", "front", "right", "left", "back", "top", "orbit"] = "iso"
+    view: Literal["iso", "front", "right", "left", "back", "top", "bottom", "orbit"] = "iso"
     azimuth: float = Field(default=0, ge=-360, le=360)
     elevation: float = Field(default=0, ge=-89.99, le=89.99)
     span: float = Field(default=0, ge=0, le=1000000)
@@ -379,7 +383,7 @@ def preview(
     key, role = who
     with project(key) as s:
         a = find(s["assets"], id)
-        if role == "judge" and a["source"] != "assembly":
+        if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
         prefix = path(key, a)
         cache = prefix + "previews/" + str(a["version"]) + "-" + view + ".png"
@@ -399,4 +403,307 @@ def preview(
         return Response(image, media_type="image/png")
 
 
-install(app, editor, project, asset, name_for)
+def archive(key, state, item):
+    state.setdefault("history", {}).setdefault(item["id"], {})[str(item["version"])] = (
+        copy.deepcopy(item)
+    )
+    previous = path(key, item)
+    item["objectId"] = uuid.uuid4().hex
+    if item.get("sourceFile"):
+        filename = item["sourceFile"]
+        put(path(key, item) + filename, get(previous + filename), "application/octet-stream")
+    item.pop("proxyDigest", None)
+
+
+install(app, editor, project, asset, name_for, worker, path, node)
+
+
+class Instance(Strict):
+    id: str = Field(pattern="^[a-zA-Z0-9-]{1,32}$")
+    assetId: str
+    assetVersion: int = Field(ge=1)
+    name: str = Field(default="", max_length=64)
+    positionMm: Vec = (0, 0, 0)
+    rotationDeg: Vec = (0, 0, 0)
+    dimensionsMm: Vec | None = None
+    parentId: str = ""
+    linkId: str = ""
+    joints: dict[str, Number] = Field(default_factory=dict, max_length=256)
+
+
+class Scene(Strict):
+    schemaVersion: Literal[1]
+    instances: list[Instance] = Field(min_length=1, max_length=24)
+
+
+class DraftFrame(Frame):
+    scene: Scene
+    frameSeq: int = Field(ge=0)
+
+
+class Save(Strict):
+    expectedRevision: int
+    requestId: str = Field(pattern="^[a-zA-Z0-9-]{1,64}$")
+    kind: Literal["single", "assembly", "publish"]
+    id: str = ""
+    name: str = ""
+    scene: Scene
+
+
+def metadata(a):
+    return {
+        k: a[k]
+        for k in (
+            "id",
+            "version",
+            "name",
+            "source",
+            "dimensions",
+            "calibrated",
+            "locked",
+            "controls",
+            "links",
+        )
+        if k in a
+    } | {"editable": "manifest" in a}
+
+
+@app.get("/api/access")
+def access(who=Depends(identity)):
+    return {"role": who[1]}
+
+
+@app.get("/api/catalog")
+def catalog(
+    scope: Literal["single", "assembly", "library", "all", "published"],
+    query: str = "",
+    exclude: str = "",
+    page: int = 1,
+    who=Depends(identity),
+):
+    key, role = who
+    if role == "judge" and scope != "published":
+        raise HTTPException(403)
+    if page < 1:
+        raise HTTPException(422)
+    with project(key) as s:
+        matches = []
+        for a in reversed(s["assets"]):
+            if scope == "published":
+                if a["source"] == "assembly" and "manifest" not in a:
+                    matches.append(metadata(a))
+                continue
+            if a["id"] == exclude:
+                continue
+            group = a["source"] if a["source"] in ("library", "assembly") else "single"
+            if scope in (group, "all") and query.strip().casefold() in a["name"].casefold():
+                matches.append(
+                    dict(id=a["id"], name=a["name"]) if scope == "all" else metadata(a)
+                )
+        return dict(
+            items=matches[(page - 1) * 9 : page * 9],
+            total=len(matches),
+            page=page,
+            pageSize=9,
+            revision=s["revision"],
+            demo=DEMO and not s["assets"],
+        )
+
+
+def versioned(s, n):
+    current = find(s["assets"], n.assetId)
+    if current["version"] == n.assetVersion:
+        return current
+    old = s.get("history", {}).get(n.assetId, {}).get(str(n.assetVersion))
+    if not old:
+        raise HTTPException(409, "引用版本不存在")
+    return old
+
+
+@app.get("/api/catalog/{id}")
+def describe(id: str, key=Depends(editor)):
+    with project(key) as s:
+        return metadata(find(s["assets"], id))
+
+
+@app.get("/api/drafts/{id}")
+def draft(id: str, key=Depends(editor)):
+    with project(key) as s:
+        a = find(s["assets"], id)
+        scene = (
+            Scene.model_validate(a["manifest"])
+            if "manifest" in a
+            else Scene(
+                schemaVersion=1,
+                instances=[
+                    Instance(
+                        id=uuid.uuid4().hex,
+                        assetId=id,
+                        assetVersion=a["version"],
+                        name=a["name"],
+                    )
+                ],
+            )
+        )
+        return dict(
+            scene=scene,
+            revision=s["revision"],
+            asset=metadata(a),
+            sources=[metadata(versioned(s, n)) for n in scene.instances],
+        )
+
+
+def resolve_scene(key, s, scene, preview=False):
+    nodes, binaries, rigs = [], {}, []
+    if len({n.id for n in scene.instances}) != len(scene.instances):
+        raise HTTPException(422, "实例 ID 重复")
+    for n in scene.instances:
+        a = versioned(s, n)
+        if a.get("manifest"):
+            raise HTTPException(422, "请展开组装实例")
+        if n.dimensionsMm and (a["locked"] or a["source"] in ("library", "assembly")):
+            raise HTTPException(403, "实物尺寸锁定")
+        dimensions = n.dimensionsMm or a["dimensions"]
+        if min(dimensions) < 0.01:
+            raise HTTPException(422, "尺寸过小")
+        ref = a["id"] + "-" + str(a["version"])
+        if ref not in binaries:
+            if a.get("sourceFile") and "links" in a:
+                data = get(path(key, a) + a["sourceFile"])
+                digest = a["sourceDigest"]
+                rigs.append(ref)
+            else:
+                data = interaction_file(key, a) if preview else None
+                digest = a["proxyDigest"] if data else a["digest"]
+                data = data or get(path(key, a) + "model.glb")
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise HTTPException(409, "资产校验失败")
+            binaries[ref] = data
+        original = a["sourceDimensions"] if ref in rigs else a["dimensions"]
+        nodes.append(
+            dict(
+                id=n.id,
+                asset=ref,
+                position=n.positionMm,
+                rotation=n.rotationDeg,
+                joints=n.joints,
+                parentId=n.parentId,
+                linkId=n.linkId,
+                scale=[x / y for x, y in zip(dimensions, original)],
+            )
+        )
+    return binaries, dict(nodes=nodes, rigs=rigs)
+
+
+@app.post("/api/drafts/frame")
+def draft_frame(body: DraftFrame, key=Depends(editor)):
+    with project(key) as s:
+        if s["revision"] != body.revision:
+            raise HTTPException(409, "项目版本已更新，保留当前编辑内容")
+        data, opts = resolve_scene(key, s, body.scene, body.interactive and not body.points)
+        camera = body.model_dump(
+            exclude={"scene", "interactive", "previewRotation", "frameSeq"}
+        )
+        result = worker("frame", data, **opts, **camera)
+        result["frameSeq"] = body.frameSeq
+        result["calibrated"] = all(
+            n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
+        )
+        return result
+
+
+@app.post("/api/drafts/save")
+def save(body: Save, key=Depends(editor)):
+    signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    with project(key) as s:
+        previous = s.get("requests", {}).get(body.requestId)
+        if previous:
+            if previous["signature"] != signature:
+                raise HTTPException(409)
+            return previous["response"]
+    with project(key, body.expectedRevision) as s:
+        target = find(s["assets"], body.id) if body.id else None
+        scene = body.scene.model_dump(mode="json")
+        if body.kind == "single":
+            n = body.scene.instances[0]
+            if (
+                not target
+                or len(body.scene.instances) != 1
+                or n.assetId != body.id
+                or n.assetVersion != target["version"]
+                or target["locked"]
+                or not n.dimensionsMm
+                or n.parentId
+                or n.linkId
+                or n.joints
+                or any(n.positionMm)
+                or any(n.rotationDeg)
+            ):
+                raise HTTPException(422, "单体仅允许校准尺寸")
+            resolve_scene(key, s, body.scene)
+            data = worker(
+                "resize",
+                {"asset": get(path(key, target) + "model.glb")},
+                dimensions=n.dimensionsMm,
+            )
+            archive(key, s, target)
+            save_file(key, target, data)
+            target.update(version=target["version"] + 1, calibrated=True)
+        else:
+            if target and "manifest" not in target:
+                raise HTTPException(403)
+            if body.kind == "publish" and (not target or scene != target["manifest"]):
+                raise HTTPException(409, "请先保存当前组装")
+            data, options = resolve_scene(key, s, body.scene)
+            model = worker("export", data, **options)
+            calibrated = all(
+                n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
+            )
+            if body.kind == "publish" or not target:
+                target = asset(key, s, body.name, model, "assembly", calibrated)
+            else:
+                archive(key, s, target)
+                save_file(key, target, model)
+                target.update(version=target["version"] + 1, calibrated=calibrated)
+            target["manifest" if body.kind == "assembly" else "snapshot"] = scene
+            if body.kind == "assembly":
+                s["assets"].remove(target)
+                s["assets"].append(target)
+        response = dict(
+            id=target["id"], version=target["version"], revision=body.expectedRevision + 1
+        )
+        s.setdefault("requests", {})[body.requestId] = dict(
+            signature=signature, response=response
+        )
+        return response
+
+
+@app.get("/api/thumb/{id}")
+def thumbnail(id: str, v: int, who=Depends(identity)):
+    import io
+    from PIL import Image
+
+    key, role = who
+    with project(key) as s:
+        a = find(s["assets"], id)
+        if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
+            raise HTTPException(404)
+        if a["version"] != v:
+            raise HTTPException(409)
+        cache = path(key, a) + f"previews/{v}-thumb.png"
+        try:
+            data = get(cache)
+        except Exception as exc:
+            if (
+                not isinstance(exc, FileNotFoundError)
+                and getattr(exc, "code", "") != "NoSuchKey"
+            ):
+                raise
+            image = preview(id, "iso", who)
+            with Image.open(io.BytesIO(image.body)) as source:
+                source.thumbnail((320, 224))
+                out = io.BytesIO()
+                source.save(out, "PNG")
+                data = out.getvalue()
+            put(cache, data, "image/png")
+        return Response(data, media_type="image/png")

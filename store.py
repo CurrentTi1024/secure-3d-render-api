@@ -2,6 +2,8 @@
 
 import io
 import json
+import logging
+from contextvars import ContextVar
 import os
 import sqlite3
 import uuid
@@ -25,9 +27,11 @@ if os.getenv("MINIO_ENDPOINT"):
         secure=True,
     )
 if os.getenv("LOCAL_DEMO") != "1" and (not DSN or not objects):
-    raise RuntimeError(
-        "Configure PostgreSQL and private MinIO or enable isolated local demo"
-    )
+    raise RuntimeError("Configure PostgreSQL and private MinIO or enable isolated local demo")
+
+
+# Each writer creates immutable objects under fresh, server-assigned IDs.
+_candidates = ContextVar("project_candidates", default=None)
 
 
 @contextmanager
@@ -38,6 +42,9 @@ def project(key, expected=None):
         db = psycopg.connect(DSN)
     else:
         db = sqlite3.connect(ROOT / "state.sqlite", timeout=10)
+    candidates = [] if expected is not None else None
+    token = _candidates.set(candidates)
+    committing = False
     try:
         if not DSN:
             db.execute("BEGIN IMMEDIATE" if expected is not None else "BEGIN")
@@ -71,23 +78,38 @@ def project(key, expected=None):
                 json.dumps(state, allow_nan=False),
                 key,
             )
+        committing = True
         db.commit()
     except Exception:
         db.rollback()
+        # An interrupted COMMIT may have succeeded on the server.
+        if not committing:
+            for name in candidates or []:
+                try:
+                    remove(name)
+                except Exception:
+                    logging.getLogger(__name__).exception("Candidate cleanup failed")
         raise
     finally:
+        _candidates.reset(token)
         db.close()
 
 
 def put(key, data, mime="model/gltf-binary"):
+    candidates = _candidates.get()
+    if candidates is not None:
+        candidates.append(key)
     if objects:
         objects.put_object(bucket, key, io.BytesIO(data), len(data), content_type=mime)
     else:
         path = ROOT / key
         path.parent.mkdir(exist_ok=True, parents=True)
         tmp = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def get(key):
@@ -99,3 +121,10 @@ def get(key):
     finally:
         response.close()
         response.release_conn()
+
+
+def remove(key):
+    if objects:
+        objects.remove_object(bucket, key)
+    else:
+        (ROOT / key).unlink(missing_ok=True)
