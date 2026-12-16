@@ -69,7 +69,7 @@ def project(key, expected=None):
         ).fetchone()
         state = json.loads(row[0]) if row else blank
         if expected is not None and expected != state["revision"]:
-            raise HTTPException(409, "场景已变更，请刷新")
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
         yield state
         if expected is not None:
             state["revision"] += 1

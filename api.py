@@ -16,11 +16,45 @@ import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as RoutingError
+from http import HTTPStatus
 from generation import install
 from pydantic import BaseModel, ConfigDict, Field
 from store import get, project, put
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+class Success(JSONResponse):
+    def render(self, content):
+        return super().render({"code": 0, "message": "Success", "data": content})
+
+
+def failure(code, message, *, status=200, headers=None):
+    return JSONResponse({"code": code, "message": message, "data": None},
+                        status_code=status, headers=headers)
+
+
+def create_app():
+    public = FastAPI(docs_url=None, redoc_url=None, openapi_url=None,
+                     default_response_class=Success)
+
+    @public.exception_handler(RequestValidationError)
+    async def invalid(req, exc):
+        return failure(422, "Invalid request parameters. Check the format and value ranges.")
+
+    @public.exception_handler(HTTPException)
+    async def business(req, exc):
+        # Explicit application failures. Authentication is a transport-level exception.
+        status = 401 if exc.status_code == 401 else 200
+        return failure(exc.status_code, exc.detail or HTTPStatus(exc.status_code).phrase,
+                       status=status, headers=exc.headers)
+
+    @public.exception_handler(RoutingError)
+    async def routing(req, exc):
+        return failure(exc.status_code, exc.detail, status=exc.status_code, headers=exc.headers)
+
+    return public
+
+
+app = create_app()
 DEMO = os.getenv("LOCAL_DEMO") == "1"
 TOKEN = os.environ["WORKER_TOKEN"]
 URL = os.getenv("RENDER_URL", "http://127.0.0.1:8921")
@@ -33,27 +67,23 @@ MAX = 32 * 1024**2
 @app.middleware("http")
 async def no_store(req: Request, call_next):
     if int(req.headers.get("content-length", 0)) > MAX + 65536:
-        return JSONResponse({"detail": "文件过大"}, 413)
-    if req.method != "GET" and (
+        res = failure(413, "The file exceeds the 32 MiB upload limit.")
+    elif req.method != "GET" and (
         req.headers.get("sec-fetch-site", "same-origin") not in ("none", "same-origin")
         or req.headers.get("x-workshop") != "1"
     ):
-        return JSONResponse({"detail": "请求来源无效"}, 403)
-    res = await call_next(req)
+        res = failure(401, "Unauthorized request origin.", status=401)
+    else:
+        res = await call_next(req)
     res.headers["Cache-Control"] = "private, no-store"
     res.headers["X-Content-Type-Options"] = "nosniff"
     return res
 
 
-@app.exception_handler(RequestValidationError)
-async def invalid(req, exc):
-    return JSONResponse({"detail": "参数超出范围或格式错误"}, 422)
-
-
 def identity(req: Request):
     if DEMO:
         if req.client.host not in ("127.0.0.1", "::1", "testclient"):
-            raise HTTPException(403)
+            raise HTTPException(401)
         return ("2027/demo/local", "editor")
     if not secrets.compare_digest(
         req.headers.get("x-gateway-token", ""), os.environ["GATEWAY_TOKEN"]
@@ -64,13 +94,13 @@ def identity(req: Request):
     if not re.fullmatch(
         r"[0-9]{4}/[a-zA-Z0-9_-]{1,64}/[a-zA-Z0-9_-]{1,64}", key
     ) or role not in ("editor", "judge"):
-        raise HTTPException(403)
+        raise HTTPException(401)
     return key, role
 
 
 def editor(who=Depends(identity)):
     if who[1] != "editor":
-        raise HTTPException(403)
+        raise HTTPException(401)
     return who[0]
 
 
@@ -78,7 +108,7 @@ def worker(op, files=None, **opts):
     try:
         if files:
             if sum(map(len, files.values())) > 64 * 1024**2:
-                raise HTTPException(413, "场景超过 64 MiB")
+                raise HTTPException(413, "The scene exceeds 64 MiB.")
             r = client.post(
                 URL + "/internal/" + op,
                 data={"options": json.dumps(opts)},
@@ -87,15 +117,15 @@ def worker(op, files=None, **opts):
         else:
             r = client.post(URL + "/internal/" + op, json=opts)
     except httpx.HTTPError:
-        raise HTTPException(503, "渲染服务暂不可用")
+        raise HTTPException(503, "The rendering service is temporarily unavailable.")
     if not r.is_success:
         if r.status_code==422 and "URDF · " in r.text:
             raise HTTPException(422,r.json()["detail"])
         if b"No surface" in r.content:
-            raise HTTPException(422, "未点中表面，请重试")
+            raise HTTPException(422, "No surface selected. Try again.")
         raise HTTPException(
             422 if r.status_code == 422 else 503,
-            "模型或场景不受支持" if r.status_code == 422 else "渲染服务暂不可用",
+            "Unsupported model or scene." if r.status_code == 422 else "The rendering service is temporarily unavailable.",
         )
     return r.content if op in ("resize", "export", "demo", "urdf") else r.json()
 
@@ -104,7 +134,7 @@ def find(items, id):
     for item in items:
         if item["id"] == id:
             return item
-    raise HTTPException(404, "对象不存在")
+    raise HTTPException(404, "Object not found in this project.")
 
 
 def path(key, a):
@@ -115,9 +145,9 @@ def path(key, a):
 def name_for(s, value, skip=""):
     name = unicodedata.normalize("NFKC", value).strip()
     if not 1 <= len(name) <= 64 or re.search(r'[\\/<>:*?"|\x00-\x1f]', name):
-        raise HTTPException(422, "请输入有效的模型名称")
+        raise HTTPException(422, "Enter a valid model name.")
     if any(a["name"].casefold() == name.casefold() and a["id"] != skip for a in s["assets"]):
-        raise HTTPException(409, "项目内名称重复")
+        raise HTTPException(409, "This name is already in use in the project.")
     return name
 
 
@@ -130,8 +160,10 @@ def asset(key, s, name, data, source, calibrated=False):
         calibrated=calibrated,
         version=1,
     )
+    if source == "image" and not data.startswith(b"glTF"):
+        raise HTTPException(422, "Image or video reconstruction must return a GLB file.")
     if source == "urdf" or (
-        source in ("text", "library", "image") and not data.startswith(b"glTF")
+        source in ("text", "library") and not data.startswith(b"glTF")
     ):
         original = data
         data = worker("urdf", {"file": original})
@@ -184,10 +216,10 @@ def files(key, s, preview=False):
         if data is None:
             data = get(path(key, a) + "model.glb")
             if hashlib.sha256(data).hexdigest() != a["digest"]:
-                raise HTTPException(409, "资产发生变化，请重新加载")
+                raise HTTPException(409, "The asset has changed. Reload it.")
         result[id] = data
         if sum(map(len, result.values())) > 64 * 1024**2:
-            raise HTTPException(413, "场景过大")
+            raise HTTPException(413, "The scene is too large.")
     return result
 
 
@@ -233,14 +265,14 @@ def state(who=Depends(identity)):
 def upload(file: UploadFile, name: str = Form(), revision: int = Form(), key=Depends(editor)):
     filename = (file.filename or "").lower()
     if not filename.endswith((".glb", ".urdf", ".zip")):
-        raise HTTPException(415, "仅支持 GLB、URDF 或 URDF ZIP")
+        raise HTTPException(415, "Upload a GLB, a standalone URDF, or a ZIP containing the URDF and its dependencies.")
     data = file.file.read(MAX + 1)
     if len(data) > MAX:
         raise HTTPException(413)
     with project(key, revision) as s:
         source = "upload" if filename.endswith(".glb") else "urdf"
         if source == "urdf" and filename.endswith(".zip") != data.startswith(b"PK"):
-            raise HTTPException(422, "URDF 文件格式不匹配")
+            raise HTTPException(422, "The URDF content does not match its file extension.")
         return {"id": asset(key, s, name, data, source)["id"]}
 
 
@@ -276,7 +308,7 @@ def change(e: Edit, key=Depends(editor)):
             s["redo"] = []
         if act == "demo":
             if not DEMO or s["assets"]:
-                raise HTTPException(403)
+                raise HTTPException(401)
             for code, name, x in [
                 ("chamber", "Chamber A", -480),
                 ("arm", "Robot A", 530),
@@ -292,7 +324,7 @@ def change(e: Edit, key=Depends(editor)):
                 nodes.append(node(a, x))
         elif act == "add":
             if len(nodes) >= 24:
-                raise HTTPException(422, "最多 24 个实例")
+                raise HTTPException(422, "A scene can contain up to 24 instances.")
             n = node(find(s["assets"], e.id))
             nodes.append(n)
             selected = n["id"]
@@ -303,7 +335,7 @@ def change(e: Edit, key=Depends(editor)):
             selected = e.id
         elif act in ("undo", "redo"):
             if not s[act]:
-                raise HTTPException(409, "无历史记录")
+                raise HTTPException(409, "No history is available.")
             s["redo" if act == "undo" else "undo"].append(nodes)
             s["nodes"] = s[act].pop()
         elif act == "rename":
@@ -311,9 +343,9 @@ def change(e: Edit, key=Depends(editor)):
         elif act == "resize":
             a = find(s["assets"], e.id)
             if a["locked"]:
-                raise HTTPException(403, "标准件与组合快照尺寸锁定")
+                raise HTTPException(403, "Library assets and assembly snapshots have locked dimensions.")
             if min(e.dimensions) < 0.01:
-                raise HTTPException(422, "尺寸必须为正数")
+                raise HTTPException(422, "Dimensions must be positive.")
             data = get(path(key, a) + "model.glb")
             result = worker("resize", {"asset": data}, dimensions=e.dimensions)
             archive(key, s, a)
@@ -321,7 +353,7 @@ def change(e: Edit, key=Depends(editor)):
             a.update(calibrated=True, version=a["version"] + 1)
         elif act == "submit":
             if not nodes:
-                raise HTTPException(422, "请先添加模型")
+                raise HTTPException(422, "Add a model first.")
             name = name_for(s, e.name)
             data = worker("export", files(key, s), nodes=nodes)
             a = asset(
@@ -355,15 +387,15 @@ class Frame(Strict):
 def frame(f: Frame, key=Depends(editor)):
     with project(key) as s:
         if f.revision != s["revision"]:
-            raise HTTPException(409, "画面过期，请刷新")
+            raise HTTPException(409, "The frame is outdated. Refresh the view.")
         if not s["nodes"]:
-            raise HTTPException(422, "空场景")
+            raise HTTPException(422, "The scene is empty.")
         if f.selected:
             find(s["nodes"], f.selected)
         options = f.model_dump(exclude={"previewRotation", "interactive"})
         if f.previewRotation is not None:
             if not f.selected or f.points:
-                raise HTTPException(422, "旋转预览需要单一选中实例")
+                raise HTTPException(422, "Select one instance to preview rotation.")
             # Mutate only the in-memory read snapshot, never the saved project.
             find(s["nodes"], f.selected)["rotation"] = f.previewRotation
             options["selected"] = ""  # A single composited image suffices while dragging.
@@ -485,7 +517,7 @@ def catalog(
 ):
     key, role = who
     if role == "judge" and scope != "published":
-        raise HTTPException(403)
+        raise HTTPException(401)
     if page < 1:
         raise HTTPException(422)
     with project(key) as s:
@@ -518,7 +550,7 @@ def versioned(s, n):
         return current
     old = s.get("history", {}).get(n.assetId, {}).get(str(n.assetVersion))
     if not old:
-        raise HTTPException(409, "引用版本不存在")
+        raise HTTPException(409, "The referenced asset version is unavailable.")
     return old
 
 
@@ -558,16 +590,16 @@ def draft(id: str, key=Depends(editor)):
 def resolve_scene(key, s, scene, preview=False):
     nodes, binaries, rigs = [], {}, []
     if len({n.id for n in scene.instances}) != len(scene.instances):
-        raise HTTPException(422, "实例 ID 重复")
+        raise HTTPException(422, "Duplicate instance ID.")
     for n in scene.instances:
         a = versioned(s, n)
         if a.get("manifest"):
-            raise HTTPException(422, "请展开组装实例")
+            raise HTTPException(422, "Expand the assembly before adding it.")
         if n.dimensionsMm and (a["locked"] or a["source"] in ("library", "assembly")):
-            raise HTTPException(403, "实物尺寸锁定")
+            raise HTTPException(403, "This model has locked dimensions.")
         dimensions = n.dimensionsMm or a["dimensions"]
         if min(dimensions) < 0.01:
-            raise HTTPException(422, "尺寸过小")
+            raise HTTPException(422, "Dimensions must be at least 0.01 mm.")
         ref = a["id"] + "-" + str(a["version"])
         if ref not in binaries:
             if a.get("sourceFile") and "links" in a:
@@ -579,7 +611,7 @@ def resolve_scene(key, s, scene, preview=False):
                 digest = a["proxyDigest"] if data else a["digest"]
                 data = data or get(path(key, a) + "model.glb")
             if hashlib.sha256(data).hexdigest() != digest:
-                raise HTTPException(409, "资产校验失败")
+                raise HTTPException(409, "Asset integrity check failed.")
             binaries[ref] = data
         original = a["sourceDimensions"] if ref in rigs else a["dimensions"]
         nodes.append(
@@ -601,7 +633,7 @@ def resolve_scene(key, s, scene, preview=False):
 def draft_frame(body: DraftFrame, key=Depends(editor)):
     with project(key) as s:
         if s["revision"] != body.revision:
-            raise HTTPException(409, "项目版本已更新，保留当前编辑内容")
+            raise HTTPException(409, "The project has changed. Your edits are still available locally.")
         data, opts = resolve_scene(key, s, body.scene, body.interactive and not body.points)
         camera = body.model_dump(
             exclude={"scene", "interactive", "previewRotation", "frameSeq"}
@@ -641,7 +673,7 @@ def save(body: Save, key=Depends(editor)):
                 or any(n.positionMm)
                 or any(n.rotationDeg)
             ):
-                raise HTTPException(422, "单体仅允许校准尺寸")
+                raise HTTPException(422, "Only dimension calibration is allowed for a single model.")
             resolve_scene(key, s, body.scene)
             data = worker(
                 "resize",
@@ -653,9 +685,9 @@ def save(body: Save, key=Depends(editor)):
             target.update(version=target["version"] + 1, calibrated=True)
         else:
             if target and "manifest" not in target:
-                raise HTTPException(403)
+                raise HTTPException(403, "Only editable assemblies can be overwritten.")
             if body.kind == "publish" and (not target or scene != target["manifest"]):
-                raise HTTPException(409, "请先保存当前组装")
+                raise HTTPException(409, "Save the assembly before submitting it.")
             data, options = resolve_scene(key, s, body.scene)
             model = worker("export", data, **options)
             calibrated = all(

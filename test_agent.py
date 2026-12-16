@@ -4,8 +4,8 @@ import os
 from contextlib import contextmanager
 
 import httpx
+from conftest import assert_result
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -22,7 +22,7 @@ def test_private_adapter(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "ROOT", tmp_path)
     monkeypatch.setenv("AI_TOKEN", "mock-credential")
     monkeypatch.setenv("AI_URL", "https://example.invalid")
-    mock = FastAPI()
+    mock = api.create_app()
     generation.install(
         mock,
         lambda: "2027/t/p",
@@ -67,13 +67,12 @@ def test_private_adapter(monkeypatch, tmp_path):
                 "frame": image("JPEG"),
                 "points": [{"x": 0.3, "y": 0.4, "positive": True}],
             },
-        ).json()
+        ).json()["data"]
         assert "preview" in segment
         assert (
             c.post(
                 "/api/generate", json={"name": "bad", "kind": "image", "mask": "wrong"}
-            ).status_code
-            == 403
+            ).json()["code"] == 403
         )
         for payload in [
             dict(name="A", kind="image", mask=segment["mask"]),
@@ -82,11 +81,11 @@ def test_private_adapter(monkeypatch, tmp_path):
             if payload["kind"] == "text":
                 model = b'<robot name="r"><link name="a"><visual><geometry><sphere radius=".1"/></geometry></visual></link></robot>'
             task = c.post("/api/generate", json=payload)
-            assert task.status_code == 202
+            assert_result(task,200)
             for _ in range(2):
-                result = c.post("/api/jobs/" + task.json()["id"] + "/sync")
-                assert result.json() == {"status": "ready"}
-            endpoint = "/api/jobs/" + task.json()["id"]
+                result = c.post("/api/jobs/" + task.json()["data"]["id"] + "/sync")
+                assert result.json()["data"] == {"status": "ready"}
+            endpoint = "/api/jobs/" + task.json()["data"]["id"]
             assert c.get(endpoint + "/preview").content.startswith(b"\x89PNG")
             with store.project("2027/t/p") as state:
                 assert len(state["assets"]) == (0 if payload["kind"] == "image" else 1)
@@ -94,11 +93,10 @@ def test_private_adapter(monkeypatch, tmp_path):
                     action="save", requestId="once", expectedRevision=state["revision"]
                 )
             response = c.post(endpoint + "/decide", json=decision)
-            assert response.status_code == 200
-            assert c.post(endpoint + "/decide", json=decision).json() == response.json()
+            assert_result(response,200)
+            assert c.post(endpoint + "/decide", json=decision).json()["data"] == response.json()["data"]
             assert (
-                c.post(endpoint + "/decide", json=dict(decision, action="discard")).status_code
-                == 409
+                c.post(endpoint + "/decide", json=dict(decision, action="discard")).json()["code"] == 409
             )
         with store.project("2027/t/p") as s:
             assert len(s["assets"]) == 2
@@ -107,16 +105,16 @@ def test_private_adapter(monkeypatch, tmp_path):
 
         before = set(tmp_path.rglob("*.glb"))
         task = c.post("/api/generate", json=dict(name="C", kind="text", prompt="discard me"))
-        endpoint = "/api/jobs/" + task.json()["id"]
-        assert c.post(endpoint + "/sync").json()["status"] == "ready"
-        pending = c.get("/api/tasks?status=ready").json()
+        endpoint = "/api/jobs/" + task.json()["data"]["id"]
+        assert c.post(endpoint + "/sync").json()["data"]["status"] == "ready"
+        pending = c.get("/api/tasks?status=ready").json()["data"]
         assert pending["total"] == 1
         decision = dict(
             action="discard", requestId="discard", expectedRevision=pending["revision"]
         )
-        assert c.post(endpoint + "/decide", json=decision).json()["status"] == "discarded"
-        assert c.get(endpoint + "/preview").status_code == 404
+        assert c.post(endpoint + "/decide", json=decision).json()["data"]["status"] == "discarded"
+        assert c.get(endpoint + "/preview").json()["code"] == 404
         assert (
-            c.post(endpoint + "/decide", json=dict(decision, action="save")).status_code == 409
+            c.post(endpoint + "/decide", json=dict(decision, action="save")).json()["code"] == 409
         )
         assert set(tmp_path.rglob("*.glb")) == before

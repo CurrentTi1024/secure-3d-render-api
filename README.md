@@ -25,7 +25,7 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8920
 | POST /reconstruct，maskId、requestId | jobId |
 | POST /generate，prompt、requestId | jobId |
 | GET /jobs/{jobId} | status 为 queued/running/succeeded/failed |
-| GET /jobs/{jobId}/model | 图像任务返回独立 GLB，文本任务可返回 GLB、URDF 或含单个 URDF 及 STL/OBJ 的 ZIP。由 API 归档源文件并调用 Render 转换 |
+| GET /jobs/{jobId}/model | 图像任务返回独立 GLB，文本任务可返回 GLB、URDF 或含单个 URDF 及 STL、OBJ、静态 DAE 或 PLY 的 ZIP。由 API 归档源文件并调用 Render 转换 |
 
 前端通过 /api/segment、/api/generate、/api/jobs、/api/jobs/{本地ID}/sync 使用。外部标识不用于拼接浏览器 URL。生产上线前将慢调用移出写事务，补偿失败任务、确认幂等和超时规则。
 
@@ -33,6 +33,13 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8920
 
 ## 交互预览
 
-先升级 Render，再升级 API 和前端。上传 GLB、URDF、含 STL/OBJ 的 URDF ZIP，或生成、校准、提交快照时，在保存完整 model.glb 的同一次请求中尝试生成 interaction.glb。副本摘要保存在项目内部，浏览器仅获取 PNG。既有资产继续使用原件，重新校准后生成副本。
+先升级 Render，再升级 API 和前端。上传 GLB、URDF、含 STL、OBJ、静态 DAE 或 PLY 的 URDF ZIP，或生成、校准、提交快照时，在保存完整 model.glb 的同一次请求中尝试生成 interaction.glb。副本摘要保存在项目内部，浏览器仅获取 PNG。既有资产继续使用原件，重新校准后生成副本。
 
 POST /api/frame 在拖动环视时传 interactive=true，旋转实例的 previewRotation 自动启用。带 points 的请求始终使用完整模型。松手重绘省略 interactive。副本缺失或摘要不符时使用原件，提交导出只读原件。生成同步占用 Worker，高面数模型上线前需复测导入时延。
+
+
+## 浏览器 API 约定
+
+/api 的 JSON 成功响应为 `{"code":0,"message":"Success","data":{}}`。业务错误仍使用 HTTP 200，code 使用对应 HTTP 语义的非零整数，message 为默认英文提示，data 为 null。调用方先检查 HTTP 状态，再检查 code。权限校验失败返回 HTTP 401，路由或外层网关失败保留 404、405、502 等。PNG 成功响应仍为图片。内部 Worker 和 AI 服务各自遵循原协议。
+
+单次 multipart 上传一个 file。无外部依赖可直接传 .urdf，含引用时将一个已展开的 URDF 与依赖按原路径压成 ZIP。图像或视频重建返回 GLB。文字生成可直接返回 URDF、URDF ZIP 或 GLB，服务端保留原始机器人定义和网格，并构建静态预览。

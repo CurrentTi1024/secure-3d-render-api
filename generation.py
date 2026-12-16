@@ -52,7 +52,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
 
     def call(path, key, payload=None, binary=False):
         if not url or not token:
-            raise HTTPException(503, "尚未配置内部生成服务")
+            raise HTTPException(503, "The generation service is not configured.")
         try:
             with httpx.stream(
                 "GET" if payload is None else "POST",
@@ -70,11 +70,11 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                         raise ValueError
             return bytes(data) if binary else json.loads(data)
         except Exception:
-            raise HTTPException(502, "生成服务响应异常") from None
+            raise HTTPException(502, "The generation service returned an invalid response.") from None
 
     def safe(x):
         if not isinstance(x, str) or not re.fullmatch("[a-zA-Z0-9_-]{1,96}", x):
-            raise HTTPException(502, "服务标识无效")
+            raise HTTPException(502, "Invalid generation service identifier.")
         return x
 
     def sign(k, x):
@@ -90,7 +90,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 shape = im.size
                 im.verify()
         except Exception:
-            raise HTTPException(422, "关键帧格式无效") from None
+            raise HTTPException(422, "Invalid key frame.") from None
         reply = call("/segment", key, body.model_dump())
         identifier = safe(reply.get("maskId"))
         try:
@@ -105,13 +105,13 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 overlay.putalpha(mask.convert("L").point(lambda n: 112 if n >= 128 else 0))
                 overlay.save(out, format="PNG")
         except Exception:
-            raise HTTPException(502, "掩膜与原帧不匹配") from None
+            raise HTTPException(502, "The mask does not match the selected frame.") from None
         return {
             "mask": identifier + "." + sign(key, identifier),
             "preview": base64.b64encode(out.getvalue()).decode(),
         }
 
-    @app.post("/api/generate", status_code=202)
+    @app.post("/api/generate")
     def generate(body: Generate, key=Depends(editor)):
         with project(key) as s:
             name = name_for(s, body.name)
@@ -119,16 +119,16 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 j["name"].casefold() == name.casefold() and j["status"] == "pending"
                 for j in s.get("jobs", {}).values()
             ):
-                raise HTTPException(409, "已有同名任务")
+                raise HTTPException(409, "A job with this name is already pending.")
             rev = s["revision"]
         if body.kind == "image":
             mid, _, sig = body.mask.partition(".")
             if not sig.isascii() or not hmac.compare_digest(sig, sign(key, mid)):
-                raise HTTPException(403, "请重新分割")
+                raise HTTPException(403, "Segment the selected frame again.")
             payload = {"maskId": safe(mid)}
         else:
             if not body.prompt.strip():
-                raise HTTPException(422, "请输入描述")
+                raise HTTPException(422, "Enter a description.")
             payload = {"prompt": body.prompt}
         job = uuid.uuid4().hex
         with project(key, rev) as s:
@@ -211,7 +211,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             remove(filename)
         return j["response"]
 
-    @app.post("/api/jobs/{job}/retry", status_code=202)
+    @app.post("/api/jobs/{job}/retry")
     def retry(job: str, key=Depends(editor)):
         with project(key) as s:
             j = s.get("jobs", {}).get(job)
@@ -275,6 +275,6 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 status = "ready"
                 s["jobs"][job].update(candidate=candidate, preview=preview_key, objects=objects)
             else:
-                s["jobs"][job]["error"] = "生成失败，请检查输入后重试"
+                s["jobs"][job]["error"] = "Generation failed. Check the input and try again."
             s["jobs"][job].update(status=status, stage=status)
         return {"status": status}
