@@ -89,6 +89,8 @@ def worker(op, files=None, **opts):
     except httpx.HTTPError:
         raise HTTPException(503, "渲染服务暂不可用")
     if not r.is_success:
+        if r.status_code==422 and "URDF · " in r.text:
+            raise HTTPException(422,r.json()["detail"])
         if b"No surface" in r.content:
             raise HTTPException(422, "未点中表面，请重试")
         raise HTTPException(
