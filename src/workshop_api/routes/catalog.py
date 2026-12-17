@@ -17,7 +17,7 @@ from ..auth import DEMO, editor, identity
 from ..render_client import worker
 from ..scenes import metadata
 from ..schemas import MAX_UPLOAD_BYTES, DeleteAsset
-from ..store import get, project, put
+from ..store import get, project, put, staging_objects
 
 router = APIRouter()
 
@@ -33,11 +33,18 @@ def upload(file: UploadFile, name: str = Form(), revision: int = Form(), key=Dep
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413)
-    with project(key, revision) as s:
-        source = "upload" if filename.endswith(".glb") else "urdf"
-        if source == "urdf" and filename.endswith(".zip") != data.startswith(b"PK"):
-            raise HTTPException(422, "The URDF content does not match its file extension.")
-        return {"id": asset(key, s, name, data, source)["id"]}
+    source = "upload" if filename.endswith(".glb") else "urdf"
+    if source == "urdf" and filename.endswith(".zip") != data.startswith(b"PK"):
+        raise HTTPException(422, "The URDF content does not match its file extension.")
+    with project(key) as state:
+        if state["revision"] != revision:
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
+    with staging_objects() as staged:
+        candidate = asset(key, state, name, data, source)
+        with project(key, revision) as latest:
+            latest["assets"].append(candidate)
+            staged.clear()
+        return {"id": candidate["id"]}
 
 
 @router.get("/api/preview/{id}/{view}")

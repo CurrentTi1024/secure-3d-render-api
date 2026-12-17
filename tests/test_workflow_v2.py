@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import io
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -248,3 +249,31 @@ def test_draft_replay_and_soft_deleted_source(isolated, monkeypatch):
             data(c.get("/api/drafts/" + one["id"]), 404)
     finally:
         api.app.dependency_overrides.clear()
+
+
+def test_library_provision_is_atomic_and_repeatable(isolated, tmp_path, monkeypatch):
+    _, store = isolated
+    from workshop_api import assets, library
+
+    payload = b"glTF synthetic"
+    model = tmp_path / "arm.glb"
+    model.write_bytes(payload)
+    manifest = tmp_path / "library.json"
+    entry = {
+        "name": "Fixture arm",
+        "category": "arm",
+        "file": model.name,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+    key = "2027/test/library"
+    monkeypatch.setattr(assets, "worker", lambda *a, **kw: {"dimensions": [100] * 3})
+    manifest.write_text(json.dumps([entry, {**entry, "sha256": "0" * 64}]), encoding="utf8")
+    with pytest.raises(ValueError, match="SHA-256"):
+        library.provision(key, manifest)
+    assert not list(tmp_path.rglob("model.glb"))
+    manifest.write_text(json.dumps([entry]), encoding="utf8")
+    assert library.provision(key, manifest) == 1
+    assert library.provision(key, manifest) == 0
+    with store.project(key) as state:
+        item = state["assets"][0]
+        assert state["revision"] == 1 and item["category"] == "arm" and item["locked"]

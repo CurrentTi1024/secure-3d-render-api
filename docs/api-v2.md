@@ -14,7 +14,7 @@ Base path: /api. JSON success is {"code":0,"message":"Success","data":...}; a bu
 
 ## Generation and approval
 
-1. For Image/Video to CAD, send the selected JPEG frame (base64) and normalized positive/negative points to POST /segment. POST /generate uses {kind:"image",name,mask,requestId}; the signed token binds the same project and frame. For Text to CAD use {kind:"text",name,prompt,requestId}. The resulting public {id} is independent of the provider ID. Generate the request ID once per intentional submission and retain it across network retries.
+1. For Image/Video to CAD, send the selected JPEG frame (base64) and normalized positive/negative points to POST /segment. POST /generate uses {kind:"image",name,mask,requestId}; the signed mask token is project-scoped and the provider tracks the associated frame. For Text to CAD use {kind:"text",name,prompt,requestId}. The resulting public {id} is independent of the provider ID. Generate the request ID once per intentional submission and retain it across network retries.
 2. GET /tasks?page=1&status=ready or GET /jobs lists current jobs; POST /jobs/{id}/sync drives polling. Queue, status updates and retry do not advance the editable asset revision. POST /jobs/{id}/retry requeues the same public identifier with a new attempt; preserve the original ID on the client.
 3. When ready, GET /jobs/{id}/preview/{view} serves six approved orthogonal PNGs (front/back/left/right/top/bottom); legacy /preview defaults to iso. No source file, URL, geometry or browser-side model download is returned.
 4. POST /jobs/{id}/decide with {action:"save"|"discard",expectedRevision,requestId} confirms or discards; the save response includes assetId. A saved Text to CAD URDF retains native joints and link metadata for editor adjustment. Provider must deduplicate submit calls by requestId; timeouts can resubmit the same attempt. Real provider availability is a deployment prerequisite.
@@ -28,3 +28,12 @@ POST /drafts/frame uses {revision,frameSeq,scene,...camera fields}; echo frameSe
 ## Operations
 
 Use PostgreSQL and private TLS MinIO; set MINIO_CA_BUNDLE to an approved PEM trust bundle when using a private CA. The bucket must already exist. Keep API, render worker and AI provider on private routes. Configure ingress request body, concurrency and timeout limits; business code 503 can carry Retry-After. Use synthetic test data, verify image-only response fields in browser integration, and run real storage/renderer/provider and 75-team load gates before production sign-off.
+
+### Loading the standard Robot Library
+
+An authorized operator can run python -m workshop_api.library YYYY/team/project manifest.json
+using the internal database, private bucket and renderer configuration. The JSON manifest is an
+array of entries with name, category (arm, gripper, or part), relative file
+(GLB, URDF or ZIP under the manifest directory), and exact lowercase sha256.
+Approved models are project-scoped, immutable and dimension-locked. Replaying the same
+manifest does not create duplicates. No browser route can write to the standard library.
