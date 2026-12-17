@@ -171,7 +171,8 @@ def test_urdf_upload(client, tmp_path):
         assert asset["dimensions"] == pytest.approx([200, 400, 300])
         assert "sourceFile" not in asset
         edit(client, "add", id=asset["id"])
-    edit(client, "resize", id=assets[0]["id"], dimensions=[400, 400, 300])
+    edit(client, "resize", 422, id=assets[0]["id"], dimensions=[400, 400, 300])
+    edit(client, "resize", id=assets[0]["id"], dimensions=[400, 800, 600])
     assert next(tmp_path.rglob("source.urdf")).read_bytes() == xml
     assert next(tmp_path.rglob("source.zip")).read_bytes() == buf.getvalue()
     edit(client, "submit", name="Combined")
@@ -234,7 +235,9 @@ def test_interaction_proxy(client, tmp_path, monkeypatch):
     assert seen[-1] == source
     edit(client, "submit", name="Snapshot")
     assert seen[-1] == source
-    edit(client, "resize", id=asset_id, dimensions=[400, 300, 200])
+    with api.project("2027/demo/local") as s:
+        dims = find(s["assets"], asset_id)["dimensions"]
+    edit(client, "resize", id=asset_id, dimensions=[size * 2 for size in dims])
     assert proxy.read_bytes() == b"broken"
     with api.project("2027/demo/local") as s:
         current = find(s["assets"], asset_id)

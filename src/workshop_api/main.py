@@ -13,7 +13,38 @@ from .generation import install
 from .render_client import worker
 from .routes import catalog, drafts, legacy
 from .schemas import MAX_UPLOAD_BYTES
-from .store import project
+from .store import StorageUnavailable, project
+
+# Count delivered bytes on JSON routes even when the transport cannot advertise a length.
+# Multipart parsing is streamed separately; deploy behind an ingress limits policy, and retain
+# per-file validation in the upload handler.
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 65536
+
+
+class JsonBodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") == "/api/upload":
+            await self.app(scope, receive, send)
+            return
+
+        size = 0
+
+        async def limited_receive():
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > MAX_BODY_BYTES:
+                    # FastAPI maps receive failures inside body processing to routing HTTP 400.
+                    # Preserve the actual size-limit result in the shared exception handler.
+                    scope.setdefault("state", {})["workshop_body_limited"] = True
+                    raise HTTPException(413, "Request body is too large.")
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 class Success(JSONResponse):
@@ -36,6 +67,10 @@ def create_app():
     async def invalid(req, exc):
         return failure(422, "Invalid request parameters. Check the format and value ranges.")
 
+    @public.exception_handler(StorageUnavailable)
+    async def unavailable(req, exc):
+        return failure(503, "Project storage is temporarily unavailable.")
+
     @public.exception_handler(HTTPException)
     async def business(req, exc):
         # Explicit application failures. Authentication is a transport-level exception.
@@ -49,6 +84,8 @@ def create_app():
 
     @public.exception_handler(RoutingError)
     async def routing(req, exc):
+        if getattr(req.state, "workshop_body_limited", False):
+            return failure(413, "Request body is too large.")
         return failure(exc.status_code, exc.detail, status=exc.status_code, headers=exc.headers)
 
     return public
@@ -62,7 +99,7 @@ async def no_store(req: Request, call_next):
     size = req.headers.get("content-length", "0")
     if not size.isascii() or not size.isdecimal() or len(size) > 18:
         res = failure(400, "Invalid content length.")
-    elif int(size) > MAX_UPLOAD_BYTES + 65536:
+    elif int(size) > MAX_BODY_BYTES:
         res = failure(413, "The file exceeds the 32 MiB upload limit.")
     elif req.method != "GET" and (
         req.headers.get("sec-fetch-site", "same-origin") not in ("none", "same-origin")
@@ -76,6 +113,7 @@ async def no_store(req: Request, call_next):
     return res
 
 
+app.add_middleware(JsonBodyLimit)
 app.include_router(legacy.router)
 app.include_router(catalog.router)
 app.include_router(drafts.router)

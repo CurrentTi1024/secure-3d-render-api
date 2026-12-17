@@ -50,6 +50,7 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
     key = "2027/test/preview"
     preview_calls = []
     requests = []
+    malformed = iter(([], {"status": []}))
 
     def stored_asset(key, state, name, payload, kind):
         candidate = dict(
@@ -65,9 +66,13 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
         return candidate
 
     def worker(op, files, **opts):
+        image = base64.b64encode(png()).decode()
+        if op == "preview-six":
+            preview_calls.append("preview-six")
+            return {"views": {view: image for view in generation.ORTHOGONAL}}
         assert op == "frame"
         preview_calls.append(opts["view"])
-        return {"image": base64.b64encode(png()).decode()}
+        return {"image": image}
 
     generation.install(
         app, lambda: key, store.project, stored_asset, api.name_for, worker, api.path, api.node
@@ -84,7 +89,12 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
             yield httpx.Response(200, request=req, content=b"synthetic glb")
             return
         else:
-            payload = {"status": "failed" if address.endswith("attempt-1") else "succeeded"}
+            payload = next(
+                malformed,
+                {
+                    "status": "failed" if address.endswith("attempt-1") else "succeeded",
+                },
+            )
         yield httpx.Response(200, request=req, json=payload)
 
     monkeypatch.setattr(generation.httpx, "stream", provider)
@@ -100,6 +110,9 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
         data(c.post("/api/generate", json={**body, "prompt": "different"}), 409)
         assert len(requests) == 1
         endpoint = "/api/jobs/" + job
+        for _ in range(2):
+            data(c.post(endpoint + "/sync"), 502)
+        assert data(c.get("/api/tasks?status=pending"))["total"] == 1
         assert data(c.post(endpoint + "/sync")) == {"status": "failed"}
         assert data(c.post(endpoint + "/retry")) == {"id": job}
         assert data(c.post(endpoint + "/retry")) == {"id": job}
@@ -112,7 +125,7 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
                 reply = c.get(endpoint + "/preview/" + view)
                 assert reply.headers["content-type"] == "image/png"
                 assert reply.content == png()
-        assert preview_calls == ["iso", "front", "back", "left", "right", "top", "bottom"]
+        assert preview_calls == ["preview-six", "iso"]
         assert c.get(endpoint + "/preview").content == png()
         response = data(
             c.post(
@@ -194,7 +207,7 @@ def test_draft_replay_and_soft_deleted_source(isolated, monkeypatch):
             mutex.wait(timeout=7)
             return b"combined"
         if op == "frame":
-            return {"image": base64.b64encode(png()).decode()}
+            return {"image": base64.b64encode(png()).decode(), "proxy": "internal only"}
         assert op == "inspect"
         return {"dimensions": [100] * 3}
 
@@ -245,6 +258,41 @@ def test_draft_replay_and_soft_deleted_source(isolated, monkeypatch):
                 ]
                 == 9
             )
+            assert "proxy" not in data(
+                c.post(
+                    "/api/drafts/frame",
+                    json={**frame, "draftId": one["id"]},
+                )
+            )
+            cloned = {
+                **scene,
+                "instances": scene["instances"]
+                + [{**scene["instances"][0], "id": "duplicate"}],
+            }
+            data(
+                c.post(
+                    "/api/drafts/frame",
+                    json={
+                        **frame,
+                        "draftId": one["id"],
+                        "scene": cloned,
+                    },
+                ),
+                404,
+            )
+            data(
+                c.post(
+                    "/api/drafts/save",
+                    json={
+                        **save,
+                        "id": one["id"],
+                        "scene": cloned,
+                        "expectedRevision": 3,
+                        "requestId": "copy-hidden-instance",
+                    },
+                ),
+                404,
+            )
             api.app.dependency_overrides[identity] = lambda: ("2027/test/other", "editor")
             data(c.get("/api/drafts/" + one["id"]), 404)
     finally:
@@ -277,3 +325,280 @@ def test_library_provision_is_atomic_and_repeatable(isolated, tmp_path, monkeypa
     with store.project(key) as state:
         item = state["assets"][0]
         assert state["revision"] == 1 and item["category"] == "arm" and item["locked"]
+
+
+def test_gateway_projects_judges_and_mutation_origin(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api import auth
+
+    token = "local-regression-gateway-only"
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    monkeypatch.setattr(auth, "DEMO", False)
+    key = "2027/test/gateway"
+    with store.project(key, 0) as state:
+        for ident, source, extra in (
+            ("single", "upload", {}),
+            ("draft", "assembly", {"manifest": {}}),
+            ("final", "assembly", {}),
+        ):
+            state["assets"].append(
+                dict(id=ident, name=ident, source=source, version=1, **extra)
+            )
+
+    def headers(role, project=key):
+        return {
+            "X-Gateway-Token": token,
+            "X-Workshop-Project": project,
+            "X-Workshop-Role": role,
+            "X-Workshop": "1",
+        }
+
+    with TestClient(api.app) as c:
+        assert c.get("/api/catalog?scope=published").status_code == 401
+        apps = data(c.get("/api/catalog?scope=published", headers=headers("judge")))
+        assert [x["id"] for x in apps["items"]] == ["final"]
+        assert c.get("/api/catalog?scope=single", headers=headers("judge")).status_code == 401
+        data(c.get("/api/preview/draft/iso", headers=headers("judge")), 404)
+        data(c.get("/api/catalog/single", headers=headers("editor", "2027/test/other")), 404)
+        denied = c.post(
+            "/api/catalog/single/delete",
+            json={
+                "expectedRevision": 1,
+                "requestId": "review-denied",
+            },
+            headers={**headers("editor"), "Sec-Fetch-Site": "cross-site"},
+        )
+        assert denied.status_code == 401
+
+
+def test_thumbnail_miss_is_pinned_to_requested_version(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api.auth import identity
+    from workshop_api.routes import catalog
+
+    key = "2027/test/thumbnail"
+    old = dict(id="fixture", source="upload", name="Old", version=1)
+    new = {**old, "version": 2, "name": "New", "objectId": "fixture-v2"}
+    with store.project(key, 0) as state:
+        state["assets"].append(old)
+        store.put(api.path(key, old) + "model.glb", b"first")
+        store.put(api.path(key, new) + "model.glb", b"second")
+
+    def get(path):
+        if path.endswith("1-thumb.png"):
+            with store.project(key, 1) as state:
+                state["assets"] = [new]
+        return store.get(path)
+
+    def worker(op, files, **opts):
+        assert op == "frame" and list(files.values()) == [b"first"]
+        return {"image": base64.b64encode(png()).decode()}
+
+    monkeypatch.setattr(catalog, "get", get)
+    monkeypatch.setattr(catalog, "worker", worker)
+    monkeypatch.setitem(api.app.dependency_overrides, identity, lambda: (key, "editor"))
+    with TestClient(api.app) as c:
+        response = c.get("/api/thumb/fixture?v=1")
+        assert response.headers["content-type"] == "image/png"
+        assert response.headers["cache-control"] == "private, no-store"
+        data(c.get("/api/thumb/fixture?v=1"), 409)
+
+
+@pytest.mark.parametrize(
+    ("instances", "message"),
+    [
+        ([{"id": "same"}, {"id": "same"}], "Duplicate instance"),
+        (
+            [
+                {"id": "a", "parentId": "b", "linkId": "mount"},
+                {"id": "b", "parentId": "a", "linkId": "mount"},
+            ],
+            "cycle",
+        ),
+        ([{"id": "a", "parentId": "missing", "linkId": "mount"}], "not in this scene"),
+        ([{"id": "a", "parentId": "b"}], "needs a parent and a link"),
+    ],
+)
+def test_invalid_attachment_graph_is_rejected_before_storage(isolated, instances, message):
+    api, _ = isolated
+    from workshop_api.auth import identity
+
+    key = "2027/test/graph"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(api.app.dependency_overrides, identity, lambda: (key, "editor"))
+        with TestClient(api.app, headers={"X-Workshop": "1"}) as c:
+            response = c.post(
+                "/api/drafts/frame",
+                json={
+                    "revision": 0,
+                    "frameSeq": 1,
+                    "scene": {
+                        "schemaVersion": 1,
+                        "instances": [
+                            {**node, "assetId": "missing", "assetVersion": 1}
+                            for node in instances
+                        ],
+                    },
+                },
+            )
+            data(response, 422)
+            assert message in response.json()["message"]
+
+
+def test_postgres_schema_initializes_once_and_recovers_after_failure(isolated, monkeypatch):
+    _, store = isolated
+    monkeypatch.setattr(store, "_PG_SCHEMA_READY", set())
+    calls = []
+    attempted = 0
+    table = False
+
+    @contextmanager
+    def connect(dsn, *, autocommit):
+        assert dsn == "test-postgres" and autocommit
+        nonlocal attempted
+        attempted += 1
+        yield Connection()
+
+    class Connection:
+        def execute(self, sql, params=None):
+            nonlocal table
+            calls.append(sql)
+            if attempted == 1:
+                raise OSError("Temporary database unavailability")
+            if sql.startswith("SELECT pg_advisory_lock"):
+                assert params == (store._PG_ADVISORY_KEY,)
+            elif sql == store._SCHEMA:
+                table = True
+            return self
+
+        def fetchone(self):
+            return ("projects" if table else None,)
+
+    with pytest.raises(OSError):
+        store.ensure_postgres_schema("test-postgres", connect)
+    with ThreadPoolExecutor(8) as pool:
+        list(
+            pool.map(
+                lambda _: store.ensure_postgres_schema("test-postgres", connect), range(16)
+            )
+        )
+    assert attempted == 2
+    assert calls.count(store._SCHEMA) == 1
+    store.invalidate_postgres_schema("test-postgres")
+    store.ensure_postgres_schema("test-postgres", connect)
+    assert attempted == 3
+    assert calls.count(store._SCHEMA) == 1
+
+
+def test_streamed_json_body_is_bounded_without_content_length(isolated, monkeypatch):
+    api, _ = isolated
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", 128)
+    from workshop_api.auth import identity
+
+    async def request(chunks):
+        import httpx
+
+        async def upload():
+            for chunk in chunks:
+                yield chunk
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api.app), base_url="http://localhost"
+        ) as client:
+            return await client.post(
+                "/api/edit",
+                content=upload(),
+                headers={
+                    "X-Workshop": "1",
+                    "Content-Type": "application/json",
+                },
+            )
+
+    import asyncio
+
+    monkeypatch.setitem(
+        api.app.dependency_overrides, identity, lambda: ("2027/test/limiter", "editor")
+    )
+    small = asyncio.run(request([b'{"action":"undo",', b'"revision":0}']))
+    assert "content-length" not in small.request.headers
+    data(small, 409)
+    large = asyncio.run(request([b'{"action":', b" " * 80, b" " * 80, b'"undo","revision":0}']))
+    assert "content-length" not in large.request.headers
+    data(large, 413)
+    assert large.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (httpx.Response(200, text="not JSON"), 502),
+        (httpx.Response(200, json=[]), 502),
+        (httpx.Response(200, json={"dimensions": "not a vector"}), 502),
+        (httpx.Response(422, text="unstructured input rejection"), 422),
+        (httpx.Response(503, headers={"Retry-After": "1"}), 503),
+        (httpx.Response(500, text="private diagnostics"), 503),
+    ],
+)
+def test_renderer_invalid_responses_keep_public_envelope(isolated, monkeypatch, reply, code):
+    api, store = isolated
+    from workshop_api import render_client
+    from workshop_api.auth import identity
+
+    key = "2027/test/render-envelope"
+    monkeypatch.setitem(api.app.dependency_overrides, identity, lambda: (key, "editor"))
+    monkeypatch.setattr(render_client.client, "post", lambda *a, **kw: reply)
+    with TestClient(api.app, headers={"X-Workshop": "1"}) as c:
+        response = c.post(
+            "/api/upload",
+            data={"name": "fixture", "revision": 0},
+            files={"file": ("fixture.glb", b"glTF dummy")},
+        )
+        data(response, code)
+        assert "diagnostics" not in response.text
+        if reply.headers.get("Retry-After"):
+            assert response.headers["Retry-After"] == "1"
+    with store.project(key) as state:
+        assert state["revision"] == 0 and not state["assets"]
+
+
+def test_database_unavailable_has_safe_public_response(isolated, monkeypatch):
+    api, store = isolated
+    psycopg = pytest.importorskip("psycopg")
+    monkeypatch.setattr(store, "DSN", "isolated-test-dsn")
+    monkeypatch.setattr(store, "_PG_SCHEMA_READY", set())
+
+    def offline(*a, **kw):
+        raise psycopg.OperationalError("Private connection details")
+
+    monkeypatch.setattr(psycopg, "connect", offline)
+    with TestClient(api.app) as c:
+        result = c.get("/api/state")
+        data(result, 503)
+        assert "Private" not in result.text
+
+
+def test_private_object_storage_outage_does_not_publish_asset(isolated, monkeypatch):
+    api, store = isolated
+    pytest.importorskip("minio")
+    from urllib3.exceptions import HTTPError
+
+    from workshop_api import assets
+
+    class Offline:
+        def put_object(self, *a, **kw):
+            raise HTTPError("Private storage network details")
+
+        def remove_object(self, *a, **kw):
+            raise HTTPError("Private storage network details")
+
+    monkeypatch.setattr(store, "objects", Offline())
+    monkeypatch.setattr(assets, "worker", lambda *a, **kw: {"dimensions": [10] * 3})
+    with TestClient(api.app, headers={"X-Workshop": "1"}) as c:
+        result = c.post(
+            "/api/upload",
+            data={"name": "sample", "revision": 0},
+            files={"file": ("sample.glb", b"glTF sample")},
+        )
+        data(result, 503)
+        assert "Private" not in result.text
+        assert data(c.get("/api/state"))["assets"] == []

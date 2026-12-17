@@ -127,3 +127,8 @@ def test_private_adapter(monkeypatch, tmp_path):
             == 409
         )
         assert set(tmp_path.rglob("*.glb")) == before
+        assert (
+            c.get("/api/tasks?status=discarded").json()["data"]["revision"]
+            == pending["revision"]
+        )
+        assert not list(tmp_path.rglob("pending*.png"))

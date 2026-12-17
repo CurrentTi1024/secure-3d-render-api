@@ -14,9 +14,8 @@ def identity(req: Request):
         if req.client.host not in ("127.0.0.1", "::1", "testclient"):
             raise HTTPException(401)
         return ("2027/demo/local", "editor")
-    if not secrets.compare_digest(
-        req.headers.get("x-gateway-token", ""), os.environ["GATEWAY_TOKEN"]
-    ):
+    supplied = req.headers.get("x-gateway-token", "")
+    if not secrets.compare_digest(supplied.encode(), os.environ["GATEWAY_TOKEN"].encode()):
         raise HTTPException(401)
     key = req.headers.get("x-workshop-project", "")
     role = req.headers.get("x-workshop-role", "")

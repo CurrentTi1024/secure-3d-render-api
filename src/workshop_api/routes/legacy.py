@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..assets import asset, files, find, name_for, node, path, save_file, visible_asset
 from ..auth import DEMO, editor, identity
-from ..render_client import worker
-from ..scenes import archive
+from ..render_client import public_frame, worker
+from ..scenes import archive, require_native_scale
 from ..schemas import Edit, Frame
 from ..store import get, project
 
@@ -102,6 +102,7 @@ def change(e: Edit, key=Depends(editor)):
                 )
             if min(e.dimensions) < 0.01:
                 raise HTTPException(422, "Dimensions must be positive.")
+            require_native_scale(a, e.dimensions)
             data = get(path(key, a) + "model.glb")
             result = worker("resize", {"asset": data}, dimensions=e.dimensions)
             archive(key, s, a)
@@ -143,7 +144,9 @@ def frame(f: Frame, key=Depends(editor)):
         find(s["nodes"], f.selected)["rotation"] = f.previewRotation
         options["selected"] = ""  # A single composited image suffices while dragging.
     preview = (f.interactive or f.previewRotation is not None) and not f.points
-    result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
+    result = public_frame(
+        worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
+    )
     if "distance" in result:
         result["calibrated"] = all(
             find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]

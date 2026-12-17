@@ -58,17 +58,23 @@ def preview(
         a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
-        prefix = path(key, a)
-        cache = prefix + "previews/" + str(a["version"]) + "-" + view + ".png"
+    return Response(asset_image(key, a, view), media_type="image/png")
+
+
+def asset_image(key, a, view):
+    prefix = path(key, a)
+    cache = prefix + "previews/" + str(a["version"]) + "-" + view + ".png"
     try:
         image = get(cache)
     except Exception as exc:
         if not isinstance(exc, FileNotFoundError) and getattr(exc, "code", "") != "NoSuchKey":
             raise
-        result = worker("frame", {id: get(prefix + "model.glb")}, nodes=[node(a)], view=view)
+        result = worker(
+            "frame", {a["id"]: get(prefix + "model.glb")}, nodes=[node(a)], view=view
+        )
         image = base64.b64decode(result["image"])
         put(cache, image, "image/png")
-    return Response(image, media_type="image/png")
+    return image
 
 
 @router.get("/api/access")
@@ -90,19 +96,23 @@ def catalog(
         raise HTTPException(401)
     if page < 1:
         raise HTTPException(422)
+    matching_name = query.strip().casefold()
     with project(key) as s:
         matches = []
         for a in reversed(s["assets"]):
-            if a.get("deleted") or category and a.get("category") != category:
+            if (
+                a.get("deleted")
+                or a["id"] == exclude
+                or (category and a.get("category") != category)
+                or matching_name not in a["name"].casefold()
+            ):
                 continue
             if scope == "published":
                 if a["source"] == "assembly" and "manifest" not in a:
                     matches.append(metadata(a))
                 continue
-            if a["id"] == exclude:
-                continue
             group = a["source"] if a["source"] in ("library", "assembly") else "single"
-            if scope in (group, "all") and query.strip().casefold() in a["name"].casefold():
+            if scope in (group, "all"):
                 matches.append(
                     dict(id=a["id"], name=a["name"]) if scope == "all" else metadata(a)
                 )
@@ -141,8 +151,8 @@ def thumbnail(id: str, v: int, who=Depends(identity)):
     except Exception as exc:
         if not isinstance(exc, FileNotFoundError) and getattr(exc, "code", "") != "NoSuchKey":
             raise
-        image = preview(id, "iso", who)
-        with Image.open(io.BytesIO(image.body)) as source:
+        image = asset_image(key, a, "iso")
+        with Image.open(io.BytesIO(image)) as source:
             source.thumbnail((320, 224))
             out = io.BytesIO()
             source.save(out, "PNG")

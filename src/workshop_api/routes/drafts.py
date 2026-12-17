@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..assets import asset, path, save_file, visible_asset
 from ..auth import editor
-from ..render_client import worker
+from ..render_client import public_frame, worker
 from ..scenes import archive, metadata, pinned_deleted, resolve_scene, versioned
 from ..schemas import DraftFrame, Instance, Save, Scene
 from ..store import get, project, staging_objects
@@ -56,7 +56,7 @@ def draft_frame(body: DraftFrame, key=Depends(editor)):
     camera = body.model_dump(
         exclude={"scene", "interactive", "previewRotation", "frameSeq", "draftId"}
     )
-    result = worker("frame", data, **opts, **camera)
+    result = public_frame(worker("frame", data, **opts, **camera))
     result["frameSeq"] = body.frameSeq
     result["calibrated"] = all(
         n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances

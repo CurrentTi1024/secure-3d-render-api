@@ -54,6 +54,9 @@ class _LostLease(Exception):
     pass
 
 
+ORTHOGONAL = frozenset({"front", "back", "left", "right", "top", "bottom"})
+
+
 View = Literal["iso", "front", "back", "left", "right", "top", "bottom"]
 _QUEUED = {"queued": 0, "running": 1}
 _LEASE_SECONDS = 240
@@ -81,7 +84,12 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                     data.extend(chunk)
                     if len(data) > 32 * 1024**2:
                         raise ValueError
-            return bytes(data) if binary else json.loads(data)
+            if binary:
+                return bytes(data)
+            reply = json.loads(data)
+            if not isinstance(reply, dict):
+                raise ValueError
+            return reply
         except Exception:
             raise HTTPException(
                 502, "The generation service returned an invalid response."
@@ -288,6 +296,15 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 revision=s["revision"],
             )
 
+    def png_bytes(encoded):
+        try:
+            data = base64.b64decode(encoded, validate=True)
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError
+            return data
+        except (ValueError, TypeError):
+            raise HTTPException(502, "Invalid generation preview from renderer.") from None
+
     @app.get("/api/jobs/{job}/preview")
     @app.get("/api/jobs/{job}/preview/{view}")
     def preview(job: str, view: View = "iso", key=Depends(editor)):
@@ -316,7 +333,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 )
             except FileNotFoundError:
                 raise HTTPException(404, "Generation preview not found.") from None
-            data = base64.b64decode(result["image"], validate=True)
+            data = png_bytes(result["image"])
             with project(key, generation_only=True) as s:
                 current = s.get("jobs", {}).get(job)
                 if (
@@ -353,10 +370,10 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                     candidate["name"] = name_for(s, body.name or j["name"])
                     s["assets"].append(candidate)
                     j.update(asset=candidate["id"], status="saved", stage="saved")
+                    s["revision"] += 1
                 else:
                     j.update(status="discarded", stage="discarded")
                     cleanup = list(dict.fromkeys(cleanup + objects))
-                s["revision"] += 1
                 response = dict(status=j["status"], assetId=j.get("asset"))
                 j.update(decision=decision, response=response, cleanup=cleanup)
         for filename in cleanup:
@@ -414,6 +431,8 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
         provider = "/jobs/" + safe(j["remote"])
         report = call(provider, key)
         status = report.get("status")
+        if not isinstance(status, str):
+            raise HTTPException(502, "Unknown generation service state.")
         if status in _QUEUED:
             if _QUEUED[status] > _QUEUED.get(j.get("stage"), -1):
                 with project(key, generation_only=True) as s:
@@ -442,14 +461,16 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             with staging_objects() as candidates:
                 candidate = asset(key, {"assets": []}, j["name"], data, j["kind"])
                 prefix = asset_path(key, candidate)
-                image = worker(
-                    "frame",
-                    {candidate["id"]: get(prefix + "model.glb")},
-                    nodes=[node(candidate)],
-                    view="iso",
-                )
+                files = {candidate["id"]: get(prefix + "model.glb")}
+                nodes = [node(candidate)]
+                views = worker("preview-six", files, nodes=nodes).get("views")
+                if not isinstance(views, dict) or set(views) != ORTHOGONAL:
+                    raise HTTPException(502, "Incomplete generation preview from renderer.")
+                for view, image in views.items():
+                    put(prefix + f"pending-{view}.png", png_bytes(image), "image/png")
+                image = worker("frame", files, nodes=nodes, view="iso")
                 preview_key = prefix + "pending.png"
-                put(preview_key, base64.b64decode(image["image"], validate=True), "image/png")
+                put(preview_key, png_bytes(image["image"]), "image/png")
                 with project(key, generation_only=True) as s:
                     current = s["jobs"].get(job)
                     if not owns(current, lease, attempt):

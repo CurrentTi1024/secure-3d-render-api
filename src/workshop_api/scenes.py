@@ -53,17 +53,32 @@ def versioned(s, n):
 
 def resolve_scene(key, s, scene, preview=False, allowed_deleted=frozenset()):
     nodes, binaries, rigs = [], {}, []
-    if len({n.id for n in scene.instances}) != len(scene.instances):
+    index = {n.id: n for n in scene.instances}
+    if len(index) != len(scene.instances):
         raise HTTPException(422, "Duplicate instance ID.")
+    for n in scene.instances:
+        if bool(n.parentId) != bool(n.linkId):
+            raise HTTPException(422, "An attachment needs a parent and a link.")
+        trail, current = {n.id}, n
+        while current.parentId:
+            if current.parentId in trail:
+                raise HTTPException(422, "Assembly attachments contain a cycle.")
+            trail.add(current.parentId)
+            current = index.get(current.parentId)
+            if current is None:
+                raise HTTPException(422, "Attachment parent is not in this scene.")
+    total = 0
     for n in scene.instances:
         a = versioned(s, n)
         current = find(s["assets"], n.assetId)
-        if current.get("deleted") and (n.assetId, n.assetVersion) not in allowed_deleted:
+        if current.get("deleted") and (n.id, n.assetId, n.assetVersion) not in allowed_deleted:
             raise HTTPException(404, "The referenced asset is unavailable for new instances.")
         if a.get("manifest"):
             raise HTTPException(422, "Expand the assembly before adding it.")
         if n.dimensionsMm and (a["locked"] or a["source"] in ("library", "assembly")):
             raise HTTPException(403, "This model has locked dimensions.")
+        if n.dimensionsMm:
+            require_native_scale(a, n.dimensionsMm)
         dimensions = n.dimensionsMm or a["dimensions"]
         if min(dimensions) < 0.01:
             raise HTTPException(422, "Dimensions must be at least 0.01 mm.")
@@ -79,13 +94,11 @@ def resolve_scene(key, s, scene, preview=False, allowed_deleted=frozenset()):
                 data = data or get(path(key, a) + "model.glb")
             if hashlib.sha256(data).hexdigest() != digest:
                 raise HTTPException(409, "Asset integrity check failed.")
+            total += len(data)
+            if total > 64 * 1024**2:
+                raise HTTPException(413, "The scene exceeds 64 MiB.")
             binaries[ref] = data
         original = a["sourceDimensions"] if ref in rigs else a["dimensions"]
-        if ref in rigs and n.dimensionsMm and not a["locked"]:
-            native = a["dimensions"]
-            scale = [x / y for x, y in zip(n.dimensionsMm, native)]
-            if not max(scale) - min(scale) <= max(scale) * 1e-4:
-                raise HTTPException(422, "Articulated URDF dimensions require uniform scale.")
         nodes.append(
             dict(
                 id=n.id,
@@ -106,5 +119,13 @@ def pinned_deleted(s, draft_id):
         return set()
     a = visible_asset(s, draft_id)
     return {
-        (n["assetId"], n["assetVersion"]) for n in a.get("manifest", {}).get("instances", [])
+        (n["id"], n["assetId"], n["assetVersion"])
+        for n in a.get("manifest", {}).get("instances", [])
     }
+
+
+def require_native_scale(asset, dimensions):
+    if asset.get("sourceFile") and "links" in asset:
+        ratios = [x / y for x, y in zip(dimensions, asset["dimensions"], strict=True)]
+        if max(ratios) - min(ratios) > max(ratios) * 1e-4:
+            raise HTTPException(422, "Articulated URDF dimensions require uniform scale.")
