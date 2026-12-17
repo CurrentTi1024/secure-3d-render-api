@@ -12,11 +12,11 @@ from fastapi import (
     UploadFile,
 )
 
-from ..assets import asset, find, node, path
+from ..assets import asset, node, path, visible_asset
 from ..auth import DEMO, editor, identity
 from ..render_client import worker
 from ..scenes import metadata
-from ..schemas import MAX_UPLOAD_BYTES
+from ..schemas import MAX_UPLOAD_BYTES, DeleteAsset
 from ..store import get, project, put
 
 router = APIRouter()
@@ -43,30 +43,25 @@ def upload(file: UploadFile, name: str = Form(), revision: int = Form(), key=Dep
 @router.get("/api/preview/{id}/{view}")
 def preview(
     id: str,
-    view: Literal["iso", "front", "right", "left", "back", "top"],
+    view: Literal["iso", "front", "right", "left", "back", "top", "bottom"],
     who=Depends(identity),
 ):
     key, role = who
     with project(key) as s:
-        a = find(s["assets"], id)
+        a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
         prefix = path(key, a)
         cache = prefix + "previews/" + str(a["version"]) + "-" + view + ".png"
-        try:
-            image = get(cache)
-        except Exception as exc:
-            if (
-                not isinstance(exc, FileNotFoundError)
-                and getattr(exc, "code", "") != "NoSuchKey"
-            ):
-                raise
-            result = worker(
-                "frame", {id: get(prefix + "model.glb")}, nodes=[node(a)], view=view
-            )
-            image = base64.b64decode(result["image"])
-            put(cache, image, "image/png")
-        return Response(image, media_type="image/png")
+    try:
+        image = get(cache)
+    except Exception as exc:
+        if not isinstance(exc, FileNotFoundError) and getattr(exc, "code", "") != "NoSuchKey":
+            raise
+        result = worker("frame", {id: get(prefix + "model.glb")}, nodes=[node(a)], view=view)
+        image = base64.b64decode(result["image"])
+        put(cache, image, "image/png")
+    return Response(image, media_type="image/png")
 
 
 @router.get("/api/access")
@@ -79,6 +74,7 @@ def catalog(
     scope: Literal["single", "assembly", "library", "all", "published"],
     query: str = "",
     exclude: str = "",
+    category: Literal["arm", "gripper", "part"] | None = None,
     page: int = 1,
     who=Depends(identity),
 ):
@@ -90,6 +86,8 @@ def catalog(
     with project(key) as s:
         matches = []
         for a in reversed(s["assets"]):
+            if a.get("deleted") or category and a.get("category") != category:
+                continue
             if scope == "published":
                 if a["source"] == "assembly" and "manifest" not in a:
                     matches.append(metadata(a))
@@ -114,7 +112,7 @@ def catalog(
 @router.get("/api/catalog/{id}")
 def describe(id: str, key=Depends(editor)):
     with project(key) as s:
-        return metadata(find(s["assets"], id))
+        return metadata(visible_asset(s, id))
 
 
 @router.get("/api/thumb/{id}")
@@ -125,25 +123,47 @@ def thumbnail(id: str, v: int, who=Depends(identity)):
 
     key, role = who
     with project(key) as s:
-        a = find(s["assets"], id)
+        a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
         if a["version"] != v:
             raise HTTPException(409)
         cache = path(key, a) + f"previews/{v}-thumb.png"
-        try:
-            data = get(cache)
-        except Exception as exc:
-            if (
-                not isinstance(exc, FileNotFoundError)
-                and getattr(exc, "code", "") != "NoSuchKey"
-            ):
-                raise
-            image = preview(id, "iso", who)
-            with Image.open(io.BytesIO(image.body)) as source:
-                source.thumbnail((320, 224))
-                out = io.BytesIO()
-                source.save(out, "PNG")
-                data = out.getvalue()
-            put(cache, data, "image/png")
-        return Response(data, media_type="image/png")
+    try:
+        data = get(cache)
+    except Exception as exc:
+        if not isinstance(exc, FileNotFoundError) and getattr(exc, "code", "") != "NoSuchKey":
+            raise
+        image = preview(id, "iso", who)
+        with Image.open(io.BytesIO(image.body)) as source:
+            source.thumbnail((320, 224))
+            out = io.BytesIO()
+            source.save(out, "PNG")
+            data = out.getvalue()
+        put(cache, data, "image/png")
+    return Response(data, media_type="image/png")
+
+
+@router.post("/api/catalog/{id}/delete")
+def delete_asset(id: str, body: DeleteAsset, key=Depends(editor)):
+    with project(key, generation_only=True) as s:
+        deletions = s.setdefault("catalogDeletes", {})
+        previous = deletions.get(body.requestId)
+        if previous:
+            if previous["id"] != id or previous["expectedRevision"] != body.expectedRevision:
+                raise HTTPException(409, "This request ID is already in use.")
+            return {"id": id, "revision": previous["revision"]}
+        a = visible_asset(s, id)
+        if a["source"] == "library":
+            raise HTTPException(403, "Standard library models cannot be deleted.")
+        if s["revision"] != body.expectedRevision:
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
+        a["deleted"] = True
+        s["nodes"] = [n for n in s["nodes"] if n["asset"] != id]
+        for history in ("undo", "redo"):
+            s[history] = [[n for n in frame if n["asset"] != id] for frame in s[history]]
+        s["revision"] += 1
+        deletions[body.requestId] = dict(
+            id=id, expectedRevision=body.expectedRevision, revision=s["revision"]
+        )
+        return {"id": id, "revision": s["revision"]}

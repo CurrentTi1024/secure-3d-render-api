@@ -4,7 +4,7 @@ import copy
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..assets import asset, files, find, name_for, node, path, save_file
+from ..assets import asset, files, find, name_for, node, path, save_file, visible_asset
 from ..auth import DEMO, editor, identity
 from ..render_client import worker
 from ..scenes import archive
@@ -29,7 +29,8 @@ def public(s, role):
             )
         }
         for a in s["assets"]
-        if role == "editor" or (a["source"] == "assembly" and "manifest" not in a)
+        if not a.get("deleted")
+        and (role == "editor" or (a["source"] == "assembly" and "manifest" not in a))
     ]
     return dict(
         assets=assets,
@@ -72,11 +73,13 @@ def change(e: Edit, key=Depends(editor)):
                     "library" if code == "arm" else "sample",
                     True,
                 )
+                if code == "arm":
+                    a["category"] = "arm"
                 nodes.append(node(a, x))
         elif act == "add":
             if len(nodes) >= 24:
                 raise HTTPException(422, "A scene can contain up to 24 instances.")
-            n = node(find(s["assets"], e.id))
+            n = node(visible_asset(s, e.id))
             nodes.append(n)
             selected = n["id"]
         elif act == "remove":
@@ -90,9 +93,9 @@ def change(e: Edit, key=Depends(editor)):
             s["redo" if act == "undo" else "undo"].append(nodes)
             s["nodes"] = s[act].pop()
         elif act == "rename":
-            find(s["assets"], e.id)["name"] = name_for(s, e.name, e.id)
+            visible_asset(s, e.id)["name"] = name_for(s, e.name, e.id)
         elif act == "resize":
-            a = find(s["assets"], e.id)
+            a = visible_asset(s, e.id)
             if a["locked"]:
                 raise HTTPException(
                     403, "Library assets and assembly snapshots have locked dimensions."
@@ -128,21 +131,21 @@ def frame(f: Frame, key=Depends(editor)):
     with project(key) as s:
         if f.revision != s["revision"]:
             raise HTTPException(409, "The frame is outdated. Refresh the view.")
-        if not s["nodes"]:
-            raise HTTPException(422, "The scene is empty.")
-        if f.selected:
-            find(s["nodes"], f.selected)
-        options = f.model_dump(exclude={"previewRotation", "interactive"})
-        if f.previewRotation is not None:
-            if not f.selected or f.points:
-                raise HTTPException(422, "Select one instance to preview rotation.")
-            # Mutate only the in-memory read snapshot, never the saved project.
-            find(s["nodes"], f.selected)["rotation"] = f.previewRotation
-            options["selected"] = ""  # A single composited image suffices while dragging.
-        preview = (f.interactive or f.previewRotation is not None) and not f.points
-        result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
-        if "distance" in result:
-            result["calibrated"] = all(
-                find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]
-            )
-        return result
+    if not s["nodes"]:
+        raise HTTPException(422, "The scene is empty.")
+    if f.selected:
+        find(s["nodes"], f.selected)
+    options = f.model_dump(exclude={"previewRotation", "interactive"})
+    if f.previewRotation is not None:
+        if not f.selected or f.points:
+            raise HTTPException(422, "Select one instance to preview rotation.")
+        # Mutate only the in-memory read snapshot, never the saved project.
+        find(s["nodes"], f.selected)["rotation"] = f.previewRotation
+        options["selected"] = ""  # A single composited image suffices while dragging.
+    preview = (f.interactive or f.previewRotation is not None) and not f.points
+    result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
+    if "distance" in result:
+        result["calibrated"] = all(
+            find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]
+        )
+    return result

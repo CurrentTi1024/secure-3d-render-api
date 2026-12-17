@@ -59,7 +59,10 @@ app = create_app()
 
 @app.middleware("http")
 async def no_store(req: Request, call_next):
-    if int(req.headers.get("content-length", 0)) > MAX_UPLOAD_BYTES + 65536:
+    size = req.headers.get("content-length", "0")
+    if not size.isascii() or not size.isdecimal() or len(size) > 18:
+        res = failure(400, "Invalid content length.")
+    elif int(size) > MAX_UPLOAD_BYTES + 65536:
         res = failure(413, "The file exceeds the 32 MiB upload limit.")
     elif req.method != "GET" and (
         req.headers.get("sec-fetch-site", "same-origin") not in ("none", "same-origin")

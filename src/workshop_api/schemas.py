@@ -56,6 +56,7 @@ class Scene(Strict):
 
 
 class DraftFrame(Frame):
+    draftId: str = ""
     scene: Scene
     frameSeq: int = Field(ge=0)
 
@@ -70,3 +71,8 @@ class Save(Strict):
 
 
 MAX_UPLOAD_BYTES = 32 * 1024**2
+
+
+class DeleteAsset(Strict):
+    expectedRevision: int = Field(ge=0)
+    requestId: str = Field(pattern="^[a-zA-Z0-9-]{1,64}$")

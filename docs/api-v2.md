@@ -1,0 +1,30 @@
+# Workshop V2 API contract
+
+Base path: /api. JSON success is {"code":0,"message":"Success","data":...}; a business failure returns HTTP 200 and a nonzero code with English message and null data. Check HTTP status first: a failed authorization is HTTP 401; unknown routes are HTTP 404. Successful image routes return image/png, not JSON. Browser mutations require X-Workshop: 1 and same-origin context. The trusted gateway must strip and replace its project, role and token headers; never expose gateway credentials to the browser.
+
+## Catalog and import
+
+| Request | Contract |
+| --- | --- |
+| GET /catalog?scope=single&page=1 | Scopes single, assembly, library, all, published; optional query, exclude, category (arm, gripper or part). Results include items, total, page, pageSize (9), revision. A judge may only read published results. |
+| GET /catalog/{id} | Current visible asset metadata including source, version, dimensions, locked and, if available, links and controls. |
+| POST /upload | Multipart file, name and current revision. Returns {id}; one GLB, self-contained URDF or ZIP with one URDF plus referenced meshes, at most 32 MiB. Dependencies must be included, not external URLs. |
+| POST /catalog/{id}/delete | JSON {expectedRevision,requestId}; returns {id,revision}. Removed from user-facing lists/lookup; keeps DB metadata, object bytes and pinned versions in saved assemblies. Standard library entries cannot be deleted. |
+| GET /preview/{id}/{view}; GET /thumb/{id}?v=1 | Version-scoped rendered PNG; permitted views iso/front/back/left/right/top/bottom. |
+
+## Generation and approval
+
+1. For Image/Video to CAD, send the selected JPEG frame (base64) and normalized positive/negative points to POST /segment. POST /generate uses {kind:"image",name,mask,requestId}; the signed token binds the same project and frame. For Text to CAD use {kind:"text",name,prompt,requestId}. The resulting public {id} is independent of the provider ID. Generate the request ID once per intentional submission and retain it across network retries.
+2. GET /tasks?page=1&status=ready or GET /jobs lists current jobs; POST /jobs/{id}/sync drives polling. Queue, status updates and retry do not advance the editable asset revision. POST /jobs/{id}/retry requeues the same public identifier with a new attempt; preserve the original ID on the client.
+3. When ready, GET /jobs/{id}/preview/{view} serves six approved orthogonal PNGs (front/back/left/right/top/bottom); legacy /preview defaults to iso. No source file, URL, geometry or browser-side model download is returned.
+4. POST /jobs/{id}/decide with {action:"save"|"discard",expectedRevision,requestId} confirms or discards; the save response includes assetId. A saved Text to CAD URDF retains native joints and link metadata for editor adjustment. Provider must deduplicate submit calls by requestId; timeouts can resubmit the same attempt. Real provider availability is a deployment prerequisite.
+
+## Unified editor
+
+GET /drafts/{id} returns the selected asset and its Scene snapshot (schemaVersion 1), source metadata and current revision. Start fresh or merge any number of source drafts up to 24 instances, preserving attachment relationships and using fresh instance IDs for clones. An instance pins assetId + assetVersion and optionally has positionMm, rotationDeg, dimensionsMm, joints and parentId/linkId. Joint semantics and limits come from the native model: revolute controls use degrees and prismatic use mm. Asset dimensions and distances use mm. A library model cannot be resized; native articulated models use uniform dimensional changes to preserve the rig.
+
+POST /drafts/frame uses {revision,frameSeq,scene,...camera fields}; echo frameSeq to let clients discard outdated responses. Send draftId only when viewing a saved assembly whose original referenced version is now hidden, to permit those particular pinned references; it does not authorize fresh uses. Responses contain rendered imagery and measurement/picking data, not model files. POST /drafts/save uses {kind,expectedRevision,requestId,scene,...save fields}; sending an identical request ID and body returns the original result, even on concurrent retries, while reuse with another body returns code 409. For a stale revision, reload and explicitly reconcile; never blindly submit at the new revision.
+
+## Operations
+
+Use PostgreSQL and private TLS MinIO; set MINIO_CA_BUNDLE to an approved PEM trust bundle when using a private CA. The bucket must already exist. Keep API, render worker and AI provider on private routes. Configure ingress request body, concurrency and timeout limits; business code 503 can carry Retry-After. Use synthetic test data, verify image-only response fields in browser integration, and run real storage/renderer/provider and 75-team load gates before production sign-off.

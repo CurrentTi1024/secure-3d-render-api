@@ -5,8 +5,10 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
+import time
 import uuid
 from typing import Literal
 
@@ -15,7 +17,7 @@ from fastapi import Depends, HTTPException, Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from .store import get, put, remove
+from .store import get, put, remove, staging_objects
 
 
 class Input(BaseModel):
@@ -34,7 +36,8 @@ class Segment(Input):
 
 
 class Generate(Input):
-    name: str
+    name: str = Field(min_length=1, max_length=128)
+    requestId: str = Field(default="", max_length=64, pattern=r"^[a-zA-Z0-9_-]*$")
     kind: Literal["image", "text"]
     mask: str = Field(default="", max_length=256)
     prompt: str = Field(default="", max_length=4000)
@@ -45,6 +48,15 @@ class Decision(Input):
     requestId: str = Field(min_length=1, max_length=64)
     expectedRevision: int
     name: str = ""
+
+
+class _LostLease(Exception):
+    pass
+
+
+View = Literal["iso", "front", "back", "left", "right", "top", "bottom"]
+_QUEUED = {"queued": 0, "running": 1}
+_LEASE_SECONDS = 240
 
 
 def install(app, editor, project, asset, name_for, worker, asset_path, node):
@@ -114,16 +126,84 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             "preview": base64.b64encode(out.getvalue()).decode(),
         }
 
+    def snapshot(key, job):
+        with project(key) as s:
+            current = s.get("jobs", {}).get(job)
+            if current is None:
+                raise HTTPException(404, "Generation task not found.")
+            return current
+
+    def acquire(key, job, kind, attempt=None):
+        """Claim one provider submission or finalization without holding locks across I/O."""
+        now = time.time()
+        with project(key, generation_only=True) as s:
+            j = s.get("jobs", {}).get(job)
+            if (
+                j is None
+                or j["status"] != "pending"
+                or (attempt is not None and j.get("attempt") != attempt)
+                or (kind == "submit" and j.get("remote"))
+                or (kind == "finish" and not j.get("remote"))
+            ):
+                return None
+            claim = j.get("lease")
+            if claim and claim["until"] > now:
+                return None
+            if "attempt" not in j:
+                # Legacy rows already have provider IDs; a local ID suffices for their lease.
+                j["attempt"] = job
+                j.setdefault("attemptNumber", 1)
+            lease = uuid.uuid4().hex
+            j["lease"] = {"token": lease, "until": now + _LEASE_SECONDS}
+            return lease, j
+
+    def owns(j, lease, attempt):
+        return (
+            j is not None
+            and j["status"] == "pending"
+            and j.get("attempt") == attempt
+            and j.get("lease", {}).get("token") == lease
+        )
+
+    def release(key, job, lease, attempt, *, failed=False):
+        with project(key, generation_only=True) as s:
+            j = s.get("jobs", {}).get(job)
+            if owns(j, lease, attempt):
+                j.pop("lease", None)
+                if failed:
+                    j.update(
+                        status="failed",
+                        stage="failed",
+                        error="Generation failed. Check the input and try again.",
+                    )
+
+    def ensure_submitted(key, job):
+        claim = acquire(key, job, "submit")
+        if not claim:
+            return
+        lease, j = claim
+        attempt = j["attempt"]
+        try:
+            remote = safe(
+                call(
+                    "/reconstruct" if j["kind"] == "image" else "/generate",
+                    key,
+                    {**j["payload"], "requestId": attempt},
+                ).get("jobId")
+            )
+            with project(key, generation_only=True) as s:
+                current = s["jobs"].get(job)
+                if owns(current, lease, attempt):
+                    current.update(remote=remote, stage="queued")
+                    current.pop("lease", None)
+        except Exception:
+            release(key, job, lease, attempt)
+            raise
+
     @app.post("/api/generate")
     def generate(body: Generate, key=Depends(editor)):
-        with project(key) as s:
-            name = name_for(s, body.name)
-            if any(
-                j["name"].casefold() == name.casefold() and j["status"] == "pending"
-                for j in s.get("jobs", {}).values()
-            ):
-                raise HTTPException(409, "A job with this name is already pending.")
-            rev = s["revision"]
+        if not url or not token:
+            raise HTTPException(503, "The generation service is not configured.")
         if body.kind == "image":
             mid, _, sig = body.mask.partition(".")
             if not sig.isascii() or not hmac.compare_digest(sig, sign(key, mid)):
@@ -133,40 +213,73 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             if not body.prompt.strip():
                 raise HTTPException(422, "Enter a description.")
             payload = {"prompt": body.prompt}
+        signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         job = uuid.uuid4().hex
-        with project(key, rev) as s:
-            remote = safe(
-                call(
-                    "/reconstruct" if body.kind == "image" else "/generate",
-                    key,
-                    {**payload, "requestId": job},
-                ).get("jobId")
-            )
-            s.setdefault("jobs", {})[job] = dict(
-                name=name, remote=remote, status="pending", kind=body.kind, payload=payload
-            )
+        with project(key, generation_only=True) as s:
+            requests = s.setdefault("generationRequests", {})
+            previous = requests.get(body.requestId) if body.requestId else None
+            if previous:
+                if previous["signature"] != signature:
+                    raise HTTPException(409, "This request ID is already in use.")
+                job = previous["id"]
+            else:
+                name = name_for(s, body.name)
+                jobs = s.setdefault("jobs", {})
+                if any(
+                    j["name"].casefold() == name.casefold() and j["status"] == "pending"
+                    for j in jobs.values()
+                ):
+                    raise HTTPException(409, "A job with this name is already pending.")
+                jobs[job] = dict(
+                    name=name,
+                    status="pending",
+                    stage="queued",
+                    kind=body.kind,
+                    payload=payload,
+                    attempt=job,
+                    attemptNumber=1,
+                )
+                if body.requestId:
+                    requests[body.requestId] = {"id": job, "signature": signature}
+        try:
+            ensure_submitted(key, job)
+        except HTTPException as exc:
+            if exc.status_code not in (502, 503):
+                raise
+            # The provider may have accepted a timed-out request. Polling resubmits the same
+            # idempotency key rather than losing the local job or creating a new remote one.
         return {"id": job}
 
     @app.get("/api/tasks")
     def tasks(page: int = 1, status: str = "", key=Depends(editor)):
-        if page < 1:
-            raise HTTPException(422)
+        if page < 1 or status not in (
+            "",
+            "pending",
+            "queued",
+            "running",
+            "ready",
+            "saved",
+            "failed",
+            "discarded",
+        ):
+            raise HTTPException(422, "Unknown task filter or page.")
         with project(key) as s:
-            rows = [
-                dict(
-                    id=id,
-                    name=j["name"],
-                    status="saved" if j["status"] == "succeeded" else j["status"],
-                    kind=j["kind"],
-                    stage=j.get("stage", j["status"]),
-                    error=j.get("error"),
+            rows = []
+            for job, j in reversed(list(s.get("jobs", {}).items())):
+                state = "saved" if j["status"] == "succeeded" else j["status"]
+                stage = j.get("stage", state)
+                if status and status != state and not (state == "pending" and status == stage):
+                    continue
+                rows.append(
+                    dict(
+                        id=job,
+                        name=j["name"],
+                        status=state,
+                        kind=j["kind"],
+                        stage=stage,
+                        error=j.get("error"),
+                    )
                 )
-                for id, j in reversed(list(s.get("jobs", {}).items()))
-                if not status
-                or status == j["status"]
-                or status == j.get("stage")
-                and j["status"] == "pending"
-            ]
             return dict(
                 items=rows[(page - 1) * 9 : page * 9],
                 total=len(rows),
@@ -176,59 +289,109 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             )
 
     @app.get("/api/jobs/{job}/preview")
-    def preview(job: str, key=Depends(editor)):
-        with project(key) as s:
-            j = s.get("jobs", {}).get(job)
-            if not j or j["status"] != "ready":
-                raise HTTPException(404)
+    @app.get("/api/jobs/{job}/preview/{view}")
+    def preview(job: str, view: View = "iso", key=Depends(editor)):
+        j = snapshot(key, job)
+        if j["status"] != "ready":
+            raise HTTPException(404, "Generation preview not found.")
+        if view == "iso":
             return Response(get(j["preview"]), media_type="image/png")
+        candidate = j["candidate"]
+        prefix = asset_path(key, candidate)
+        cache = prefix + f"pending-{view}.png"
+        try:
+            data = get(cache)
+        except Exception as exc:
+            if (
+                not isinstance(exc, FileNotFoundError)
+                and getattr(exc, "code", "") != "NoSuchKey"
+            ):
+                raise
+            try:
+                result = worker(
+                    "frame",
+                    {candidate["id"]: get(prefix + "model.glb")},
+                    nodes=[node(candidate)],
+                    view=view,
+                )
+            except FileNotFoundError:
+                raise HTTPException(404, "Generation preview not found.") from None
+            data = base64.b64decode(result["image"], validate=True)
+            with project(key, generation_only=True) as s:
+                current = s.get("jobs", {}).get(job)
+                if (
+                    not current
+                    or current["status"] != "ready"
+                    or current["preview"] != j["preview"]
+                ):
+                    raise HTTPException(404, "Generation preview not found.")
+                put(cache, data, "image/png")
+                if cache not in current["objects"]:
+                    current["objects"].append(cache)
+        return Response(data, media_type="image/png")
 
     @app.post("/api/jobs/{job}/decide")
     def decide(job: str, body: Decision, key=Depends(editor)):
-        with project(key) as s:
+        with project(key, generation_only=True) as s:
             j = s.get("jobs", {}).get(job)
             if not j:
-                raise HTTPException(404)
-            if j.get("decision") == body.model_dump():
-                for filename in j["cleanup"]:
-                    remove(filename)
-                return j["response"]
-            if j["status"] != "ready":
-                raise HTTPException(409)
-        with project(key, body.expectedRevision) as s:
-            j = s["jobs"][job]
-            candidate = j.pop("candidate")
-            cleanup = [j.pop("preview")]
-            if body.action == "save":
-                candidate["name"] = name_for(s, body.name or j["name"])
-                s["assets"].append(candidate)
-                j.update(asset=candidate["id"], status="saved")
+                raise HTTPException(404, "Generation task not found.")
+            decision = body.model_dump()
+            if j.get("decision") == decision:
+                cleanup, response = j["cleanup"], j["response"]
             else:
-                j["status"] = "discarded"
-                cleanup.extend(j["objects"])
-            j.pop("objects")
-            j["decision"] = body.model_dump()
-            j["response"] = dict(status=j["status"], assetId=j.get("asset"))
-            j["cleanup"] = cleanup
+                if j["status"] != "ready" or s["revision"] != body.expectedRevision:
+                    raise HTTPException(
+                        409, "Refresh the project before reviewing this result."
+                    )
+                candidate = j.pop("candidate")
+                objects = j.pop("objects")
+                cleanup = [j.pop("preview")] + [
+                    name for name in objects if name.rsplit("/", 1)[-1].startswith("pending-")
+                ]
+                if body.action == "save":
+                    candidate["name"] = name_for(s, body.name or j["name"])
+                    s["assets"].append(candidate)
+                    j.update(asset=candidate["id"], status="saved", stage="saved")
+                else:
+                    j.update(status="discarded", stage="discarded")
+                    cleanup = list(dict.fromkeys(cleanup + objects))
+                s["revision"] += 1
+                response = dict(status=j["status"], assetId=j.get("asset"))
+                j.update(decision=decision, response=response, cleanup=cleanup)
         for filename in cleanup:
-            remove(filename)
-        return j["response"]
+            try:
+                remove(filename)
+            except Exception:
+                # Committed state is authoritative; the same decision may be replayed to clean
+                # up again without creating a second asset or losing the result.
+                logging.getLogger(__name__).exception("Deferred generation cleanup failed")
+        return response
 
     @app.post("/api/jobs/{job}/retry")
     def retry(job: str, key=Depends(editor)):
-        with project(key) as s:
+        with project(key, generation_only=True) as s:
             j = s.get("jobs", {}).get(job)
-            if not j or j["status"] != "failed" or not j.get("payload"):
-                raise HTTPException(409)
-            payload = j["payload"]
-            mask = payload.get("maskId", "")
-            return_body = Generate(
-                name=j["name"],
-                kind=j["kind"],
-                prompt=payload.get("prompt", ""),
-                mask=mask + "." + sign(key, mask) if mask else "",
-            )
-        return generate(return_body, key)
+            if not j:
+                raise HTTPException(404, "Generation task not found.")
+            if j["status"] == "failed" and j.get("payload"):
+                j.update(
+                    status="pending",
+                    stage="queued",
+                    error=None,
+                    remote=None,
+                    attempt=uuid.uuid4().hex,
+                    attemptNumber=j.get("attemptNumber", 1) + 1,
+                )
+                j.pop("lease", None)
+            elif j["status"] != "pending" or j.get("attemptNumber", 1) < 2:
+                raise HTTPException(409, "Only a failed task can be retried.")
+        try:
+            ensure_submitted(key, job)
+        except HTTPException as exc:
+            if exc.status_code not in (502, 503):
+                raise
+        return {"id": job}
 
     @app.get("/api/jobs")
     def jobs(key=Depends(editor)):
@@ -240,26 +403,43 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
 
     @app.post("/api/jobs/{job}/sync")
     def sync(job: str, key=Depends(editor)):
-        with project(key) as s:
-            j = s.get("jobs", {}).get(job)
-            if j is None:
-                raise HTTPException(404)
-            if j["status"] != "pending":
+        j = snapshot(key, job)
+        if j["status"] != "pending":
+            return {"status": j["status"]}
+        if not j.get("remote"):
+            ensure_submitted(key, job)
+            j = snapshot(key, job)
+            if j["status"] != "pending" or not j.get("remote"):
                 return {"status": j["status"]}
-            rev = s["revision"]
-        path = "/jobs/" + safe(j["remote"])
-        report = call(path, key)
+        provider = "/jobs/" + safe(j["remote"])
+        report = call(provider, key)
         status = report.get("status")
-        if status in ("queued", "running"):
-            if status != j.get("stage"):
-                with project(key, rev) as s:
-                    s["jobs"][job]["stage"] = status
-            return {"status": "pending"}
+        if status in _QUEUED:
+            if _QUEUED[status] > _QUEUED.get(j.get("stage"), -1):
+                with project(key, generation_only=True) as s:
+                    current = s["jobs"].get(job)
+                    if (
+                        current
+                        and current["status"] == "pending"
+                        and current.get("attempt") == j.get("attempt")
+                        and current["remote"] == j["remote"]
+                        and _QUEUED[status] > _QUEUED.get(current.get("stage"), -1)
+                    ):
+                        current["stage"] = status
+            return {"status": snapshot(key, job)["status"]}
         if status not in ("succeeded", "failed"):
-            raise HTTPException(502)
-        data = call(path + "/model", key, binary=True) if status == "succeeded" else None
-        with project(key, rev) as s:
-            if data is not None:
+            raise HTTPException(502, "Unknown generation service state.")
+        claim = acquire(key, job, "finish", j.get("attempt"))
+        if not claim:
+            return {"status": snapshot(key, job)["status"]}
+        lease, j = claim
+        attempt = j["attempt"]
+        if status == "failed":
+            release(key, job, lease, attempt, failed=True)
+            return {"status": snapshot(key, job)["status"]}
+        try:
+            data = call(provider + "/model", key, binary=True)
+            with staging_objects() as candidates:
                 candidate = asset(key, {"assets": []}, j["name"], data, j["kind"])
                 prefix = asset_path(key, candidate)
                 image = worker(
@@ -269,15 +449,29 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                     view="iso",
                 )
                 preview_key = prefix + "pending.png"
-                put(preview_key, base64.b64decode(image["image"]), "image/png")
-                objects = [prefix + "model.glb"]
-                if candidate.get("sourceFile"):
-                    objects.append(prefix + candidate["sourceFile"])
-                if candidate.get("proxyDigest"):
-                    objects.append(prefix + "interaction.glb")
-                status = "ready"
-                s["jobs"][job].update(candidate=candidate, preview=preview_key, objects=objects)
-            else:
-                s["jobs"][job]["error"] = "Generation failed. Check the input and try again."
-            s["jobs"][job].update(status=status, stage=status)
-        return {"status": status}
+                put(preview_key, base64.b64decode(image["image"], validate=True), "image/png")
+                with project(key, generation_only=True) as s:
+                    current = s["jobs"].get(job)
+                    if not owns(current, lease, attempt):
+                        raise _LostLease
+                    current.update(
+                        candidate=candidate,
+                        preview=preview_key,
+                        objects=[x for x in candidates if x != preview_key],
+                        status="ready",
+                        stage="ready",
+                    )
+                    current.pop("lease", None)
+                    # Once writing the reference, a database COMMIT can have an uncertain
+                    # outcome. Prefer a possible orphan to deleting an object that is live.
+                    candidates.clear()
+        except _LostLease:
+            pass
+        except HTTPException as exc:
+            release(key, job, lease, attempt, failed=exc.status_code in (415, 422, 413))
+            if exc.status_code not in (415, 422, 413):
+                raise
+        except Exception:
+            release(key, job, lease, attempt)
+            raise
+        return {"status": snapshot(key, job)["status"]}
