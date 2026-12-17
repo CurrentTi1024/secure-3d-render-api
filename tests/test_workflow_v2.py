@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -30,6 +31,8 @@ def data(response, code=0):
 @pytest.fixture
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_DEMO", "1")
+    if not os.getenv("WORKER_TOKEN"):
+        monkeypatch.setenv("WORKER_TOKEN", "workshop-isolated-test-token")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api import main as api
     from workshop_api import store
@@ -119,6 +122,18 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
         assert len(requests) == 2 and requests[0] != requests[1]
         assert data(c.post(endpoint + "/sync")) == {"status": "ready"}
         assert data(c.get("/api/tasks?status=ready"))["revision"] == 0
+        filtered = data(c.get("/api/tasks?status=failed"))
+        assert filtered["items"] == [] and filtered["total"] == 0
+        assert filtered["counts"] == {
+            "": 1,
+            "pending": 0,
+            "queued": 0,
+            "running": 0,
+            "ready": 1,
+            "saved": 0,
+            "discarded": 0,
+            "failed": 0,
+        }
         assert [x["id"] for x in data(c.get("/api/jobs"))] == [job]
         for view in ("front", "back", "left", "right", "top", "bottom"):
             for _ in range(2):

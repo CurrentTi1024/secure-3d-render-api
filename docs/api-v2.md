@@ -19,6 +19,8 @@ Base path: /api. JSON success is {"code":0,"message":"Success","data":...}; a bu
 3. When ready, GET /jobs/{id}/preview/{view} serves six approved orthogonal PNGs (front/back/left/right/top/bottom) produced by one internal render group for newly generated results; legacy /preview defaults to iso. No source file, URL, geometry or browser-side model download is returned.
 4. POST /jobs/{id}/decide with {action:"save"|"discard",expectedRevision,requestId} confirms or discards; the save response includes assetId. A saved Text to CAD URDF retains native joints and link metadata for editor adjustment. Provider must deduplicate submit calls by requestId; timeouts can resubmit the same attempt. Real provider availability is a deployment prerequisite.
 
+Task listing also returns counts from the same project snapshot for all status filters, even when the current page is filtered.
+
 ## Unified editor
 
 GET /drafts/{id} returns the selected asset and its Scene snapshot (schemaVersion 1), source metadata and current revision. Start fresh or merge any number of source drafts up to 24 instances, preserving attachment relationships and using fresh instance IDs for clones. An instance pins assetId + assetVersion and optionally has positionMm, rotationDeg, dimensionsMm, joints and parentId/linkId. Joint semantics and limits come from the native model: the wire values in joints and native joint limits use radians for revolute/continuous and metres for prismatic; the UI displays degrees/mm. Asset dimensions and distances use mm. A library model cannot be resized; native articulated models use uniform dimensional changes to preserve the rig.

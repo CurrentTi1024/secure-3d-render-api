@@ -273,9 +273,17 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             raise HTTPException(422, "Unknown task filter or page.")
         with project(key) as s:
             rows = []
+            counts = dict.fromkeys(
+                ("", "pending", "queued", "running", "ready", "saved", "discarded", "failed"), 0
+            )
             for job, j in reversed(list(s.get("jobs", {}).items())):
                 state = "saved" if j["status"] == "succeeded" else j["status"]
                 stage = j.get("stage", state)
+                counts[""] += 1
+                if state in counts and state:
+                    counts[state] += 1
+                if state == "pending" and stage in ("queued", "running"):
+                    counts[stage] += 1
                 if status and status != state and not (state == "pending" and status == stage):
                     continue
                 rows.append(
@@ -291,6 +299,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             return dict(
                 items=rows[(page - 1) * 9 : page * 9],
                 total=len(rows),
+                counts=counts,
                 page=page,
                 pageSize=9,
                 revision=s["revision"],
