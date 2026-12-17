@@ -24,12 +24,14 @@ def worker(op, files=None, **opts):
     except httpx.HTTPError:
         raise HTTPException(503, "The rendering service is temporarily unavailable.")
     if not r.is_success:
-        if r.status_code==422 and "URDF · " in r.text:
-            raise HTTPException(422,r.json()["detail"])
+        if r.status_code == 422 and "URDF · " in r.text:
+            raise HTTPException(422, r.json()["detail"])
         if b"No surface" in r.content:
             raise HTTPException(422, "No surface selected. Try again.")
         raise HTTPException(
             422 if r.status_code == 422 else 503,
-            "Unsupported model or scene." if r.status_code == 422 else "The rendering service is temporarily unavailable.",
+            "Unsupported model or scene."
+            if r.status_code == 422
+            else "The rendering service is temporarily unavailable.",
         )
     return r.content if op in ("resize", "export", "demo", "urdf") else r.json()

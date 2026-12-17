@@ -67,3 +67,6 @@ class Save(Strict):
     id: str = ""
     name: str = ""
     scene: Scene
+
+
+MAX_UPLOAD_BYTES = 32 * 1024**2

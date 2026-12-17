@@ -45,9 +45,7 @@ def asset(key, s, name, data, source, calibrated=False):
     )
     if source == "image" and not data.startswith(b"glTF"):
         raise HTTPException(422, "Image or video reconstruction must return a GLB file.")
-    if source == "urdf" or (
-        source in ("text", "library") and not data.startswith(b"glTF")
-    ):
+    if source == "urdf" or (source in ("text", "library") and not data.startswith(b"glTF")):
         original = data
         data = worker("urdf", {"file": original})
         a.update(worker("rig", {"file": original}))

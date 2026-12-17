@@ -47,3 +47,9 @@ POST /api/frame 在拖动环视时传 interactive=true，旋转实例的 preview
 /api 的 JSON 成功响应为 `{"code":0,"message":"Success","data":{}}`。业务错误仍使用 HTTP 200，code 使用对应 HTTP 语义的非零整数，message 为默认英文提示，data 为 null。调用方先检查 HTTP 状态，再检查 code。权限校验失败返回 HTTP 401，路由或外层网关失败保留 404、405、502 等。PNG 成功响应仍为图片。内部 Worker 和 AI 服务各自遵循原协议。
 
 单次 multipart 上传一个 file。无外部依赖可直接传 .urdf，含引用时将一个已展开的 URDF 与依赖按原路径压成 ZIP。图像或视频重建返回 GLB。文字生成可直接返回 URDF、URDF ZIP 或 GLB，服务端保留原始机器人定义和网格，并构建静态预览。
+
+## 模块边界与提交前检查
+
+main.py 装配应用、错误响应和中间件。routes/catalog.py 对接模型库，routes/drafts.py 对接编辑帧和保存，routes/legacy.py 保留旧版协议。scenes.py 负责版本引用、归档和场景解析。新增路由依赖服务模块，服务不反向导入 main。生成任务沿用 generation.install。
+
+使用 python -m pip install -e ".[test]" 安装开发依赖。提交前执行 ruff check src tests、ruff format --check src tests 和 python -m pytest -q。Ruff 检查导入顺序、未定义名称和基本风格。测试所需环境见本仓库说明，完整联调从 Render 执行 python -m benchmarks.check_editor。

@@ -2,8 +2,10 @@
 
 import os
 
-from conftest import assert_result
 import pytest
+from conftest import assert_result
+
+from workshop_api.auth import identity
 
 
 @pytest.fixture
@@ -66,11 +68,11 @@ def test_permissions(client):
 
     edit(client, "demo")
     a = client.get("/api/state").json()["data"]["assets"][0]
-    api.app.dependency_overrides[api.identity] = lambda: ("2027/demo/local", "judge")
+    api.app.dependency_overrides[identity] = lambda: ("2027/demo/local", "judge")
     assert client.get("/api/state").json()["data"]["assets"] == []
     assert client.get("/api/preview/" + a["id"] + "/iso").json()["code"] == 404
     assert client.post("/api/frame", json={"revision": 1}).status_code == 401
-    api.app.dependency_overrides[api.identity] = lambda: (
+    api.app.dependency_overrides[identity] = lambda: (
         "2027/another/local",
         "editor",
     )
@@ -120,7 +122,8 @@ def test_preview_only_rotates_one_instance(client):
     options = dict(revision=before["revision"], view="front", span=2800, center=[0, 600, 0])
     endpoint = "/api/frame"
     assert (
-        client.post(endpoint, json={**options, "previewRotation": [0, 30, 0]}).json()["code"] == 422
+        client.post(endpoint, json={**options, "previewRotation": [0, 30, 0]}).json()["code"]
+        == 422
     )
     preview = client.post(
         endpoint,
@@ -135,7 +138,9 @@ def test_preview_only_rotates_one_instance(client):
     assert after["nodes"][0] == before["nodes"][0]
     assert after["assets"] == before["assets"]
     assert after["nodes"][1]["position"] == robot["position"]
-    saved = client.post(endpoint, json={**options, "revision": after["revision"]}).json()["data"]
+    saved = client.post(endpoint, json={**options, "revision": after["revision"]}).json()[
+        "data"
+    ]
     assert saved["image"] == preview["image"]
 
 
@@ -159,7 +164,7 @@ def test_urdf_upload(client, tmp_path):
             files={"file": (filename, data)},
             data={"name": filename, "revision": rev},
         )
-        assert_result(response,expected)
+        assert_result(response, expected)
     assets = client.get("/api/state").json()["data"]["assets"]
     assert len(assets) == 2
     for asset in assets:
@@ -202,34 +207,37 @@ def test_interaction_proxy(client, tmp_path, monkeypatch):
     proxy = next(tmp_path.rglob("interaction.glb"))
     assert proxy.stat().st_size < len(source)
     seen = []
-    original = api.worker
+    from workshop_api.assets import find
+    from workshop_api.routes import legacy
+
+    original = legacy.worker
 
     def trace(op, files=None, **opts):
         if op in ("frame", "export"):
             seen.append(files[asset_id])
         return original(op, files, **opts)
 
-    monkeypatch.setattr(api, "worker", trace)
+    monkeypatch.setattr(legacy, "worker", trace)
 
     def frame(**opts):
         return client.post("/api/frame", json={"revision": 2, **opts})
 
-    assert_result(frame(interactive=True),200)
+    assert_result(frame(interactive=True), 200)
     assert seen[-1] == proxy.read_bytes()
-    assert_result(frame(),200)
+    assert_result(frame(), 200)
     assert seen[-1] == source
     for points in [[[0.5, 0.5]], [[0.5, 0.5], [0.6, 0.5]]]:
         frame(interactive=True, points=points)
         assert seen[-1] == source
     proxy.write_bytes(b"broken")
-    assert_result(frame(interactive=True),200)
+    assert_result(frame(interactive=True), 200)
     assert seen[-1] == source
     edit(client, "submit", name="Snapshot")
     assert seen[-1] == source
     edit(client, "resize", id=asset_id, dimensions=[400, 300, 200])
     assert proxy.read_bytes() == b"broken"
     with api.project("2027/demo/local") as s:
-        current = api.find(s["assets"], asset_id)
+        current = find(s["assets"], asset_id)
         new_proxy = tmp_path / api.path("2027/demo/local", current) / "interaction.glb"
     assert new_proxy.read_bytes().startswith(b"glTF")
 
@@ -262,7 +270,8 @@ def test_working_copy_and_snapshot(client):
     assert result.status_code == 200
     assert client.post("/api/drafts/save", json=save).json()["data"] == result.json()["data"]
     assert (
-        client.post("/api/drafts/save", json=dict(save, requestId="stale")).json()["code"] == 409
+        client.post("/api/drafts/save", json=dict(save, requestId="stale")).json()["code"]
+        == 409
     )
     id = result.json()["data"]["id"]
     calibrated = dict(
@@ -273,7 +282,7 @@ def test_working_copy_and_snapshot(client):
         id=machine["id"],
         scene=single,
     )
-    assert_result(client.post("/api/drafts/save", json=calibrated),200)
+    assert_result(client.post("/api/drafts/save", json=calibrated), 200)
     reopened = client.get("/api/drafts/" + id).json()["data"]
     assert reopened["sources"][0]["version"] == 1
     assert reopened["scene"] == scene
@@ -292,10 +301,10 @@ def test_working_copy_and_snapshot(client):
     assert client.get("/api/preview/" + published + "/iso").content == image
     from workshop_api import main as api
 
-    api.app.dependency_overrides[api.identity] = lambda: ("2027/demo/local", "judge")
-    assert [a["id"] for a in client.get("/api/catalog?scope=published").json()["data"]["items"]] == [
-        published
-    ]
+    api.app.dependency_overrides[identity] = lambda: ("2027/demo/local", "judge")
+    assert [
+        a["id"] for a in client.get("/api/catalog?scope=published").json()["data"]["items"]
+    ] == [published]
     assert client.get("/api/thumb/" + id + "?v=2").json()["code"] == 404
     assert client.get("/api/preview/" + id + "/iso").json()["code"] == 404
     assert client.get("/api/preview/" + published + "/iso").content == image
@@ -324,26 +333,29 @@ def test_catalog_pages_and_rollback(client, tmp_path):
             store.put("candidate.glb", b"temporary")
             raise RuntimeError("failed validation")
     assert not (tmp_path / "candidate.glb").exists()
-    api.app.dependency_overrides[api.identity] = lambda: (key, "judge")
+    api.app.dependency_overrides[identity] = lambda: (key, "judge")
     assert client.get("/api/catalog?scope=all").status_code == 401
     assert client.get("/api/drafts/0").status_code == 401
 
 
 def test_transport_and_business_failures(client):
-    assert_result(client.get("/api/state"),200)
+    assert_result(client.get("/api/state"), 200)
     missing = client.get("/api/drafts/missing")
-    assert_result(missing,404)
+    assert_result(missing, 404)
     assert missing.json()["message"] == "Object not found in this project."
-    assert_result(client.post("/api/edit",json={}),422)
-    assert_result(client.post("/api/edit",json={"action":"undo","revision":8}),409)
+    assert_result(client.post("/api/edit", json={}), 422)
+    assert_result(client.post("/api/edit", json={"action": "undo", "revision": 8}), 409)
     unknown = client.get("/api/no-such-route")
     assert unknown.status_code == 404 and unknown.json()["code"] == 404
-    denied = client.post("/api/edit",headers={"X-Workshop":"0"},json={})
+    denied = client.post("/api/edit", headers={"X-Workshop": "0"}, json={})
     assert denied.status_code == 401 and denied.json()["code"] == 401
     missing_mesh = b'<robot name="tool"><link name="base"><visual><geometry><mesh filename="part.stl"/></geometry></visual></link></robot>'
-    response = client.post("/api/upload",files={"file":("tool.urdf",missing_mesh)},
-                           data={"name":"Tool","revision":0})
-    assert_result(response,422)
+    response = client.post(
+        "/api/upload",
+        files={"file": ("tool.urdf", missing_mesh)},
+        data={"name": "Tool", "revision": 0},
+    )
+    assert_result(response, 422)
     assert "ZIP" in response.json()["message"]
 
 
@@ -354,6 +366,7 @@ def test_upstream_failure_is_a_business_result(client, monkeypatch):
         raise httpx.ConnectError("offline")
 
     from workshop_api.render_client import client as render_client
+
     monkeypatch.setattr(render_client, "post", offline)
     response = client.post("/api/edit", json={"revision": 0, "action": "demo"})
     assert_result(response, 503)

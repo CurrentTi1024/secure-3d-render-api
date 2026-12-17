@@ -12,9 +12,10 @@ from typing import Literal
 
 import httpx
 from fastapi import Depends, HTTPException, Response
-from .store import get, put, remove
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
+
+from .store import get, put, remove
 
 
 class Input(BaseModel):
@@ -70,7 +71,9 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                         raise ValueError
             return bytes(data) if binary else json.loads(data)
         except Exception:
-            raise HTTPException(502, "The generation service returned an invalid response.") from None
+            raise HTTPException(
+                502, "The generation service returned an invalid response."
+            ) from None
 
     def safe(x):
         if not isinstance(x, str) or not re.fullmatch("[a-zA-Z0-9_-]{1,96}", x):
