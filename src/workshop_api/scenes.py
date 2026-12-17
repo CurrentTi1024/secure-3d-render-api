@@ -10,10 +10,12 @@ from .assets import find, interaction_file, path, visible_asset
 from .store import get, put
 
 
-def archive(key, state, item):
+def archive(key, state, item, *, relocate=True):
     state.setdefault("history", {}).setdefault(item["id"], {})[str(item["version"])] = (
         copy.deepcopy(item)
     )
+    if not relocate:
+        return
     previous = path(key, item)
     item["objectId"] = uuid.uuid4().hex
     if item.get("sourceFile"):
@@ -129,3 +131,15 @@ def require_native_scale(asset, dimensions):
         ratios = [x / y for x, y in zip(dimensions, asset["dimensions"], strict=True)]
         if max(ratios) - min(ratios) > max(ratios) * 1e-4:
             raise HTTPException(422, "Articulated URDF dimensions require uniform scale.")
+
+
+def require_joint_preset(item, joints):
+    if not joints:
+        return
+    if not (item.get("sourceFile") and "links" in item):
+        raise HTTPException(422, "Only native URDF models support a joint preset.")
+    controls = {control["name"]: control for control in item.get("controls", [])}
+    for name, value in joints.items():
+        control = controls.get(name)
+        if not control or not control["lower"] <= value <= control["upper"]:
+            raise HTTPException(422, "A joint is unknown or outside its allowed range.")

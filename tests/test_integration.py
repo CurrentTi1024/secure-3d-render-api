@@ -375,3 +375,102 @@ def test_upstream_failure_is_a_business_result(client, monkeypatch):
     assert_result(response, 503)
     assert response.json()["message"] == "The rendering service is temporarily unavailable."
     assert client.get("/api/state").json()["data"]["revision"] == 0
+
+
+def test_native_joint_preset_roundtrip_without_touching_geometry(client, tmp_path):
+    from workshop_api import main as api
+    from workshop_api.assets import find
+
+    source = b"""<robot name="fixture">
+      <link name="base"><visual><geometry><box size=".3 .2 .1"/></geometry></visual></link>
+      <link name="tool"><visual><origin xyz=".2 0 0"/><geometry><box size=".4 .1 .1"/></geometry></visual></link>
+      <joint name="pivot" type="revolute"><parent link="base"/><child link="tool"/>
+        <origin xyz=".15 0 0"/><axis xyz="0 0 1"/><limit lower="-1.4" upper="1.4" effort="1" velocity="1"/>
+      </joint>
+    </robot>"""
+    upload = client.post(
+        "/api/upload",
+        data={"name": "Fixture", "revision": 0},
+        files={"file": ("fixture.urdf", source)},
+    )
+    assert_result(upload, 200)
+    ident = upload.json()["data"]["id"]
+
+    def draft(id=ident):
+        return client.get("/api/drafts/" + id).json()["data"]
+
+    baseline = draft()
+    before_image = client.get(f"/api/preview/{ident}/top").content
+    with api.project("2027/demo/local") as state:
+        initial = find(state["assets"], ident)
+        obj_prefix = api.path("2027/demo/local", initial)
+        original_glb = (tmp_path / obj_prefix / "model.glb").read_bytes()
+    assembly = client.post(
+        "/api/drafts/save",
+        json={
+            "kind": "assembly",
+            "name": "Historical",
+            "expectedRevision": 1,
+            "requestId": "baseline-assembly",
+            "scene": baseline["scene"],
+        },
+    )
+    assert_result(assembly, 200)
+    work = draft()
+    preset = {"pivot": 1.1}
+    work["scene"]["instances"][0]["joints"] = preset
+    save = {
+        "kind": "single",
+        "id": ident,
+        "expectedRevision": work["revision"],
+        "requestId": "preset",
+        "scene": work["scene"],
+    }
+    bad = {
+        **save,
+        "scene": {
+            **save["scene"],
+            "instances": [
+                {**save["scene"]["instances"][0], "joints": {"pivot": 2.0}},
+            ],
+        },
+    }
+    assert_result(client.post("/api/drafts/save", json=bad), 422)
+    result = client.post("/api/drafts/save", json=save)
+    assert_result(result, 200)
+    assert client.post("/api/drafts/save", json=save).json() == result.json()
+    assert_result(client.post("/api/drafts/save", json={**save, "requestId": "stale"}), 409)
+    reread = draft()
+    assert reread["scene"]["instances"][0]["joints"] == preset
+    assert reread["asset"]["version"] == 2
+    assert reread["asset"]["dimensions"] == baseline["asset"]["dimensions"]
+    assert reread["asset"]["calibrated"] == baseline["asset"]["calibrated"]
+    assert draft(assembly.json()["data"]["id"])["scene"]["instances"][0]["joints"] == {}
+    assert client.get(f"/api/preview/{ident}/top").content != before_image
+    assert (tmp_path / obj_prefix / "model.glb").read_bytes() == original_glb
+    assert (tmp_path / obj_prefix / "source.urdf").read_bytes() == source
+    assert len(list(tmp_path.rglob("source.urdf"))) == 1
+
+    glb = api.worker("demo", name="block")
+    upload = client.post(
+        "/api/upload",
+        data={"name": "Static", "revision": reread["revision"]},
+        files={"file": ("static.glb", glb)},
+    )
+    assert_result(upload, 200)
+    static_id = upload.json()["data"]["id"]
+    static = draft(static_id)
+    static["scene"]["instances"][0]["joints"] = preset
+    assert_result(
+        client.post(
+            "/api/drafts/save",
+            json={
+                "kind": "single",
+                "id": static_id,
+                "expectedRevision": static["revision"],
+                "requestId": "static-preset",
+                "scene": static["scene"],
+            },
+        ),
+        422,
+    )

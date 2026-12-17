@@ -8,7 +8,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..assets import asset, path, save_file, visible_asset
 from ..auth import editor
 from ..render_client import public_frame, worker
-from ..scenes import archive, metadata, pinned_deleted, resolve_scene, versioned
+from ..scenes import (
+    archive,
+    metadata,
+    pinned_deleted,
+    require_joint_preset,
+    resolve_scene,
+    versioned,
+)
 from ..schemas import DraftFrame, Instance, Save, Scene
 from ..store import get, project, staging_objects
 
@@ -30,6 +37,7 @@ def draft(id: str, key=Depends(editor)):
                         assetId=id,
                         assetVersion=a["version"],
                         name=a["name"],
+                        joints=a.get("jointPreset", {}),
                     )
                 ],
             )
@@ -93,25 +101,39 @@ def save(body: Save, key=Depends(editor)):
                     or n.assetId != body.id
                     or n.assetVersion != target["version"]
                     or target["locked"]
-                    or not n.dimensionsMm
                     or n.parentId
                     or n.linkId
-                    or n.joints
                     or any(n.positionMm)
                     or any(n.rotationDeg)
                 ):
                     raise HTTPException(
-                        422, "Only dimension calibration is allowed for a single model."
+                        422,
+                        "Single models support only dimension calibration and native joints.",
                     )
-                resolve_scene(key, s, body.scene)
-                data = worker(
-                    "resize",
-                    {"asset": get(path(key, target) + "model.glb")},
-                    dimensions=n.dimensionsMm,
-                )
-                archive(key, s, target)
-                save_file(key, target, data)
-                target.update(version=target["version"] + 1, calibrated=True)
+                require_joint_preset(target, n.joints)
+                preset_changed = n.joints != target.get("jointPreset", {})
+                if not n.dimensionsMm and not preset_changed:
+                    raise HTTPException(
+                        422, "Change dimensions or a joint value before saving."
+                    )
+                files, options = resolve_scene(key, s, body.scene)
+                if preset_changed:
+                    # Validate actual URDF and posed geometry through the private native path.
+                    # Do not use its pose-dependent bounds or replace immutable mesh bytes.
+                    worker("export", files, **options)
+                if n.dimensionsMm:
+                    data = worker(
+                        "resize",
+                        {"asset": get(path(key, target) + "model.glb")},
+                        dimensions=n.dimensionsMm,
+                    )
+                    archive(key, s, target)
+                    save_file(key, target, data)
+                    target["calibrated"] = True
+                else:
+                    archive(key, s, target, relocate=False)
+                target["jointPreset"] = n.joints
+                target["version"] += 1
             else:
                 if target and "manifest" not in target:
                     raise HTTPException(403, "Only editable assemblies can be overwritten.")

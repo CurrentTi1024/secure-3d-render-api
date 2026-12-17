@@ -15,8 +15,8 @@ from fastapi import (
 from ..assets import asset, node, path, visible_asset
 from ..auth import DEMO, editor, identity
 from ..render_client import worker
-from ..scenes import metadata
-from ..schemas import MAX_UPLOAD_BYTES, DeleteAsset
+from ..scenes import metadata, resolve_scene
+from ..schemas import MAX_UPLOAD_BYTES, DeleteAsset, Instance, Scene
 from ..store import get, project, put, staging_objects
 
 router = APIRouter()
@@ -69,9 +69,24 @@ def asset_image(key, a, view):
     except Exception as exc:
         if not isinstance(exc, FileNotFoundError) and getattr(exc, "code", "") != "NoSuchKey":
             raise
-        result = worker(
-            "frame", {a["id"]: get(prefix + "model.glb")}, nodes=[node(a)], view=view
-        )
+        if a.get("jointPreset"):
+            scene = Scene(
+                schemaVersion=1,
+                instances=[
+                    Instance(
+                        id=a["id"],
+                        assetId=a["id"],
+                        assetVersion=a["version"],
+                        joints=a["jointPreset"],
+                    )
+                ],
+            )
+            files, options = resolve_scene(key, {"assets": [a]}, scene)
+            result = worker("frame", files, **options, view=view)
+        else:
+            result = worker(
+                "frame", {a["id"]: get(prefix + "model.glb")}, nodes=[node(a)], view=view
+            )
         image = base64.b64decode(result["image"])
         put(cache, image, "image/png")
     return image
