@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as RoutingError
 from http import HTTPStatus
 from generation import install
 from pydantic import BaseModel, ConfigDict, Field
-from store import get, project, put
+from store import get, project, put, staging_objects
 
 class Success(JSONResponse):
     def render(self, content):
@@ -66,7 +66,10 @@ MAX = 32 * 1024**2
 
 @app.middleware("http")
 async def no_store(req: Request, call_next):
-    if int(req.headers.get("content-length", 0)) > MAX + 65536:
+    size = req.headers.get("content-length", "0")
+    if not size.isascii() or not size.isdecimal() or len(size) > 18:
+        res = failure(400, "Invalid content length.")
+    elif int(size) > MAX + 65536:
         res = failure(413, "The file exceeds the 32 MiB upload limit.")
     elif req.method != "GET" and (
         req.headers.get("sec-fetch-site", "same-origin") not in ("none", "same-origin")
@@ -137,6 +140,13 @@ def find(items, id):
     raise HTTPException(404, "Object not found in this project.")
 
 
+def visible_asset(s, id):
+    a = find(s["assets"], id)
+    if a.get("deleted"):
+        raise HTTPException(404, "Object not found in this project.")
+    return a
+
+
 def path(key, a):
     folder = "assemblies" if a["source"] == "assembly" else "assets"
     return key.rsplit("/", 1)[0] + "/" + folder + "/" + a.get("objectId", a["id"]) + "/"
@@ -146,7 +156,7 @@ def name_for(s, value, skip=""):
     name = unicodedata.normalize("NFKC", value).strip()
     if not 1 <= len(name) <= 64 or re.search(r'[\\/<>:*?"|\x00-\x1f]', name):
         raise HTTPException(422, "Enter a valid model name.")
-    if any(a["name"].casefold() == name.casefold() and a["id"] != skip for a in s["assets"]):
+    if any(a["name"].casefold() == name.casefold() and a["id"] != skip and not a.get("deleted") for a in s["assets"]):
         raise HTTPException(409, "This name is already in use in the project.")
     return name
 
@@ -242,7 +252,7 @@ def public(s, role):
             )
         }
         for a in s["assets"]
-        if role == "editor" or (a["source"] == "assembly" and "manifest" not in a)
+        if not a.get("deleted") and (role == "editor" or (a["source"] == "assembly" and "manifest" not in a))
     ]
     return dict(
         assets=assets,
@@ -321,11 +331,13 @@ def change(e: Edit, key=Depends(editor)):
                     "library" if code == "arm" else "sample",
                     True,
                 )
+                if code == "arm":
+                    a["category"] = "arm"
                 nodes.append(node(a, x))
         elif act == "add":
             if len(nodes) >= 24:
                 raise HTTPException(422, "A scene can contain up to 24 instances.")
-            n = node(find(s["assets"], e.id))
+            n = node(visible_asset(s, e.id))
             nodes.append(n)
             selected = n["id"]
         elif act == "remove":
@@ -339,9 +351,9 @@ def change(e: Edit, key=Depends(editor)):
             s["redo" if act == "undo" else "undo"].append(nodes)
             s["nodes"] = s[act].pop()
         elif act == "rename":
-            find(s["assets"], e.id)["name"] = name_for(s, e.name, e.id)
+            visible_asset(s, e.id)["name"] = name_for(s, e.name, e.id)
         elif act == "resize":
-            a = find(s["assets"], e.id)
+            a = visible_asset(s, e.id)
             if a["locked"]:
                 raise HTTPException(403, "Library assets and assembly snapshots have locked dimensions.")
             if min(e.dimensions) < 0.01:
@@ -388,53 +400,53 @@ def frame(f: Frame, key=Depends(editor)):
     with project(key) as s:
         if f.revision != s["revision"]:
             raise HTTPException(409, "The frame is outdated. Refresh the view.")
-        if not s["nodes"]:
-            raise HTTPException(422, "The scene is empty.")
-        if f.selected:
-            find(s["nodes"], f.selected)
-        options = f.model_dump(exclude={"previewRotation", "interactive"})
-        if f.previewRotation is not None:
-            if not f.selected or f.points:
-                raise HTTPException(422, "Select one instance to preview rotation.")
-            # Mutate only the in-memory read snapshot, never the saved project.
-            find(s["nodes"], f.selected)["rotation"] = f.previewRotation
-            options["selected"] = ""  # A single composited image suffices while dragging.
-        preview = (f.interactive or f.previewRotation is not None) and not f.points
-        result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
-        if "distance" in result:
-            result["calibrated"] = all(
-                find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]
-            )
-        return result
+    if not s["nodes"]:
+        raise HTTPException(422, "The scene is empty.")
+    if f.selected:
+        find(s["nodes"], f.selected)
+    options = f.model_dump(exclude={"previewRotation", "interactive"})
+    if f.previewRotation is not None:
+        if not f.selected or f.points:
+            raise HTTPException(422, "Select one instance to preview rotation.")
+        # Mutate only the in-memory read snapshot, never the saved project.
+        find(s["nodes"], f.selected)["rotation"] = f.previewRotation
+        options["selected"] = ""  # A single composited image suffices while dragging.
+    preview = (f.interactive or f.previewRotation is not None) and not f.points
+    result = worker("frame", files(key, s, preview=preview), nodes=s["nodes"], **options)
+    if "distance" in result:
+        result["calibrated"] = all(
+            find(s["assets"], n["asset"])["calibrated"] for n in s["nodes"]
+        )
+    return result
 
 
 @app.get("/api/preview/{id}/{view}")
 def preview(
     id: str,
-    view: Literal["iso", "front", "right", "left", "back", "top"],
+    view: Literal["iso", "front", "right", "left", "back", "top", "bottom"],
     who=Depends(identity),
 ):
     key, role = who
     with project(key) as s:
-        a = find(s["assets"], id)
+        a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
         prefix = path(key, a)
         cache = prefix + "previews/" + str(a["version"]) + "-" + view + ".png"
-        try:
-            image = get(cache)
-        except Exception as exc:
-            if (
-                not isinstance(exc, FileNotFoundError)
-                and getattr(exc, "code", "") != "NoSuchKey"
-            ):
-                raise
-            result = worker(
-                "frame", {id: get(prefix + "model.glb")}, nodes=[node(a)], view=view
-            )
-            image = base64.b64decode(result["image"])
-            put(cache, image, "image/png")
-        return Response(image, media_type="image/png")
+    try:
+        image = get(cache)
+    except Exception as exc:
+        if (
+            not isinstance(exc, FileNotFoundError)
+            and getattr(exc, "code", "") != "NoSuchKey"
+        ):
+            raise
+        result = worker(
+            "frame", {id: get(prefix + "model.glb")}, nodes=[node(a)], view=view
+        )
+        image = base64.b64decode(result["image"])
+        put(cache, image, "image/png")
+    return Response(image, media_type="image/png")
 
 
 def archive(key, state, item):
@@ -471,6 +483,7 @@ class Scene(Strict):
 
 
 class DraftFrame(Frame):
+    draftId: str = ""
     scene: Scene
     frameSeq: int = Field(ge=0)
 
@@ -497,6 +510,7 @@ def metadata(a):
             "locked",
             "controls",
             "links",
+            "category",
         )
         if k in a
     } | {"editable": "manifest" in a}
@@ -512,6 +526,7 @@ def catalog(
     scope: Literal["single", "assembly", "library", "all", "published"],
     query: str = "",
     exclude: str = "",
+    category: Literal["arm", "gripper", "part"] | None = None,
     page: int = 1,
     who=Depends(identity),
 ):
@@ -523,6 +538,8 @@ def catalog(
     with project(key) as s:
         matches = []
         for a in reversed(s["assets"]):
+            if a.get("deleted") or category and a.get("category") != category:
+                continue
             if scope == "published":
                 if a["source"] == "assembly" and "manifest" not in a:
                     matches.append(metadata(a))
@@ -557,13 +574,42 @@ def versioned(s, n):
 @app.get("/api/catalog/{id}")
 def describe(id: str, key=Depends(editor)):
     with project(key) as s:
-        return metadata(find(s["assets"], id))
+        return metadata(visible_asset(s, id))
+
+
+class DeleteAsset(Strict):
+    expectedRevision: int = Field(ge=0)
+    requestId: str = Field(pattern="^[a-zA-Z0-9-]{1,64}$")
+
+
+@app.post("/api/catalog/{id}/delete")
+def delete_asset(id: str, body: DeleteAsset, key=Depends(editor)):
+    with project(key, generation_only=True) as s:
+        deletions = s.setdefault("catalogDeletes", {})
+        previous = deletions.get(body.requestId)
+        if previous:
+            if previous["id"] != id or previous["expectedRevision"] != body.expectedRevision:
+                raise HTTPException(409, "This request ID is already in use.")
+            return {"id": id, "revision": previous["revision"]}
+        a = visible_asset(s, id)
+        if a["source"] == "library":
+            raise HTTPException(403, "Standard library models cannot be deleted.")
+        if s["revision"] != body.expectedRevision:
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
+        a["deleted"] = True
+        s["nodes"] = [n for n in s["nodes"] if n["asset"] != id]
+        for history in ("undo", "redo"):
+            s[history] = [[n for n in frame if n["asset"] != id] for frame in s[history]]
+        s["revision"] += 1
+        deletions[body.requestId] = dict(id=id, expectedRevision=body.expectedRevision,
+                                         revision=s["revision"])
+        return {"id": id, "revision": s["revision"]}
 
 
 @app.get("/api/drafts/{id}")
 def draft(id: str, key=Depends(editor)):
     with project(key) as s:
-        a = find(s["assets"], id)
+        a = visible_asset(s, id)
         scene = (
             Scene.model_validate(a["manifest"])
             if "manifest" in a
@@ -587,12 +633,22 @@ def draft(id: str, key=Depends(editor)):
         )
 
 
-def resolve_scene(key, s, scene, preview=False):
+def pinned_deleted(s, draft_id):
+    if not draft_id:
+        return set()
+    a = visible_asset(s, draft_id)
+    return {(n["assetId"], n["assetVersion"]) for n in a.get("manifest", {}).get("instances", [])}
+
+
+def resolve_scene(key, s, scene, preview=False, allowed_deleted=frozenset()):
     nodes, binaries, rigs = [], {}, []
     if len({n.id for n in scene.instances}) != len(scene.instances):
         raise HTTPException(422, "Duplicate instance ID.")
     for n in scene.instances:
         a = versioned(s, n)
+        current = find(s["assets"], n.assetId)
+        if current.get("deleted") and (n.assetId, n.assetVersion) not in allowed_deleted:
+            raise HTTPException(404, "The referenced asset is unavailable for new instances.")
         if a.get("manifest"):
             raise HTTPException(422, "Expand the assembly before adding it.")
         if n.dimensionsMm and (a["locked"] or a["source"] in ("library", "assembly")):
@@ -614,6 +670,11 @@ def resolve_scene(key, s, scene, preview=False):
                 raise HTTPException(409, "Asset integrity check failed.")
             binaries[ref] = data
         original = a["sourceDimensions"] if ref in rigs else a["dimensions"]
+        if ref in rigs and n.dimensionsMm and not a["locked"]:
+            native = a["dimensions"]
+            scale = [x / y for x, y in zip(n.dimensionsMm, native)]
+            if not max(scale) - min(scale) <= max(scale) * 1e-4:
+                raise HTTPException(422, "Articulated URDF dimensions require uniform scale.")
         nodes.append(
             dict(
                 id=n.id,
@@ -634,82 +695,109 @@ def draft_frame(body: DraftFrame, key=Depends(editor)):
     with project(key) as s:
         if s["revision"] != body.revision:
             raise HTTPException(409, "The project has changed. Your edits are still available locally.")
-        data, opts = resolve_scene(key, s, body.scene, body.interactive and not body.points)
-        camera = body.model_dump(
-            exclude={"scene", "interactive", "previewRotation", "frameSeq"}
-        )
-        result = worker("frame", data, **opts, **camera)
-        result["frameSeq"] = body.frameSeq
-        result["calibrated"] = all(
-            n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
-        )
-        return result
+    allowed = pinned_deleted(s, body.draftId)
+    data, opts = resolve_scene(key, s, body.scene, body.interactive and not body.points,
+                               allowed_deleted=allowed)
+    camera = body.model_dump(
+        exclude={"scene", "interactive", "previewRotation", "frameSeq", "draftId"}
+    )
+    result = worker("frame", data, **opts, **camera)
+    result["frameSeq"] = body.frameSeq
+    result["calibrated"] = all(
+        n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
+    )
+    return result
+
+
+class _ReplayedSave(Exception):
+    def __init__(self, response):
+        self.response = response
 
 
 @app.post("/api/drafts/save")
 def save(body: Save, key=Depends(editor)):
     signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
-    with project(key) as s:
+    def replay(s):
         previous = s.get("requests", {}).get(body.requestId)
         if previous:
             if previous["signature"] != signature:
-                raise HTTPException(409)
+                raise HTTPException(409, "This request ID is already in use.")
             return previous["response"]
-    with project(key, body.expectedRevision) as s:
-        target = find(s["assets"], body.id) if body.id else None
-        scene = body.scene.model_dump(mode="json")
-        if body.kind == "single":
-            n = body.scene.instances[0]
-            if (
-                not target
-                or len(body.scene.instances) != 1
-                or n.assetId != body.id
-                or n.assetVersion != target["version"]
-                or target["locked"]
-                or not n.dimensionsMm
-                or n.parentId
-                or n.linkId
-                or n.joints
-                or any(n.positionMm)
-                or any(n.rotationDeg)
-            ):
-                raise HTTPException(422, "Only dimension calibration is allowed for a single model.")
-            resolve_scene(key, s, body.scene)
-            data = worker(
-                "resize",
-                {"asset": get(path(key, target) + "model.glb")},
-                dimensions=n.dimensionsMm,
-            )
-            archive(key, s, target)
-            save_file(key, target, data)
-            target.update(version=target["version"] + 1, calibrated=True)
-        else:
-            if target and "manifest" not in target:
-                raise HTTPException(403, "Only editable assemblies can be overwritten.")
-            if body.kind == "publish" and (not target or scene != target["manifest"]):
-                raise HTTPException(409, "Save the assembly before submitting it.")
-            data, options = resolve_scene(key, s, body.scene)
-            model = worker("export", data, **options)
-            calibrated = all(
-                n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
-            )
-            if body.kind == "publish" or not target:
-                target = asset(key, s, body.name, model, "assembly", calibrated)
-            else:
+
+    with project(key) as s:
+        previous = replay(s)
+        if previous is not None:
+            return previous
+        if s["revision"] != body.expectedRevision:
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
+    try:
+        with staging_objects() as pending:
+            target = visible_asset(s, body.id) if body.id else None
+            scene = body.scene.model_dump(mode="json")
+            if body.kind == "single":
+                n = body.scene.instances[0]
+                if (
+                    not target
+                    or len(body.scene.instances) != 1
+                    or n.assetId != body.id
+                    or n.assetVersion != target["version"]
+                    or target["locked"]
+                    or not n.dimensionsMm
+                    or n.parentId
+                    or n.linkId
+                    or n.joints
+                    or any(n.positionMm)
+                    or any(n.rotationDeg)
+                ):
+                    raise HTTPException(422, "Only dimension calibration is allowed for a single model.")
+                resolve_scene(key, s, body.scene)
+                data = worker(
+                    "resize",
+                    {"asset": get(path(key, target) + "model.glb")},
+                    dimensions=n.dimensionsMm,
+                )
                 archive(key, s, target)
-                save_file(key, target, model)
-                target.update(version=target["version"] + 1, calibrated=calibrated)
-            target["manifest" if body.kind == "assembly" else "snapshot"] = scene
-            if body.kind == "assembly":
-                s["assets"].remove(target)
-                s["assets"].append(target)
-        response = dict(
-            id=target["id"], version=target["version"], revision=body.expectedRevision + 1
-        )
-        s.setdefault("requests", {})[body.requestId] = dict(
-            signature=signature, response=response
-        )
-        return response
+                save_file(key, target, data)
+                target.update(version=target["version"] + 1, calibrated=True)
+            else:
+                if target and "manifest" not in target:
+                    raise HTTPException(403, "Only editable assemblies can be overwritten.")
+                if body.kind == "publish" and (not target or scene != target["manifest"]):
+                    raise HTTPException(409, "Save the assembly before submitting it.")
+                data, options = resolve_scene(key, s, body.scene, allowed_deleted=pinned_deleted(s, body.id))
+                model = worker("export", data, **options)
+                calibrated = all(
+                    n.dimensionsMm or versioned(s, n)["calibrated"] for n in body.scene.instances
+                )
+                if body.kind == "publish" or not target:
+                    target = asset(key, s, body.name, model, "assembly", calibrated)
+                else:
+                    archive(key, s, target)
+                    save_file(key, target, model)
+                    target.update(version=target["version"] + 1, calibrated=calibrated)
+                target["manifest" if body.kind == "assembly" else "snapshot"] = scene
+                if body.kind == "assembly":
+                    s["assets"].remove(target)
+                    s["assets"].append(target)
+            response = dict(
+                id=target["id"], version=target["version"], revision=body.expectedRevision + 1
+            )
+            with project(key, generation_only=True) as latest:
+                previous = replay(latest)
+                if previous is not None:
+                    raise _ReplayedSave(previous)
+                if latest["revision"] != body.expectedRevision:
+                    raise HTTPException(409, "The project has changed. Refresh before saving.")
+                latest["assets"] = s["assets"]
+                latest["history"] = s.get("history", {})
+                latest["revision"] += 1
+                latest.setdefault("requests", {})[body.requestId] = dict(
+                    signature=signature, response=response
+                )
+                pending.clear()  # Preserve published objects if the outcome of COMMIT is uncertain.
+    except _ReplayedSave as duplicate:
+        return duplicate.response
+    return response
 
 
 @app.get("/api/thumb/{id}")
@@ -719,25 +807,25 @@ def thumbnail(id: str, v: int, who=Depends(identity)):
 
     key, role = who
     with project(key) as s:
-        a = find(s["assets"], id)
+        a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
         if a["version"] != v:
             raise HTTPException(409)
         cache = path(key, a) + f"previews/{v}-thumb.png"
-        try:
-            data = get(cache)
-        except Exception as exc:
-            if (
-                not isinstance(exc, FileNotFoundError)
-                and getattr(exc, "code", "") != "NoSuchKey"
-            ):
-                raise
-            image = preview(id, "iso", who)
-            with Image.open(io.BytesIO(image.body)) as source:
-                source.thumbnail((320, 224))
-                out = io.BytesIO()
-                source.save(out, "PNG")
-                data = out.getvalue()
-            put(cache, data, "image/png")
-        return Response(data, media_type="image/png")
+    try:
+        data = get(cache)
+    except Exception as exc:
+        if (
+            not isinstance(exc, FileNotFoundError)
+            and getattr(exc, "code", "") != "NoSuchKey"
+        ):
+            raise
+        image = preview(id, "iso", who)
+        with Image.open(io.BytesIO(image.body)) as source:
+            source.thumbnail((320, 224))
+            out = io.BytesIO()
+            source.save(out, "PNG")
+            data = out.getvalue()
+        put(cache, data, "image/png")
+    return Response(data, media_type="image/png")

@@ -20,11 +20,17 @@ objects = None
 if os.getenv("MINIO_ENDPOINT"):
     from minio import Minio
 
+    http_client = None
+    if ca_bundle := os.getenv("MINIO_CA_BUNDLE"):
+        from urllib3 import PoolManager
+
+        http_client = PoolManager(cert_reqs="CERT_REQUIRED", ca_certs=ca_bundle)
     objects = Minio(
         os.environ["MINIO_ENDPOINT"],
         access_key=os.environ["MINIO_ACCESS_KEY"],
         secret_key=os.environ["MINIO_SECRET_KEY"],
         secure=True,
+        http_client=http_client,
     )
 if os.getenv("LOCAL_DEMO") != "1" and (not DSN or not objects):
     raise RuntimeError("Configure PostgreSQL and private MinIO or enable isolated local demo")
@@ -35,19 +41,22 @@ _candidates = ContextVar("project_candidates", default=None)
 
 
 @contextmanager
-def project(key, expected=None):
+def project(key, expected=None, *, generation_only=False):
+    if generation_only and expected is not None:
+        raise ValueError('Choose an asset revision or a job-only transaction, not both.')
+    writer = generation_only or expected is not None
     if DSN:
         import psycopg
 
         db = psycopg.connect(DSN)
     else:
         db = sqlite3.connect(ROOT / "state.sqlite", timeout=10)
-    candidates = [] if expected is not None else None
+    candidates = [] if writer else None
     token = _candidates.set(candidates)
     committing = False
     try:
         if not DSN:
-            db.execute("BEGIN IMMEDIATE" if expected is not None else "BEGIN")
+            db.execute("BEGIN IMMEDIATE" if writer else "BEGIN")
         db.execute(
             "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, body TEXT NOT NULL)"
         )
@@ -56,7 +65,7 @@ def project(key, expected=None):
             return db.execute(sql.replace("?", "%s") if DSN else sql, args)
 
         blank = {"revision": 0, "assets": [], "nodes": [], "undo": [], "redo": []}
-        if expected is not None:
+        if writer:
             run(
                 "INSERT INTO projects(id,body) VALUES (?,?) ON CONFLICT(id) DO NOTHING",
                 key,
@@ -64,15 +73,16 @@ def project(key, expected=None):
             )
         row = run(
             "SELECT body FROM projects WHERE id=?"
-            + (" FOR UPDATE" if DSN and expected is not None else ""),
+            + (" FOR UPDATE" if DSN and writer else ""),
             key,
         ).fetchone()
         state = json.loads(row[0]) if row else blank
         if expected is not None and expected != state["revision"]:
             raise HTTPException(409, "The project has changed. Refresh before saving.")
         yield state
-        if expected is not None:
-            state["revision"] += 1
+        if writer:
+            if not generation_only:
+                state["revision"] += 1
             run(
                 "UPDATE projects SET body=? WHERE id=?",
                 json.dumps(state, allow_nan=False),
@@ -93,6 +103,24 @@ def project(key, expected=None):
     finally:
         _candidates.reset(token)
         db.close()
+
+
+@contextmanager
+def staging_objects():
+    """Track immutable object writes outside the database writer lock."""
+    candidates = []
+    token = _candidates.set(candidates)
+    try:
+        yield candidates
+    except Exception:
+        for name in candidates:
+            try:
+                remove(name)
+            except Exception:
+                logging.getLogger(__name__).exception("Candidate cleanup failed")
+        raise
+    finally:
+        _candidates.reset(token)
 
 
 def put(key, data, mime="model/gltf-binary"):
