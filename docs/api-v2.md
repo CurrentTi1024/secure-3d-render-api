@@ -29,7 +29,7 @@ POST /drafts/frame uses {revision,frameSeq,scene,...camera fields}; echo frameSe
 
 ## Render worker pipeline
 
-See the [Scene technical pipeline](https://github.com/CurrentTi1024/secure-3d-render/blob/main/docs/technical-pipeline.md) for URDF bundle validation, native poses, rendering and data boundaries. A URDF can reference a self-contained static GLB as a visual mesh. The original archive, GLB geometry and embedded materials remain private; browser previews receive rendered PNGs, not robot source or visual mesh files.
+See the [Scene technical pipeline](https://github.com/CurrentTi1024/secure-3d-render/blob/main/docs/technical-pipeline.md) for URDF bundle validation, native poses, rendering and data boundaries. A URDF can reference a self-contained static GLB as a visual mesh. The original archive, GLB geometry and embedded materials remain private; browser previews receive rendered PNGs, not robot source or visual mesh files. For the URDF XML grammar, worked relative mesh paths, joint units, and visual/collision scope, see the [URDF and meshes walkthrough](https://github.com/CurrentTi1024/secure-3d-render/blob/main/docs/urdf-worked-example.md).
 
 ## Operations
 
