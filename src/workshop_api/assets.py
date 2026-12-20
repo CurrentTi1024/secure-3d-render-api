@@ -33,6 +33,16 @@ def find(items, id):
 
 
 def path(key, a):
+    if a.get("libraryStorage") is not None:
+        vendor, category = a["libraryStorage"]
+        if (
+            a["source"] != "library"
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", vendor)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", category)
+            or not re.fullmatch(r"[0-9a-f]{32}", a["id"])
+        ):
+            raise ValueError("Invalid stock library storage coordinates.")
+        return f"robotic_workshop/robot_library/{vendor}/{category}/{a['id']}/"
     folder = "assemblies" if a["source"] == "assembly" else "assets"
     return key.rsplit("/", 1)[0] + "/" + folder + "/" + a.get("objectId", a["id"]) + "/"
 
@@ -52,7 +62,7 @@ def name_for(s, value, skip=""):
     return name
 
 
-def asset(key, s, name, data, source, calibrated=False):
+def asset(key, s, name, data, source, calibrated=False, *, library_storage=None):
     a = dict(
         id=uuid.uuid4().hex,
         name=name_for(s, name),
@@ -61,6 +71,8 @@ def asset(key, s, name, data, source, calibrated=False):
         calibrated=calibrated,
         version=1,
     )
+    if library_storage is not None:
+        a["libraryStorage"] = list(library_storage)
     if source == "image" and not data.startswith(b"glTF"):
         raise HTTPException(422, "Image or video reconstruction must return a GLB file.")
     if source == "urdf" or (source in ("text", "library") and not data.startswith(b"glTF")):

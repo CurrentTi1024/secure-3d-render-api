@@ -489,6 +489,92 @@ def test_gateway_projects_judges_and_mutation_origin(isolated, monkeypatch):
         assert denied.status_code == 401
 
 
+
+def test_stock_admin_taxonomy_with_trusted_gateway(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api import auth
+
+    token = "isolated-gateway-credential-for-taxonomy"
+    project = "2027/team-a/taxonomy"
+    other = "2027/team-b/taxonomy"
+    admin_path = "/api/library-admin/taxonomy"
+    public_path = "/api/library/taxonomy"
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    entity = {
+        "X-Workshop": "1",
+        "X-Gateway-Token": token,
+        "X-Workshop-Project": project,
+        "X-Workshop-Role": "editor",
+    }
+    admin = {**entity, "X-Workshop-Library-Admin": "1"}
+    with TestClient(api.app) as c:
+        monkeypatch.setattr(auth, "DEMO", True)
+        data(c.get(admin_path + "?kind=vendor", headers=admin), 403)
+        data(c.post(admin_path, headers=admin, json={"kind": "vendor", "name": "Denied"}), 403)
+
+        monkeypatch.setattr(auth, "DEMO", False)
+        assert c.get(admin_path + "?kind=vendor", headers={"X-Workshop-Library-Admin": "1"}).status_code == 401
+        data(c.get(admin_path + "?kind=vendor", headers=entity), 403)
+        data(c.post(admin_path, headers=entity, json={"kind": "vendor", "name": "Denied"}), 403)
+        judge = {**admin, "X-Workshop-Role": "judge"}
+        assert c.get(admin_path + "?kind=vendor", headers=judge).status_code == 401
+        assert c.get(public_path, headers=judge).status_code == 401
+        duplicate_header = list(admin.items()) + [("X-Workshop-Library-Admin", "1")]
+        data(c.get(admin_path + "?kind=vendor", headers=duplicate_header), 403)
+
+        def create(kind, name, headers=admin):
+            return data(c.post(admin_path, headers=headers, json={"kind": kind, "name": name}))
+
+        before = data(c.get(public_path, headers=entity))
+        assert [x["id"] for x in before["categories"]][-1] == "unclassified"
+        assert before["vendors"] == []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            duplicate_creates = list(pool.map(
+                lambda label: create("category", label), [" Ｖｉｓｉｏｎ  Kits ", "vision kits"]
+            ))
+        assert duplicate_creates[0] == duplicate_creates[1]
+        custom = duplicate_creates[0]
+        assert custom["id"] == "custom-vision-kits"
+        vendor = create("vendor", "Vendor Ａ")
+        assert vendor == {"id": "vendor-a", "name": "Vendor A"}
+        assert create("vendor", " vendor a ") == vendor
+        accented = create("vendor", "Café")
+        plain = create("vendor", "Cafe")
+        assert accented["id"] != plain["id"]
+        chinese = create("category", "視覺檢測")
+        assert chinese["id"].startswith("custom-") and len(chinese["id"]) <= 64
+        assert create("category", " 視覺檢測 ") == chinese
+        assert create("category", "arm") == {"id": "arm", "name": "Robot arms"}
+        data(c.post(admin_path, headers=admin, json={"kind": "category", "name": "未分類"}), 422)
+        data(c.post(admin_path, headers=admin, json={"kind": "vendor", "name": "Unspecified"}), 422)
+
+        def search(kind, query, headers=admin):
+            return data(c.get(admin_path, headers=headers, params={"kind": kind, "query": query}))["items"]
+
+        assert search("vendor", " ｖＥＮＤＯＲ ") == [vendor]
+        assert search("category", "視覺") == [chinese]
+        assert not search("category", "unclassified")
+        options = data(c.get(public_path, headers=entity))
+        assert {row["id"] for row in options["vendors"]} == {
+            accented["id"], plain["id"], vendor["id"]
+        }
+        page = data(c.get("/api/catalog", headers=entity, params={
+            "scope": "library", "category": custom["id"], "query": "nothing", "page": 9
+        }))
+        assert page["total"] == 0 and page["items"] == [] and page["revision"] == 0
+        assert custom in page["categories"] and chinese in page["categories"]
+        assert vendor in page["vendors"]
+
+        foreign = {**admin, "X-Workshop-Project": other}
+        assert not search("vendor", "vendor-a", headers=foreign)
+        assert not search("category", "vision", headers=foreign)
+        data(c.get("/api/catalog", headers=foreign, params={
+            "scope": "library", "category": custom["id"]
+        }), 422)
+        outside_categories = data(c.get(public_path, headers=foreign))["categories"]
+        assert custom not in outside_categories and chinese not in outside_categories
+
+
 def test_thumbnail_miss_is_pinned_to_requested_version(isolated, monkeypatch):
     api, store = isolated
     from workshop_api.auth import identity
@@ -645,6 +731,46 @@ def test_streamed_json_body_is_bounded_without_content_length(isolated, monkeypa
     data(large, 413)
     assert large.headers["cache-control"] == "private, no-store"
 
+
+
+def test_stock_admin_multipart_body_is_bounded_without_content_length(isolated, monkeypatch):
+    import asyncio
+
+    api, _ = isolated
+    from workshop_api import auth
+
+    monkeypatch.setattr(auth, "DEMO", False)
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", 256)
+    monkeypatch.setenv("GATEWAY_TOKEN", "trusted-test-stock-multipart-token")
+    headers = {
+        "X-Workshop": "1",
+        "X-Gateway-Token": "trusted-test-stock-multipart-token",
+        "X-Workshop-Project": "2027/test/admin-body",
+        "X-Workshop-Role": "editor",
+        "X-Workshop-Library-Admin": "1",
+        "Content-Type": "multipart/form-data; boundary=example-boundary",
+    }
+
+    async def run():
+        async def body():
+            yield (
+                b"--example-boundary\r\n"
+                b'Content-Disposition: form-data; name="file"; filename="ordinary.glb"\r\n'
+                b"Content-Type: application/octet-stream\r\n\r\n"
+            )
+            yield b"x" * 150
+            yield b"y" * 150
+            yield b"\r\n--example-boundary--\r\n"
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api.app), base_url="http://localhost"
+        ) as c:
+            return await c.post("/api/library-admin/assets", content=body(), headers=headers)
+
+    response = asyncio.run(run())
+    assert "content-length" not in response.request.headers
+    data(response, 413)
+    assert response.headers["cache-control"] == "private, no-store"
 
 @pytest.mark.parametrize(
     ("reply", "code"),

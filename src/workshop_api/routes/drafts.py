@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..assets import asset, path, save_file, visible_asset
 from ..auth import editor
+from ..library_taxonomy import registered
 from ..render_client import public_frame, worker
 from ..scenes import (
     archive,
@@ -42,11 +43,12 @@ def draft(id: str, key=Depends(editor)):
                 ],
             )
         )
+        categories, vendors = registered(s, "category"), registered(s, "vendor")
         return dict(
             scene=scene,
             revision=s["revision"],
-            asset=metadata(a),
-            sources=[metadata(versioned(s, n)) for n in scene.instances],
+            asset=metadata(a, categories, vendors),
+            sources=[metadata(versioned(s, n), categories, vendors) for n in scene.instances],
         )
 
 

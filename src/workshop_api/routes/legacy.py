@@ -94,7 +94,10 @@ def change(e: Edit, key=Depends(editor)):
             s["redo" if act == "undo" else "undo"].append(nodes)
             s["nodes"] = s[act].pop()
         elif act == "rename":
-            visible_asset(s, e.id)["name"] = name_for(s, e.name, e.id)
+            target = visible_asset(s, e.id)
+            if target.get("libraryStorage") is not None:
+                raise HTTPException(403, "Standard library models cannot be renamed.")
+            target["name"] = name_for(s, e.name, e.id)
         elif act == "resize":
             a = visible_asset(s, e.id)
             if a["locked"]:

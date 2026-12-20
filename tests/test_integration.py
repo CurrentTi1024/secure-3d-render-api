@@ -815,6 +815,143 @@ def test_provision_categories_and_reclassify_same_approved_asset(client, tmp_pat
     assert provision(key, manifest) == 0
     assert client.get("/api/catalog?scope=library").json()["data"] == current_page
 
+
+def test_custom_taxonomy_provisioning_and_editor_metadata(client, tmp_path):
+    import hashlib
+    import json
+
+    from workshop_api import main as api
+    from workshop_api.library import provision
+    from workshop_api.library_taxonomy import create_option
+    from workshop_api.store import project
+
+    key = "2027/demo/local"
+    with project(key, generation_only=True) as state:
+        category = create_option(state, "category", "Inspection")
+        vendor = create_option(state, "vendor", "Example Robotics")
+
+    glb = api.worker("demo", name="block")
+    (tmp_path / "test.glb").write_bytes(glb)
+    record = dict(
+        name="Test camera",
+        file="test.glb",
+        sha256=hashlib.sha256(glb).hexdigest(),
+        category=category["id"],
+        vendor=vendor["id"],
+        vendorName=vendor["name"],
+    )
+    manifest = tmp_path / "custom.json"
+    manifest.write_text(json.dumps([record]), encoding="utf-8")
+    assert provision(key, manifest) == 1
+    assert provision(key, manifest) == 0
+    with pytest.raises(ValueError, match="defined for this project"):
+        provision("2027/foreign/test", manifest)
+    page = client.get("/api/catalog", params={
+        "scope": "library", "category": category["id"], "vendor": vendor["id"],
+    }).json()["data"]
+    assert page["total"] == 1
+    model, = page["items"]
+    assert model["category"] == category["id"] and model["vendorName"] == vendor["name"]
+    ident = model["id"]
+    assert client.get(f"/api/catalog/{ident}").json()["data"]["category"] == category["id"]
+    draft = client.get(f"/api/drafts/{ident}").json()["data"]
+    assert draft["asset"]["category"] == draft["sources"][0]["category"] == category["id"]
+
+
+
+def test_stock_admin_upload_is_idempotent_private_and_project_scoped(client, tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from concurrent.futures import ThreadPoolExecutor
+
+    from workshop_api import auth
+    from workshop_api.library_taxonomy import create_option
+    from workshop_api.store import project
+
+    key = "2027/owner/admin-upload"
+    token = "synthetic-stock-upload-gateway-credential"
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    with project(key, generation_only=True) as state:
+        vendor = create_option(state, "vendor", "Example Robotics")
+        category = create_option(state, "category", "Vision Kits")
+    with io.BytesIO() as content:
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr("robot.urdf", import_rig())
+        raw = content.getvalue()
+    editor = {
+        "x-workshop": "1",
+        "x-gateway-token": token,
+        "x-workshop-project": key,
+        "x-workshop-role": "editor",
+    }
+    admin = {**editor, "x-workshop-library-admin": "1"}
+
+    def send(headers=admin, file_bytes=raw, filename="零件.zip", **change):
+        form = {
+            "name": "可信模型.zip",
+            "vendorId": vendor["id"],
+            "category": category["id"],
+            "requestId": "publish-stock-001",
+            "revision": 0,
+            **change,
+        }
+        return client.post(
+            "/api/library-admin/assets",
+            headers=headers,
+            data=form,
+            files={"file": (filename, file_bytes)},
+        )
+
+    monkeypatch.setattr(auth, "DEMO", True)
+    assert_result(send(), 403)
+    assert client.get("/api/access", headers=admin).json()["data"]["libraryAdmin"] is False
+    monkeypatch.setattr(auth, "DEMO", False)
+    assert client.get("/api/access", headers=admin).json()["data"]["libraryAdmin"] is True
+    assert client.get("/api/access", headers=editor).json()["data"]["libraryAdmin"] is False
+    assert_result(send(headers=editor), 403)
+    assert send(headers={**admin, "x-gateway-token": "untrusted"}).status_code == 401
+    assert send(headers={**admin, "x-workshop-role": "judge"}).status_code == 401
+    assert_result(send(vendorId="other-vendor"), 422)
+    assert_result(send(category="unclassified"), 422)
+    assert_result(send(category="custom-foreign-category"), 422)
+    assert_result(send(filename="mismatch.glb"), 422)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda _: send(), range(2)))
+    for reply in replies:
+        assert_result(reply, 200)
+    body = replies[0].json()["data"]
+    assert body == replies[1].json()["data"]
+    ident = body["id"]
+    assert body["revision"] == 1
+    assert send(revision=1).json()["data"] == body
+    assert_result(send(revision=1, category="arm"), 409)
+    assert_result(send(requestId="stale-new-request", name="Other model"), 409)
+
+    parent = tmp_path / "robotic_workshop" / "robot_library" / vendor["id"] / category["id"]
+    # The local adapter leaves empty directories; MinIO has no directory objects.
+    assert {path.parent for path in parent.rglob("*") if path.is_file()} == {parent / ident}
+    assert (parent / ident / "source.zip").read_bytes() == raw
+    assert (parent / ident / "model.glb").read_bytes().startswith(b"glTF")
+    assert list(tmp_path.rglob("source.zip")) == [parent / ident / "source.zip"]
+    catalog = client.get("/api/catalog?scope=library", headers=editor).json()["data"]
+    model, = catalog["items"]
+    assert model["id"] == ident and model["name"] == "可信模型" and model["locked"]
+    assert "libraryStorage" not in model and "sourceFile" not in model
+    assert model["category"] == category["id"] and model["vendor"] == vendor["id"]
+    assert client.get("/api/catalog?scope=single", headers=editor).json()["data"]["total"] == 0
+    preview = client.get(f"/api/preview/{ident}/front", headers=editor)
+    assert preview.content.startswith(b"\x89PNG") and "no-store" in preview.headers["cache-control"]
+    assert client.get(f"/api/assets/{ident}/source.zip", headers=editor).status_code == 404
+    renamed = client.post("/api/edit", headers=editor, json={
+        "action": "rename", "revision": 1, "id": ident, "name": "Override"
+    })
+    assert_result(renamed, 403)
+    other = {**editor, "x-workshop-project": "2027/other/admin-upload"}
+    assert client.get("/api/catalog?scope=library", headers=other).json()["data"]["total"] == 0
+    assert_result(client.get(f"/api/preview/{ident}/front", headers=other), 404)
+
+
 def test_transport_and_business_failures(client):
     assert_result(client.get("/api/state"), 200)
     missing = client.get("/api/drafts/missing")

@@ -11,7 +11,7 @@ from .assets import asset, name_for, node, path
 from .auth import editor
 from .generation import install
 from .render_client import worker
-from .routes import catalog, drafts, legacy
+from .routes import catalog, drafts, legacy, library_taxonomy
 from .schemas import MAX_UPLOAD_BYTES
 from .store import StorageUnavailable, project
 
@@ -117,4 +117,5 @@ app.add_middleware(JsonBodyLimit)
 app.include_router(legacy.router)
 app.include_router(catalog.router)
 app.include_router(drafts.router)
+app.include_router(library_taxonomy.router)
 install(app, editor, project, asset, name_for, worker, path, node)

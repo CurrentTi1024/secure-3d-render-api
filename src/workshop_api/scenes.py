@@ -26,7 +26,7 @@ def archive(key, state, item, *, relocate=True):
     item.pop("proxyDigest", None)
 
 
-def metadata(a):
+def metadata(a, categories=None, vendors=None):
     out = {
         k: a[k]
         for k in (
@@ -44,8 +44,10 @@ def metadata(a):
         if k in a
     } | {"editable": "manifest" in a}
     if a["source"] == "library":
-        out["category"] = library_category(a)
-        out["vendor"], out["vendorName"] = library_vendor(a)
+        out["category"] = library_category(a, categories)
+        ident, label = library_vendor(a)
+        out["vendor"] = ident
+        out["vendorName"] = (vendors or {}).get(ident, label)
     return out
 
 

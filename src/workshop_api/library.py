@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .assets import URDF_SOURCE_TYPES, asset, urdf_source_suffix
-from .library_categories import StoredLibraryCategory
+from .library_taxonomy import BUILTIN_CATEGORIES, registered, search_key
 from .schemas import MAX_UPLOAD_BYTES
 from .store import project, staging_objects
 from .vendor_metadata import UNCLASSIFIED_ID, VENDOR_PATTERN
@@ -18,7 +18,11 @@ from .vendor_metadata import UNCLASSIFIED_ID, VENDOR_PATTERN
 class Entry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
-    category: StoredLibraryCategory
+    category: str = Field(
+        min_length=1,
+        max_length=64,
+        pattern=rf"^(?:{'|'.join(BUILTIN_CATEGORIES)}|custom-[a-z0-9]+(?:-[a-z0-9]+)*)$",
+    )
     file: str
     sha256: str = Field(pattern="^[0-9a-f]{64}$")
     vendor: str | None = Field(default=None, pattern=VENDOR_PATTERN)
@@ -48,6 +52,16 @@ def provision(key: str, manifest: Path):
         raise ValueError("Provide 1 to 100 entries per manifest.")
     with project(key) as state:
         revision = state["revision"]
+        categories = BUILTIN_CATEGORIES.keys() | registered(state, "category").keys()
+        approved_vendors = registered(state, "vendor")
+    for entry in entries:
+        if entry.category not in categories:
+            raise ValueError("Use a library category defined for this project.")
+        if entry.vendor in approved_vendors:
+            official_label = approved_vendors[entry.vendor]
+            if search_key(entry.vendorName) != search_key(official_label):
+                raise ValueError("Vendor name does not match the registered vendor.")
+            entry.vendorName = official_label
     with staging_objects() as staged:
         published = []
         updated = {}
