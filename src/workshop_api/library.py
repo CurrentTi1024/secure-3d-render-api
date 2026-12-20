@@ -3,22 +3,36 @@
 import argparse
 import hashlib
 import re
+import unicodedata
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from .assets import asset
+from .assets import URDF_SOURCE_TYPES, asset, urdf_source_suffix
+from .library_categories import StoredLibraryCategory
 from .schemas import MAX_UPLOAD_BYTES
 from .store import project, staging_objects
+from .vendor_metadata import UNCLASSIFIED_ID, VENDOR_PATTERN
 
 
 class Entry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
-    category: Literal["arm", "gripper", "part"]
+    category: StoredLibraryCategory
     file: str
     sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    vendor: str | None = Field(default=None, pattern=VENDOR_PATTERN)
+    vendorName: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_vendor(self):
+        if self.vendor is None and self.vendorName is None:
+            return self
+        label = unicodedata.normalize("NFKC", self.vendorName or "").strip()
+        if self.vendor in (None, UNCLASSIFIED_ID) or not label or not label.isprintable():
+            raise ValueError("Provide both a stable vendor ID and a printable vendor name.")
+        self.vendorName = label
+        return self
 
 
 def provision(key: str, manifest: Path):
@@ -36,38 +50,57 @@ def provision(key: str, manifest: Path):
         revision = state["revision"]
     with staging_objects() as staged:
         published = []
+        updated = {}
         for row in entries:
             path = (manifest.parent / row.file).resolve(strict=True)
             suf = path.suffix.lower()
             if (
                 Path(row.file).is_absolute()
                 or not path.is_relative_to(manifest.parent)
-                or suf not in (".glb", ".urdf", ".zip")
+                or suf[1:] not in ("glb", *URDF_SOURCE_TYPES)
             ):
-                raise ValueError("Use a GLB, URDF or ZIP under the manifest directory.")
+                raise ValueError("Use a GLB, URDF, ZIP or 7z under the manifest directory.")
             with path.open("rb") as blob:
                 data = blob.read(MAX_UPLOAD_BYTES + 1)
             if len(data) > MAX_UPLOAD_BYTES:
                 raise ValueError(f"{path.name} exceeds 32 MiB.")
             if hashlib.sha256(data).hexdigest() != row.sha256:
                 raise ValueError(f"{path.name} has an unexpected SHA-256 digest.")
-            actual = (
-                ".glb"
-                if data.startswith(b"glTF")
-                else ".zip"
-                if data.startswith(b"PK")
-                else ".urdf"
-            )
+            actual = ".glb" if data.startswith(b"glTF") else "." + urdf_source_suffix(data)
             if suf != actual:
                 raise ValueError(f"Model content does not match the extension: {path.name}.")
             fingerprint = [row.name, row.category, row.sha256]
-            if any(item.get("libraryEntry") == fingerprint for item in state["assets"]):
+            # The original approved model name and bytes identify the asset;
+            # taxonomy corrections must not generate a duplicate model.
+            existing = next(
+                (
+                    item
+                    for item in state["assets"]
+                    if item["source"] == "library"
+                    and isinstance(entry := item.get("libraryEntry"), list)
+                    and len(entry) == 3
+                    and entry[0] == row.name
+                    and entry[2] == row.sha256
+                ),
+                None,
+            )
+            vendor_fields = (
+                {"vendor": row.vendor, "vendorName": row.vendorName} if row.vendor else {}
+            )
+            fields = dict(category=row.category, libraryEntry=fingerprint, **vendor_fields)
+            if existing is not None:
+                if any(existing.get(field) != value for field, value in fields.items()):
+                    existing.update(fields)
+                    updated.setdefault(existing["id"], {}).update(fields)
                 continue
             item = asset(key, state, row.name, data, "library", calibrated=True)
-            item.update(category=row.category, libraryEntry=fingerprint)
+            item.update(fields)
             published.append(item)
-        if published:
+        if published or updated:
             with project(key, revision) as current:
+                for item in current["assets"]:
+                    if item["id"] in updated:
+                        item.update(updated[item["id"]])
                 current["assets"].extend(published)
                 staged.clear()
         return len(published)

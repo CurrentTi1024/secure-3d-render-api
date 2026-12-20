@@ -1,6 +1,9 @@
 """Catalog, upload, access and preview routes."""
 
 import base64
+import re
+import unicodedata
+import uuid
 from typing import Literal
 
 from fastapi import (
@@ -8,49 +11,111 @@ from fastapi import (
     Depends,
     Form,
     HTTPException,
+    Query,
     Response,
     UploadFile,
 )
 
-from ..assets import asset, node, path, visible_asset
+from ..assets import (
+    URDF_SOURCE_TYPES,
+    asset,
+    name_for,
+    node,
+    path,
+    urdf_source_suffix,
+    visible_asset,
+)
 from ..auth import DEMO, editor, identity
+from ..library_categories import UNCLASSIFIED_CATEGORY, LibraryCategory, library_category
 from ..render_client import worker
 from ..scenes import metadata, resolve_scene
 from ..schemas import MAX_UPLOAD_BYTES, DeleteAsset, Instance, Scene
 from ..store import get, project, put, staging_objects
+from ..vendor_metadata import UNCLASSIFIED_ID, VENDOR_PATTERN, library_vendor
 
 router = APIRouter()
 
 
 @router.post("/api/upload")
-def upload(file: UploadFile, name: str = Form(), revision: int = Form(), key=Depends(editor)):
+def upload(
+    file: UploadFile,
+    name: str = Form(),
+    revision: int = Form(),
+    kind: Literal["single", "assembly"] | None = Form(default=None),
+    key=Depends(editor),
+):
     filename = (file.filename or "").lower()
-    if not filename.endswith((".glb", ".urdf", ".zip")):
+    _, dot, extension = filename.rpartition(".")
+    if not dot or extension not in ("glb", *URDF_SOURCE_TYPES):
         raise HTTPException(
             415,
-            "Upload a GLB, a standalone URDF, or a ZIP containing the URDF and its dependencies.",
+            "Upload a GLB, standalone URDF, or ZIP or 7z with one URDF and its dependencies.",
         )
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413)
-    source = "upload" if filename.endswith(".glb") else "urdf"
-    if source == "urdf" and filename.endswith(".zip") != data.startswith(b"PK"):
-        raise HTTPException(422, "The URDF content does not match its file extension.")
+    source = "upload" if extension == "glb" else "urdf"
+    # Remove file-format suffixes from new user-facing import names, never from storage keys.
+    name = re.sub(
+        r"(?:\.(?:zip|urdf|glb|7z))+$",
+        "",
+        unicodedata.normalize("NFKC", name).strip(),
+        flags=re.IGNORECASE,
+    )
+    if kind is not None:
+        body = re.sub(r"^(?:single|assembly)-", "", name, flags=re.IGNORECASE).strip()
+        if not body:
+            raise HTTPException(422, "Enter a valid model name.")
+        name = kind.upper() + "-" + body
+    content = "glb" if data.startswith(b"glTF") else urdf_source_suffix(data)
+    if extension != content:
+        raise HTTPException(422, "The model content does not match its file extension.")
     with project(key) as state:
         if state["revision"] != revision:
             raise HTTPException(409, "The project has changed. Refresh before saving.")
+    name = name_for(state, name)
+    previous_count = len(state["assets"])
     with staging_objects() as staged:
-        candidate = asset(key, state, name, data, source)
+        candidate = (
+            _import_assembly(key, state, name, data, source)
+            if kind == "assembly"
+            else asset(key, state, name, data, source)
+        )
         with project(key, revision) as latest:
-            latest["assets"].append(candidate)
+            latest["assets"].extend(state["assets"][previous_count:])
+            # Leave immutable objects intact if the transaction's outcome is uncertain.
             staged.clear()
-        return {"id": candidate["id"]}
+        return {"id": candidate["id"], "revision": revision + 1}
+
+
+def _import_assembly(key, state, name, data, source):
+    """Create one editable, pinned instance without inventing mating constraints."""
+    label = name.removeprefix("ASSEMBLY-")
+    component = asset(key, {"assets": []}, label, data, source)
+    component["componentOnly"] = True
+    state["assets"].append(component)
+    scene = Scene(
+        schemaVersion=1,
+        instances=[
+            Instance(
+                id=uuid.uuid4().hex,
+                assetId=component["id"],
+                assetVersion=component["version"],
+                name=label,
+            )
+        ],
+    )
+    files, options = resolve_scene(key, state, scene)
+    draft = asset(key, state, name, worker("export", files, **options), "assembly")
+    draft["manifest"] = scene.model_dump(mode="json")
+    return draft
 
 
 @router.get("/api/preview/{id}/{view}")
 def preview(
     id: str,
     view: Literal["iso", "front", "right", "left", "back", "top", "bottom"],
+    v: int | None = Query(default=None, ge=1),
     who=Depends(identity),
 ):
     key, role = who
@@ -58,6 +123,8 @@ def preview(
         a = visible_asset(s, id)
         if role == "judge" and (a["source"] != "assembly" or "manifest" in a):
             raise HTTPException(404)
+        if v is not None and a["version"] != v:
+            raise HTTPException(409, "The model has changed. Open the preview again.")
     return Response(asset_image(key, a, view), media_type="image/png")
 
 
@@ -102,8 +169,9 @@ def catalog(
     scope: Literal["single", "assembly", "library", "all", "published"],
     query: str = "",
     exclude: str = "",
-    category: Literal["arm", "gripper", "part"] | None = None,
+    category: LibraryCategory | None = None,
     page: int = 1,
+    vendor: list[str] | None = Query(default=None),
     who=Depends(identity),
 ):
     key, role = who
@@ -111,14 +179,36 @@ def catalog(
         raise HTTPException(401)
     if page < 1:
         raise HTTPException(422)
+    if category == UNCLASSIFIED_CATEGORY and scope != "library":
+        raise HTTPException(422, "Unclassified category applies only to the Robot Library.")
+    if vendor and (
+        scope != "library"
+        or len(vendor) > 100
+        or any(not re.fullmatch(VENDOR_PATTERN, token) for token in vendor)
+    ):
+        raise HTTPException(422, "Select valid Robot Library vendor identifiers.")
+    selected_vendors = set(vendor or ())
     matching_name = query.strip().casefold()
     with project(key) as s:
         matches = []
+        vendors = {}
         for a in reversed(s["assets"]):
+            if a.get("deleted") or a.get("componentOnly"):
+                continue
+            if scope == "library":
+                if a["source"] != "library":
+                    continue
+                vendor_id, label = library_vendor(a)
+                vendors.setdefault(vendor_id, label)
+                if selected_vendors and vendor_id not in selected_vendors:
+                    continue
             if (
-                a.get("deleted")
-                or a["id"] == exclude
-                or (category and a.get("category") != category)
+                a["id"] == exclude
+                or (
+                    category
+                    and (library_category(a) if scope == "library" else a.get("category"))
+                    != category
+                )
                 or matching_name not in a["name"].casefold()
             ):
                 continue
@@ -131,7 +221,7 @@ def catalog(
                 matches.append(
                     dict(id=a["id"], name=a["name"]) if scope == "all" else metadata(a)
                 )
-        return dict(
+        response = dict(
             items=matches[(page - 1) * 9 : page * 9],
             total=len(matches),
             page=page,
@@ -139,6 +229,17 @@ def catalog(
             revision=s["revision"],
             demo=DEMO and not s["assets"],
         )
+        if scope == "library":
+            response["vendors"] = [
+                {"id": ident, "name": vendors[ident]}
+                for ident in sorted(
+                    vendors,
+                    key=lambda ident: (
+                        ident == UNCLASSIFIED_ID, vendors[ident].casefold(), ident
+                    ),
+                )
+            ]
+        return response
 
 
 @router.get("/api/catalog/{id}")

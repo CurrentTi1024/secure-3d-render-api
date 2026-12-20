@@ -9,11 +9,12 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import uuid
 from typing import Literal
 
 import httpx
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Query, Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -259,7 +260,13 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
         return {"id": job}
 
     @app.get("/api/tasks")
-    def tasks(page: int = 1, status: str = "", key=Depends(editor)):
+    def tasks(
+        page: int = 1,
+        status: str = "",
+        source: Literal["", "image", "text"] = "",
+        query: str = Query(default="", max_length=128),
+        key=Depends(editor),
+    ):
         if page < 1 or status not in (
             "",
             "pending",
@@ -271,13 +278,37 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             "discarded",
         ):
             raise HTTPException(422, "Unknown task filter or page.")
+        def search_key(value):
+            return unicodedata.normalize("NFKC", value).strip().casefold()
+
+        keyword = search_key(query)
+        page_size = 9
+        page_start = (page - 1) * page_size
         with project(key) as s:
             rows = []
+            total = active_total = 0
+            preview_assets = {
+                asset["id"]: asset
+                for asset in s["assets"]
+                if not asset.get("deleted") and not asset.get("componentOnly")
+            }
             counts = dict.fromkeys(
                 ("", "pending", "queued", "running", "ready", "saved", "discarded", "failed"), 0
             )
-            for job, j in reversed(list(s.get("jobs", {}).items())):
+            for job, j in reversed(s.get("jobs", {}).items()):
                 state = "saved" if j["status"] == "succeeded" else j["status"]
+                if state == "pending":
+                    active_total += 1
+                if source and j["kind"] != source:
+                    continue
+                saved_asset = preview_assets.get(j.get("asset")) if state == "saved" else None
+                model_name = saved_asset["name"] if saved_asset is not None else ""
+                if (
+                    keyword
+                    and keyword not in search_key(j["name"])
+                    and keyword not in search_key(model_name)
+                ):
+                    continue
                 stage = j.get("stage", state)
                 counts[""] += 1
                 if state in counts and state:
@@ -286,22 +317,32 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                     counts[stage] += 1
                 if status and status != state and not (state == "pending" and status == stage):
                     continue
-                rows.append(
-                    dict(
-                        id=job,
-                        name=j["name"],
-                        status=state,
-                        kind=j["kind"],
-                        stage=stage,
-                        error=j.get("error"),
-                    )
+                total += 1
+                if total <= page_start or len(rows) >= page_size:
+                    continue
+                row = dict(
+                    id=job,
+                    name=j["name"],
+                    status=state,
+                    kind=j["kind"],
+                    stage=stage,
+                    error=j.get("error"),
                 )
+                if saved_asset is not None:
+                    row.update(
+                        previewAssetId=saved_asset["id"],
+                        previewAssetVersion=saved_asset["version"],
+                    )
+                    if model_name != j["name"]:
+                        row["modelName"] = model_name
+                rows.append(row)
             return dict(
-                items=rows[(page - 1) * 9 : page * 9],
-                total=len(rows),
+                items=rows,
+                total=total,
                 counts=counts,
+                activeTotal=active_total,
                 page=page,
-                pageSize=9,
+                pageSize=page_size,
                 revision=s["revision"],
             )
 

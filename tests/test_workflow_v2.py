@@ -121,7 +121,9 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
         assert data(c.post(endpoint + "/retry")) == {"id": job}
         assert len(requests) == 2 and requests[0] != requests[1]
         assert data(c.post(endpoint + "/sync")) == {"status": "ready"}
-        assert data(c.get("/api/tasks?status=ready"))["revision"] == 0
+        ready = data(c.get("/api/tasks?status=ready"))
+        assert ready["revision"] == 0
+        assert "previewAssetId" not in ready["items"][0]
         filtered = data(c.get("/api/tasks?status=failed"))
         assert filtered["items"] == [] and filtered["total"] == 0
         assert filtered["counts"] == {
@@ -150,8 +152,109 @@ def test_six_previews_and_original_task_retry(isolated, monkeypatch):
         )
         assert response["assetId"] == "a" * 32
         data(c.get(endpoint + "/preview/bottom"), 404)
-        assert data(c.get("/api/tasks?status=saved"))["total"] == 1
+        def saved_row():
+            tasks = data(c.get("/api/tasks?status=saved"))
+            assert tasks["total"] == 1
+            return tasks["items"][0]
+
+        assert saved_row()["previewAssetId"] == response["assetId"]
+        assert saved_row()["previewAssetVersion"] == 1
+        with store.project(key, generation_only=True) as state:
+            state["assets"][0]["version"] = 2
+        assert saved_row()["previewAssetVersion"] == 2
+        for flag in ("componentOnly", "deleted"):
+            with store.project(key, generation_only=True) as state:
+                state["assets"][0]["componentOnly"] = False
+                state["assets"][0][flag] = True
+            row = saved_row()
+            assert "previewAssetId" not in row and "previewAssetVersion" not in row
         assert not list(store.ROOT.rglob("pending*.png"))
+
+
+
+def test_task_filters_and_active_polling_stay_project_scoped(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api import auth
+
+    token = "synthetic-workshop-trusted-gateway-token"
+    monkeypatch.setattr(auth, "DEMO", False)
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    alpha, beta = "2027/team-a/task-filter", "2027/team-b/task-filter"
+
+    with store.project(alpha, generation_only=True) as state:
+        state["assets"].extend([
+            {"id": "public", "version": 2, "name": "Final Fixture", "source": "text"},
+            {"id": "hidden", "version": 1, "name": "Internal Label", "source": "text",
+             "componentOnly": True},
+            {"id": "deleted", "version": 1, "name": "Retired Label", "source": "text",
+             "deleted": True},
+        ])
+        state["jobs"] = {
+            f"pic-{i}": dict(
+                name=f"Cell A Photo {i}", kind="image", status="pending",
+                stage="running" if i % 3 == 0 else "queued",
+            )
+            for i in range(12)
+        }
+        state["jobs"].update(
+            text_pending=dict(name="Cell A Text", kind="text", status="pending", stage="queued"),
+            other_img=dict(name="Cell B", kind="image", status="pending", stage="running"),
+            requested=dict(name="Requested Design", kind="text", status="succeeded", asset="public"),
+            hidden=dict(name="Usual request", kind="text", status="saved", asset="hidden"),
+            retired=dict(name="Old request", kind="text", status="saved", asset="deleted"),
+        )
+    with store.project(beta, generation_only=True) as state:
+        state["jobs"] = {
+            "other-team": dict(name="Cell A Photo", kind="image", status="pending", stage="queued"),
+        }
+
+    def headers(project=alpha, role="editor"):
+        return {
+            "X-Gateway-Token": token, "X-Workshop-Project": project, "X-Workshop-Role": role,
+        }
+
+    with TestClient(api.app) as c:
+        def tasks(project=alpha, **query):
+            return data(c.get("/api/tasks", headers=headers(project), params=query))
+
+        first = tasks(source="image", query=" ＣＥＬＬ a ", status="pending")
+        second = tasks(source="image", query="cell a", status="pending", page=2)
+        assert len(first["items"]) == 9 and len(second["items"]) == 3
+        assert first["total"] == second["total"] == 12
+        assert first["activeTotal"] == second["activeTotal"] == 14
+        assert [x["id"] for x in first["items"] + second["items"]] == [
+            f"pic-{i}" for i in reversed(range(12))
+        ]
+        running = tasks(source="image", query="cell a", status="running")
+        assert running["total"] == 4 and running["counts"] == first["counts"]
+        assert running["counts"] == {
+            "": 12, "pending": 12, "queued": 8, "running": 4,
+            "ready": 0, "saved": 0, "discarded": 0, "failed": 0,
+        }
+        text = tasks(source="text", query="cell a")
+        assert [x["id"] for x in text["items"]] == ["text_pending"]
+        assert text["activeTotal"] == 14 and text["counts"]["queued"] == 1
+        saved = tasks(source="text", query="final ﬁxture", status="saved")
+        assert saved["total"] == 1 and saved["activeTotal"] == 14
+        row, = saved["items"]
+        assert row["name"] == "Requested Design" and row["modelName"] == "Final Fixture"
+        assert row["previewAssetId"] == "public" and row["previewAssetVersion"] == 2
+        assert tasks(source="text", query="requested")["total"] == 1
+        for query in ("internal label", "retired label", "   no match "):
+            empty = tasks(source="text", query=query)
+            assert not empty["items"] and empty["total"] == 0 and empty["activeTotal"] == 14
+        other = tasks(beta, source="image", query="cell a", status="pending")
+        assert other["total"] == other["activeTotal"] == 1
+        assert [row["id"] for row in other["items"]] == ["other-team"]
+        assert all(
+            row["id"] != "other-team"
+            for row in data(c.get("/api/jobs", headers=headers()))
+        )
+        jobs = data(c.get("/api/jobs", headers=headers()))
+        assert sum(row["status"] == "pending" for row in jobs) == 14
+        assert c.get("/api/tasks", headers=headers(role="judge")).status_code == 401
+        data(c.get("/api/tasks?source=video", headers=headers()), 422)
+        data(c.get("/api/tasks", headers=headers(), params={"query": "x" * 129}), 422)
 
 
 def test_provider_call_does_not_hold_project_write_lock(isolated, monkeypatch):

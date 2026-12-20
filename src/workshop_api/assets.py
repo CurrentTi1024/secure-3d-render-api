@@ -12,6 +12,18 @@ from fastapi import HTTPException
 from .render_client import worker
 from .store import get, put
 
+URDF_SOURCE_TYPES = {
+    "7z": "application/x-7z-compressed",
+    "zip": "application/zip",
+    "urdf": "application/xml",
+}
+
+
+def urdf_source_suffix(data):
+    if data.startswith(bytes.fromhex("37 7a bc af 27 1c")):
+        return "7z"
+    return "zip" if data.startswith(b"PK") else "urdf"
+
 
 def find(items, id):
     for item in items:
@@ -30,7 +42,10 @@ def name_for(s, value, skip=""):
     if not 1 <= len(name) <= 64 or re.search(r'[\\/<>:*?"|\x00-\x1f]', name):
         raise HTTPException(422, "Enter a valid model name.")
     if any(
-        a["name"].casefold() == name.casefold() and a["id"] != skip and not a.get("deleted")
+        a["name"].casefold() == name.casefold()
+        and a["id"] != skip
+        and not a.get("deleted")
+        and not a.get("componentOnly")
         for a in s["assets"]
     ):
         raise HTTPException(409, "This name is already in use in the project.")
@@ -52,13 +67,12 @@ def asset(key, s, name, data, source, calibrated=False):
         original = data
         data = worker("urdf", {"file": original})
         a.update(worker("rig", {"file": original}))
-        zipped = original.startswith(b"PK")
-        suffix, mime = ("zip", "application/zip") if zipped else ("urdf", "application/xml")
+        suffix = urdf_source_suffix(original)
         a["sourceFile"] = "source." + suffix
         a["sourceDigest"] = hashlib.sha256(original).hexdigest()
         save_file(key, a, data)
         a["sourceDimensions"] = a["dimensions"].copy()
-        put(path(key, a) + a["sourceFile"], original, mime)
+        put(path(key, a) + a["sourceFile"], original, URDF_SOURCE_TYPES[suffix])
     else:
         save_file(key, a, data)
     s["assets"].append(a)
@@ -113,6 +127,6 @@ def node(a, x=0):
 
 def visible_asset(s, id):
     a = find(s["assets"], id)
-    if a.get("deleted"):
+    if a.get("deleted") or a.get("componentOnly"):
         raise HTTPException(404, "Object not found in this project.")
     return a

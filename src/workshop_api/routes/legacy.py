@@ -30,6 +30,7 @@ def public(s, role):
         }
         for a in s["assets"]
         if not a.get("deleted")
+        and not a.get("componentOnly")
         and (role == "editor" or (a["source"] == "assembly" and "manifest" not in a))
     ]
     return dict(

@@ -7,7 +7,9 @@ import uuid
 from fastapi import HTTPException
 
 from .assets import find, interaction_file, path, visible_asset
+from .library_categories import library_category
 from .store import get, put
+from .vendor_metadata import library_vendor
 
 
 def archive(key, state, item, *, relocate=True):
@@ -25,7 +27,7 @@ def archive(key, state, item, *, relocate=True):
 
 
 def metadata(a):
-    return {
+    out = {
         k: a[k]
         for k in (
             "id",
@@ -41,6 +43,10 @@ def metadata(a):
         )
         if k in a
     } | {"editable": "manifest" in a}
+    if a["source"] == "library":
+        out["category"] = library_category(a)
+        out["vendor"], out["vendorName"] = library_vendor(a)
+    return out
 
 
 def versioned(s, n):

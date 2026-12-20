@@ -63,6 +63,282 @@ def test_editor(client, tmp_path):
     assert c.get("/api/assets/" + arm["id"] + "/model.glb").status_code == 404
 
 
+
+def test_six_private_versioned_model_previews(client):
+    edit(client, "demo")
+    state = client.get("/api/state").json()["data"]
+    single = state["assets"][0]["id"]
+    edit(client, "submit", name="assembly-sample")
+    assembly = client.get("/api/state").json()["data"]["assets"][-1]["id"]
+    views = ("front", "back", "left", "right", "top", "bottom")
+    for model in single, assembly:
+        images = []
+        for view in views:
+            url = f"/api/preview/{model}/{view}?v=1"
+            response = client.get(url)
+            assert response.headers["content-type"] == "image/png"
+            assert "no-store" in response.headers["cache-control"]
+            assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+            images.append(response.content)
+        assert len(set(images)) > 1
+        assert_result(client.get(f"/api/preview/{model}/front?v=2"), 409)
+        assert_result(client.get(f"/api/preview/{model}/front?v=0"), 422)
+
+    from workshop_api import main as api
+
+    api.app.dependency_overrides[identity] = lambda: ("2027/another/local", "editor")
+    for model in single, assembly:
+        assert_result(client.get(f"/api/preview/{model}/front?v=1"), 404)
+
+
+def test_import_name_is_separate_from_supported_archive_extension(client):
+    from workshop_api import main as api
+
+    for filename, error in [("archive.7z", "Unreadable 7z"), ("archive.zip", "extension")]:
+        response = client.post(
+            "/api/upload",
+            files={"file": (filename, bytes.fromhex("37 7a bc af 27 1c") + b"archive")},
+            data={"name": "My model", "revision": 0},
+        )
+        assert_result(response, 422)
+        assert error in response.json()["message"]
+
+    response = client.post(
+        "/api/upload",
+        files={"file": ("source.glb", api.worker("demo", name="block"))},
+        data={"name": "  single-User defined.URDF.ZIP  ", "revision": 0},
+    )
+    assert_result(response, 200)
+    ident = response.json()["data"]["id"]
+    model = client.get(f"/api/catalog/{ident}").json()["data"]
+    assert model["name"] == "single-User defined"
+
+
+def test_upload_kind_names_and_legacy_compatibility(client):
+    from workshop_api import main as api
+
+    glb = api.worker("demo", name="block")
+    for rev, extra, name in [
+        (0, {}, "Original"),
+        (1, {"kind": "single"}, "SINGLE-Original"),
+        (2, {"kind": "assembly"}, "ASSEMBLY-Original"),
+    ]:
+        result = client.post(
+            "/api/upload",
+            files={"file": ("block.glb", glb)},
+            data={"name": "Original.glb", "revision": rev, **extra},
+        )
+        assert_result(result, 200)
+        receipt = result.json()["data"]
+        assert receipt["revision"] == rev + 1
+        asset = client.get("/api/catalog/" + receipt["id"]).json()["data"]
+        assert asset["name"] == name
+        assert asset["editable"] is (extra.get("kind") == "assembly")
+    result = client.post(
+        "/api/upload",
+        files={"file": ("block.glb", glb)},
+        data={"name": "single-Original", "revision": 3, "kind": "assembly"},
+    )
+    assert_result(result, 409)
+
+
+def import_rig():
+    return (
+        b'<robot name="arm"><link name="base"><visual><geometry>'
+        b'<box size=".1 .1 .1"/></geometry></visual></link>'
+        b'<link name="tip"><visual><origin xyz=".12 0 0"/><geometry>'
+        b'<box size=".2 .03 .03"/></geometry></visual></link>'
+        b'<joint name="wrist" type="revolute"><parent link="base"/><child link="tip"/>'
+        b'<axis xyz="0 0 1"/><limit lower="-1.5" upper="1.5"/></joint></robot>'
+    )
+
+
+@pytest.mark.parametrize("as_zip", [False, True])
+def test_imported_assembly_pins_hidden_native_source(client, tmp_path, as_zip):
+    import io
+    import zipfile
+
+    data = import_rig()
+    if as_zip:
+        handle = io.BytesIO()
+        with zipfile.ZipFile(handle, "w") as archive:
+            archive.writestr("robots/native.urdf", data)
+        data = handle.getvalue()
+    ext = "zip" if as_zip else "urdf"
+    result = client.post(
+        "/api/upload",
+        files={"file": (f"robot.{ext}", data)},
+        data={"name": "assembly-Native", "revision": 0, "kind": "assembly"},
+    )
+    assert_result(result, 200)
+    ident = result.json()["data"]["id"]
+    for scope, total in [("single", 0), ("assembly", 1), ("all", 1), ("published", 0)]:
+        assert client.get(f"/api/catalog?scope={scope}").json()["data"]["total"] == total
+    assert len(client.get("/api/state").json()["data"]["assets"]) == 1
+    draft = client.get(f"/api/drafts/{ident}").json()["data"]
+    scene = draft["scene"]
+    (instance,) = scene["instances"]
+    (source,) = draft["sources"]
+    component = source["id"]
+    assert component != ident
+    assert instance["assetId"] == component and instance["assetVersion"] == 1
+    assert not instance["parentId"] and not instance["linkId"]
+    assert [joint["name"] for joint in source["controls"]] == ["wrist"]
+    assert "sourceFile" not in source
+    assert next(tmp_path.rglob(f"source.{ext}")).read_bytes() == data
+    for endpoint in [
+        f"/api/catalog/{component}",
+        f"/api/preview/{component}/front",
+        f"/api/thumb/{component}?v=1",
+        f"/api/drafts/{component}",
+    ]:
+        assert_result(client.get(endpoint), 404)
+    assert client.get(f"/api/preview/{ident}/front?v=1").headers["content-type"] == "image/png"
+    frame = dict(revision=1, scene=scene, frameSeq=1, view="front", draftId=ident)
+    first = client.post("/api/drafts/frame", json=frame).json()["data"]["image"]
+    instance["joints"]["wrist"] = 1
+    second = client.post("/api/drafts/frame", json=frame).json()["data"]["image"]
+    assert first != second
+    body = dict(
+        expectedRevision=1, kind="assembly", requestId="native-pose", id=ident, scene=scene
+    )
+    saved = client.post("/api/drafts/save", json=body)
+    assert_result(saved, 200)
+    assert saved.json()["data"] == {"id": ident, "version": 2, "revision": 2}
+    reopened = client.get(f"/api/drafts/{ident}").json()["data"]
+    assert reopened["scene"] == scene and reopened["sources"] == [source]
+
+
+@pytest.mark.parametrize("error", ["worker", "revision"])
+def test_assembly_import_rolls_back_all_staged_objects(client, monkeypatch, tmp_path, error):
+    from fastapi import HTTPException
+
+    from workshop_api.routes import catalog
+    from workshop_api.store import project
+
+    real_worker = catalog.worker
+
+    def fail(op, files=None, **opts):
+        if op == "export" and error == "worker":
+            raise HTTPException(503, "Fake renderer interruption.")
+        result = real_worker(op, files, **opts)
+        if op == "export" and error == "revision":
+            with project("2027/demo/local", 0):
+                pass
+        return result
+
+    monkeypatch.setattr(catalog, "worker", fail)
+    result = client.post(
+        "/api/upload",
+        files={"file": ("native.urdf", import_rig())},
+        data={"name": "Interrupted", "revision": 0, "kind": "assembly"},
+    )
+    assert_result(result, 503 if error == "worker" else 409)
+    with project("2027/demo/local") as state:
+        assert state["assets"] == []
+        assert state["revision"] == (1 if error == "revision" else 0)
+    assert not list(tmp_path.rglob("*.glb"))
+    assert not list(tmp_path.rglob("*.urdf"))
+
+
+@pytest.mark.parametrize("kind", ["single", "assembly"])
+def test_sevenzip_import_preserves_private_native_source(client, tmp_path, kind):
+    import io
+
+    py7zr = pytest.importorskip("py7zr")
+    obj = b"v 0 0 0\nv .1 0 0\nv 0 .2 0\nv 0 0 .3\nf 1 2 3\nf 1 4 2\nf 1 3 4\nf 3 2 4\n"
+    xml = import_rig().replace(
+        b'<box size=".1 .1 .1"/>', b'<mesh filename="meshes/body.obj"/>'
+    )
+    out = io.BytesIO()
+    with py7zr.SevenZipFile(out, "w") as archive:
+        archive.writestr(xml, "model/native.urdf")
+        archive.writestr(obj, "model/meshes/body.obj")
+    binary = out.getvalue()
+    result = client.post(
+        "/api/upload",
+        files={"file": ("native.7z", binary)},
+        data={"name": "Model.7z", "revision": 0, "kind": kind},
+    )
+    assert_result(result, 200)
+    ident = result.json()["data"]["id"]
+    assert next(tmp_path.rglob("source.7z")).read_bytes() == binary
+    draft = client.get(f"/api/drafts/{ident}").json()["data"]
+    assert draft["asset"]["name"] == f"{kind.upper()}-Model"
+    assert draft["sources"][0]["controls"][0]["name"] == "wrist"
+    scene = draft["scene"]
+    frame = dict(revision=1, scene=scene, frameSeq=1, view="iso", draftId=ident)
+    first = client.post("/api/drafts/frame", json=frame).json()["data"]["image"]
+    scene["instances"][0]["joints"]["wrist"] = 1
+    second = client.post("/api/drafts/frame", json=frame).json()["data"]["image"]
+    assert first != second
+    assert client.get(f"/api/preview/{ident}/front?v=1").headers["content-type"] == "image/png"
+
+
+@pytest.mark.parametrize("kind", ["single", "assembly"])
+def test_urdf_glb_visual_archive_private_roundtrip(client, tmp_path, kind):
+    import base64
+    import io
+    import zipfile
+
+    from workshop_api import main as api
+
+    visual = api.worker("demo", name="block")
+    xml = import_rig().replace(
+        b'<box size=".2 .03 .03"/>',
+        b'<mesh filename="package://demo_arm/meshes/visual.glb" scale=".2 .2 .2"/>',
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("demo_arm/robot.urdf", xml)
+        bundle.writestr("demo_arm/meshes/visual.glb", visual)
+    source = archive.getvalue()
+    uploaded = client.post(
+        "/api/upload",
+        files={"file": ("demo_arm.zip", source)},
+        data={"name": "Synthetic GLB link", "revision": 0, "kind": kind},
+    )
+    assert_result(uploaded, 200)
+    ident = uploaded.json()["data"]["id"]
+    assert next(tmp_path.rglob("source.zip")).read_bytes() == source
+
+    result = client.get(f"/api/drafts/{ident}")
+    assert_result(result, 200)
+    draft = result.json()["data"]
+    part, = draft["sources"]
+    assert part["links"] == ["base", "tip"]
+    assert [joint["name"] for joint in part["controls"]] == ["wrist"]
+    assert "sourceFile" not in str(draft) and "visual.glb" not in str(draft)
+    assert client.get(f"/api/assets/{ident}/source.zip").status_code == 404
+    preview = client.get(f"/api/preview/{ident}/front?v=1")
+    assert preview.headers["content-type"] == "image/png"
+    assert preview.content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert "no-store" in preview.headers["cache-control"]
+
+    def frame(seq, joint):
+        scene = draft["scene"]
+        scene["instances"][0]["joints"] = {"wrist": joint}
+        shown = client.post(
+            "/api/drafts/frame",
+            json=dict(revision=1, view="iso", frameSeq=seq, draftId=ident, scene=scene),
+        )
+        assert_result(shown, 200)
+        frame = shown.json()["data"]
+        assert frame["frameSeq"] == seq
+        bitmap = base64.b64decode(frame["image"], validate=True)
+        assert bitmap.startswith(b"\x89PNG\r\n\x1a\n")
+        return bitmap
+
+    baseline = frame(1, 0.0)
+    moved = frame(2, 1.0)
+    assert moved != baseline
+    assert frame(3, 1.0) == moved
+    assert frame(4, 0.0) == baseline
+
+    api.app.dependency_overrides[identity] = lambda: ("2027/other/local", "editor")
+    assert_result(client.get(f"/api/preview/{ident}/front?v=1"), 404)
+
+
 def test_permissions(client):
     from workshop_api import main as api
 
@@ -340,6 +616,204 @@ def test_catalog_pages_and_rollback(client, tmp_path):
     assert client.get("/api/catalog?scope=all").status_code == 401
     assert client.get("/api/drafts/0").status_code == 401
 
+
+
+def test_library_vendor_filters_before_pagination(client):
+    from workshop_api.store import project
+
+    key = "2027/demo/local"
+    demo_vendors = (("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma"))
+    with project(key, 0) as db:
+        for i in range(16):
+            vendor, display = demo_vendors[i % 3]
+            db["assets"].append(
+                dict(
+                    id=str(i), version=1, name=f"Reach {i}", source="library",
+                    category="part" if i % 4 == 0 else "arm", vendor=vendor,
+                    vendorName=display, locked=True,
+                )
+            )
+        db["assets"].extend([
+            dict(id="u", version=1, name="Unclassified", source="library", category="arm"),
+            dict(id="p", version=1, name="Private", source="upload", vendor="private"),
+            dict(id="d", version=1, name="Deleted", source="library", vendor="hidden", deleted=True),
+        ])
+
+    def library(**query):
+        response = client.get("/api/catalog", params={"scope": "library", **query})
+        assert_result(response, 200)
+        return response.json()["data"]
+
+    all_vendors = [{"id": value, "name": label} for value, label in demo_vendors]
+    all_vendors.append({"id": "unclassified", "name": "Unspecified"})
+    unfiltered = library()
+    assert unfiltered["total"] == 17 and unfiltered["vendors"] == all_vendors
+    assert len(unfiltered["items"]) == 9 and unfiltered["items"][0]["vendor"] == "unclassified"
+    left = library(vendor=["alpha", "beta"], query="rEaCh")
+    right = library(vendor=["alpha", "beta"], query="rEaCh", page=2)
+    assert left["total"] == right["total"] == 11
+    assert left["vendors"] == right["vendors"] == all_vendors
+    ids = [i["id"] for i in left["items"] + right["items"]]
+    assert ids == [str(i) for i in reversed(range(16)) if i % 3 in (0, 1)]
+    narrowed = library(vendor=["beta", "alpha"], query="Reach 1", category="part")
+    assert [i["id"] for i in narrowed["items"]] == ["12"]
+    assert narrowed["items"][0]["vendorName"] == "Alpha"
+    empty = library(vendor=["nonexistent"], category="gripper", query="missing", page=99)
+    assert empty["total"] == 0 and empty["items"] == [] and empty["vendors"] == all_vendors
+    assert library(vendor=["unclassified"])["total"] == 1
+    assert_result(client.get("/api/catalog?scope=library&vendor=invalid%20slug"), 422)
+    assert_result(client.get("/api/catalog?scope=single&vendor=alpha"), 422)
+
+    assert "vendors" not in client.get("/api/catalog?scope=single").json()["data"]
+    assert "vendor" not in client.get("/api/catalog/p").json()["data"]
+    from workshop_api import main as api
+
+    api.app.dependency_overrides[identity] = lambda: ("2027/other/local", "editor")
+    assert library()["vendors"] == []
+
+
+def test_provision_library_vendor_metadata_and_replay(client, tmp_path):
+    import hashlib
+    import json
+
+    from pydantic import ValidationError
+
+    from workshop_api import main as api
+    from workshop_api.library import provision
+
+    data = api.worker("demo", name="arm")
+    (tmp_path / "fixture.glb").write_bytes(data)
+    record = {
+        "name": "Fixture",
+        "category": "arm",
+        "file": "fixture.glb",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    manifest = tmp_path / "library.json"
+    key = "2027/demo/local"
+
+    def run(extra):
+        manifest.write_text(json.dumps([record | extra]), encoding="utf-8")
+        return provision(key, manifest)
+
+    assert run({}) == 1
+    before = client.get("/api/catalog?scope=library").json()["data"]
+    assert before["vendors"] == [{"id": "unclassified", "name": "Unspecified"}]
+    for invalid in [
+        {"vendor": "known"},
+        {"vendorName": "Known"},
+        {"vendor": "unclassified", "vendorName": "Reserved"},
+        {"vendor": "Known Vendor", "vendorName": "Known Vendor"},
+    ]:
+        with pytest.raises(ValidationError):
+            run(invalid)
+    assert run({"vendor": "known", "vendorName": "Known"}) == 0
+    after = client.get("/api/catalog?scope=library").json()["data"]
+    assert after["vendors"] == [{"id": "known", "name": "Known"}]
+    assert after["revision"] == before["revision"] + 1
+    assert after["items"][0]["id"] == before["items"][0]["id"]
+    assert after["items"][0]["version"] == before["items"][0]["version"]
+    assert run({"vendor": "known", "vendorName": "Known"}) == 0
+    assert run({}) == 0
+    assert client.get("/api/catalog?scope=library").json()["data"] == after
+
+
+def test_library_categories_filter_and_paginate_without_dropping_legacy_assets(client):
+    from workshop_api.store import project
+
+    key = "2027/demo/local"
+    categories = ("arm", "gripper", "part", "quadruped", "dexterous_hand", "tool")
+    with project(key, 0) as state:
+        for index, category in enumerate(categories):
+            state["assets"].append(
+                dict(
+                    id=category,
+                    version=1,
+                    name=f"Fixture {category}",
+                    source="library",
+                    category=category,
+                    vendor="approved",
+                    vendorName="Approved",
+                ),
+            )
+            if category == "quadruped":
+                state["assets"].extend(
+                    dict(id=f"q-{i}", version=1, name=f"Fixture q-{i}", source="library",
+                         category=category, vendor="approved")
+                    for i in range(11)
+                )
+        state["assets"].extend([
+            dict(id="missing", version=1, name="Unsorted", source="library"),
+            dict(id="unknown", version=1, name="Unsorted", source="library", category="old"),
+            dict(id="private", version=1, name="Private", source="upload"),
+        ])
+
+    def library(**query):
+        response = client.get("/api/catalog", params={"scope": "library", **query})
+        assert_result(response, 200)
+        return response.json()["data"]
+
+    for category in categories:
+        payload = library(category=category, query="fixture", vendor=["approved"])
+        assert payload["total"] == (12 if category == "quadruped" else 1)
+        assert all(model["category"] == category for model in payload["items"])
+    first = library(category="quadruped", exclude="q-10")
+    next_page = library(category="quadruped", exclude="q-10", page=2)
+    assert first["total"] == next_page["total"] == 11
+    assert [x["id"] for x in first["items"] + next_page["items"]] == [
+        *(f"q-{i}" for i in reversed(range(10))), "quadruped"
+    ]
+    legacy = library(category="unclassified", exclude="missing")
+    assert [(x["id"], x["category"]) for x in legacy["items"]] == [("unknown", "unclassified")]
+    assert library(category="unclassified")["total"] == 2
+    assert_result(client.get("/api/catalog?scope=library&category=made-up"), 422)
+    assert_result(client.get("/api/catalog?scope=single&category=unclassified"), 422)
+    assert client.get("/api/catalog/unknown").json()["data"]["category"] == "unclassified"
+    assert "category" not in client.get("/api/catalog/private").json()["data"]
+    with project(key) as state:
+        assert next(model for model in state["assets"] if model["id"] == "unknown")["category"] == "old"
+
+
+def test_provision_categories_and_reclassify_same_approved_asset(client, tmp_path):
+    import hashlib
+    import json
+
+    from pydantic import ValidationError
+
+    from workshop_api import main as api
+    from workshop_api.library import provision
+
+    categories = ("arm", "gripper", "part", "quadruped", "dexterous_hand", "tool")
+    glb = api.worker("demo", name="block")
+    (tmp_path / "fixture.glb").write_bytes(glb)
+    manifest = tmp_path / "library.json"
+    key = "2027/demo/local"
+    records = [
+        dict(
+            name=f"Approved {category}",
+            category=category,
+            file="fixture.glb",
+            sha256=hashlib.sha256(glb).hexdigest(),
+        )
+        for category in categories
+    ]
+    manifest.write_text(json.dumps(records), encoding="utf-8")
+    assert provision(key, manifest) == 6
+    initial = client.get("/api/catalog?scope=library").json()["data"]
+    assert {model["category"] for model in initial["items"]} == set(categories)
+    old = next(model for model in initial["items"] if model["category"] == "part")
+    invalid = [records[2] | {"category": "unclassified"}]
+    manifest.write_text(json.dumps(invalid), encoding="utf-8")
+    with pytest.raises(ValidationError):
+        provision(key, manifest)
+    manifest.write_text(json.dumps([records[2] | {"category": "tool"}]), encoding="utf-8")
+    assert provision(key, manifest) == 0
+    current = client.get(f"/api/catalog/{old['id']}").json()["data"]
+    assert current["version"] == old["version"] and current["category"] == "tool"
+    current_page = client.get("/api/catalog?scope=library").json()["data"]
+    assert current_page["total"] == 6 and current_page["revision"] == initial["revision"] + 1
+    assert provision(key, manifest) == 0
+    assert client.get("/api/catalog?scope=library").json()["data"] == current_page
 
 def test_transport_and_business_failures(client):
     assert_result(client.get("/api/state"), 200)
