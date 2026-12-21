@@ -37,6 +37,7 @@ class Claim:
     fence: int
     heartbeat_seconds: int
     source_type: str
+    created_by: str
     payload: dict = field(repr=False)
 
 
@@ -316,7 +317,7 @@ class GenerationQueue:
         return Claim(
             row.id, row.workspace_id, row.job_id, row.attempt_no, row.provider_request_id,
             row.provider_job_id, state, owner, fence, config.heartbeat_seconds,
-            job.source_type, job.input_payload,
+            job.source_type, job.created_by, job.input_payload,
         )
 
     async def _fenced(self, session, claim, *expected):
@@ -336,7 +337,7 @@ class GenerationQueue:
     @staticmethod
     async def _require_current_job(session, row):
         current = (await session.execute(select(
-            jobs.c.current_attempt_no, jobs.c.source_type, jobs.c.input_payload,
+            jobs.c.current_attempt_no, jobs.c.source_type, jobs.c.created_by, jobs.c.input_payload,
         ).where(
             jobs.c.id == row.job_id, jobs.c.workspace_id == row.workspace_id,
         ).with_for_update())).one_or_none()
