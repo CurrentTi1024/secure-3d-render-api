@@ -259,6 +259,43 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             # idempotency key rather than losing the local job or creating a new remote one.
         return {"id": job}
 
+    def task_row(job, j, state, saved_asset=None):
+        row = dict(
+            id=job,
+            name=j["name"],
+            status=state,
+            kind=j["kind"],
+            stage=j.get("stage", state),
+            error=j.get("error"),
+        )
+        if saved_asset is not None:
+            row.update(
+                previewAssetId=saved_asset["id"], previewAssetVersion=saved_asset["version"]
+            )
+            if saved_asset["name"] != j["name"]:
+                row["modelName"] = saved_asset["name"]
+        return row
+
+    @app.get("/api/jobs/{job}")
+    def task_detail(job: str, key=Depends(editor)):
+        with project(key) as s:
+            j = s.get("jobs", {}).get(job)
+            if j is None:
+                raise HTTPException(404, "Generation task not found.")
+            state = "saved" if j["status"] == "succeeded" else j["status"]
+            saved_asset = next(
+                (
+                    a
+                    for a in s["assets"]
+                    if state == "saved"
+                    and a["id"] == j.get("asset")
+                    and not a.get("deleted")
+                    and not a.get("componentOnly")
+                ),
+                None,
+            )
+            return {**task_row(job, j, state, saved_asset), "revision": s["revision"]}
+
     @app.get("/api/tasks")
     def tasks(
         page: int = 1,
@@ -278,6 +315,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             "discarded",
         ):
             raise HTTPException(422, "Unknown task filter or page.")
+
         def search_key(value):
             return unicodedata.normalize("NFKC", value).strip().casefold()
 
@@ -320,22 +358,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
                 total += 1
                 if total <= page_start or len(rows) >= page_size:
                     continue
-                row = dict(
-                    id=job,
-                    name=j["name"],
-                    status=state,
-                    kind=j["kind"],
-                    stage=stage,
-                    error=j.get("error"),
-                )
-                if saved_asset is not None:
-                    row.update(
-                        previewAssetId=saved_asset["id"],
-                        previewAssetVersion=saved_asset["version"],
-                    )
-                    if model_name != j["name"]:
-                        row["modelName"] = model_name
-                rows.append(row)
+                rows.append(task_row(job, j, state, saved_asset))
             return dict(
                 items=rows,
                 total=total,

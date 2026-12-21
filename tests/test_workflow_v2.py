@@ -846,3 +846,40 @@ def test_private_object_storage_outage_does_not_publish_asset(isolated, monkeypa
         data(result, 503)
         assert "Private" not in result.text
         assert data(c.get("/api/state"))["assets"] == []
+
+
+def test_canonical_job_detail_matches_listing_and_project_visibility(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api.auth import identity
+
+    project = "2027/test/task-lookup"
+    current = [project, "editor"]
+    monkeypatch.setitem(api.app.dependency_overrides, identity, lambda: tuple(current))
+    with store.project(project, 0) as state:
+        state["jobs"] = {
+            "saved-job": {
+                "name": "Generated tool",
+                "status": "succeeded",
+                "kind": "text",
+                "asset": "asset-one",
+                "remote": "private-provider-id",
+            }
+        }
+        state["assets"].append({"id": "asset-one", "name": "Renamed", "version": 2})
+    with TestClient(api.app) as client:
+        path = "/api/jobs/saved-job"
+        listing = data(client.get("/api/tasks"))
+        detail = data(client.get(path))
+        assert detail == {**listing["items"][0], "revision": listing["revision"]}
+        assert detail["status"] == "saved" and detail["previewAssetVersion"] == 2
+        assert "remote" not in detail
+        with store.project(project, 1) as state:
+            state["assets"][0]["deleted"] = True
+        hidden = data(client.get(path))
+        assert hidden["status"] == "saved" and hidden["revision"] == 2
+        assert {"previewAssetId", "previewAssetVersion", "modelName"}.isdisjoint(hidden)
+        data(client.get("/api/jobs/missing"), 404)
+        current[0] = "2027/test/another-project"
+        data(client.get(path), 404)
+        current[:] = [project, "judge"]
+        assert client.get(path).status_code == 401

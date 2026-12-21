@@ -57,3 +57,12 @@ the model or changing its geometry version. Unclassified is a read-only fallback
 manifest category; omitting vendor metadata leaves its current value intact.
 Approved models are project-scoped, immutable and dimension-locked. Replaying the same
 manifest does not create duplicates. Browser uploads can write to the standard library only through the verified first-party stock administrator route /library-admin/assets; ordinary model import does not grant this permission.
+
+
+### Canonical task detail
+
+GET /jobs/{id} is an editor-only, read-only lookup for a project task ID. The JSON
+data is the same flat summary row as /tasks, plus the project revision from the
+same snapshot. A missing or different-project task returns business code 404.
+A saved task remains in history after its model is soft-deleted, but the deleted
+model's preview ID, version and display name are omitted.
