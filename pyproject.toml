@@ -16,6 +16,7 @@ where = ["src"]
 
 [project.optional-dependencies]
 test = ["pytest", "ruff"]
+atomic-storage = ["boto3==1.45.5", "botocore==1.45.5"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
