@@ -1,0 +1,103 @@
+"""Opt-in PostgreSQL connection manager for the new repository layer."""
+import ssl
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+
+from sqlalchemy import text
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+PHASE1_REVISION = "0002_workshop_expand"
+
+
+@dataclass(frozen=True)
+class DatabaseProfile:
+    pool_size: int
+    max_overflow: int
+    pool_timeout: float = 3
+    connect_timeout: float = 5
+    statement_timeout_ms: int = 15_000
+    lock_timeout_ms: int = 3_000
+    idle_in_tx_timeout_ms: int = 20_000
+
+    def __post_init__(self):
+        if not (1 <= self.pool_size <= 100 and 0 <= self.max_overflow <= 100
+                and 0 < self.pool_timeout <= 60 and 0 < self.connect_timeout <= 60
+                and 0 < self.lock_timeout_ms <= self.statement_timeout_ms <= 120_000
+                and 0 < self.idle_in_tx_timeout_ms <= 120_000):
+            raise ValueError("PostgreSQL connection settings are outside safe bounds.")
+
+
+API_PROFILE = DatabaseProfile(pool_size=4, max_overflow=1)
+WORKER_PROFILE = DatabaseProfile(pool_size=2, max_overflow=0)
+MIGRATION_PROFILE = DatabaseProfile(
+    pool_size=1, max_overflow=0, statement_timeout_ms=120_000, lock_timeout_ms=60_000,
+)
+
+
+def connection_options(
+    dsn: str, profile: DatabaseProfile, *, ca_file: str | None = None,
+    allow_local_plaintext: bool = False,
+) -> tuple[URL, dict]:
+    try:
+        url = make_url(dsn)
+    except ArgumentError:
+        raise ValueError("Invalid PostgreSQL connection URL.") from None
+    if url.drivername not in {"postgresql", "postgresql+asyncpg"}:
+        raise ValueError("Expected a PostgreSQL connection URL.")
+    if url.query or not url.host or not url.database:
+        raise ValueError("Use an explicit PostgreSQL host and database, without DSN query options.")
+    if allow_local_plaintext:
+        if ca_file or url.host not in {"127.0.0.1", "::1", "localhost"}:
+            raise ValueError("Plain PostgreSQL connections are restricted to local tests.")
+        tls = False
+    else:
+        tls = ssl.create_default_context(cafile=ca_file)
+    return url.set(drivername="postgresql+asyncpg"), {
+        "timeout": profile.connect_timeout,
+        "ssl": tls,
+        "server_settings": {
+            "timezone": "UTC",
+            "search_path": "public",
+            "statement_timeout": str(profile.statement_timeout_ms),
+            "lock_timeout": str(profile.lock_timeout_ms),
+            "idle_in_transaction_session_timeout": str(profile.idle_in_tx_timeout_ms),
+        },
+    }
+
+
+class AsyncDatabase:
+    """Create once per API/Worker process, dispose on shutdown; no schema writes."""
+
+    def __init__(
+        self, dsn: str, profile: DatabaseProfile = API_PROFILE, *, ca_file: str | None = None,
+        allow_local_plaintext: bool = False,
+    ):
+        url, options = connection_options(
+            dsn, profile, ca_file=ca_file, allow_local_plaintext=allow_local_plaintext,
+        )
+        self.engine = create_async_engine(
+            url, connect_args=options, pool_pre_ping=True, hide_parameters=True, echo=False,
+            pool_size=profile.pool_size, max_overflow=profile.max_overflow,
+            pool_timeout=profile.pool_timeout,
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def transaction(self):
+        """A new, bounded AsyncSession and transaction for one DB operation."""
+        async with self._sessions.begin() as session:
+            yield session
+
+    async def check_schema(self):
+        """Readiness only; mismatch blocks callers, never initializes the database."""
+        async with self.transaction() as session:
+            revisions = set((await session.scalars(text(
+                "SELECT version_num FROM public.alembic_version",
+            ))).all())
+            if revisions != {PHASE1_REVISION}:
+                raise RuntimeError("Workshop PostgreSQL schema revision is incompatible.")
+
+    async def dispose(self):
+        await self.engine.dispose()
