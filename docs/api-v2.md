@@ -66,3 +66,21 @@ data is the same flat summary row as /tasks, plus the project revision from the
 same snapshot. A missing or different-project task returns business code 404.
 A saved task remains in history after its model is soft-deleted, but the deleted
 model's preview ID, version and display name are omitted.
+
+
+### Robot Library facets and references
+
+GET /catalog?scope=library keeps its global vendors list and also returns
+vendorFacets matching the selected category and search, independent of vendor
+selection and pagination. Both contain id/name pairs.
+
+POST /library-admin/assets accepts optional multipart referenceUrl. To edit
+or clear a reference without uploading a new model, POST
+/library-admin/assets/{id}/reference with {referenceUrl,expectedRevision};
+a null URL clears the link. This returns {id,referenceUrl,revision}. The change
+does not rerender or create a model version. Both writes require the trusted
+gateway's administrator attestation in the owning project. The API validates
+absolute HTTP(S) links and never fetches them; HTTPS is preferred.
+
+GET /catalog and GET /tasks accept pageSize=9 (default), 18, or 36. Counts,
+revision, and facets cover the matching set independently of pagination.

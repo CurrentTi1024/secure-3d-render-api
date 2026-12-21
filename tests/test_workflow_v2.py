@@ -883,3 +883,95 @@ def test_canonical_job_detail_matches_listing_and_project_visibility(isolated, m
         data(client.get(path), 404)
         current[:] = [project, "judge"]
         assert client.get(path).status_code == 401
+
+
+def test_catalog_vendor_facets_reference_lifecycle(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api import auth
+    from workshop_api.library_taxonomy import create_option
+    from workshop_api.routes import library_taxonomy
+
+    key, other = "2027/test/refs", "2027/test/other-refs"
+    token = "trusted-library-reference-test-token"
+    monkeypatch.setattr(auth, "DEMO", False)
+    monkeypatch.setenv("GATEWAY_TOKEN", token)
+    editor = {
+        "X-Workshop": "1", "X-Gateway-Token": token,
+        "X-Workshop-Project": key, "X-Workshop-Role": "editor",
+    }
+    admin = {**editor, "X-Workshop-Library-Admin": "1"}
+    with store.project(key, 0) as state:
+        for name in ("Alpha", "Beta", "Hidden"):
+            create_option(state, "vendor", name)
+        for ident, source, vendor, category, deleted in (
+            ("a", "library", "alpha", "arm", False),
+            ("b", "library", "beta", "gripper", False),
+            ("c", "library", "hidden", "arm", True),
+        ):
+            state["assets"].append(dict(id=ident, name=f"Fixture {vendor}", source=source,
+                                        vendor=vendor, category=category, version=1, deleted=deleted))
+    monkeypatch.setattr(library_taxonomy, "asset", lambda *a, **kw: {
+        "id": "new-model", "name": a[2], "source": "library", "version": 1
+    })
+    with TestClient(api.app) as c:
+        catalog = "/api/catalog?scope=library"
+        filtered = data(c.get(catalog + "&category=arm&vendor=beta&page=9", headers=editor))
+        assert not filtered["items"] and [v["id"] for v in filtered["vendorFacets"]] == ["alpha"]
+        searched = data(c.get(catalog + "&query=beta", headers=editor))
+        assert [v["id"] for v in searched["vendorFacets"]] == ["beta"]
+        everything = data(c.get(catalog, headers=editor))
+        assert [v["id"] for v in everything["vendorFacets"]] == ["alpha", "beta"]
+        assert "referenceUrl" not in data(c.get("/api/catalog/a", headers=editor))
+        ref = "/api/library-admin/assets/a/reference"
+        url = "https://example.invalid/product"
+        body = {"referenceUrl": url, "expectedRevision": 1}
+        data(c.post(ref, json=body, headers=editor), 403)
+        data(c.post(ref, json=body, headers={**admin, "X-Workshop-Project": other}), 404)
+        data(c.post(ref, json={**body, "referenceUrl": "/relative"}, headers=admin), 422)
+        assert data(c.post(ref, json=body, headers=admin)) == {
+            "id": "a", "referenceUrl": url, "revision": 2
+        }
+        model = data(c.get("/api/catalog/a", headers=editor))
+        assert model["referenceUrl"] == url and model["version"] == 1
+        stock = data(c.get(catalog + "&category=arm", headers=editor))["items"]
+        assert stock[0]["referenceUrl"] == url
+        data(c.post(ref, json=body, headers=admin), 409)
+        assert data(c.post(ref, json={"referenceUrl": None, "expectedRevision": 2},
+                           headers=admin))["revision"] == 3
+        assert "referenceUrl" not in data(c.get("/api/catalog/a", headers=editor))
+        upload = "/api/library-admin/assets"
+        form = {"name": "New Fixture", "vendorId": "alpha", "category": "arm",
+                "requestId": "with-reference", "revision": 3}
+        files = {"file": ("fixture.glb", b"glTF dummy")}
+        data(c.post(upload, data={**form, "referenceUrl": "ftp://example.invalid/file"},
+                    files=files, headers=admin), 422)
+        data(c.post(upload, data={**form, "referenceUrl": url}, files=files, headers=admin))
+        assert data(c.get("/api/catalog/new-model", headers=editor))["referenceUrl"] == url
+        data(c.post(upload, data=form, files=files, headers=admin), 409)
+
+
+def test_page_sizes_filter_counts_and_page_boundaries(isolated, monkeypatch):
+    api, store = isolated
+    from workshop_api.auth import identity
+
+    key = "2027/test/page-size"
+    monkeypatch.setitem(api.app.dependency_overrides, identity, lambda: (key, "editor"))
+    with store.project(key, 0) as state:
+        for n in range(42):
+            name = "Match" if n < 39 else "Excluded"
+            state["assets"].append(dict(id=str(n), name=f"{name} {n}", source="library",
+                                        vendor="alpha", category="arm", version=1))
+            state.setdefault("jobs", {})[str(n)] = dict(name=f"{name} {n}", status="pending",
+                                                       kind="text", stage="queued")
+    with TestClient(api.app) as client:
+        for route in ("/api/catalog?scope=library&query=match", "/api/tasks?query=match"):
+            default = data(client.get(route))
+            assert default["pageSize"] == 9 and len(default["items"]) == 9
+            for size, page, expected in [(18, 2, 18), (18, 3, 3), (36, 1, 36),
+                                         (36, 2, 3), (36, 3, 0)]:
+                result = data(client.get(route + f"&pageSize={size}&page={page}"))
+                assert len(result["items"]) == expected and result["pageSize"] == size
+                assert result["total"] == 39 and result["revision"] == default["revision"]
+                for field in ("counts", "vendorFacets"):
+                    assert result.get(field) == default.get(field)
+            data(client.get(route + "&pageSize=99"), 422)

@@ -163,6 +163,7 @@ def catalog(
     exclude: str = "",
     category: str | None = Query(default=None, max_length=64),
     page: int = 1,
+    pageSize: int = Query(default=9),
     vendor: list[str] | None = Query(default=None),
     who=Depends(identity),
 ):
@@ -171,6 +172,8 @@ def catalog(
         raise HTTPException(401)
     if page < 1:
         raise HTTPException(422)
+    if pageSize not in (9, 18, 36):
+        raise HTTPException(422, "Page size must be 9, 18, or 36.")
     if vendor and (
         scope != "library"
         or len(vendor) > 100
@@ -181,6 +184,7 @@ def catalog(
     matching_name = query.strip().casefold()
     with project(key) as s:
         matches = []
+        vendor_facets = {}
         categories = category_choices(s) if scope == "library" else BUILTIN_CATEGORIES
         vendors = vendor_choices(s) if scope == "library" else {}
         if category is not None and category not in categories:
@@ -191,8 +195,6 @@ def catalog(
             if scope == "library":
                 if a["source"] != "library":
                     continue
-                if selected_vendors and library_vendor(a)[0] not in selected_vendors:
-                    continue
             assigned_category = (
                 library_category(a, categories) if scope == "library" else a.get("category")
             )
@@ -202,6 +204,11 @@ def catalog(
                 or matching_name not in a["name"].casefold()
             ):
                 continue
+            if scope == "library":
+                vendor_id, fallback = library_vendor(a)
+                vendor_facets[vendor_id] = vendors.get(vendor_id, fallback)
+                if selected_vendors and vendor_id not in selected_vendors:
+                    continue
             if scope == "published":
                 if a["source"] == "assembly" and "manifest" not in a:
                     matches.append(metadata(a))
@@ -214,16 +221,17 @@ def catalog(
                     else metadata(a, categories, vendors)
                 )
         response = dict(
-            items=matches[(page - 1) * 9 : page * 9],
+            items=matches[(page - 1) * pageSize : page * pageSize],
             total=len(matches),
             page=page,
-            pageSize=9,
+            pageSize=pageSize,
             revision=s["revision"],
             demo=DEMO and not s["assets"],
         )
         if scope == "library":
             response["categories"] = option_rows(categories, preserve_builtin_order=True)
             response["vendors"] = option_rows(vendors)
+            response["vendorFacets"] = option_rows(vendor_facets)
         return response
 
 

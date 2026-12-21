@@ -48,6 +48,8 @@ def metadata(a, categories=None, vendors=None):
         ident, label = library_vendor(a)
         out["vendor"] = ident
         out["vendorName"] = (vendors or {}).get(ident, label)
+        if a.get("referenceUrl"):
+            out["referenceUrl"] = a["referenceUrl"]
     return out
 
 

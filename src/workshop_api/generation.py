@@ -299,11 +299,14 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
     @app.get("/api/tasks")
     def tasks(
         page: int = 1,
+        pageSize: int = Query(default=9),
         status: str = "",
         source: Literal["", "image", "text"] = "",
         query: str = Query(default="", max_length=128),
         key=Depends(editor),
     ):
+        if pageSize not in (9, 18, 36):
+            raise HTTPException(422, "Page size must be 9, 18, or 36.")
         if page < 1 or status not in (
             "",
             "pending",
@@ -320,7 +323,7 @@ def install(app, editor, project, asset, name_for, worker, asset_path, node):
             return unicodedata.normalize("NFKC", value).strip().casefold()
 
         keyword = search_key(query)
-        page_size = 9
+        page_size = pageSize
         page_start = (page - 1) * page_size
         with project(key) as s:
             rows = []

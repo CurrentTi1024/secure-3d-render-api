@@ -2,9 +2,10 @@
 
 import hashlib
 import json
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from .. import auth
 from ..assets import asset, name_for
@@ -79,6 +80,48 @@ class _ReplayedUpload(Exception):
         self.response = response
 
 
+_reference_adapter = TypeAdapter(AnyHttpUrl)
+
+
+def reference_url(value):
+    if value is None or not value.strip():
+        return None
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 or c == chr(92) for c in value):
+        raise HTTPException(422, "Reference URL must be an absolute HTTP or HTTPS URL.")
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+            raise ValueError("Invalid reference URL")
+        return str(_reference_adapter.validate_python(value))
+    except (ValueError, ValidationError):
+        raise HTTPException(422, "Reference URL must be an absolute HTTP or HTTPS URL.") from None
+
+
+class ReferenceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    referenceUrl: str | None = Field(max_length=2048)
+    expectedRevision: int = Field(ge=0)
+
+
+@router.post("/api/library-admin/assets/{id}/reference")
+def update_reference(id: str, body: ReferenceUpdate, key=Depends(library_admin)):
+    reference = reference_url(body.referenceUrl)
+    with project(key, generation_only=True) as state:
+        item = next((a for a in state["assets"] if a["id"] == id and a["source"] == "library"
+                     and not a.get("deleted") and not a.get("componentOnly")), None)
+        if item is None:
+            raise HTTPException(404, "Robot Library model not found.")
+        if state["revision"] != body.expectedRevision:
+            raise HTTPException(409, "The project has changed. Refresh before saving.")
+        if reference != item.get("referenceUrl"):
+            if reference is None:
+                item.pop("referenceUrl", None)
+            else:
+                item["referenceUrl"] = reference
+            state["revision"] += 1
+        return {"id": id, "referenceUrl": reference, "revision": state["revision"]}
+
+
 @router.post("/api/library-admin/assets")
 def upload_asset(
     file: UploadFile,
@@ -87,14 +130,17 @@ def upload_asset(
     category: str = Form(min_length=1, max_length=64),
     revision: int = Form(ge=0),
     requestId: str = Form(pattern=r"^[a-zA-Z0-9_-]{1,64}$"),
+    referenceUrl: str | None = Form(default=None, max_length=2048),
     key=Depends(library_admin),
 ):
+    reference = reference_url(referenceUrl)
     _, raw = read_upload(file)
     name = name_for({"assets": []}, display_name(name))
     digest = hashlib.sha256(raw).hexdigest()
-    signature = hashlib.sha256(
-        json.dumps([name, vendorId, category, digest], ensure_ascii=False).encode()
-    ).hexdigest()
+    identity = [name, vendorId, category, digest]
+    if reference is not None:
+        identity.append(reference)
+    signature = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
 
     def replay(state):
         previous = state.get("libraryUploads", {}).get(requestId)
@@ -128,6 +174,8 @@ def upload_asset(
                 vendorName=vendors[vendorId],
                 libraryEntry=[candidate["name"], category, digest],
             )
+            if reference is not None:
+                candidate["referenceUrl"] = reference
             response = {"id": candidate["id"], "revision": revision + 1}
             with project(key, generation_only=True) as latest:
                 previous = replay(latest)
