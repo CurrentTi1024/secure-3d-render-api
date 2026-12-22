@@ -119,10 +119,10 @@ class RenderRobotUploadValidator:
         self.display_proxy = display_proxy
         self.capacity = CapacityLimiter(concurrent)
 
-    async def validate(self, upload: bytes) -> ValidatedRobot:
-        return await to_thread.run_sync(self._validate, upload, limiter=self.capacity)
+    async def validate(self, upload: bytes, *, cache_scope: str | None = None) -> ValidatedRobot:
+        return await to_thread.run_sync(self._validate, upload, cache_scope, limiter=self.capacity)
 
-    def _validate(self, upload: bytes) -> ValidatedRobot:
+    def _validate(self, upload: bytes, cache_scope: str | None = None) -> ValidatedRobot:
         fmt = _detect(upload)
         try:
             if fmt == "glb":
@@ -137,6 +137,8 @@ class RenderRobotUploadValidator:
                 options["rigs"] = [_ALIAS]
             if self.display_proxy:
                 options["interactionProxy"] = True
+                if cache_scope is not None:
+                    options["cacheScope"] = cache_scope
                 six = self.client.call("preview-six", {_ALIAS: upload}, **options)
                 validate_render_data("preview-six", six, interaction_proxy=True)
                 # New display prepass bounds are measured using original geometry;

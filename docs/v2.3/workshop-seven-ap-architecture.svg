@@ -103,6 +103,11 @@
 <text x="1305" y="298" class="cn role">GLB/URDF · 位姿、關節、量測、draw PNG</text>
 <text x="1305" y="325" class="cn tech">無 Job queue，不負責 AI 生成六圖</text>
 
+<!-- optional cache; separate bucket and not a new AP -->
+<path d="M1486 352v16" class="line" stroke="#14856f" stroke-dasharray="4 3" marker-end="url(#green)"/>
+<rect x="1284" y="369" width="404" height="34" rx="10" fill="#e8f5f1" stroke="#14856f" stroke-dasharray="5 4"/>
+<text x="1486" y="391" text-anchor="middle" class="cn minor" fill="#14856f">選配：獨立 MinIO 降面快取（預設關閉）</text>
+
 <!-- image worker -->
 <rect x="566" y="470" width="329" height="153" rx="17" class="card"/>
 <rect x="583" y="487" width="48" height="48" rx="12" fill="#7761c8"/>

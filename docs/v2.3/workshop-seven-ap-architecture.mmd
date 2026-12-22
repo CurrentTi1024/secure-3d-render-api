@@ -15,6 +15,7 @@ flowchart LR
   end
   P[("PostgreSQL · 9 tables<br/>Job/attempt、全域與來源配額<br/>隊伍、資產、library、共同設定")]
   M[("Private MinIO<br/>input、model、6 view、assembly<br/>同 assetId 邏輯原子替換")]
+  C[("Optional derived-only MinIO bucket<br/>HMAC / TLS / lifecycle<br/>Default off")];
   F -->|"同源導航／身份"| G
   G -->|"第一方 POST + Bearer"| B
   G -.->|"A 6 POST：互動分割<br/>不轉發 Token；ACL/限流"| I
@@ -22,6 +23,7 @@ flowchart LR
   B <-->|"短交易，寫入待執行 Job"| P
   IW <-->|"認領、lease、fence、狀態／配額"| P
   TW <-->|"認領、lease、fence、狀態／配額"| P
+  R -.->|"僅降面顯示 proxy，非原始幾何"| C
   IW <-->|"B execute / receipt<br/>同一 attempt UUID，無盲重送"| I
   TW <-->|"私有 Text provider adapter<br/>待正式服務聯調"| T
   B <-->|"私有 SDK：輸入 / 已存資產 / 組裝 / PNG"| M
@@ -34,4 +36,4 @@ flowchart LR
   classDef storage fill:#e8f5f1,stroke:#14856f,color:#163e36
   class F,B,R ui
   class IW,TW,I,T worker
-  class P,M storage
+  class P,M,C storage

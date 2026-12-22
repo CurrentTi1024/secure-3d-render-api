@@ -471,6 +471,8 @@ def test_native_archive_calibration_and_pins():
                 assert selected["localRight"] != selected["right"]
                 png_ok(base64.b64decode(selected["layerBase64"], validate=True), (1000, 700))
                 before_save = frame(scene, 7)
+                api_failure("editor/frame", {"scene": scene, "view": "iso", "frameSeq": 70,
+                    "cacheScope": str(w2)}, (422,))
                 assembly = post(
                     "editor/save",
                     {
@@ -529,6 +531,42 @@ def test_native_archive_calibration_and_pins():
                 reopened_after_delete = post("editor/open", {"assetId": assembly["id"]})
                 assert frame(reopened_after_delete["scene"], 9) == pinned_frame
                 all_previews(assembly["id"], assembly["revision"])
+                # Reuse one previously saved assembly twice in a new assembly.
+                # New instance IDs/parents must be remapped while old pin IDs and
+                # original joint/mesh revisions remain authoritative, even though
+                # the individual workspace assets were soft-deleted above.
+                nested_scene = {"schemaVersion": 1, "instances": []}
+                original_instances = reopened_after_delete["scene"]["instances"]
+                for group in range(2):
+                    remap = {n["id"]: uuid4().hex for n in original_instances}
+                    for n in original_instances:
+                        item = {**n, "id": remap[n["id"]], "positionMm": list(n["positionMm"])}
+                        if n.get("parentId"):
+                            item["parentId"] = remap[n["parentId"]]
+                        else:
+                            item["positionMm"][1] += 1300 * group
+                        nested_scene["instances"].append(item)
+                nested_frame = frame(nested_scene, 91)
+                nested = post("editor/save", {
+                    "kind": "assembly", "name": "Repeated native assembly",
+                    "requestId": str(uuid4()), "scene": nested_scene,
+                })
+                nested_deps = stored(nested["id"])["assembly_dependencies"]
+                assert len(nested_deps) == len(saved)  # each source stored only once
+                assert all(len(d["instanceIds"]) == 2 for d in nested_deps)
+                assert {i for d in nested_deps for i in d["instanceIds"]} == {
+                    n["id"] for n in nested_scene["instances"]
+                }
+                for d in nested_deps:
+                    source_raw = next(raw for ident, rev, raw, _ in saved if ident == d["assetId"] and rev == d["assetRevision"])
+                    assert s3_bytes(d) == source_raw
+                nested_open = post("editor/open", {"assetId": nested["id"]})["scene"]
+                assert frame(nested_open, 92) == nested_frame
+                for item in nested_open["instances"]:
+                    assert item["pin"]["assemblyId"] == nested["id"]
+                    assert item["pin"]["instanceId"] == item["id"]
+                assert len([n for n in nested_open["instances"] if n.get("parentId")]) == 2
+                api_failure("editor/open", {"assetId": nested["id"]}, (403, 404), auth=two)
                 edited_scene = reopened_after_delete["scene"]
                 edited_scene["instances"][2]["positionMm"][0] += 130
                 changed_frame = frame(edited_scene, 10)
@@ -550,6 +588,7 @@ def test_native_archive_calibration_and_pins():
                 reopened_after_replace = post("editor/open", {"assetId": assembly["id"]})
                 assert frame(reopened_after_replace["scene"], 11) == changed_frame
                 all_previews(assembly["id"], superseding["revision"])
+                assert frame(post("editor/open", {"assetId": nested["id"]})["scene"], 93) == nested_frame
                 api_failure("editor/open", {"assetId": assembly["id"]}, (403, 404), auth=two)
         finally:
             if created_bucket:

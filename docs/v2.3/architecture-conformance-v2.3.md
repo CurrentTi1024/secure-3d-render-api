@@ -30,10 +30,13 @@
 
 ## 3. 架構 Review 修正及不可跳過的差異
 
-- 歷史 `projects(id,body)` 以及已廢棄 phase-one schema 不是新 runtime 的資料來源。實際 Alembic 在 `workshop` 建九表；`public.projects` 保留 inert legacy。舊資料存在時，要官方唯一 team ID 映射、完整 MinIO object hash inventory、dry run、凍結舊寫入、對帳、灰度和回滾；架構不授權自動把未知舊記錄改為新團隊資料。既有 offline `legacy_inventory.py` 可計數與隔離資料差異。新增 `v23_preflight.py` 在舊 projects 有資料而未配置已驗收對帳報告 SHA 時拒絕正式 API／Worker 啟動；不宣稱完成內容遷移。
+- 歷史 `projects(id,body)` 與 phase-one public 表保留唯讀、並非新 runtime 資料來源。保留歷史 Alembic 0002，V2.3 九張業務表在獨立 `workshop` namespace；`0003_legacy_cutover_guard` 只新增固定 `SECURITY DEFINER` 數值盤點函式，撤回 PUBLIC EXECUTE，DBA 明確授權 runtime 執行而非舊表 SELECT。非空 legacy 必須由部署方交付 SHA 對應的 bounded JSON 對帳報告，CLI 驗證精確盤點，啟動/readiness 檢查凍結來源及目標基線。保留所有原資料，不自動搬移；官網唯一 team ID 映射、MinIO SHA 核對、停寫、rollback dry run 均是正式 cutover gate。
 - 工作台角色權限來自可信官網。此前僅假設資料表已有隊員，現增加 `v23_roster_sync` 明確的官方 adapter 入口，不以個別 token 推斷整隊名單。部署負責人必須提供官方 verified roster 與 token verifier。
 - 初次匯入、Robot Library 上傳、初次組裝：原本 MinIO 寫入前缺 durable reservation，會遺留不明孤兒。修正後以 existing nine table 內 typed owner/fence/lease/prefix/expiry，候選路徑各 fence 唯一，過期/取消/ACK lost 可恢復、GC 僅精確 prefix，ready 前不查見、不發布。對早於 V2.3 的歷史孤兒，只有 operator 安全 inventory；不盲掃刪除。
 - Worker 對外慢速回應設總 deadline、reject compressed unexpected output、巨大進度及 malformed state 不得殺死進程；未確認結果不釋放、不盲目新 UUID。真 producer receipt/idempotency 仍需聯調。
 - 4×1 CPU/1GiB dense 測試發現 inflight=3 在 4 RPS OOM，需 default1 + profile/測試相符；高面數策略未經實際品質、memory、P95、full-fidelity verify 不提高硬上限。使用者端必須區分近似互動和正式量測。
 - 生產 Docker 預設入口為 V2.3，舊 `main:app` 不允許成為正式部署命令；正式 gateway exact route ACL 禁止外部呼叫 private render、reconstruction、health/ready。舊 UI route adapter 只映射新 POST，不允許偷偷 fallback 舊服務。
 - 對外依賴特別列入 release gates：SSO/roster、兩個 producer、企業 MinIO 的 conditional PUT/version/ACL 支援、目標 K8s 四副本持續負載、舊資料遷移與安全審核。見 `implementation-verification-v2.3.md`。
+
+- 選配跨 Pod cache：私有 Render `cacheScope` 僅由授權 backend workspace UUID 產生，瀏覽端不可傳入；本機與持久 display proxy/stat cache 按 scope 隔離，HMAC 衍生鍵不含原始路徑或 UUID 明文。獨立 MinIO bucket、TLS、受限前綴權限、過期及 cold fallback；預設關閉。實際本機 TLS+STS 七 Pod 場景和跨隊伍相同來源不命中通過。URDF 7z 原有 archive cache 的同 Pod 時序差異仍記錄，非原始 geometry 外洩。
+- API 新增安全錯誤 envelope、request ID 及限定路徑的耗時/HTTP/business code 日誌，Worker queue SQL 於獨立 PG 執行驗證；請在公司現有監控中接上 dashboard 和警報，不額外增加第八個 AP。

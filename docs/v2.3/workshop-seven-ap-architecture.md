@@ -22,6 +22,7 @@ flowchart LR
   end
   P[("PostgreSQL · 9 tables<br/>Job/attempt、全域與來源配額<br/>隊伍、資產、library、共同設定")]
   M[("Private MinIO<br/>input、model、6 view、assembly<br/>同 assetId 邏輯原子替換")]
+  C[("Optional derived-only MinIO bucket<br/>HMAC / TLS / lifecycle<br/>Default off")];
   F -->|"同源導航／身份"| G
   G -->|"第一方 POST + Bearer"| B
   G -.->|"A 6 POST：互動分割<br/>不轉發 Token；ACL/限流"| I
@@ -29,6 +30,7 @@ flowchart LR
   B <-->|"短交易，寫入待執行 Job"| P
   IW <-->|"認領、lease、fence、狀態／配額"| P
   TW <-->|"認領、lease、fence、狀態／配額"| P
+  R -.->|"僅降面顯示 proxy，非原始幾何"| C
   IW <-->|"B execute / receipt<br/>同一 attempt UUID，無盲重送"| I
   TW <-->|"私有 Text provider adapter<br/>待正式服務聯調"| T
   B <-->|"私有 SDK：輸入 / 已存資產 / 組裝 / PNG"| M
@@ -41,8 +43,7 @@ flowchart LR
   classDef storage fill:#e8f5f1,stroke:#14856f,color:#163e36
   class F,B,R ui
   class IW,TW,I,T worker
-  class P,M storage
-
+  class P,M,C storage
 ```
 
 ## 功能與責任（七個 AP，不含 Gateway 與資料服務）
@@ -64,3 +65,6 @@ flowchart LR
 **狀態**：AI 模型確認 delivering / 可信 succeeded / failed 才釋放計算名額；七檔案實際核驗完成才顯示待驗收。未知回執保留名額、依契約對帳，不重建新 UUID。
 
 **驗收邊界**：本機驗收及壓測證據依 `implementation-verification-v2.3.md`。此圖不是正式官網身份、模型服務、公司 MinIO 和目標 K8s 已驗收的聲明。完整 API 見 [Image2CAD](Image2CAD_API_v2.3.md)、[Platform/Render](workshop-platform-api-v2.3.md)，PG ERD 與任務狀態機見 [PG V2.3](workshop-pg-v2.3.md)。
+
+
+**選配跨 Pod 降面快取**：僅 Render 使用獨立 MinIO bucket 的衍生顯示 GLB（workspace UUID 隔離 / HMAC / TLS / 最小權限 / lifecycle），不讀寫主資產 bucket、不改動原始幾何。預設關閉；本機隊伍隔離與 TLS/IAM 測試通過；企業 IAM、TLS、實際負載核准後才啟用。它不是第八個 AP。

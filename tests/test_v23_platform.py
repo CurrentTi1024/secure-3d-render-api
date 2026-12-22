@@ -29,6 +29,7 @@ class FakeRender:
     """Deterministic transport substitute. This tests real DB/storage, not native VTK."""
 
     def __init__(self):
+        self.display_scopes = []
         buf = io.BytesIO()
         Image.new("RGBA", (512, 360), (30, 90, 210, 255)).save(buf, "PNG")
         self.png = base64.b64encode(buf.getvalue()).decode()
@@ -43,6 +44,8 @@ class FakeRender:
         )
 
     def call(self, action, files=None, **opts):
+        if action in ("frame", "preview-six") and opts.get("interactionProxy"):
+            self.display_scopes.append(opts.get("cacheScope"))
         if action == "inspect":
             return {"dimensions": [100.0, 80.0, 50.0]}
         if action in ("resize", "export", "urdf"):
@@ -216,6 +219,7 @@ def test_v23_platform_disposable():
                 f = {"file": ("fixture.glb", raw, "model/gltf-binary")}
                 a = await call("asset/import", token="alice", files=f, data=form)
                 assert a == await call("asset/import", token="alice", files=f, data=form)
+                assert render.display_scopes[-1] == str(ids[0])
                 assert (await call("asset/list", {"scope": "single"}))["total"] == 1
                 assert (await call("asset/list", {"scope": "single"}, token="bob"))[
                     "total"
@@ -234,6 +238,13 @@ def test_v23_platform_disposable():
                     code=401,
                 )
                 sc = (await call("editor/open", {"assetId": a["id"]}))["scene"]
+                count = len(render.display_scopes)
+                spoof = await client.post(
+                    "/api/v1/editor/frame", headers={"Authorization": "Bearer alice"},
+                    json={"frameSeq": 0, "scene": sc, "view": "front", "cacheScope": str(ids[1])},
+                )
+                # This fixture mounts routers into vanilla FastAPI (not V23Boundary).
+                assert spoof.status_code == 422 and len(render.display_scopes) == count
                 frame = await call(
                     "editor/frame",
                     {
@@ -253,6 +264,7 @@ def test_v23_platform_disposable():
                         "scene": sc,
                     },
                 )
+                assert render.display_scopes[-1] == str(ids[0])
                 opened = await call("editor/open", {"assetId": assembly["id"]})
                 assert opened["scene"]["instances"][0]["pin"]["assemblyId"] == assembly["id"]
                 replace = {

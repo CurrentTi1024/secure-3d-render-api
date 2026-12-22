@@ -53,7 +53,7 @@
 - 保存 assembly.json + pinned original dependencies 為 authoritative，超過 merged GLB exact cap 不要求產生假精確 merged GLB。六視角可標注近似顯示；模型尺寸與關節仍屬原始 metadata；rotated assembly display dimensions 為 conservative original-space envelope，不是精確全局 vertex 極值。
 - 40,792,916 bytes (38.9MiB)、1.28M triangles、2048² texture 的 valid GLB，正式32MiB拒絕；隔離48MiB override單例成功，不代表全面40MB或48MiB無風險。維持32MiB until broader raw/texture/resource tests and jointly amended contract.
 - Vendor native measured faces/links/controls: AgileX Nero 256,485/9/7, Unitree B1 787,407/36/12, G1 430,059/41/31, DOBOT ME6 368,132/8/6, AgileX gripper 40,928/4/1, REVO2 hand 160,700/22/6. B1+G1 protected native >1M display floor，需隔離子集或未來 per-link display-only LOD。
-- **重要性能放行**：Render process cache目前24MiB、content digest+cap，warm 不能代表4 Pod/restart cold。需要正式共享 derived-only proxy cache（source SHA+algorithm+quantized target，隨時重建，不是模型歷史版本），或者明確限制並驗收冷啟動和 UI preparing 体验。不要把 7–9s 冷生成當即時30fps。
+- **重要性能放行**：早期 process 24MiB cache 的 7–9s 冷啟動已實測；後續新增預設關閉的獨立 MinIO display proxy cache，按可信 workspace UUID + source SHA + algorithm + cap 隔離，HMAC 驗證、TLS/前綴權限、冷 fallback、非原始幾何及非歷史版本。在真實本機七個 fresh Pod TLS+STS 測試中，同 workspace 冷 7.802s → 跨 Pod 命中 1.613s，另一 workspace 相同 bytes 冷 7.825s、各有兩份獨立衍生物件；無 OOM。企業 IAM/TLS/lifecycle 與混合流量仍需放行，原始傳輸 bytes 未減少。勿把冷生成當 30fps。
 
 ## 4. 發行門檻
 
@@ -83,3 +83,16 @@
 - API 與 image worker 以 UID/GID 10001、read-only root filesystem、128 MiB tmpfs、1 CPU/512 MiB 啟動；Render 1 CPU/1 GiB。實際 API readiness 200，合成身分 token 正常授權到測試隊伍，無效 token 401。合成 cube GLB 經 API 匯入、編輯器 frame PNG、六視角 PNG 均成功，瀏覽端未回傳原始 geometry。
 - 流程完成後的 Docker stats 快照：API 89.37 MiB / 0.13% CPU、Worker 83.73 MiB / 2.06%、Render 154.7 MiB / 0.14%。這不是峰值、不是上游 AI 執行時量測。Worker 僅 idle，未呼叫真實 AI；公司 TLS/IAM、官方 SSO、兩個 AI provider 仍未驗收。獨立資源已清理。
 - 補強 API 未預期錯誤統一 HTTP500/code-message-data、server request ID、限定路徑與 HTTP/business code/耗時紀錄，拒絕把原始 query、token 或 exception message 放入日誌。實際測試 1 passed，另新增維運 SQL/監控指標手冊；中央監控與正式警報尚需現場設定。
+
+## 6. 最終加強候選版整合與實驗（2026-12-23 02:54 UTC+8）
+
+**最終完整 gate：53 passed、0 skipped、90.05s**，實際 PostgreSQL 16 / MinIO / 最終 Linux Render 容器 `sha256:2d080c858b4fae27ccab14d8ac103ac6a0d8aac7f4253bfd9c99d62252b8d3ad`（124 Render tests pass），API 最終 Docker `sha256:fe2a01f20772bcb90e537833711b91b3c5fad623c2f5b21357617019f6e0dd0e`（273,008,420 bytes，UID/GID10001，非網路 readonly import smoke：SQLAlchemy2.0.59、Alembic `0003_legacy_cutover_guard`）。初版 44 passes 為早期基線；新測試曾發現新 private scope 不相容舊 Render、fixture 假設依賴沒有去重，修正並換新 Render image 後完整重跑通過。
+
+- PG 18 個新 schema cases、20 個獨立歷史 PG cases：保留舊 0002 revision，九張 active table DDL 43 statements SHA 不變，新增 0003 count-only function 固定 search path、撤回 PUBLIC、app role 無 legacy SELECT 仍可安全 readiness；假造／缺報告／漂移 fail closed。沒有自動搬移或刪舊資料。
+- 實際 Image2CAD 私有 HTTP synthetic producer、PG、MinIO：執行503/unknown後同 UUID精確 replay、running 持額度，delivering 釋放，七檔SHA、六張 PNG、save、pending review、同 job 新 attempt retry、跨隊權限、no browser auth forwarding 通過；無 Render 介入。實際公司 AI 尚未接入。Runbook 三個唯讀統計 SQL 已對兩個真實測試 job、三個 attempts 驗證。
+- 實際重用已保存 URDF/ZIP/7z 組裝兩次：六個 instance、三個實際來源去重，parent ID 正確 remap、native joint/原始 bytes SHA 不變，原始單體 soft delete 後仍可額外組裝，原組裝覆蓋後巢狀組裝獨立重開，跨隊 open 拒絕。在瀏覽端偽造 private cacheScope 被拒絕。
+- 選配 cache TLS/STS prefix-only 實際 Get/Put 成功，ListBucket、讀寫原始 key 被拒。跨 Pod same workspace 命中 1.613s，cold 7.802s，different workspace 7.825s；七 fresh Pods 故障回退均 PNG/code0/無 OOM；不啟用 shared cache 仍可用 process scoped LRU。企業 CA、IAM、lifecycle、同時 cold 競爭、流量仍需真實驗收。原有 7z archive normalization cache 仍有同 Pod 時序差異，無跨隊原始幾何端點。
+- URDF 逐連桿降面獨立研究：B1 787,407→599,987；G1 430,059→399,979；合計 1,217,466→999,966 於 1 CPU/1 GiB 真實 PNG 成功，cgroup peak631.875MiB/RSS831MiB，無 OOM。所有 joint/visual matrix 誤差0；原始壓縮檔SHA不變；合成 UV/貼圖像素hash維持。研究腳本/report-only，未整合正式 scene endpoint，不提高 native exact cap、不宣稱所有 vendor 兼容（mycobot DAE 原 importer 拒絕）。
+- 前端逐頁比對：16 實際 React／11 原型畫面、31 unit及正式 build、5 canonical Chrome 測試、162 語言×路由布局無結構裁切/水平溢出，18步動態示範／前後步/無原始模型下載；首頁列 geometry Δx/width=0、Δheight≤3px、Δy≤7px。修復 model/library 卡片、任務中心、六視角、編輯器、釘選重用；實際 browser 巢狀 flow 用真實契約形狀的 synthetic fixture，實際 backend 如上獨立通過。不是整站逐像素一致或官網驗收，見 frontend `docs/visual-parity/`。
+
+**仍不能合併 main**：不將本機／合成 provider 的結果當作正式公司 SSO、Image2CAD/Text2CAD、MinIO/K8s 連線及混合負載、舊資料完整對帳、正式官網使用者驗收。完整發布門檻見 release-checklist；裁切/挖空按需求在發布之後另開分支。

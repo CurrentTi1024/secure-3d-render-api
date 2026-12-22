@@ -44,3 +44,5 @@
 
 
 2026-12-23 最終本機整合驗收：44 passed、0 skipped、78.95s；Chrome 高面數組裝 2,288,200 原始面 → 983,040 顯示面，儲存與 pin 重新開啟成功；9.736s cold frame 不符合流暢交互目標。API / Render image build smoke 通過。維持第 32 項 BLOCKED。
+
+2026-12-23 02:54 最終加強候選版：53/53 無 skip、Render 124、前端 31 與 5 Chrome，實際 PG 遷移守衛、私有 Worker HTTP/PG/MinIO、MinIO TLS+STS/workspace scoped cache、重用組裝與拒絕偽造 scope、模型/六圖/高面數皆通過。跨 Pod 本機 7.80→1.61 秒；shared cache 預設關閉。公司真實上游、既有資料 cutover、K8s/IAM/混合負載與正式官網仍未提供驗收證據，32 項 main merge 保持 BLOCKED。

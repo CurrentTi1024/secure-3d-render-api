@@ -284,11 +284,11 @@ def create_editor_router(db, identity, storage, renderer):
             lambda: renderer.call(action, files, **opts), limiter=capacity
         )
 
-    async def validate_upload(data):
+    async def validate_upload(data, cache_scope=None):
         if validator is None:
             failure(503, "Rendering service is not configured.")
         try:
-            return await validator.validate(data)
+            return await validator.validate(data, cache_scope=cache_scope)
         except InvalidRobotUpload as e:
             failure(422, str(e))
 
@@ -418,7 +418,7 @@ def create_editor_router(db, identity, storage, renderer):
 
         try:
             await guard()
-            v = await validate_upload(data)
+            v = await validate_upload(data, cache_scope=str(workspace))
             if v.file_format != detected:
                 failure(422, "The model format has changed.")
             meta = _meta(v)
@@ -511,7 +511,7 @@ def create_editor_router(db, identity, storage, renderer):
         async with db.transaction() as s:
             return await asset_row(s, p, ident, "workspace")
 
-    async def source_meta(row, library, raw):
+    async def source_meta(row, library, raw, workspace):
         meta = row.get("dimensions") or {}
         preset = row.get("joint_preset") or {}
         scale = row.get("scale_xyz") or [1, 1, 1]
@@ -554,6 +554,7 @@ def create_editor_router(db, identity, storage, renderer):
                 nodes=[node],
                 rigs=["asset"] if rig is not None else [],
                 interactionProxy=True,
+                cacheScope=str(workspace),
             )
             validate_render_data("preview-six", display, interaction_proxy=True)
             meta = {
@@ -611,7 +612,7 @@ def create_editor_router(db, identity, storage, renderer):
             row["file_manifest"]["model"],
             content_type=MIME[row["format"]],
         )
-        meta, preset, scale = await source_meta(row, library, raw)
+        meta, preset, scale = await source_meta(row, library, raw, require_workspace(p))
         return raw, row["format"], meta, preset, scale, library
 
     async def resolve(p, scene):
@@ -743,7 +744,7 @@ def create_editor_router(db, identity, storage, renderer):
                 row["file_manifest"]["model"],
                 content_type=MIME[row["format"]],
             )
-            md, preset, _ = await source_meta(row, False, raw)
+            md, preset, _ = await source_meta(row, False, raw, require_workspace(p))
             rig = md.get("rig") or {}
             meta.update(
                 dimensionsMm=md["dimensionsMm"],
@@ -841,7 +842,7 @@ def create_editor_router(db, identity, storage, renderer):
                 center=list(body.centerMm),
                 selected=body.selected or "",
                 points=body.points,
-                **({"interactionProxy": True} if not body.points else {}),
+                **({"interactionProxy": True, "cacheScope": str(require_workspace(p))} if not body.points else {}),
             )
             if not body.points:
                 validate_render_data("frame", result, interaction_proxy=True)
@@ -904,8 +905,8 @@ def create_editor_router(db, identity, storage, renderer):
             }
         )
 
-    async def preview_display(files, opts):
-        result = await render("preview-six", files, **opts, interactionProxy=True)
+    async def preview_display(files, opts, workspace):
+        result = await render("preview-six", files, **opts, interactionProxy=True, cacheScope=str(workspace))
         validate_render_data("preview-six", result, interaction_proxy=True)
         return result
 
@@ -955,7 +956,7 @@ def create_editor_router(db, identity, storage, renderer):
                 # A legacy/AI row may not yet carry safe display counts. Probe
                 # original bounds before attempting a capacity-limited exact resize.
                 if "originalTriangles" not in meta:
-                    original = await preview_display(files, opts)
+                    original = await preview_display(files, opts, require_workspace(p))
                     meta.update(display_stats(original))
                 dense = meta["originalTriangles"] > 1_000_000
                 if n.dimensionsMm and not dense:
@@ -971,7 +972,7 @@ def create_editor_router(db, identity, storage, renderer):
                         "scale": scale,
                     }
                     display = await preview_display(
-                        {"asset": raw}, {"nodes": [node], "rigs": []}
+                        {"asset": raw}, {"nodes": [node], "rigs": []}, require_workspace(p)
                     )
                     meta.update(
                         dimensionsMm=display["dimensionsMm"],
@@ -981,7 +982,7 @@ def create_editor_router(db, identity, storage, renderer):
                 else:
                     # Dense model: full source bytes remain intact. Adjust only the
                     # authoritative scale metadata and render the display-only proxy.
-                    display = await preview_display(files, opts)
+                    display = await preview_display(files, opts, require_workspace(p))
                     meta["dimensionsMm"] = display["dimensionsMm"]
                     if n.dimensionsMm:
                         meta["calibrated"] = True
@@ -990,7 +991,7 @@ def create_editor_router(db, identity, storage, renderer):
             else:
                 if n.dimensionsMm:
                     meta.update(dimensionsMm=list(n.dimensionsMm), calibrated=True)
-                display = await preview_display(files, opts)
+                display = await preview_display(files, opts, require_workspace(p))
                 if display["approximate"]:
                     failure(
                         422,
@@ -1006,7 +1007,7 @@ def create_editor_router(db, identity, storage, renderer):
         # The authority is the assembly JSON plus immutable native/full-resolution
         # dependency pins. A merged GLB is optional; it must never contain display
         # proxy geometry or gate saving an otherwise valid dense assembly.
-        display = await preview_display(files, opts)
+        display = await preview_display(files, opts, require_workspace(p))
         views = _views(display)
         extras = []
         if not display["approximate"]:
