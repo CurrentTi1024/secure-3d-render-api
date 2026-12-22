@@ -77,3 +77,10 @@ selected、points、frameSeq 及相機參數，回傳畫面或量測結果，不
 物件路徑。Save 傳 requestId（UUIDv4）及 modelName，只新建，不實作覆蓋，
 也不允許缺圖的 fallback。路由需要可信 team editor scope，加上能再次驗證
 workspace 權限的每請求來源工廠。這些路由未掛到正式 app，還沒有正式官網權限轉接。
+
+POST /api/assemblies/v1/source 為同一個未正式掛載的編輯器路由，請求 source
+（workspace／library）和 assetId。只回 dimensions_mm、links、controls 及資產識別。
+已存尺度反映在尺寸；關節維持原生單位。庫或匯入模型使用經摘要驗證的 metadata，
+沒有現成 metadata 的生成結果，只在使用者進入編輯器提出請求後使用私有 Render
+inspect（原生模型先轉換並取 rig），不是 AI Worker 的任何階段。跨隊、未發佈、
+已刪除或授權撤離不得讀取。絕不回傳原始檔、儲存位置或下載網址。

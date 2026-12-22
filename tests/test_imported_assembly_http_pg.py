@@ -55,7 +55,7 @@ def test_imported_opaque_assembly_sources_and_opt_in_http(db_urls, monkeypatch, 
         WHERE id=%s
     """, prefix + "/model.zip", checksum, len(native), model)
     metadata = json.dumps({
-        "format": "zip", "render_model": "render.glb", "rig": {
+        "format": "zip", "dimensions_mm": [1,2,3], "render_model": "render.glb", "rig": {
             "links": ["flange"], "controls": [{
                 "name": "axis", "type": "revolute", "lower": -1, "upper": 1, "default": 0,
             }],
@@ -101,13 +101,13 @@ def test_imported_opaque_assembly_sources_and_opt_in_http(db_urls, monkeypatch, 
         ))
         manifest = {"schemaVersion": 1, "instances": [instance("robot", model, joints={"axis": 0.5})]}
         base = "/api/assemblies/v1"
-        def reads(stub):
+        def reads(stub, metadata_only=False):
             for name, blob, media in [
                 ("manifest.json", storage_manifest, "application/json"),
                 ("render-metadata.json", metadata, "application/json"),
                 ("manifest.json", storage_manifest, "application/json"),
                 ("model.zip", native, "application/zip"),
-            ]:
+            ][:2 if metadata_only else 4]:
                 stub.add_response("get_object", {
                     "ResponseMetadata": {"HTTPStatusCode": 200}, "ContentType": media,
                     "ContentLength": len(blob), "Body": StreamingBody(io.BytesIO(blob), len(blob)),
@@ -123,6 +123,20 @@ def test_imported_opaque_assembly_sources_and_opt_in_http(db_urls, monkeypatch, 
                     selected = None
                     assert (await web.post(base + "/preview", json={"manifest": manifest})).status_code == 401
                     selected = VerifiedEditor("event", "actor", "team", frozenset({"team"}))
+                    reads(stub, metadata_only=True)
+                    source = await web.post(base + "/source", json={
+                        "source": "workspace", "assetId": str(model),
+                    })
+                    assert source.json()["data"] == {
+                        "assetId": str(model), "source": "workspace", "dimensions_mm": [1,2,3],
+                        "links": ["flange"], "controls": [{
+                            "name": "axis", "type": "revolute", "lower": -1, "upper": 1, "default": 0,
+                        }],
+                    }
+                    not_owned = await web.post(base + "/source", json={
+                        "source": "workspace", "assetId": str(foreign),
+                    })
+                    assert not_owned.json()["code"] == 404
                     reads(stub)
                     result = await web.post(base + "/preview", json={"manifest": manifest})
                     assert set(result.json()["data"]["views"]) == set(VIEWS)

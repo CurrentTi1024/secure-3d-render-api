@@ -153,8 +153,7 @@ class RobotLibraryS3Store(_ImmutableS3):
         prefix, leaf = model_key.rsplit("/", 1)
         if (bucket != self._bucket or not leaf.startswith("model.")
                 or not _DIGEST.fullmatch(source_checksum)
-                or type(source_size) is not int or not 0 < source_size <= limit
-                or rig_metadata and leaf == "model.glb"):
+                or type(source_size) is not int or not 0 < source_size <= limit):
             raise RobotStorageConflict("Assembly source is outside the Robot Library scope.")
         return await self._catalog_call(
             self._assembly_artifact, prefix, leaf[6:], source_checksum, source_size, rig_metadata,

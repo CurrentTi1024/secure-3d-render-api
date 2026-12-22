@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import closing
@@ -156,6 +157,59 @@ class ScopedAssemblySources:
         if before != await self._resolve(workspace_id, ref.source, ref.asset_id):
             raise _denied()
         return raw
+
+    async def metadata(self, *, workspace_id: UUID, source: Source, asset_id: UUID):
+        """Return editable dimensions and controls without exposing private files."""
+        bound = await self._resolve(workspace_id, source, asset_id)
+        format_ = bound.ref.format
+        try:
+            if source == "library" or bound.imported:
+                raw = json.loads(await self._catalog(bound, metadata=True))
+                if (not isinstance(raw, dict) or set(raw) != {
+                    "format", "dimensions_mm", "rig", "render_model",
+                } or raw["format"] != format_):
+                    raise _denied()
+                if format_ == "glb":
+                    if raw["rig"] is not None or raw["render_model"] is not None:
+                        raise _denied()
+                    rig = {"links": [], "controls": []}
+                else:
+                    if raw["render_model"] != "render.glb" or not isinstance(raw["rig"], dict):
+                        raise _denied()
+                    rig = _rig(raw["rig"])
+                dimensions = raw["dimensions_mm"]
+            else:
+                if self.rig_render is None:
+                    raise _denied()
+                geometry = await self.read(workspace_id=workspace_id, ref=bound.ref)
+                dimensions, rig = await to_thread.run_sync(
+                    lambda: self._inspect_native(format_, geometry), limiter=self.rig_capacity,
+                )
+            if (not isinstance(dimensions, list) or len(dimensions) != 3
+                    or not all(type(value) in (int, float) and
+                               0 < value <= 100000000 and math.isfinite(value) for value in dimensions)):
+                raise _denied()
+            absolute = [size * scale for size, scale in zip(dimensions, bound.ref.scale, strict=True)]
+            if not all(0 < value <= 100000000 and math.isfinite(value) for value in absolute):
+                raise _denied()
+        except (HTTPException, ValueError, RecursionError, OverflowError):
+            raise _denied() from None
+        if bound != await self._resolve(workspace_id, source, asset_id):
+            raise _denied()
+        return {
+            "assetId": asset_id, "source": source, "dimensions_mm": absolute,
+            "links": [link for link in rig["links"] if len(link) <= 64],
+            "controls": [control for control in rig["controls"] if len(control["name"]) <= 64],
+        }
+
+    def _inspect_native(self, format_, geometry):
+        if format_ == "glb":
+            glb, rig = geometry, {"links": [], "controls": []}
+        else:
+            files = {"file": geometry}
+            glb = self.rig_render.call("urdf", files)
+            rig = _rig(self.rig_render.call("rig", files))
+        return self.rig_render.call("inspect", {"model": glb})["dimensions"], rig
 
     async def profiles_for(self, manifest):
         """Verify only rigs whose links or named joints are used; no inferred limits."""

@@ -24,6 +24,11 @@ _FRAME_FIELDS = frozenset({
 })
 
 
+class SourceBody(ReadBody):
+    source: Literal["workspace", "library"]
+    assetId: UUID
+
+
 class PreviewBody(ReadBody):
     manifest: Manifest
 
@@ -62,6 +67,30 @@ def assembly_editor_router(
         profiles = await source.profiles_for(manifest)
         renderer = AssemblyPreviewRenderer(source, render_client, capacity=shared_capacity)
         return source, renderer, profiles
+
+    @router.post("/source")
+    async def source_metadata(body: SourceBody, editor: tuple[UUID, str] = Depends(editor_scope)):
+        workspace, actor = editor
+        source = await source_factory(workspace_id=workspace, actor_id=actor)
+        if source.workspace_id != workspace:
+            raise HTTPException(403, "Team write is not permitted.")
+        try:
+            try:
+                async with asyncio.timeout(3):
+                    await shared_capacity.acquire()
+            except TimeoutError:
+                raise HTTPException(503, "Assembly metadata capacity is busy.") from None
+            try:
+                data = await source.metadata(
+                    workspace_id=workspace, source=body.source, asset_id=body.assetId,
+                )
+            finally:
+                shared_capacity.release()
+        except AssemblyPreviewError:
+            raise HTTPException(404, "Model metadata is unavailable.") from None
+        except (StorageRetry, StorageIncompatible):
+            raise HTTPException(503, "Private assembly storage is temporarily unavailable.") from None
+        return _ok(data)
 
     @router.post("/preview")
     async def preview(body: PreviewBody, editor: tuple[UUID, str] = Depends(editor_scope)):
