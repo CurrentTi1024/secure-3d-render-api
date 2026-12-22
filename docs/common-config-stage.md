@@ -16,3 +16,19 @@ remain application-layer requirements; this service does not expose HTTP routes.
   write/publish; it validates both FK roles and locks their rows until commit.
   Existing assets may resolve historical labels separately without treating them
   as assignable choices. This helper is not yet wired into production writes.
+
+## Staged HTTP API
+
+Mount `create_common_config_router(service, verified_identity)` only in the
+app that installs the shared Workshop response and exception envelope. The
+adapter must return `VerifiedConfigPrincipal` from trusted official identity
+verification; no header, team-role or localhost shortcut is provided.
+Reads need a verified identity; listing hidden options and all mutations need
+a verified **global** administrator.
+
+All methods are POST under `/api/common-config/v1`: `list`, `create`,
+`update`, `delete`, and `restore`. The list request includes `group` and
+optionally `query`, `offset`, `limit`, and `include_hidden`; it returns
+`items` and a nullable `next_offset`. Search vendor and category separately
+by group. Create returns the UUID; update requires the complete editable
+metadata, not the key; delete and restore take only group and UUID.
