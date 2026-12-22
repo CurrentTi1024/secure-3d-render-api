@@ -80,3 +80,8 @@
 - `cf38a8d` 最新小型 PG + 實際 VTK + SDK 受控回歸：9 通過／1 真 MinIO 跳過；同鍵 GLB 替換在 `de5b0aa` 合併版 27 通過／2 真 MinIO 跳過。GLB 替換只允許 canonical AI asset，先驗舊 ETag 與 SHA，再單次條件 PUT、讀回驗新 SHA。結果未知時鎖住資產等待 GET-only reconciliation，禁止盲重送與刪除。此能力仍 default-off，正式 MinIO 尚待驗；沒有幾何編輯 HTTP 或裁切功能。
 - 組裝 `/open` 只回傳經驗證的本隊原生 assembly manifest，可保留既有下架／刪除引用；未掛載至可編輯 UI。組裝覆寫需八個物件（assembly JSON、六圖及 manifest）。已記錄固定 key／PG 可見性隔離／條件覆寫與不明結果的 read-only recovery 設計，未實作或開通。
 - 新編輯器正在補拖曳，同原 Studio 的完整 pointer/draft/undo/reopen parity 與正式 upstream/SSO/MinIO 仍是 release gates。
+
+## 12:07 拖曳實測以及完整回歸阻擋
+
+- 真 Chromium→Vite→Uvicorn→PG→VTK exact API `b31c80b`、FE `f46137e`、Render `bbe1641`：左鍵拖曳旋轉 [9.119,16.52,2.613]°，右鍵平移 [747.539,130.645,0]mm；Shift＋左鍵平移不改旋轉；旋轉後父連桿的附著物件右拖以 VTK localRight/localUp 推算 [168.66054,-66.79365,-100.48799]mm，真請求 [168.661,-66.794,-100.488]mm。拖曳中無中間 POST 或舊 frame id 替換；pointercancel 與切換視角後放開未送 pose。25 個縮放取樣畫格已解碼且不回退；先前量測／點選／關節／附著／六圖／儲存／同隊 gallery／跨隊拒絕回歸通過。記憶體 object store 與測試登入，不代表目標 MinIO 或 SSO，不能泛化成全 UI 一比一或所有畫面的零閃爍。
+- 更晚完整 suite 在 test_async_runtime_role_is_bounded_and_recovers 連線恢復測試達 30 秒後未完成，停止並保留 faulthandler 輸出，原因待定位；不得宣稱最新完整 suite 已通過。上一個已通過完整 suite 為 fcab34e；後續針對性回歸證據與真瀏覽器證據各自有效，仍需要整合全回歸。
