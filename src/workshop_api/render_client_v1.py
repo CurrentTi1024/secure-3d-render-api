@@ -14,6 +14,47 @@ from .render_response import (
 )
 
 _ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "health"}) | BINARY_ACTIONS
+_MIB = 1024**2
+_BINARY_LIMIT = 32 * _MIB  # Render's GLB export/validation limit.
+_JSON_LIMIT = {
+    "frame": 5 * _MIB,       # 1000x700 PNG plus base64 and frame metadata.
+    "preview-six": 8 * _MIB, # Set of 512x360 PNGs plus base64.
+    "inspect": 43 * _MIB,    # Optional <=32 MiB interaction proxy, base64-encoded.
+    "rig": 8 * _MIB,        # Bounded URDF links, joints and identifiers.
+    "health": 16 * 1024,
+}
+_ERROR_LIMIT = 16 * 1024
+
+
+def _bounded_body(response, limit):
+    encoding = response.headers.get_list("content-encoding")
+    # The private Render protocol uses identity encoding. Reject unexpected encodings
+    # before invoking any HTTPX decoder that could inflate one chunk past our budget.
+    if encoding and [value.lower() for value in encoding] != ["identity"]:
+        raise invalid_render()
+
+    lengths = response.headers.get_list("content-length")
+    expected = None
+    if lengths:
+        if (len(lengths) != 1 or response.headers.get_list("transfer-encoding")
+                or not lengths[0].isascii() or not lengths[0].isdecimal()
+                or len(lengths[0]) > 9):
+            raise invalid_render()
+        expected = int(lengths[0])
+        if not 0 < expected <= limit:
+            raise invalid_render()
+
+    target = expected if expected is not None else limit
+    body = bytearray()
+    # Mock transports can return an already-buffered response. Production uses the
+    # stream path and the caller's HTTP client must not have body-reading hooks.
+    for chunk in response.iter_bytes():
+        if len(chunk) > target - len(body):
+            raise invalid_render()
+        body.extend(chunk)
+    if not body or (expected is not None and len(body) != expected):
+        raise invalid_render()
+    return body
 
 
 def unavailable(response=None):
@@ -46,7 +87,7 @@ class PostRenderClient:
             raise ValueError("Invalid Render origin or worker token.")
         self._client = client
         self._origin = str(url).rstrip("/")
-        self._auth = {"Authorization": "Bearer " + token}
+        self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
 
     def call(self, action, files=None, **options):
         if action not in _ACTIONS:
@@ -54,32 +95,37 @@ class PostRenderClient:
         if files and sum(map(len, files.values())) > 64 * 1024**2:
             raise HTTPException(413, "The scene exceeds 64 MiB.")
         url = self._origin + "/api/render/v1/" + action
+        request_body = (
+            {
+                "data": None if action in {"urdf", "rig"} else {"options": json.dumps(options)},
+                "files": {key: ("part.glb", value) for key, value in files.items()},
+            }
+            if files else {"json": options}
+        )
         try:
-            if files:
-                result = self._client.post(
-                    url, headers=self._auth, follow_redirects=False,
-                    data=None if action in {"urdf", "rig"} else {"options": json.dumps(options)},
-                    files={key: ("part.glb", value) for key, value in files.items()},
-                )
-            else:
-                result = self._client.post(
-                    url, headers=self._auth, json=options, follow_redirects=False,
-                )
+            with self._client.stream(
+                "POST", url, headers=self._headers, follow_redirects=False, **request_body,
+            ) as response:
+                if response.status_code == 413:
+                    raise HTTPException(413, "The scene exceeds the rendering input limit.")
+                if response.status_code == 503:
+                    raise unavailable(response)
+                if response.status_code != 200:
+                    raise unavailable()
+                kind = media_type(response)
+                if action in BINARY_ACTIONS and kind == "model/gltf-binary":
+                    raw = bytes(_bounded_body(response, _BINARY_LIMIT))
+                    return validate_binary(httpx.Response(
+                        200, content=raw, headers={"Content-Type": kind},
+                    ), strict=True)
+                if kind != "application/json":
+                    raise invalid_render()
+                raw = _bounded_body(response, _JSON_LIMIT.get(action, _ERROR_LIMIT))
         except httpx.HTTPError:
             raise unavailable() from None
-        if result.status_code == 413:
-            raise HTTPException(413, "The scene exceeds the rendering input limit.")
-        if result.status_code == 503:
-            raise unavailable(result)
-        if result.status_code != 200:
-            raise unavailable()
-        if action in BINARY_ACTIONS and media_type(result) != "application/json":
-            return validate_binary(result, strict=True)
-        if media_type(result) != "application/json":
-            raise invalid_render()
         try:
-            body = result.json()
-        except ValueError:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
             raise invalid_render() from None
         if (
             not isinstance(body, dict) or set(body) != {"code", "message", "data"}

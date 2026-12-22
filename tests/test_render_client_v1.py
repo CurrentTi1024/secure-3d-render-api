@@ -81,3 +81,103 @@ def test_live_private_render():
         with pytest.raises(HTTPException) as exc:
             worker.call("frame", {"a": b"invalid"}, nodes=[node], view="front")
         assert exc.value.status_code == 422
+
+
+class ObservedStream(httpx.SyncByteStream):
+    def __init__(self, *chunks):
+        self.chunks = chunks
+        self.yielded = 0
+        self.closed = False
+
+    def __iter__(self):
+        for chunk in self.chunks:
+            self.yielded += 1
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+
+def call_stream(action, stream, *, headers=None, status=200):
+    def handle(req):
+        assert req.headers["Accept-Encoding"] == "identity"
+        return httpx.Response(status, headers=headers, stream=stream)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        return PostRenderClient(client, origin=ORIGIN, token=TOKEN).call(action)
+
+
+@pytest.mark.parametrize("headers", [
+    [("Content-Length", "16385")],
+    [("Content-Length", "99999999999999999999999")],
+    [("Content-Length", "-2")],
+    [("Content-Length", "1"), ("Content-Length", "1")],
+    [("Content-Length", "1"), ("Transfer-Encoding", "chunked")],
+    [("Content-Length", "0")],
+    [("Content-Encoding", "gzip")],
+    [("Content-Encoding", "br"), ("Content-Encoding", "identity")],
+])
+def test_invalid_framing_or_encoding_rejected_before_read(headers):
+    stream = ObservedStream(b"unneeded")
+    with pytest.raises(HTTPException) as exc:
+        call_stream("health", stream, headers=[("Content-Type", "application/json"), *headers])
+    assert exc.value.status_code == 502
+    assert stream.yielded == 0
+    assert stream.closed
+
+
+@pytest.mark.parametrize(("length", "chunks", "consumed"), [
+    (None, [b" " * 8192, b" " * 8193, b"unneeded"], 2),
+    (3, [b"1234", b"unneeded"], 1),
+    (12, [b"short"], 1),
+])
+def test_stream_byte_budget_and_exact_declared_length(length, chunks, consumed):
+    headers = {"Content-Type": "application/json"}
+    if length is not None:
+        headers["Content-Length"] = str(length)
+    stream = ObservedStream(*chunks)
+    with pytest.raises(HTTPException) as exc:
+        call_stream("health", stream, headers=headers)
+    assert exc.value.status_code == 502
+    assert stream.yielded == consumed
+    assert stream.closed
+
+
+@pytest.mark.parametrize(("action", "kind", "length"), [
+    ("export", "model/gltf-binary", 32 * 1024**2 + 1),
+    ("export", "application/json", 16 * 1024 + 1),
+    ("frame", "application/json", 5 * 1024**2 + 1),
+    ("preview-six", "application/json", 8 * 1024**2 + 1),
+    ("inspect", "application/json", 43 * 1024**2 + 1),
+    ("rig", "application/json", 8 * 1024**2 + 1),
+])
+def test_action_budgets(action, kind, length):
+    stream = ObservedStream(b"unneeded")
+    with pytest.raises(HTTPException) as exc:
+        call_stream(action, stream, headers={"Content-Type": kind, "Content-Length": str(length)})
+    assert exc.value.status_code == 502
+    assert stream.yielded == 0 and stream.closed
+
+
+def test_successful_chunked_json_and_binary_close():
+    raw = b'{"code":0,"message":"OK","data":{"ready":true,"backend":"EGL"}}'
+    json_stream = ObservedStream(raw[:20], raw[20:])
+    result = call_stream("health", json_stream, headers={
+        "Content-Type": "application/json", "Transfer-Encoding": "chunked",
+    })
+    assert result["backend"] == "EGL" and json_stream.closed
+    glb = struct.pack("<4sII", b"glTF", 2, 20) + bytes(8)
+    binary_stream = ObservedStream(glb[:12], glb[12:])
+    assert call_stream("demo", binary_stream, headers={
+        "Content-Type": "model/gltf-binary", "Content-Length": str(len(glb)),
+        "Content-Encoding": "identity",
+    }) == glb
+    assert binary_stream.closed
+
+
+def test_busy_preserves_header_without_draining_body():
+    stream = ObservedStream(b"unneeded")
+    with pytest.raises(HTTPException) as exc:
+        call_stream("frame", stream, status=503, headers={"Retry-After": "3"})
+    assert exc.value.status_code == 503 and exc.value.headers == {"Retry-After": "3"}
+    assert stream.yielded == 0 and stream.closed
