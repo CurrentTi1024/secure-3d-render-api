@@ -57,3 +57,19 @@
 2. 對接正式 AI POST 生成、狀態查詢與模型＋6 個視角的回傳，以及官網受信任的身分／賽事、隊伍和管理員權限；取消與查詢須能權威確認上游執行是否終止。
 3. 接入影像/影片私有輸入、模型存量遷移、normalized asset 匯入／組裝／尺寸／互動 Render 與 Robot Library 真實驗證及存儲。保留既有版本引用語意，不猜映射。
 4. 目標版本 MinIO 條件覆蓋與復原實驗、4 Pod 壓測並驗證生產連線預算；完成三倉 CI、審查與新分支 push，再依放行門檻合併 main。GLB 裁切/挖孔獨立後續分支，不提前開始正式功能。
+
+## 2026-12-22 第二批隔離驗收
+
+- Render commit `bbe16413`：單核 VTK EGL llvmpipe 真 HTTP 合成 999,698 面中位 761ms，平均 0.768 CPU-core-s，峰值 RSS 658 MiB；兩個獨立 GLB 1,499,698 面 1,035ms、1.050 CPU-core-s、722 MiB。4 Pod 若各實得 1 CPU，保留 40% 餘裕的估算為 3.13 或 2.29 RPS；只實得總 0.4 CPU 則 0.31 或 0.23 RPS。非叢集 SLA、非真廠商模型實測。
+- API `9b28c7b` exact：隔離 PG19 beta、真 loopback VTK、SDK controlled storage，針對新 catalog、team import、Assembly、Worker 與相關邊界回歸 **73 通過，3 跳過**（缺真 MinIO），28.18 s。舊 HTTP 完整 suite 的 190/6 是先前 `fcab34e` 的結果；其後一次完整重跑卡住已中止，不能冒稱最新完整 suite 通過。
+- FE `09a64f3`：30 unit、production build、Chromium fixtures 通過。真 Chromium→Vite→Uvicorn→PG→VTK E2E exact `9b28c7b`+`09a64f3`+Render `bbe1641`：GLB 與可動 7z 匯入，受保護的模型 metadata、選取、真 VTK 兩點量測、平移、調 prismatic joint、掛載 GLB 至 jaw link、六張真 512×360 PNG、原生組裝儲存，重新整理後讀取已儲存六視角，兄弟隊伍讀取 404。此 E2E 使用不可變記憶體物件替身及隔離登入，不等於 MinIO／官方 SSO。
+- Robot Library 真 Chromium/PG/VTK（API `169272e`, FE `263be71`）：實際 ZIP/7z 上傳、分類聯動、遠端新增廠商分類、草稿不可見、明確公開後六圖、滾輪切換、非管理員拒絕；記憶體物件儲存。
+- Team Models 真 Chromium/PG/VTK（API `ceadd0e`, FE `06aa319`）：GLB 單體、ZIP 組裝、7z 單體，固定前綴及 soft delete／受保護預覽；另驗已儲存 AI-origin 的六圖，AI 是測試資料，不是新契約服務。
+- Windows 新 catalog/assembly 測試因轉移中斷未啟動，未重試；Windows 最後真 PG/MinIO 證據為 `fcab34e` 26/26。現有 Windows Python 無可用 VTK；無正式環境更動。
+
+### 第二批未達發布的項目
+
+1. 正式 AI 新 POST／六視角方向與官網 SSO team scope；影像/影片生成輸入契約尚未完整。
+2. 新 editor 在階段版以真 metadata、數字位置/角度／關節與掛載、量測、預覽儲存建立鏈路，但舊 Studio 的完整既有 pointer drag／zoom／草稿／撤銷／重開編輯與覆寫、分頁及原型一比一視覺驗收尚未達成，不切換正式路由。
+3. 新 importer/assembly scoped private MinIO 完整鏈路、正式 IAM、覆寫同 key 的 crash recovery（先前僅經 cached MinIO CAS 試驗），真廠商模型/4 Pod p95 load，部署滾動／遷移／CI，待逐項完成。
+4. 尚未 push 或 merge 三個 feature branch。GLB 刪面／挖孔在前述版本通過後另開分支。
