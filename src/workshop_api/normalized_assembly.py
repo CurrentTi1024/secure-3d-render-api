@@ -1,0 +1,251 @@
+"""Validate and assemble normalized, stable model references without a Render call."""
+import hashlib
+import json
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from .db import AsyncDatabase
+from .db_schema import assets, robot_library_assets
+
+MAX_SCENE_BYTES = 64 * 1024**2
+MAX_MANIFEST_BYTES = 512 * 1024
+_HASH = re.compile(r"[a-f0-9]{64}")
+_MAX_COMPONENTS = 24
+Source = Literal["workspace", "library"]
+Position = Annotated[FiniteFloat, Field(strict=True, ge=-100000, le=100000)]
+Angle = Annotated[FiniteFloat, Field(strict=True, ge=-360, le=360)]
+Scale = Annotated[FiniteFloat, Field(strict=True, ge=0.000001, le=1000)]
+Joint = Annotated[FiniteFloat, Field(strict=True, ge=-100000, le=100000)]
+InstanceID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{1,32}$")]
+Link = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class AssemblyError(ValueError):
+    """Stable scene cannot be safely accepted or materialized."""
+
+
+class Instance(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    id: InstanceID
+    assetId: UUID
+    source: Source
+    positionMm: tuple[Position, Position, Position] = (0, 0, 0)
+    rotationDeg: tuple[Angle, Angle, Angle] = (0, 0, 0)
+    scaleXYZ: tuple[Scale, Scale, Scale] = (1, 1, 1)
+    parentId: InstanceID | None = None
+    linkId: Link | None = None
+    joints: Annotated[dict[Link, Joint], Field(max_length=256)] = Field(default_factory=dict)
+
+    @field_validator("linkId")
+    @classmethod
+    def clean_link(cls, value):
+        if value is not None and (not value.strip()
+                                  or any(unicodedata.category(c).startswith("C") for c in value)):
+            raise ValueError("Invalid link identifier.")
+        return value
+
+
+class Manifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    schemaVersion: Literal[1]
+    instances: Annotated[tuple[Instance, ...], Field(min_length=1, max_length=_MAX_COMPONENTS)]
+
+    @field_validator("schemaVersion", mode="before")
+    @classmethod
+    def strict_schema(cls, value):
+        if type(value) is not int:
+            raise ValueError("Invalid assembly schema version.")
+        return value
+
+
+@dataclass(frozen=True)
+class RigProfile:
+    """Server-derived, verified native metadata for the currently referenced source bytes."""
+    checksum: str
+    links: frozenset[str]
+    joint_limits: Mapping[str, tuple[float, float]]
+
+
+@dataclass(frozen=True)
+class AssemblyReservation:
+    asset_id: UUID
+    checksum: str
+    manifest_bytes: bytes
+    state: str
+
+
+def manifest_bytes(manifest: Manifest) -> bytes:
+    raw = json.dumps(
+        manifest.model_dump(mode="json"), ensure_ascii=True, allow_nan=False,
+        sort_keys=True, separators=(",", ":"),
+    ).encode("ascii")
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise AssemblyError("The assembly manifest is too large.")
+    return raw
+
+
+def assembly_name(raw):
+    normalized = unicodedata.normalize("NFC", raw).strip()
+    suffix = re.sub(r"^(?:ASSEMBLY-)+", "", normalized, flags=re.IGNORECASE).strip()
+    if (not 1 <= len(suffix) <= 120 or suffix in (".", "..")
+            or any(c in "/\\:" or unicodedata.category(c).startswith("C") for c in suffix)):
+        raise AssemblyError("Enter a valid assembly name.")
+    return "ASSEMBLY-" + suffix
+
+
+def _hierarchy(manifest):
+    index = {item.id: item for item in manifest.instances}
+    if len(index) != len(manifest.instances):
+        raise AssemblyError("Duplicate instance ID.")
+    for item in manifest.instances:
+        if bool(item.parentId) != bool(item.linkId):
+            raise AssemblyError("An attachment requires a parent and a link.")
+        visited = {item.id}
+        node = item
+        while node.parentId is not None:
+            if node.parentId in visited:
+                raise AssemblyError("Assembly attachments contain a cycle.")
+            visited.add(node.parentId)
+            node = index.get(node.parentId)
+            if node is None:
+                raise AssemblyError("Attachment parent is not in this assembly.")
+    return index
+
+
+class NormalizedAssembly:
+    def __init__(self, db: AsyncDatabase, *, bucket: str):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
+            raise ValueError("A valid private assembly bucket is required.")
+        self.db, self.bucket = db, bucket
+
+    async def reserve(
+        self, *, workspace_id: UUID, actor_id: str, assembly_id: UUID, name: str,
+        manifest: Manifest, profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
+    ) -> AssemblyReservation:
+        """Caller verifies team editor entitlement and assigns a stable opaque attempt ID."""
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 256:
+            raise AssemblyError("A verified editor is required.")
+        if not isinstance(assembly_id, UUID) or assembly_id.version != 4:
+            raise AssemblyError("A valid assembly identifier is required.")
+        normalized = assembly_name(name)
+        raw = manifest_bytes(manifest)
+        digest = hashlib.sha256(raw).hexdigest()
+        key = f"robotic_workshop/workspaces/{workspace_id}/assets/{assembly_id}/assembly.json"
+        a = assets.c
+        async with self.db.transaction() as session:
+            # Serialize with source soft-delete/unlisting until reservation commits.
+            await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
+            created = await session.scalar(insert(assets).values(
+                id=assembly_id, workspace_id=workspace_id, created_by=actor_id,
+                source="assembly", kind="assembly", state="staging",
+                name=normalized, bucket=self.bucket, model_key=key, format="assembly_json",
+                size_bytes=len(raw), checksum=digest, preview_status="absent",
+                created_at=func.clock_timestamp(), updated_at=func.clock_timestamp(),
+            ).on_conflict_do_nothing().returning(a.id))
+            if created is None:
+                previous = (await session.execute(select(
+                    a.created_by, a.source, a.kind, a.state, a.name, a.bucket,
+                    a.model_key, a.format, a.size_bytes, a.checksum, a.deleted_at,
+                ).where(a.workspace_id == workspace_id, a.id == assembly_id))).one_or_none()
+                if previous is None or tuple(previous) != (
+                    actor_id, "assembly", "assembly", "staging", normalized, self.bucket,
+                    key, "assembly_json", len(raw), digest, None,
+                ):
+                    raise AssemblyError("Assembly identifier is unavailable or bound to different input.")
+            return AssemblyReservation(assembly_id, digest, raw, "staging")
+
+    async def validate_existing(
+        self, *, workspace_id: UUID, assembly_id: UUID, stored_bytes: bytes,
+        profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
+    ) -> Manifest:
+        """Caller reads exact private object, then verifies DB scope and checksum here.
+
+        Never pass a browser-supplied assembly through this path as a new scene.
+        """
+        if not isinstance(stored_bytes, bytes) or not 0 < len(stored_bytes) <= MAX_MANIFEST_BYTES:
+            raise AssemblyError("The stored assembly is unavailable.")
+        a = assets.c
+        key = f"robotic_workshop/workspaces/{workspace_id}/assets/{assembly_id}/assembly.json"
+        async with self.db.transaction() as session:
+            row = (await session.execute(select(a.checksum, a.size_bytes).where(
+                a.workspace_id == workspace_id, a.id == assembly_id, a.state == "saved",
+                a.kind == "assembly", a.source == "assembly", a.format == "assembly_json",
+                a.bucket == self.bucket, a.model_key == key, a.deleted_at.is_(None),
+            ))).one_or_none()
+            if row is None or row.size_bytes != len(stored_bytes) or row.checksum != hashlib.sha256(
+                stored_bytes
+            ).hexdigest():
+                raise AssemblyError("The stored assembly is unavailable.")
+            try:
+                manifest = Manifest.model_validate_json(stored_bytes)
+                if manifest_bytes(manifest) != stored_bytes:
+                    raise AssemblyError("Noncanonical assembly manifest.")
+            except ValueError:
+                # Never parse legacy pinned versions through this stable-reference schema.
+                raise AssemblyError("The stored assembly needs explicit migration review.") from None
+            await self._validate(session, workspace_id, manifest, profiles or {}, existing=True)
+            return manifest
+
+    async def _validate(self, session, workspace_id, manifest, profiles, *, existing):
+        index = _hierarchy(manifest)
+        ids = {src: {i.assetId for i in manifest.instances if i.source == src}
+               for src in ("workspace", "library")}
+        a, r = assets.c, robot_library_assets.c
+        rows = {}
+        if ids["workspace"]:
+            team = select(a.id, a.format, a.size_bytes, a.checksum).where(
+                a.workspace_id == workspace_id, a.id.in_(ids["workspace"]),
+                a.state == "saved", a.kind == "single",
+            )
+            if not existing:
+                team = team.where(a.deleted_at.is_(None))
+            for row in (await session.execute(team.order_by(a.id).with_for_update(read=True))).all():
+                rows["workspace", row.id] = row
+        if ids["library"]:
+            shared = select(r.id, r.format, r.size_bytes, r.checksum).where(
+                r.id.in_(ids["library"]),
+                r.status.in_(("published", "unlisted") if existing else ("published",)),
+            )
+            for row in (await session.execute(shared.order_by(r.id).with_for_update(read=True))).all():
+                rows["library", row.id] = row
+        if len(rows) != sum(map(len, ids.values())) or any(
+            row.format not in ("glb", "urdf", "zip", "7z") or not row.size_bytes
+            or not isinstance(row.checksum, str) or not _HASH.fullmatch(row.checksum)
+            for row in rows.values()
+        ):
+            raise AssemblyError("An assembly reference is unavailable.")
+        if sum(row.size_bytes for row in rows.values()) > MAX_SCENE_BYTES:
+            raise AssemblyError("The assembly exceeds the 64 MiB source budget.")
+        for item in index.values():
+            ref = (item.source, item.assetId)
+            row = rows[ref]
+            if item.source == "library" and item.scaleXYZ != (1, 1, 1):
+                raise AssemblyError("Shared models have locked dimensions.")
+            if row.format != "glb" and len(set(item.scaleXYZ)) != 1:
+                raise AssemblyError("Articulated models require uniform scale.")
+            if item.joints:
+                profile = _profile(ref, rows, profiles)
+                for joint, angle in item.joints.items():
+                    limits = profile.joint_limits.get(joint)
+                    if limits is None or not limits[0] <= angle <= limits[1]:
+                        raise AssemblyError("A joint is unknown or outside its allowed range.")
+            if item.parentId is not None:
+                parent = index[item.parentId]
+                profile = _profile((parent.source, parent.assetId), rows, profiles)
+                if item.linkId not in profile.links:
+                    raise AssemblyError("Attachment link is unavailable.")
+
+
+def _profile(ref, rows, profiles):
+    profile = profiles.get(ref)
+    if rows[ref].format == "glb" or not profile or profile.checksum != rows[ref].checksum:
+        raise AssemblyError("Verified native rig metadata is unavailable.")
+    return profile
