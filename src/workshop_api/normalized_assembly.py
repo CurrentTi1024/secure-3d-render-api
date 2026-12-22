@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
@@ -177,6 +177,7 @@ class NormalizedAssembly:
         self, *, workspace_id: UUID, actor_id: str, assembly_id: UUID, name: str,
         manifest: Manifest, store: AtomicObjectStore,
         renderer: AssemblyPreviewRenderer | None = None,
+        authorize: Callable[[UUID], Awaitable[bool]] | None = None,
         profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
     ) -> AssemblyReservation:
         """Publish a new canonical manifest only after private storage confirms exact bytes.
@@ -184,6 +185,8 @@ class NormalizedAssembly:
         The store must be trusted and its assembly path must read back initial writes.
         The caller must already have authorized the workspace editor scope.
         """
+        if authorize is not None and await authorize(workspace_id) is not True:
+            raise AssemblyError("Team write access is not permitted.")
         reserved = await self.reserve(
             workspace_id=workspace_id, actor_id=actor_id, assembly_id=assembly_id,
             name=name, manifest=manifest, profiles=profiles,
@@ -218,6 +221,8 @@ class NormalizedAssembly:
                 manifest_checksum=digest, source_fingerprint=fingerprint, views=views,
             )
         normalized = assembly_name(name)
+        if authorize is not None and await authorize(workspace_id) is not True:
+            raise AssemblyError("Team write access is not permitted.")
         async with self.db.transaction() as session:
             previous = await self._reservation_row(session, workspace_id, assembly_id)
             state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
@@ -265,6 +270,12 @@ class NormalizedAssembly:
             raise AssemblyError("Assembly identifier is unavailable or bound to different input.")
         return row.state
 
+    async def preview_plan(self, *, workspace_id, manifest, profiles):
+        manifest_bytes(manifest)
+        async with self.db.transaction() as session:
+            refs = await self._validate(session, workspace_id, manifest, profiles, existing=False)
+        return plan_render(workspace_id, manifest, refs)
+
     async def validate_existing(
         self, *, workspace_id: UUID, assembly_id: UUID, stored_bytes: bytes,
         profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
@@ -306,7 +317,9 @@ class NormalizedAssembly:
         if ids["workspace"]:
             team = select(a.id, a.format, a.size_bytes, a.checksum, a.scale_xyz).where(
                 a.workspace_id == workspace_id, a.id.in_(ids["workspace"]),
-                a.state == "saved", a.kind == "single",
+                a.state == "saved",
+                (a.kind == "single") | ((a.kind == "assembly") & (a.source == "upload")
+                                       & a.format.in_(("glb", "urdf", "zip", "7z"))),
             )
             if not existing:
                 team = team.where(a.deleted_at.is_(None))

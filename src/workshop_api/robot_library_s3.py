@@ -149,7 +149,7 @@ class RobotLibraryS3Store(_ImmutableS3):
 
     async def read_assembly_artifact(self, *, bucket, model_key, source_checksum, source_size,
                                      rig_metadata=False):
-        limit, _ = _key_budget(model_key)
+        limit, _ = self._budget(model_key)
         prefix, leaf = model_key.rsplit("/", 1)
         if (bucket != self._bucket or not leaf.startswith("model.")
                 or not _DIGEST.fullmatch(source_checksum)

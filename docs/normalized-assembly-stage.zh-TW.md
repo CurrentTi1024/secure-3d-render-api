@@ -63,3 +63,17 @@ robot.zip；尚無正規隊伍匯入對外路由。共用庫直接讀原始 URDF
 不以 render.glb 取代關節來源。庫 rig metadata 驗證私有 manifest 所定摘要，
 隊伍 rig metadata 必須經已注入的內部 Render rig 操作求得；兩者均和原始素材
 SHA-256 綁定。現階段仍不掛正式 HTTP，不提供 admin 因可跨隊唯讀即替別隊組裝。
+
+### 私有匯入與隔離 HTTP
+
+隊伍匯入的 GLB／URDF／ZIP／7z 可依 import/ 底下的固定檔名及 manifest 讀取，
+原始檔及 rig metadata 均核對摘要。使用者標記為組裝的匯入是單一不透明的幾何參照，
+不展開也不允許當作任意可遞迴的組裝 JSON。平台自己儲存的 assembly_json 組裝
+不可被巢狀加入；沒有舊版引用扁平遷移。
+
+明確掛載 assembly_editor_router 才會出現 POST /api/assemblies/v1/preview、/frame、
+/save。請求共同欄位 manifest（schemaVersion、instances）。Frame 可傳 view、
+selected、points、frameSeq 及相機參數，回傳畫面或量測結果，不回傳模型檔與私有
+物件路徑。Save 傳 requestId（UUIDv4）及 modelName，只新建，不實作覆蓋，
+也不允許缺圖的 fallback。路由需要可信 team editor scope，加上能再次驗證
+workspace 權限的每請求來源工廠。這些路由未掛到正式 app，還沒有正式官網權限轉接。

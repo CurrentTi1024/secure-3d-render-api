@@ -20,6 +20,7 @@ from .db_schema import assets, common_configs, robot_library_assets
 from .normalized_assembly import RigProfile, Source
 from .robot_library_import import _rig
 from .robot_library_upload import _SLUG, RobotStorageConflict, RobotStorageUnavailable
+from .team_import import import_prefix
 
 _SHA = re.compile(r"[a-f0-9]{64}")
 
@@ -29,6 +30,7 @@ class _Resolved:
     ref: RenderRef
     bucket: str = field(repr=False)
     key: str = field(repr=False)
+    imported: bool = False
 
 
 def _denied():
@@ -81,10 +83,11 @@ class ScopedAssemblySources:
     """Bind one verified request's workspace and auth provider; never browser-facing."""
 
     def __init__(self, db, *, workspace_id: UUID, authorize: Callable[[UUID], Awaitable[bool]],
-                 team_store: TeamGeometryStore, catalog_store, rig_render=None):
+                 team_store: TeamGeometryStore, catalog_store, import_store=None, rig_render=None, rig_capacity=None):
         self.db, self.workspace_id, self.authorize = db, workspace_id, authorize
         self.team_store, self.catalog_store, self.rig_render = team_store, catalog_store, rig_render
-        self.rig_capacity = CapacityLimiter(1)
+        self.import_store = import_store
+        self.rig_capacity = rig_capacity if rig_capacity is not None else CapacityLimiter(1)
 
     async def _resolve(self, workspace: UUID, source: Source, asset_id: UUID):
         if workspace != self.workspace_id or await self.authorize(workspace) is not True:
@@ -92,8 +95,10 @@ class ScopedAssemblySources:
         async with self.db.transaction() as session:
             if source == "workspace":
                 a = assets.c
-                stmt = select(a.format, a.size_bytes, a.checksum, a.scale_xyz, a.bucket, a.model_key).where(
-                    a.workspace_id == workspace, a.id == asset_id, a.kind == "single",
+                stmt = select(a.format, a.size_bytes, a.checksum, a.scale_xyz, a.bucket, a.model_key,
+                              a.kind, a.source).where(
+                    a.workspace_id == workspace, a.id == asset_id,
+                    (a.kind == "single") | ((a.kind == "assembly") & (a.source == "upload")),
                     a.state == "saved", a.deleted_at.is_(None),
                 )
             elif source == "library":
@@ -113,21 +118,29 @@ class ScopedAssemblySources:
         if (row is None or type(row.size_bytes) is not int or not 0 < row.size_bytes <= MAX_RENDER_SOURCE_BYTES
                 or not isinstance(row.checksum, str) or not _SHA.fullmatch(row.checksum)):
             raise _denied()
+        imported = False
         if source == "library":
             if (row.format not in ("glb", "urdf", "zip", "7z")
                     or not all(_SLUG.fullmatch(s) for s in (row.vendor, row.category))
                     or row.model_key != f"robotic_workshop/robot_library/{row.vendor}/{row.category}/"
                                         f"{asset_id}/model.{row.format}"):
                 raise _denied()
-        elif row.format not in ("glb", "urdf"):
-            raise _denied()
+        else:
+            model_formats = ("glb", "urdf", "zip", "7z")
+            imported = (row.source == "upload" and row.format in model_formats
+                        and row.model_key == f"{import_prefix(workspace, asset_id)}/model.{row.format}")
+            if not imported and (row.kind != "single" or row.format not in ("glb", "urdf")):
+                raise _denied()
         ref = RenderRef(source, asset_id, row.format, row.size_bytes, row.checksum,
                         tuple(row.scale_xyz) if source == "workspace" else (1, 1, 1))
-        return _Resolved(ref, row.bucket, row.model_key)
+        return _Resolved(ref, row.bucket, row.model_key, imported)
 
     async def _catalog(self, resolved, *, metadata=False):
+        store = self.import_store if resolved.imported else self.catalog_store
+        if store is None:
+            raise _denied()
         try:
-            return await self.catalog_store.read_assembly_artifact(
+            return await store.read_assembly_artifact(
                 bucket=resolved.bucket, model_key=resolved.key, source_checksum=resolved.ref.checksum,
                 source_size=resolved.ref.size_bytes, rig_metadata=metadata,
             )
@@ -138,7 +151,7 @@ class ScopedAssemblySources:
         before = await self._resolve(workspace_id, ref.source, ref.asset_id)
         if before.ref != ref:
             raise _denied()
-        raw = (await self.team_store.read_original(workspace_id, before) if ref.source == "workspace"
+        raw = (await self.team_store.read_original(workspace_id, before) if ref.source == "workspace" and not before.imported
                else await self._catalog(before))
         if before != await self._resolve(workspace_id, ref.source, ref.asset_id):
             raise _denied()
@@ -160,7 +173,7 @@ class ScopedAssemblySources:
             if before.ref.format == "glb":
                 raise _denied()
             try:
-                if source == "library":
+                if source == "library" or before.imported:
                     raw = json.loads(await self._catalog(before, metadata=True))
                     if (not isinstance(raw, dict) or raw.get("format") != before.ref.format
                             or raw.get("render_model") != "render.glb"

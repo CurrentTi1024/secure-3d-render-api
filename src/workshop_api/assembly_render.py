@@ -98,13 +98,21 @@ def plan_render(workspace_id: UUID, manifest: "Manifest", refs: tuple[RenderRef,
 
 
 class AssemblyPreviewRenderer:
-    def __init__(self, reader: BoundedAssemblySourceReader, client: "PostRenderClient", *, slots=1):
+    def __init__(self, reader: BoundedAssemblySourceReader, client: "PostRenderClient", *, slots=1, capacity=None):
         if type(slots) is not int or not 1 <= slots <= 4:
             raise ValueError("Invalid assembly preview Render concurrency.")
         self.reader, self.client = reader, client
-        self._slots = asyncio.Semaphore(slots)
+        self._slots = capacity if capacity is not None else asyncio.Semaphore(slots)
 
     async def render(self, plan: RenderPlan) -> dict[str, Blob]:
+        return await self._run(plan, self._render)
+
+    async def frame(self, plan: RenderPlan, options: dict) -> dict:
+        return await self._run(plan, lambda plan, files: self.client.call(
+            "frame", files, nodes=list(plan.nodes), rigs=plan.rigs, **options,
+        ))
+
+    async def _run(self, plan, operation):
         try:
             async with asyncio.timeout(3):
                 await self._slots.acquire()
@@ -121,7 +129,7 @@ class AssemblyPreviewRenderer:
                 files[ref.token] = raw
             # PostRenderClient owns its regular HTTP transport deadline. Keep the
             # permit until synchronous Render finishes even if caller disconnects.
-            worker = asyncio.create_task(asyncio.to_thread(self._render, plan, files))
+            worker = asyncio.create_task(asyncio.to_thread(operation, plan, files))
             return await asyncio.shield(worker)
         finally:
             if worker is not None and not worker.done():
