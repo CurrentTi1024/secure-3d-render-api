@@ -52,3 +52,14 @@ assembly-previews/{view}.png。只有完整同一組圖和目前來源指紋都�
 目前源檔 reader 為可信注入介面，資料層無正式 HTTP／官網身份與私有 reader 接線。
 已用本機測試服務實際 POST VTK（EGL）混合 GLB 與有關節的 URDF，
 驗證真實六張效應與 staging/ready 閘門；儲存測試替身不代表目標 MinIO 的實測。
+
+### 私有來源 adapter
+
+ScopedAssemblySources 要求注入可信的 workspace 授權查核並綁定同一 workspace，
+每次讀取前後重查授權及 DB 資產條件。新組裝只讀仍已發佈的 Robot Library 和同隊
+未軟刪除的已儲存單體。固定 bucket/key 格式、長度、原始內容類型和 SHA-256
+均驗證，絕不回傳模型給瀏覽器。隊伍目前接受正規 model.glb 或生成的原始
+robot.zip；尚無正規隊伍匯入對外路由。共用庫直接讀原始 URDF／ZIP／7z，
+不以 render.glb 取代關節來源。庫 rig metadata 驗證私有 manifest 所定摘要，
+隊伍 rig metadata 必須經已注入的內部 Render rig 操作求得；兩者均和原始素材
+SHA-256 綁定。現階段仍不掛正式 HTTP，不提供 admin 因可跨隊唯讀即替別隊組裝。

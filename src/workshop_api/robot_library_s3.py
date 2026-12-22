@@ -140,6 +140,30 @@ class RobotLibraryS3Store(_ImmutableS3):
             raise RobotStorageConflict("Preview is outside the allowed Robot Library image scope.")
         return await self._catalog_call(self._preview, prefix, leaf[6:], source_checksum, view)
 
+    async def read_assembly_artifact(self, *, bucket, model_key, source_checksum, source_size,
+                                     rig_metadata=False):
+        limit, _ = _key_budget(model_key)
+        prefix, leaf = model_key.rsplit("/", 1)
+        if (bucket != self._bucket or not leaf.startswith("model.")
+                or not _DIGEST.fullmatch(source_checksum)
+                or type(source_size) is not int or not 0 < source_size <= limit
+                or rig_metadata and leaf == "model.glb"):
+            raise RobotStorageConflict("Assembly source is outside the Robot Library scope.")
+        return await self._catalog_call(
+            self._assembly_artifact, prefix, leaf[6:], source_checksum, source_size, rig_metadata,
+        )
+
+    def _assembly_artifact(self, prefix, fmt, checksum, size, metadata, deadline):
+        spec = self._manifest(prefix, fmt, checksum, deadline)
+        name = "render-metadata.json" if metadata else f"model.{fmt}"
+        expected = spec["render_artifacts"][name] if metadata else checksum
+        actual, raw = self._read(
+            f"{prefix}/{name}", deadline, retain=True, expected_length=None if metadata else size,
+        )
+        if actual != expected:
+            raise ObjectDigestConflict("Robot Library assembly artifact digest differs.")
+        return bytes(raw)
+
     def _preview(self, prefix, fmt, digest, view, deadline):
         manifest = self._manifest(prefix, fmt, digest, deadline)
         actual, data = self._read(f"{prefix}/previews/{view}.png", deadline, retain=True)
