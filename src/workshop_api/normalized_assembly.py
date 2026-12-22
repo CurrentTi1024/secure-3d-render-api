@@ -12,6 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from .assembly_render import (
+    AssemblyPreviewRenderer,
+    RenderRef,
+    plan_render,
+    publish_assembly_previews,
+)
 from .db import AsyncDatabase
 from .db_schema import assets, robot_library_assets
 from .generated_delivery import AtomicObjectStore, Blob
@@ -170,6 +176,7 @@ class NormalizedAssembly:
     async def create(
         self, *, workspace_id: UUID, actor_id: str, assembly_id: UUID, name: str,
         manifest: Manifest, store: AtomicObjectStore,
+        renderer: AssemblyPreviewRenderer | None = None,
         profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
     ) -> AssemblyReservation:
         """Publish a new canonical manifest only after private storage confirms exact bytes.
@@ -183,13 +190,33 @@ class NormalizedAssembly:
         )
         if reserved.state == "saved":
             # Identical replay of an already committed operation; don't mutate the object.
+            if renderer is not None:
+                async with self.db.transaction() as session:
+                    previous = await self._reservation_row(session, workspace_id, assembly_id)
+                    if previous is None or previous.preview_status != "ready" or previous.deleted_at:
+                        raise AssemblyError("This assembly was saved without current six views.")
             return reserved
         key = _canonical_key(workspace_id, assembly_id)
         raw, digest = reserved.manifest_bytes, reserved.checksum
         manifest = Manifest.model_validate_json(raw)
+        preview_keys = {}
+        fingerprint = None
+        views = None
+        if renderer is not None:
+            async with self.db.transaction() as session:
+                refs = await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
+            plan = plan_render(workspace_id, manifest, refs)
+            fingerprint = plan.fingerprint
+            views = await renderer.render(plan)
+
         await store.create_or_same(
             bucket=self.bucket, key=key, blob=Blob(raw, "application/json", digest),
         )
+        if renderer is not None:
+            preview_keys = await publish_assembly_previews(
+                store, bucket=self.bucket, root=key.rsplit("/", 1)[0],
+                manifest_checksum=digest, source_fingerprint=fingerprint, views=views,
+            )
         normalized = assembly_name(name)
         async with self.db.transaction() as session:
             previous = await self._reservation_row(session, workspace_id, assembly_id)
@@ -198,14 +225,25 @@ class NormalizedAssembly:
                 # No transaction spans object IO. Recheck sources under row locks before
                 # publication. A delete/unlist during upload leaves an invisible orphan
                 # for explicit reconciliation, not a newly saved broken reference.
-                await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
+                refs = await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
+                if (renderer is not None
+                        and plan_render(workspace_id, manifest, refs).fingerprint != fingerprint):
+                    raise AssemblyError("Assembly sources changed while preparing the six views.")
                 previous = await self._reservation_row(session, workspace_id, assembly_id, lock=True)
                 state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
                 if state == "staging":
                     a = assets.c
                     await session.execute(assets.update().where(
                         a.workspace_id == workspace_id, a.id == assembly_id, a.state == "staging",
-                    ).values(state="saved", updated_at=func.clock_timestamp()))
+                    ).values(
+                        state="saved", updated_at=func.clock_timestamp(),
+                        preview_keys=preview_keys,
+                        preview_status="ready" if preview_keys else "absent",
+                    ))
+                elif renderer is not None and previous.preview_status != "ready":
+                    raise AssemblyError("This assembly was saved without current six views.")
+            elif renderer is not None and previous.preview_status != "ready":
+                raise AssemblyError("This assembly was saved without current six views.")
         return AssemblyReservation(assembly_id, digest, raw, "saved")
 
     @staticmethod
@@ -213,14 +251,14 @@ class NormalizedAssembly:
         a = assets.c
         stmt = select(
             a.created_by, a.source, a.kind, a.state, a.name, a.bucket,
-            a.model_key, a.format, a.size_bytes, a.checksum, a.deleted_at,
+            a.model_key, a.format, a.size_bytes, a.checksum, a.deleted_at, a.preview_status,
         ).where(a.workspace_id == workspace_id, a.id == assembly_id)
         if lock:
             stmt = stmt.with_for_update(of=assets)
         return (await session.execute(stmt)).one_or_none()
 
     def _exact_state(self, row, actor_id, normalized, key, raw, digest):
-        if row is None or row.state not in ("staging", "saved") or tuple(row) != (
+        if row is None or row.state not in ("staging", "saved") or tuple(row)[:-1] != (
             actor_id, "assembly", "assembly", row.state, normalized, self.bucket,
             key, "assembly_json", len(raw), digest, None,
         ):
@@ -266,7 +304,7 @@ class NormalizedAssembly:
         a, r = assets.c, robot_library_assets.c
         rows = {}
         if ids["workspace"]:
-            team = select(a.id, a.format, a.size_bytes, a.checksum).where(
+            team = select(a.id, a.format, a.size_bytes, a.checksum, a.scale_xyz).where(
                 a.workspace_id == workspace_id, a.id.in_(ids["workspace"]),
                 a.state == "saved", a.kind == "single",
             )
@@ -307,6 +345,11 @@ class NormalizedAssembly:
                 profile = _profile((parent.source, parent.assetId), rows, profiles)
                 if item.linkId not in profile.links:
                     raise AssemblyError("Attachment link is unavailable.")
+        return tuple(
+            RenderRef(source, asset_id, row.format, row.size_bytes, row.checksum,
+                      tuple(row.scale_xyz) if source == "workspace" else (1, 1, 1))
+            for (source, asset_id), row in rows.items()
+        )
 
 
 def _profile(ref, rows, profiles):

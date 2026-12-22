@@ -166,7 +166,7 @@ class _ImmutableS3(_BoundedS3):
         if _status(result) != 200:
             raise StorageIncompatible("S3 returned an incompatible conditional write response.")
         _check_time(deadline)
-        if key.endswith("/assembly.json"):
+        if _assembly_object(key):
             # This newly introduced format must read back the committed bytes even on
             # initial 200 before PostgreSQL may make the manifest available.
             self._verify(key, blob, deadline)
@@ -182,7 +182,8 @@ class _ImmutableS3(_BoundedS3):
                 size = result.get("ContentLength")
                 if _status(result) != 200 or type(size) is not int or size < 0:
                     raise StorageIncompatible("Existing S3 object length cannot be verified.")
-                if key.endswith("/assembly.json") and result.get("ContentType") != blob.content_type:
+                if _assembly_object(key) and (result.get("ContentType") != blob.content_type
+                                              or result.get("ContentEncoding")):
                     raise ObjectDigestConflict("An immutable assembly object has a different content type.")
                 if size != len(blob.data):
                     raise ObjectDigestConflict("An immutable delivery object already has different bytes.")
@@ -244,6 +245,12 @@ def _check_time(deadline):
         raise StorageRetry("Storage deadline expired; result is unconfirmed.")
 
 
+def _assembly_object(key):
+    return key.rsplit("/", 1)[-1] in {"assembly.json", "assembly-preview-manifest.json"} or (
+        key.rsplit("/", 2)[-2] == "assembly-previews"
+    )
+
+
 def _key_limits(key):
     parts = key.split("/") if isinstance(key, str) else []
     message = "Object key is outside the normalized generated delivery namespace."
@@ -257,6 +264,7 @@ def _key_limits(key):
     if len(parts) == 6:
         caps = {"delivery-manifest.json": (16 * 1024, "application/json"),
                 "assembly.json": (512 * 1024, "application/json"),
+                "assembly-preview-manifest.json": (16 * 1024, "application/json"),
                 "model.glb": (MAX_UPLOAD_BYTES, "model/gltf-binary"),
                 "robot.zip": (MAX_UPLOAD_BYTES, "application/zip")}
         if parts[-1] in caps:
@@ -265,4 +273,8 @@ def _key_limits(key):
         view, _, suffix = parts[-1].partition(".")
         if view in VIEWS and suffix in {"png", "jpeg"}:
             return 4 * 1024**2, f"image/{suffix}"
+    elif parts[-2] == "assembly-previews":
+        view, _, suffix = parts[-1].partition(".")
+        if view in VIEWS and suffix == "png":
+            return 1024**2, "image/png"
     raise StorageIncompatible(message)
