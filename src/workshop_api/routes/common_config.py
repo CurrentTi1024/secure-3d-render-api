@@ -76,11 +76,7 @@ async def _run(awaitable):
         raise HTTPException(422, str(exc)) from exc
 
 
-def create_common_config_router(
-    service: CommonConfigService, verified_identity: Callable[..., object],
-) -> APIRouter:
-    router = APIRouter(prefix="/api/common-config/v1")
-
+def config_identity_dependencies(verified_identity: Callable[..., object]):
     def reader(identity=Depends(verified_identity)):
         if (not isinstance(identity, VerifiedConfigPrincipal)
                 or not isinstance(identity.subject, str)
@@ -92,6 +88,16 @@ def create_common_config_router(
         if identity.global_admin is not True:
             raise HTTPException(403, "Administrator access is required.")
         return VerifiedConfigAdmin(identity.subject)
+
+    return reader, administrator
+
+
+def create_common_config_router(
+    service: CommonConfigService, verified_identity: Callable[..., object],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/common-config/v1")
+
+    reader, administrator = config_identity_dependencies(verified_identity)
 
     @router.post("/list")
     async def list_configs(body: Search, identity=Depends(reader)):
