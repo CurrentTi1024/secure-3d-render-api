@@ -101,3 +101,27 @@ Live test (use disposable loopback PG/S3 and Render only):
 3. `pytest -q tests/test_robot_library_import.py tests/test_robot_library_s3.py`.
    The live test creates and removes its own randomly named bucket and database.
    Controlled SDK tests are separate, and do not count as live MinIO verification.
+
+## Private team model import
+
+Separately opt in to `enable_team_import=True` with
+`create_team_import_router(db, service, scoped_store, reader_scope, editor_scope)`.
+Use the existing normalized verified team identity adapters. Multipart POST
+`/api/assets/v1/import` accepts `request_id` (UUID, keep it on network retry),
+`model_name` (suffix), `kind` (`single` or `assembly`) and `model`.
+The server owns the uppercase name prefix. Valid native formats are GLB, URDF,
+ZIP and 7z. The validator and six-view/object contract are shared with Robot
+Library, but `TeamImportS3Store` is constrained to
+`robotic_workshop/workspaces/{workspaceUUID}/assets/{assetUUID}/import/`.
+The `import` child distinguishes immutable originals and derivatives from other
+asset namespaces. The store uses its own readiness key and IAM scope.
+Verified blobs are retained privately; saved metadata becomes visible only
+after all files are verified. Do not reuse an ID with different contents,
+suffix, actor, classification or team. A soft-deleted import does not reappear
+on retry. Only authorized viewers can POST `/api/assets/v1/import-preview`
+with `{assetId,view}` for one PNG. The PNG endpoint does not serve source bytes.
+
+An imported assembly is an **opaque model** (`source=upload,kind=assembly`
+with its original format), not a normalized editable scene
+(`source=assembly,kind=assembly,format=assembly_json`). No flattening, dependency
+creation, geometry editing or downloadable model representation is exposed.

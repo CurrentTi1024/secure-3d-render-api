@@ -15,7 +15,12 @@ from starlette.exceptions import HTTPException as RoutingError
 from .db import AsyncDatabase
 from .routes.generation_reads import VerifiedReader, generation_read_router
 from .routes.generation_writes import VerifiedEditor, generation_write_router
-from .stage_multipart import MAX_MULTIPART_BYTES, ROBOT_UPLOAD_PATH, MultipartUploadBoundary
+from .stage_multipart import (
+    MAX_MULTIPART_BYTES,
+    ROBOT_UPLOAD_PATH,
+    TEAM_IMPORT_PATH,
+    MultipartUploadBoundary,
+)
 
 MAX_JSON_BYTES = 64 * 1024
 _RESPONSE_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
@@ -32,10 +37,11 @@ def _failure(code, message, *, status=200, headers=None):
 class _StageBoundary:
     """Origin/CSRF plus actual counted bytes, including chunked POST requests."""
 
-    def __init__(self, app, *, origin, enable_robot_upload):
+    def __init__(self, app, *, origin, multipart_paths):
         self.app = app
         self.origin = origin
-        self.multipart = MultipartUploadBoundary() if enable_robot_upload else None
+        self.multipart_paths = multipart_paths
+        self.multipart = MultipartUploadBoundary() if multipart_paths else None
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -64,7 +70,7 @@ class _StageBoundary:
             await reject(401, "Unauthorized request origin.")
             return
         types = headers.getlist("content-type")
-        multipart = self.multipart if scope["path"] == ROBOT_UPLOAD_PATH else None
+        multipart = self.multipart if scope["path"] in self.multipart_paths else None
         boundary = None
         if multipart is not None:
             boundary = multipart.boundary(types)
@@ -89,7 +95,7 @@ class _StageBoundary:
             async def forward(replay):
                 await self.app(scope, replay, no_cache)
 
-            await multipart.handle(boundary, int(declared[0]) if declared else None,
+            await multipart.handle(scope["path"], boundary, int(declared[0]) if declared else None,
                                    receive, reject, forward)
             return
         body = bytearray()
@@ -125,6 +131,7 @@ def create_stage_app(
     verified_editor: Callable[..., Awaitable[VerifiedEditor | None]],
     additional_routers: Sequence[APIRouter] = (),
     enable_robot_upload: bool = False,
+    enable_team_import: bool = False,
 ) -> FastAPI:
     """Own the injected database for this app's lifetime; never run migrations automatically."""
     parts = urlsplit(origin)
@@ -145,7 +152,10 @@ def create_stage_app(
             await db.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.add_middleware(_StageBoundary, origin=origin, enable_robot_upload=enable_robot_upload)
+    paths = frozenset(path for enabled, path in (
+        (enable_robot_upload, ROBOT_UPLOAD_PATH), (enable_team_import, TEAM_IMPORT_PATH),
+    ) if enabled)
+    app.add_middleware(_StageBoundary, origin=origin, multipart_paths=paths)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_request: Request, _exc: RequestValidationError):
@@ -205,4 +215,6 @@ def create_stage_app(
         app.include_router(router)
     if enable_robot_upload and ROBOT_UPLOAD_PATH not in seen:
         raise ValueError("Robot Library upload must be mounted before enabling multipart.")
+    if enable_team_import and TEAM_IMPORT_PATH not in seen:
+        raise ValueError("Team model import must be mounted before enabling multipart.")
     return app

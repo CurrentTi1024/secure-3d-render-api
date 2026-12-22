@@ -1,4 +1,4 @@
-"""Bounded multipart wire preflight for the one normalized admin upload endpoint."""
+"""Bounded multipart wire preflight for explicitly enabled model upload endpoints."""
 
 import re
 from tempfile import TemporaryFile
@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from workshop_api.robot_library_upload import MAX_UPLOAD
 
 ROBOT_UPLOAD_PATH = "/api/robot-library-admin/v1/upload"
+TEAM_IMPORT_PATH = "/api/assets/v1/import"
 MAX_MULTIPART_BYTES = MAX_UPLOAD + 64 * 1024
 _CHUNK = 64 * 1024
 _MAX_HEADER_BYTES = 4096
@@ -19,8 +20,11 @@ _TYPE = re.compile(
     r'multipart/form-data;[ \t]*boundary=(?:"([A-Za-z0-9._+\-]{1,70})"|([A-Za-z0-9._+\-]{1,70}))',
     re.IGNORECASE | re.ASCII,
 )
-_FIELDS = frozenset({b"request_id", b"vendor_id", b"category_id", b"model_name",
-                     b"model_number", b"reference_url"})
+_FIELDS = {
+    ROBOT_UPLOAD_PATH: frozenset({b"request_id", b"vendor_id", b"category_id", b"model_name",
+                     b"model_number", b"reference_url"}),
+    TEAM_IMPORT_PATH: frozenset({b"request_id", b"model_name", b"kind"}),
+}
 
 
 class _BadForm(ValueError):
@@ -32,7 +36,8 @@ class _TooLarge(ValueError):
 
 
 class _Probe:
-    def __init__(self, boundary):
+    def __init__(self, boundary, fields):
+        self.fields = fields
         self.seen = set()
         self.ended = False
         self.parser = MultipartParser(boundary, {
@@ -75,7 +80,7 @@ class _Probe:
         name = attrs.get(b"name")
         self.file = b"filename" in attrs
         if (disposition != b"form-data" or name in self.seen
-                or (name != b"model" if self.file else name not in _FIELDS)):
+                or (name != b"model" if self.file else name not in self.fields)):
             raise _BadForm()
         self.seen.add(name)
 
@@ -101,21 +106,21 @@ class MultipartUploadBoundary:
         match = _TYPE.fullmatch(content_types[0])
         return (match[1] or match[2]).encode("ascii") if match else None
 
-    async def handle(self, boundary, declared, receive, reject, forward):
+    async def handle(self, path, boundary, declared, receive, reject, forward):
         try:
             self.concurrent.acquire_nowait()
         except WouldBlock:
             await reject(429, "Too many uploads are running. Try again shortly.")
             return
         try:
-            await self._spool(boundary, declared, receive, reject, forward)
+            await self._spool(boundary, _FIELDS[path], declared, receive, reject, forward)
         finally:
             self.concurrent.release()
 
     @staticmethod
-    async def _spool(boundary, declared, receive, reject, forward):
+    async def _spool(boundary, fields, declared, receive, reject, forward):
         size = 0
-        probe = _Probe(boundary)
+        probe = _Probe(boundary, fields)
         try:
             spool = await run_in_threadpool(TemporaryFile, mode="w+b")
         except OSError:

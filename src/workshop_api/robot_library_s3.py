@@ -49,15 +49,19 @@ def _key_budget(key):
             raise ValueError
     except ValueError:
         raise RobotStorageConflict("Storage key does not contain a canonical asset ID.") from None
+    return _artifact_budget(items[5:])
+
+
+def _artifact_budget(items):
     leaf = items[-1]
-    if len(items) == 7:
-        if items[5] == "previews" and leaf in {f"{view}.png" for view in VIEWS}:
+    if len(items) == 2:
+        if items[0] == "previews" and leaf in {f"{view}.png" for view in VIEWS}:
             return MAX_VIEW, "image/png"
-    elif leaf in _EXTRAS:
+    elif len(items) == 1 and leaf in _EXTRAS:
         return _EXTRAS[leaf]
-    elif leaf == _MANIFEST:
+    elif len(items) == 1 and leaf == _MANIFEST:
         return 16 * 1024, "application/json"
-    elif leaf.startswith("model.") and leaf[6:] in _MIME:
+    elif len(items) == 1 and leaf.startswith("model.") and leaf[6:] in _MIME:
         return MAX_UPLOAD, _MIME[leaf[6:]]
     raise RobotStorageConflict("Storage key does not name a supported Robot Library artifact.")
 
@@ -74,6 +78,9 @@ def _unique(pairs):
 class RobotLibraryS3Store(_ImmutableS3):
     """One private catalog bucket, bounded SDK concurrency and immutable object writes."""
 
+    _budget = staticmethod(_key_budget)
+    _probe_key = _PROBE_KEY
+
     async def _catalog_call(self, operation, *args):
         try:
             return await self._call(operation, *args)
@@ -87,7 +94,7 @@ class RobotLibraryS3Store(_ImmutableS3):
 
     async def create_or_same(self, *, bucket: str, key: str, data: bytes,
                              content_type: str) -> None:
-        limit, media = _key_budget(key)
+        limit, media = self._budget(key)
         if (bucket != self._bucket or type(data) is not bytes
                 or not 0 < len(data) <= limit or content_type != media):
             raise RobotStorageConflict("Robot Library object is outside its allowed storage scope.")
@@ -99,11 +106,11 @@ class RobotLibraryS3Store(_ImmutableS3):
 
     def _probe(self, deadline):
         marker = Blob.of(_PROBE_BYTES, "application/json")
-        self._put(_PROBE_KEY, marker, deadline)
+        self._put(self._probe_key, marker, deadline)
         _check_time(deadline)
         try:
             self._client.put_object(
-                Bucket=self._bucket, Key=_PROBE_KEY, Body=marker.data, IfNoneMatch="*",
+                Bucket=self._bucket, Key=self._probe_key, Body=marker.data, IfNoneMatch="*",
                 ContentType=marker.content_type, ContentLength=len(marker.data),
             )
         except ClientError as error:
@@ -116,11 +123,11 @@ class RobotLibraryS3Store(_ImmutableS3):
             raise StorageIncompatible("S3 client cannot prove conditional writes.") from None
         else:
             raise StorageIncompatible("Storage readiness requires genuine conditional writes.")
-        self._verify(_PROBE_KEY, marker, deadline)
+        self._verify(self._probe_key, marker, deadline)
 
     async def verify_complete(self, *, bucket: str, model_key: str, source_checksum: str,
                               source_size: int, preview_keys: dict[str, str]):
-        limit, _ = _key_budget(model_key)
+        limit, _ = self._budget(model_key)
         prefix, leaf = model_key.rsplit("/", 1)
         if (bucket != self._bucket or not leaf.startswith("model.")
                 or not isinstance(source_checksum, str) or not _DIGEST.fullmatch(source_checksum)
@@ -132,7 +139,7 @@ class RobotLibraryS3Store(_ImmutableS3):
 
     async def read_published_preview(self, *, bucket: str, model_key: str, source_checksum: str,
                                      view: str) -> bytes:
-        _key_budget(model_key)
+        self._budget(model_key)
         prefix, leaf = model_key.rsplit("/", 1)
         if (bucket != self._bucket or not leaf.startswith("model.")
                 or view not in VIEWS or not isinstance(source_checksum, str)
@@ -209,7 +216,7 @@ class RobotLibraryS3Store(_ImmutableS3):
                 raise ObjectDigestConflict("Robot Library stored object digest differs.")
 
     def _read(self, key, deadline, *, retain=False, expected_length=None):
-        limit, media = _key_budget(key)
+        limit, media = self._budget(key)
         _check_time(deadline)
         body = None
         try:
