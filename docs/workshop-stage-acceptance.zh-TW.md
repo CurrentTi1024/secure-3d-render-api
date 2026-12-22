@@ -85,3 +85,10 @@
 
 - 真 Chromium→Vite→Uvicorn→PG→VTK exact API `b31c80b`、FE `f46137e`、Render `bbe1641`：左鍵拖曳旋轉 [9.119,16.52,2.613]°，右鍵平移 [747.539,130.645,0]mm；Shift＋左鍵平移不改旋轉；旋轉後父連桿的附著物件右拖以 VTK localRight/localUp 推算 [168.66054,-66.79365,-100.48799]mm，真請求 [168.661,-66.794,-100.488]mm。拖曳中無中間 POST 或舊 frame id 替換；pointercancel 與切換視角後放開未送 pose。25 個縮放取樣畫格已解碼且不回退；先前量測／點選／關節／附著／六圖／儲存／同隊 gallery／跨隊拒絕回歸通過。記憶體 object store 與測試登入，不代表目標 MinIO 或 SSO，不能泛化成全 UI 一比一或所有畫面的零閃爍。
 - 更晚完整 suite 在 test_async_runtime_role_is_bounded_and_recovers 連線恢復測試達 30 秒後未完成，停止並保留 faulthandler 輸出，原因待定位；不得宣稱最新完整 suite 已通過。上一個已通過完整 suite 為 fcab34e；後續針對性回歸證據與真瀏覽器證據各自有效，仍需要整合全回歸。
+
+## 12:13 完整回歸恢復
+
+- 後續定位出測試架構問題：Node `spawnSync` 阻塞嵌入 PG 的 stderr 讀取；相同 synthetic log workload 同步執行超時，async spawn 讀取正常。原本連線恢復測試用獨立 pg_ctl 檔案日誌成功 8/8。這不是已確認的正式 PostgreSQL pool 缺陷。
+- 修正測試啟動器為 awaited async spawn 後，API `b31c80b` 完整真 PG19 beta＋兩套 Render 回歸 232 passed, 9 skipped, 4 subtests in 68.98s。
+- 額外加上客戶端 command timeout（17s）、整體 transaction deadline（44s）與有界 dispose；受控 PG 回應中斷實際觸發 timeout，12/12 PG 遷移／runtime 測試及 6/6 重複恢復通過。
+- 最終程式 `e28a3b9` 完整實測：**233 passed, 9 skipped, 4 subtests**，57.40s。跳過為需實際 MinIO／其他 opt-in 服務的測試，非正式環境已驗。測試環境如上，正式契約、目標 MinIO、既有組裝同檔安全覆寫及完整產品發布門檻仍未通過。
