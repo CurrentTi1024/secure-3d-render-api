@@ -17,7 +17,7 @@ from sqlalchemy import select
 from .assembly_render import MAX_RENDER_SOURCE_BYTES, AssemblyPreviewError, RenderRef
 from .atomic_s3 import _BoundedS3, _check_time, _status
 from .common_config import CATEGORY, VENDOR
-from .db_schema import assets, common_configs, robot_library_assets
+from .db_schema import asset_write_ops, assets, common_configs, robot_library_assets
 from .normalized_assembly import RigProfile, Source
 from .robot_library_import import _rig
 from .robot_library_upload import _SLUG, RobotStorageConflict, RobotStorageUnavailable
@@ -101,6 +101,11 @@ class ScopedAssemblySources:
                     a.workspace_id == workspace, a.id == asset_id,
                     (a.kind == "single") | ((a.kind == "assembly") & (a.source == "upload")),
                     a.state == "saved", a.deleted_at.is_(None),
+                    ~select(asset_write_ops.c.id).where(
+                        asset_write_ops.c.asset_id == a.id,
+                        asset_write_ops.c.state.in_(("writing", "needs_reconcile")),
+                    ).exists(),
+
                 )
             elif source == "library":
                 r = robot_library_assets.c

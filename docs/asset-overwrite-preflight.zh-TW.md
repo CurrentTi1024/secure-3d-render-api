@@ -17,3 +17,25 @@ ETag 只當前置條件，不解讀為物件摘要。不同 SHA-256 表示內容
 同鍵 If-Match 的原子性與無條件回退不會發生，並確認讀回新舊摘要、失敗再啟動
 時的 fencing、暫存影響與 PG metadata/preview 提交。不可用 HEAD 後無條件 PUT
 模擬 compare-and-swap；未驗證前本工具不具備覆蓋能力。
+
+## 同鍵條件寫入與保守復原（隔離階段）
+
+本次開發只為已儲存且未刪除的 AI 單體 GLB、正規 workspace 下的同鍵
+model.glb。保留原 DB asset ID 和 key，PostgreSQL 不建版本；既有匯入的
+不可變 manifest、組裝 JSON、URDF 和資料遷移都不在此範圍。
+
+- 受信任服務先驗證素材、雜湊、目前強 ETag，預約後後端只讓提交
+  prepared → writing 的呼叫執行一次 S3 PUT。SDK 關閉自動重試，同鍵以
+  If-Match 比對先前 ETag；提交前讀回確認目前 ETag 和完整 SHA-256，
+  提交後再讀比對新 SHA-256，才更新 asset checksum、大小及狀態。
+- writing 起使模型預覽過時，暫停私有模型取檔、參照解析及軟刪。已存在的
+  組裝圖仍是儲存當時的快照；新的模型預覽及組裝預覽重新生成尚未接線。
+- 逾時、取消、崩潰、412 或未知資料都不重送 PUT。寫入者崩潰由持久的
+  writing 狀態保留預約；reconcile 只 GET。只有確定讀到新摘要才釋放。
+  仍見舊摘要（即使 ETag 一樣）也無法證明一個先前上行請求永遠不會到達，
+  所以保持 needs_reconcile、人工作業前隔離，沒有自動解鎖或回復。
+- 私有 bucket 必須已實測目標 MinIO If-Match，而且服務是唯一合法覆蓋者。
+  使用具明確驗證的設定初始化；演算法不依賴 MinIO 版本紀錄，也不建立新鍵。
+  若部署 bucket 開啟底層版本功能，MinIO 仍可能留下物件版本；要禁止此行為，
+  必須在上線前另查實際 bucket 設定。未掛正式路由，未部署，也未在此階段
+  驗證目標 MinIO；另附明確 opt-in 的 loopback PG + MinIO 測試。

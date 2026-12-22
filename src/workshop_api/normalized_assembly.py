@@ -19,7 +19,7 @@ from .assembly_render import (
     publish_assembly_previews,
 )
 from .db import AsyncDatabase
-from .db_schema import assets, robot_library_assets
+from .db_schema import asset_write_ops, assets, robot_library_assets
 from .generated_delivery import AtomicObjectStore, Blob
 
 MAX_SCENE_BYTES = 64 * 1024**2
@@ -321,6 +321,10 @@ class NormalizedAssembly:
                 (a.kind == "single") | ((a.kind == "assembly") & (a.source == "upload")
                                        & a.format.in_(("glb", "urdf", "zip", "7z"))),
             )
+            team = team.where(~select(asset_write_ops.c.id).where(
+                asset_write_ops.c.asset_id == a.id,
+                asset_write_ops.c.state.in_(("writing", "needs_reconcile")),
+            ).exists())
             if not existing:
                 team = team.where(a.deleted_at.is_(None))
             for row in (await session.execute(team.order_by(a.id).with_for_update(read=True))).all():
