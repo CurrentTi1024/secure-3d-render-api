@@ -64,12 +64,19 @@ def unavailable(response=None):
     return HTTPException(503, "The rendering service is temporarily unavailable.")
 
 
+class RenderPickMiss(HTTPException):
+    """Explicit private Render NoSurface; not a general input error."""
+
+    def __init__(self):
+        super().__init__(422, "No surface selected. Try again.")
+
+
 def error_payload(code, message):
     if code == 422:
         if message.startswith("URDF · ") and len(message) <= 512:
             return HTTPException(422, message)
         if message == "No surface":
-            return HTTPException(422, "No surface selected. Try again.")
+            return RenderPickMiss()
         return HTTPException(422, "Unsupported model or scene.")
     return invalid_render()
 

@@ -89,3 +89,14 @@ inspect（原生模型先轉換並取 rig），不是 AI Worker 的任何階段�
 僅回傳同隊已儲存且未軟刪除的原生組裝 PNG。讀取前後驗證資料列和六向標準鍵，
 以預覽 manifest 核對原組裝摘要、視角的圖片長度、格式、摘要及尺寸，不呼叫 Render，
 也不讀模型檔。匯入的組裝模型依原匯入相簿端點檢視。該路由未預設掛載。
+
+### 點選 instance／link（staging）
+
+`POST /api/assemblies/v1/pick` 使用與 frame 相同的隊伍授權及場景來源。
+請求包含 `manifest, view, span, center, azimuth, elevation, frameSeq, point:[x,y]`；
+`point` 是實際 PNG 可見矩形中的 [0,1] 座標，不含外圍留白。
+回傳 `{frameSeq, hit: null | {instanceId, linkId}}`；過時序號由前端丟棄。
+只有 VTK 明確回報 NoSurface 時才是 miss；其他 validation、權限及
+Render 錯誤仍是錯誤。此路徑不改場景、不回傳 PNG 或幾何資料。
+目前重用私有 frame 的單點 CellPicker，內部仍會產生圖層；不可把這個
+版本當成「免算圖」的低延遲拾取，前端只在點擊時請求。

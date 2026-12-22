@@ -13,6 +13,7 @@ from ..assembly_sources import ScopedAssemblySources
 from ..atomic_s3 import StorageIncompatible, StorageRetry
 from ..generated_delivery import ObjectDigestConflict
 from ..normalized_assembly import AssemblyError, Manifest, NormalizedAssembly
+from .assembly_pick import install_pick
 from .generation_reads import ReadBody, _ok
 
 Value = Annotated[FiniteFloat, Field(strict=True, ge=-100000, le=100000)]
@@ -135,4 +136,5 @@ def assembly_editor_router(
             raise HTTPException(503, "Private assembly storage is temporarily unavailable.") from None
         return _ok({"assetId": saved.asset_id, "assetState": saved.state, "previewStatus": "ready"})
 
+    install_pick(router, repo=repo, editor_scope=editor_scope, renderer_for=renderer_for)
     return router
