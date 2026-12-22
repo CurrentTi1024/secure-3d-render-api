@@ -14,3 +14,19 @@
 **仍是放行門檻**：在目標 MinIO 版本、內網反向代理、CA 與實際適用 storage role 上，驗證兩筆同 key 競寫只一個 200／另一個 conditional conflict；異常斷線後重播只補缺檔；其他寫入者不得在本 namespace 無條件寫入或刪除生成資產。不可因 AWS SDK 有參數就假定所有相容服務及代理都保留 precondition。本 checkout 無正式動作。
 
 測試：`python -m pip install -e '.[test,atomic-storage]'`，執行 `python -m pytest -q tests/test_atomic_s3.py tests/test_generated_delivery.py`。要額外驗證 disposable MinIO，設 `WORKSHOP_ATOMIC_STORE_TEST_ENDPOINT`（僅數字 loopback IP）、`WORKSHOP_ATOMIC_STORE_TEST_ACCESS_KEY` 與 `WORKSHOP_ATOMIC_STORE_TEST_SECRET_KEY`，可選 `WORKSHOP_ATOMIC_STORE_TEST_CA`，再執行 `python -m pytest -q tests/test_atomic_s3.py -k live_loopback`。只建立及清理測試專用隨機 bucket；不提供未隔離的正式端點。沒有設定時狀態是「未測」，不是通過。
+
+## Worker、PostgreSQL 與 MinIO 同一輪端到端驗證
+
+用**同一個測試程序**同時設定上述 MinIO 變數與 `WORKSHOP_PHASE1_TEST_DSN`（指向可建立臨時資料庫的隔離 loopback PostgreSQL），再執行：
+
+```bash
+python -m pytest -q tests/test_generation_real_storage.py
+```
+
+這一組只 stub AI（不連 Renderer、正式 API 或模型供應商）；使用真實 GLB、PNG/JPEG 與實際 boto3／PG。兩個案例各使用獨立臨時資料庫與隨機 bucket。檢查未完成只在 staging、上游確認終態先釋放 AI slot，並在 back 視角已由 MinIO 寫入後模擬回應遺失。相同結果重試時既有 4 物件回 412，只補 4 個缺件，六視角內容和 digest 驗證後才進待確認；不同輸出在 manifest 衝突時中止，保持 staging 不可見、無任何覆寫。兩個環境缺一時測試跳過，不視為正式 MinIO 已通過。
+
+### 2026-12-22 Windows 隔離驗證
+
+- PostgreSQL 16.16（Debian 16.16-1.pgdg13+1）；MinIO `DEVELOPMENT.GOGET`、Go 1.24.13（linux/amd64，本機快取映像 `workshop-v2-minio:2025-10-15`，映像 ID `c2b6f65ddd3b`）。
+- 兩項測試皆執行：同一結果在部分寫入後補齊，以及內容不同時拒絕覆寫。實測 `2 passed in 10.22s`，測試容器已移除。
+- AI 使用替身，沒有驗證正式上游 POST、官網身份或正式 MinIO 版本與權限；此結果不代表可上線。
