@@ -1,9 +1,16 @@
 import json
-import math
 import os
 
 import httpx
 from fastapi import HTTPException
+
+from .render_response import (
+    BINARY_ACTIONS,
+    invalid_render,
+    media_type,
+    validate_binary,
+    validate_render_data,
+)
 
 TOKEN = os.environ["WORKER_TOKEN"]
 URL = os.getenv("RENDER_URL", "http://127.0.0.1:8921")
@@ -47,48 +54,16 @@ def worker(op, files=None, **opts):
     return validate_response(op, r)
 
 
-def valid_number(value):
-    return type(value) in (int, float) and abs(value) < 1e20 and math.isfinite(value)
-
-
 def validate_response(op, response):
-    invalid = HTTPException(502, "The rendering service returned an invalid response.")
-    media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if op in {"resize", "export", "demo", "urdf"}:
-        if media != "model/gltf-binary" or not response.content.startswith(b"glTF"):
-            raise invalid
-        return response.content
-    if media != "application/json":
-        raise invalid
+    if op in BINARY_ACTIONS:
+        return validate_binary(response)
+    if media_type(response) != "application/json":
+        raise invalid_render()
     try:
         payload = response.json()
     except ValueError:
-        raise invalid from None
-    if not isinstance(payload, dict):
-        raise invalid
-    if op == "frame":
-        if "distance" in payload:
-            if not valid_number(payload["distance"]) or payload["distance"] < 0:
-                raise invalid
-        elif not isinstance(payload.get("image"), str) or not payload["image"].startswith(
-            "iVBORw0KGgo"
-        ):
-            raise invalid
-    elif op == "inspect":
-        dimensions = payload.get("dimensions")
-        if (
-            not isinstance(dimensions, list)
-            or len(dimensions) != 3
-            or not all(valid_number(value) and value > 0 for value in dimensions)
-        ):
-            raise invalid
-    elif op == "rig" and any(
-        not isinstance(payload.get(key), list) for key in ("links", "controls")
-    ):
-        raise invalid
-    elif op == "preview-six" and not isinstance(payload.get("views"), dict):
-        raise invalid
-    return payload
+        raise invalid_render() from None
+    return validate_render_data(op, payload)
 
 
 # Keep private worker diagnostics, internal file references and geometry extensions private
