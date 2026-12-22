@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, Field
 from sqlalchemy import func, select, tuple_
 
+from workshop_api.asset_overwrite import has_active_overwrite
 from workshop_api.db import AsyncDatabase
 from workshop_api.db_schema import assets
 from workshop_api.routes.generation_reads import ReadBody, _ok
@@ -93,6 +94,8 @@ def saved_assets_router(
             if row is None:
                 raise HTTPException(404, "Saved asset not found.")
             if row.deleted_at is None:
+                if await has_active_overwrite(session, row.id):
+                    raise HTTPException(409, "An overwrite must finish or be reconciled before deletion.")
                 now = await session.scalar(select(func.clock_timestamp()))
                 await session.execute(assets.update().where(
                     *saved(workspace), a.id == row.id,
