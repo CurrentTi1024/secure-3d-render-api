@@ -73,3 +73,10 @@
 2. 新 editor 在階段版以真 metadata、數字位置/角度／關節與掛載、量測、預覽儲存建立鏈路，但舊 Studio 的完整既有 pointer drag／zoom／草稿／撤銷／重開編輯與覆寫、分頁及原型一比一視覺驗收尚未達成，不切換正式路由。
 3. 新 importer/assembly scoped private MinIO 完整鏈路、正式 IAM、覆寫同 key 的 crash recovery（先前僅經 cached MinIO CAS 試驗），真廠商模型/4 Pod p95 load，部署滾動／遷移／CI，待逐項完成。
 4. 尚未 push 或 merge 三個 feature branch。GLB 刪面／挖孔在前述版本通過後另開分支。
+
+## 12:03 補充：畫布點選／縮放與原檔覆寫
+
+- API `cf38a8d`＋FE `b0307d1`＋Render `bbe1641` 的真 Chromium/PG/VTK 再驗：在畫布直接點 GLB 與 URDF link，點空白取消。修正選取後圖層偏出畫布的 CSS 問題；滾輪 span 526.876→466.262 mm，取樣 27 個已解碼畫格無空白或 frame ID 倒退。量測、關節、附著、預覽、儲存及 reload 後六圖仍通過。仍用測試登入與 immutable memory store。
+- `cf38a8d` 最新小型 PG + 實際 VTK + SDK 受控回歸：9 通過／1 真 MinIO 跳過；同鍵 GLB 替換在 `de5b0aa` 合併版 27 通過／2 真 MinIO 跳過。GLB 替換只允許 canonical AI asset，先驗舊 ETag 與 SHA，再單次條件 PUT、讀回驗新 SHA。結果未知時鎖住資產等待 GET-only reconciliation，禁止盲重送與刪除。此能力仍 default-off，正式 MinIO 尚待驗；沒有幾何編輯 HTTP 或裁切功能。
+- 組裝 `/open` 只回傳經驗證的本隊原生 assembly manifest，可保留既有下架／刪除引用；未掛載至可編輯 UI。組裝覆寫需八個物件（assembly JSON、六圖及 manifest）。已記錄固定 key／PG 可見性隔離／條件覆寫與不明結果的 read-only recovery 設計，未實作或開通。
+- 新編輯器正在補拖曳，同原 Studio 的完整 pointer/draft/undo/reopen parity 與正式 upstream/SSO/MinIO 仍是 release gates。
