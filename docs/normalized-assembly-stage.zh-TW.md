@@ -16,6 +16,19 @@
 - 預約鎖定參照資料，將同一 ASSEMBLY id 與工作區、所有人、JSON 摘要及標準私有物件鍵
   綁入不可見的 staging；相同內容可安全重送，不同內容不覆寫。
 
-尚未開放 HTTP、MinIO 寫入、發佈或組裝覆蓋。允許原子條件儲存 assembly.json 之前，
-需實測指定儲存端對同鍵的 create-or-same，再在最終交易中重驗參照與預約資料並公開。
-預約階段不是檔案已存在或可見的證據，也不是原場景與實際 Render／瀏覽器行為驗收。
+預約階段本身不是檔案已存在或可見的證據，也不是原場景與實際 Render／瀏覽器行為驗收。
+
+## 新建組裝的私有條件寫入
+
+儲存呼叫端可注入明確的私有 S3 儲存器。只接受同一固定 bucket、
+robotic_workshop/workspaces/{workspace UUID}/assets/{asset UUID}/assembly.json、
+application/json 且上限 512 KiB。第一次 PUT 必須 If-None-Match: *，
+收到成功後也要讀回核對類型、長度與完整 SHA-256。既有同鍵只准內容完全相同，
+不走無條件 PUT，也不刪除衝突物件。確認後重新開啟 PG 交易，
+鎖住並再驗每個來源，最後才將精確的 staging 記錄轉成 saved。
+若上傳完成但來源已在期間移除或下架，保留不可見 staging 和物件供對帳；
+不得因不明結果回收或用另一份內容覆蓋。
+
+本次尚未從 Render 取得組裝的六視角。已儲存組裝的 preview_status
+維持 absent，不產生或回傳假的預覽。只驗證新建，不實作已儲存組裝覆蓋；
+仍無正式 HTTP 路由、實際 UI 和 Render 接線。

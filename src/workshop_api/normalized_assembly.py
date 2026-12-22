@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from .db import AsyncDatabase
 from .db_schema import assets, robot_library_assets
+from .generated_delivery import AtomicObjectStore, Blob
 
 MAX_SCENE_BYTES = 64 * 1024**2
 MAX_MANIFEST_BYTES = 512 * 1024
@@ -120,6 +121,10 @@ def _hierarchy(manifest):
     return index
 
 
+def _canonical_key(workspace_id, assembly_id):
+    return f"robotic_workshop/workspaces/{workspace_id}/assets/{assembly_id}/assembly.json"
+
+
 class NormalizedAssembly:
     def __init__(self, db: AsyncDatabase, *, bucket: str):
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
@@ -137,10 +142,16 @@ class NormalizedAssembly:
             raise AssemblyError("A valid assembly identifier is required.")
         normalized = assembly_name(name)
         raw = manifest_bytes(manifest)
+        manifest = Manifest.model_validate_json(raw)
         digest = hashlib.sha256(raw).hexdigest()
-        key = f"robotic_workshop/workspaces/{workspace_id}/assets/{assembly_id}/assembly.json"
+        key = _canonical_key(workspace_id, assembly_id)
         a = assets.c
         async with self.db.transaction() as session:
+            previous = await self._reservation_row(session, workspace_id, assembly_id)
+            if previous is not None:
+                state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
+                if state == "saved":
+                    return AssemblyReservation(assembly_id, digest, raw, state)
             # Serialize with source soft-delete/unlisting until reservation commits.
             await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
             created = await session.scalar(insert(assets).values(
@@ -151,16 +162,70 @@ class NormalizedAssembly:
                 created_at=func.clock_timestamp(), updated_at=func.clock_timestamp(),
             ).on_conflict_do_nothing().returning(a.id))
             if created is None:
-                previous = (await session.execute(select(
-                    a.created_by, a.source, a.kind, a.state, a.name, a.bucket,
-                    a.model_key, a.format, a.size_bytes, a.checksum, a.deleted_at,
-                ).where(a.workspace_id == workspace_id, a.id == assembly_id))).one_or_none()
-                if previous is None or tuple(previous) != (
-                    actor_id, "assembly", "assembly", "staging", normalized, self.bucket,
-                    key, "assembly_json", len(raw), digest, None,
-                ):
-                    raise AssemblyError("Assembly identifier is unavailable or bound to different input.")
+                previous = await self._reservation_row(session, workspace_id, assembly_id)
+                state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
+                return AssemblyReservation(assembly_id, digest, raw, state)
             return AssemblyReservation(assembly_id, digest, raw, "staging")
+
+    async def create(
+        self, *, workspace_id: UUID, actor_id: str, assembly_id: UUID, name: str,
+        manifest: Manifest, store: AtomicObjectStore,
+        profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
+    ) -> AssemblyReservation:
+        """Publish a new canonical manifest only after private storage confirms exact bytes.
+
+        The store must be trusted and its assembly path must read back initial writes.
+        The caller must already have authorized the workspace editor scope.
+        """
+        reserved = await self.reserve(
+            workspace_id=workspace_id, actor_id=actor_id, assembly_id=assembly_id,
+            name=name, manifest=manifest, profiles=profiles,
+        )
+        if reserved.state == "saved":
+            # Identical replay of an already committed operation; don't mutate the object.
+            return reserved
+        key = _canonical_key(workspace_id, assembly_id)
+        raw, digest = reserved.manifest_bytes, reserved.checksum
+        manifest = Manifest.model_validate_json(raw)
+        await store.create_or_same(
+            bucket=self.bucket, key=key, blob=Blob(raw, "application/json", digest),
+        )
+        normalized = assembly_name(name)
+        async with self.db.transaction() as session:
+            previous = await self._reservation_row(session, workspace_id, assembly_id)
+            state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
+            if state == "staging":
+                # No transaction spans object IO. Recheck sources under row locks before
+                # publication. A delete/unlist during upload leaves an invisible orphan
+                # for explicit reconciliation, not a newly saved broken reference.
+                await self._validate(session, workspace_id, manifest, profiles or {}, existing=False)
+                previous = await self._reservation_row(session, workspace_id, assembly_id, lock=True)
+                state = self._exact_state(previous, actor_id, normalized, key, raw, digest)
+                if state == "staging":
+                    a = assets.c
+                    await session.execute(assets.update().where(
+                        a.workspace_id == workspace_id, a.id == assembly_id, a.state == "staging",
+                    ).values(state="saved", updated_at=func.clock_timestamp()))
+        return AssemblyReservation(assembly_id, digest, raw, "saved")
+
+    @staticmethod
+    async def _reservation_row(session, workspace_id, assembly_id, *, lock=False):
+        a = assets.c
+        stmt = select(
+            a.created_by, a.source, a.kind, a.state, a.name, a.bucket,
+            a.model_key, a.format, a.size_bytes, a.checksum, a.deleted_at,
+        ).where(a.workspace_id == workspace_id, a.id == assembly_id)
+        if lock:
+            stmt = stmt.with_for_update(of=assets)
+        return (await session.execute(stmt)).one_or_none()
+
+    def _exact_state(self, row, actor_id, normalized, key, raw, digest):
+        if row is None or row.state not in ("staging", "saved") or tuple(row) != (
+            actor_id, "assembly", "assembly", row.state, normalized, self.bucket,
+            key, "assembly_json", len(raw), digest, None,
+        ):
+            raise AssemblyError("Assembly identifier is unavailable or bound to different input.")
+        return row.state
 
     async def validate_existing(
         self, *, workspace_id: UUID, assembly_id: UUID, stored_bytes: bytes,
@@ -173,7 +238,7 @@ class NormalizedAssembly:
         if not isinstance(stored_bytes, bytes) or not 0 < len(stored_bytes) <= MAX_MANIFEST_BYTES:
             raise AssemblyError("The stored assembly is unavailable.")
         a = assets.c
-        key = f"robotic_workshop/workspaces/{workspace_id}/assets/{assembly_id}/assembly.json"
+        key = _canonical_key(workspace_id, assembly_id)
         async with self.db.transaction() as session:
             row = (await session.execute(select(a.checksum, a.size_bytes).where(
                 a.workspace_id == workspace_id, a.id == assembly_id, a.state == "saved",

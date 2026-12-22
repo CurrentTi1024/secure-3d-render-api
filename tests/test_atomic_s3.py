@@ -274,3 +274,37 @@ def test_live_loopback_manifest_race_resume_and_winner_bytes():
             admin.delete_object(Bucket=bucket, Key=entry["Key"])
         admin.delete_bucket(Bucket=bucket)
         admin.close()
+
+
+@pytest.mark.parametrize("kind", ["matched", "wrong-digest", "wrong-content-type", "oversize"])
+def test_assembly_reads_back_bounded_bytes_even_after_successful_put(client, kind):
+    key = KEY.rsplit("/", 1)[0] + "/assembly.json"
+    blob = Blob.of(b'{"schemaVersion":1}', "application/json")
+    raw = blob.data if kind != "wrong-digest" else b"x" + blob.data[1:]
+    media = blob.content_type if kind != "wrong-content-type" else "text/plain"
+    size = len(blob.data) if kind != "oversize" else 512 * 1024 + 1
+    source = io.BytesIO(raw)
+
+    async def exercise():
+        storage = S3AtomicObjectStore(client, bucket=BUCKET)
+        try:
+            if kind == "matched":
+                await storage.create_or_same(bucket=BUCKET, key=key, blob=blob)
+            else:
+                with pytest.raises(ObjectDigestConflict):
+                    await storage.create_or_same(bucket=BUCKET, key=key, blob=blob)
+        finally:
+            await storage.aclose()
+
+    with Stubber(client) as s3:
+        s3.add_response("put_object", {"ResponseMetadata": {"HTTPStatusCode": 200}}, expected_params={
+            "Bucket": BUCKET, "Key": key, "Body": blob.data, "IfNoneMatch": "*",
+            "ContentType": blob.content_type, "ContentLength": len(blob.data),
+        })
+        s3.add_response("get_object", {
+            "ResponseMetadata": {"HTTPStatusCode": 200}, "ContentLength": size, "ContentType": media,
+            "Body": StreamingBody(source, size),
+        }, expected_params={"Bucket": BUCKET, "Key": key})
+        asyncio.run(exercise())
+        assert source.closed
+        s3.assert_no_pending_responses()
