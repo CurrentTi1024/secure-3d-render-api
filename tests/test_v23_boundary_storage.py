@@ -390,3 +390,69 @@ def test_v23_static_glb_delivery_aligns_with_measured_display_source_budget():
     assert _glb(data, max_triangles=1_500_000, max_accessor_count=4_500_000)[0] == 1_280_000
     with pytest.raises(InvalidDelivery):
         _glb(mesh(900), max_triangles=1_500_000, max_accessor_count=4_500_000)
+
+
+def test_official_identity_deadline_and_cancellation_resistant_slot():
+    import asyncio
+
+    from fastapi import HTTPException, Request
+
+    from workshop_api.v23_platform.identity import OfficialIdentityAdapter
+
+    async def exercise():
+        release = asyncio.Event()
+        started = asyncio.Event()
+        calls = 0
+
+        async def verifier(_token):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    # Represent a misbehaving upstream SDK; still reserve its slot.
+                    await release.wait()
+            return None
+
+        adapter = OfficialIdentityAdapter(
+            None, verifier, verify_timeout=0.02, queue_timeout=0.02, max_inflight=1
+        )
+
+        def request():
+            return Request({"type": "http", "headers": [(b"authorization", b"Bearer synthetic")]})
+
+        first = asyncio.create_task(adapter.resolve(request()))
+        await started.wait()
+        with pytest.raises(HTTPException) as unavailable:
+            await first
+        assert unavailable.value.status_code == 503
+        with pytest.raises(HTTPException) as busy:
+            await adapter.resolve(request())
+        assert busy.value.status_code == 503 and calls == 1
+        release.set()
+        # The next request can enter only after the original task really finishes.
+        with pytest.raises(HTTPException) as unauthorized:
+            await adapter.resolve(request())
+        assert unauthorized.value.status_code == 401 and calls == 2
+
+    asyncio.run(exercise())
+
+
+def test_official_identity_network_failure_is_sanitized():
+    import asyncio
+
+    import httpx
+    from fastapi import HTTPException, Request
+
+    from workshop_api.v23_platform.identity import OfficialIdentityAdapter
+
+    async def broken(_token):
+        raise httpx.ConnectError("private upstream diagnostic")
+
+    request = Request({"type": "http", "headers": [(b"authorization", b"Bearer synthetic")]})
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(OfficialIdentityAdapter(None, broken).resolve(request))
+    assert failure.value.status_code == 503
+    assert "private upstream" not in failure.value.detail

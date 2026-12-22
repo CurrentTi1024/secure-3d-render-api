@@ -11,3 +11,5 @@
 
 
 Local acceptance launches dedicated test fixtures only: `python scripts/verify-v23-release.py` (requires ALL WORKSHOP_V23_TEST_* loopback envs). This rejects unexpected skipped tests. Real FFmpeg/FFprobe boundary script runs in a read-only local API image without network; see verification record.
+
+- The official asynchronous token verifier has a 5-second request deadline, 1-second capacity wait, and 32 real in-flight verifications per API process. A timed-out coroutine keeps its slot until it actually exits; no stale role/token fallback. The deployment adapter must use non-blocking I/O, its own verified TLS and cooperative cancellation. HTTP connection failures are sanitized as 503. Do not log token/claim values.

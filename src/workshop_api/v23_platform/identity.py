@@ -1,10 +1,12 @@
 """Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
 
+import asyncio
 import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 from uuid import UUID
 
+import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import text
 
@@ -51,9 +53,56 @@ def require_admin(p: Principal):
 class OfficialIdentityAdapter:
     """Inject a verified website token resolver; never infer identity from the token itself."""
 
-    def __init__(self, db, verifier: Verifier | None):
+    def __init__(
+        self, db, verifier: Verifier | None, *, verify_timeout=5.0,
+        queue_timeout=1.0, max_inflight=32,
+    ):
+        if not (0 < verify_timeout <= 30 and 0 < queue_timeout <= 5 and 1 <= max_inflight <= 128):
+            raise ValueError("Invalid official identity verification limits.")
         self.db = db
         self.verifier = verifier
+        self._verify_timeout = verify_timeout
+        self._queue_timeout = queue_timeout
+        self._verify_slots = asyncio.BoundedSemaphore(max_inflight)
+        self._verify_tasks: set[asyncio.Task] = set()
+
+    async def _verified_claims(self, token):
+        # IdP outages or slow SDK calls must not exhaust the API's request capacity.
+        # Keep the slot occupied until the real coroutine finishes, even if it
+        # ignores cancellation. Never reuse a stale identity or authorize on timeout.
+        try:
+            async with asyncio.timeout(self._queue_timeout):
+                await self._verify_slots.acquire()
+        except TimeoutError:
+            raise HTTPException(503, "Official identity verification is busy.") from None
+
+        async def invoke():
+            return await self.verifier(token)
+
+        try:
+            task = asyncio.create_task(invoke())
+        except BaseException:
+            self._verify_slots.release()
+            raise
+
+        self._verify_tasks.add(task)
+
+        def finished(future):
+            self._verify_tasks.discard(future)
+            self._verify_slots.release()
+            if not future.cancelled():
+                future.exception()  # Consume failures from a detached timed-out call.
+
+        task.add_done_callback(finished)
+        try:
+            done, _ = await asyncio.wait((task,), timeout=self._verify_timeout)
+            if not done:
+                task.cancel()
+                raise HTTPException(503, "Official identity service is temporarily unavailable.")
+            return task.result()
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
 
     async def resolve(self, request: Request) -> Principal:
         return await self._resolve(request, use_cache=True)
@@ -77,10 +126,10 @@ class OfficialIdentityAdapter:
         if self.verifier is None:
             raise HTTPException(503, "Official identity service is not configured.")
         try:
-            claims = await self.verifier(token)
+            claims = await self._verified_claims(token)
         except HTTPException:
             raise
-        except (OSError, TimeoutError):
+        except (OSError, TimeoutError, httpx.HTTPError):
             raise HTTPException(
                 503, "Official identity service is temporarily unavailable."
             ) from None

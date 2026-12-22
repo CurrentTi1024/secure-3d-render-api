@@ -73,3 +73,6 @@
 
 **仍未完成正式 PROD gate**：企業 SSO / 兩個正式 AI provider / MinIO IAM 與 K8s 實機 / 舊資料遷移 dry-run / 跨 Pod cold cache 及真實混合流量 / 官方網站及完整使用者視覺驗收。不能以測試 fake provider 或本機成功取代這些確認。GLB 裁切/挖空按需求另在後續新分支實現，不混入本候選版。
 - 補跑既有共用模組回歸時，發現 legacy frame 的 5MiB response 上限被 V2.3 selection layer 擴充為 12MiB。修正為只對 canonical V2.3 frame 使用 12MiB，舊 frame 保留 5MiB；新增 2 個邊界案例。指定既有單元回歸 85 passed / 16 skipped（需 legacy PG/Render fixtures），另以真實 MinIO 重跑 atomic store 22 passed（包含競爭寫入）；這些數字與上述 44 個 V2.3 整合案例分開報告，不宣稱 legacy 全套已驗收。
+
+- 獨立 API route/七 AP 責任交叉 review：25 平台 POST、6 Browser 直連 A POST、2 producer 私有 B；已確認最新核准路徑為 /api/v1/{feature}/{function}，而非舊 /api/{feature}/v1。Render GET health 為非業務私有 probe。Axios 只對工作台 API 附官方 Authorization，不向 A/B 轉發；原始模型只在私有服務內傳輸。
+- 官方 SSO adapter 新增 5s deadline、1s admission wait、32 真實 in-flight slots，timeout 不使用舊身分；不合作取消的 verifier 無法提前釋放 slot；HTTP 連線異常不洩漏內部訊息。2 個針對性回歸通過。實際企業驗證仍須接正式 adapter。
