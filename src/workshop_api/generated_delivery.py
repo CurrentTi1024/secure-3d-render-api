@@ -18,11 +18,10 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 from PIL import Image, UnidentifiedImageError
 
-from .generation_queue import Delivery, StagedAsset
+from .generation_queue import VIEWS, Delivery, StagedAsset
 from .generation_worker import InvalidDelivery
 from .schemas import MAX_UPLOAD_BYTES
 
-VIEWS = ("front", "back", "left", "right", "top", "bottom")
 _XML_MAX = 2 * 1024**2
 _ARCHIVE_MAX = 64 * 1024**2
 _MAX_TRIANGLES = 1_000_000

@@ -1,4 +1,5 @@
 """Normalized Phase 2 job repository. No provider, MinIO, renderer or HTTP I/O."""
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
@@ -12,8 +13,11 @@ from .db_schema import assets
 from .db_schema import generation_jobs as jobs
 from .db_schema import job_execution_logs as attempts
 from .db_schema import job_runtime_config as runtime
+from .schemas import MAX_UPLOAD_BYTES
 
 _PROVIDER_ID_LIMIT = 256
+VIEWS = ("front", "back", "left", "right", "top", "bottom")
+_SHA256 = re.compile("[a-f0-9]{64}")
 
 
 class QueueConflict(Exception):
@@ -54,6 +58,21 @@ class Delivery:
     size_bytes: int
     checksum: str
     preview_keys: dict[str, str]
+
+
+def valid_delivery(workspace_id: UUID, asset_id: UUID, receipt: Delivery) -> bool:
+    root = f"robotic_workshop/workspaces/{workspace_id}/assets/{asset_id}/previews"
+    return (
+        isinstance(receipt, Delivery) and type(receipt.size_bytes) is int
+        and 0 < receipt.size_bytes <= MAX_UPLOAD_BYTES
+        and isinstance(receipt.checksum, str) and _SHA256.fullmatch(receipt.checksum) is not None
+        and isinstance(receipt.preview_keys, dict) and set(receipt.preview_keys) == set(VIEWS)
+        and all(
+            isinstance(receipt.preview_keys[view], str)
+            and receipt.preview_keys[view] in (f"{root}/{view}.png", f"{root}/{view}.jpeg")
+            for view in VIEWS
+        )
+    )
 
 
 class GenerationQueue:
@@ -132,6 +151,21 @@ class GenerationQueue:
             if row is None:
                 return None
             return await self._lease(session, row, "submitting", owner, config, admission=True)
+
+    async def abandon_before_dispatch(self, claim: Claim):
+        """Only a stopping local runner that has not scheduled provider I/O may call this."""
+        async with self.db.transaction() as session:
+            row, now = await self._fenced(session, claim, "submitting")
+            if row.provider_job_id is not None or row.ai_slot_released_at is not None:
+                raise StaleClaim("Generation reservation is no longer unsent.")
+            # No outbound call occurred. Restore this same attempt and refund the unsent
+            # reservation in both running counts and the admission window. Replay is
+            # impossible with the old fence; a later claim generates a newer fence.
+            await self._park(
+                session, row, "waiting_admission", now, 0,
+                ai_slot_owner=None, ai_slot_acquired_at=None, started_at=None,
+            )
+            await self._change_job(session, row, now, "queued")
 
     async def heartbeat(self, claim: Claim):
         async with self.db.transaction() as session:
@@ -214,6 +248,8 @@ class GenerationQueue:
         """Publish the complete result and its execution atomically, with a current fence."""
         async with self.db.transaction() as session:
             row, now = await self._fenced(session, claim, "collecting")
+            if not valid_delivery(row.workspace_id, asset_id, delivery):
+                raise QueueConflict("Invalid generated delivery metadata.")
             changed = await session.scalar(update(assets).where(
                 assets.c.id == asset_id, assets.c.workspace_id == row.workspace_id,
                 assets.c.execution_id == row.id, assets.c.state == "staging",

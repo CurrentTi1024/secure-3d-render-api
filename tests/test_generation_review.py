@@ -4,7 +4,7 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from test_generation_queue_pg import VIEWS, change, due, prepare, submit
+from test_generation_queue_pg import change, due, prepare, preview_keys, submit
 
 from workshop_api.db import AsyncDatabase
 from workshop_api.generation_queue import Delivery, GenerationQueue
@@ -24,7 +24,7 @@ async def delivered(queue, workspace, dsn, format_="glb"):
     asset = await queue.reserve_asset(
         claim, actor="test", name="SINGLE-test", bucket="synthetic-private", format_=format_,
     )
-    await queue.delivery_succeeded(claim, asset.id, Delivery(100, "a"*64, VIEWS))
+    await queue.delivery_succeeded(claim, asset.id, Delivery(100, "a"*64, preview_keys(asset)))
     return job, asset
 
 
@@ -45,7 +45,7 @@ def test_concurrent_same_calibration_persists_once(db_urls):
             a, b = await asyncio.gather(decide(**request), decide(**request))
             assert a == b and a.asset_id == asset.id
             first = change(dsn, select, asset.id)
-            assert first[0][:5] == ("saved", [1,2,3], asset.model_key, VIEWS, "stale")
+            assert first[0][:5] == ("saved", [1,2,3], asset.model_key, preview_keys(asset), "stale")
             assert await decide(**request) == a
             assert change(dsn, select, asset.id) == first
             with pytest.raises(ResultConflict):

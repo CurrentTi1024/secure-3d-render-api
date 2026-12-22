@@ -14,11 +14,11 @@ from .generation_queue import (
     QueueConflict,
     StagedAsset,
     StaleClaim,
+    valid_delivery,
 )
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
-_VIEWS = ("front", "back", "left", "right", "top", "bottom")
 
 
 @dataclass(frozen=True)
@@ -142,14 +142,17 @@ class GenerationWorker:
             claim = await self.queue.claim(self.owner)
             if claim is None:
                 return False
-            if stop is not None and stop.is_set():
-                # A claim may commit while SIGTERM is delivered. Do not send after local stop.
-                # Lease expiry permits takeover; a submitting phase reconciles, never resends.
-                return True
             try:
+                if stop is not None and stop.is_set():
+                    if claim.state == "submitting":
+                        await self.queue.abandon_before_dispatch(claim)
+                    return True
                 await self.queue.heartbeat(claim)
                 if stop is not None and stop.is_set():
+                    if claim.state == "submitting":
+                        await self.queue.abandon_before_dispatch(claim)
                     return True
+                # No await between this stop check and scheduling work in _while_lease_held.
                 await self._while_lease_held(claim)
             except StaleClaim:
                 log.info("Generation lease superseded; stale work discarded.")
@@ -232,9 +235,16 @@ class GenerationWorker:
             return
 
         # Separate SQL lease fence before storage I/O. Reservations survive collector restarts.
-        asset = await self.queue.reserve_asset(
-            claim, actor=claim.created_by, name=plan.name, bucket=self.bucket, format_=plan.format,
-        )
+        try:
+            asset = await self.queue.reserve_asset(
+                claim, actor=claim.created_by, name=plan.name, bucket=self.bucket, format_=plan.format,
+            )
+        except StaleClaim:
+            raise
+        except QueueConflict:
+            _require_active(abandoned)
+            await self.queue.delivery_retry(claim, retryable=False)
+            return
         try:
             receipt = await _timed(
                 self.limits.delivery_seconds, lambda: self.delivery.collect(claim, asset),
@@ -249,7 +259,7 @@ class GenerationWorker:
             await self.queue.delivery_retry(claim, retryable=True)
             return
         _require_active(abandoned)
-        if not _valid_receipt(asset, receipt):
+        if not valid_delivery(claim.workspace_id, asset.id, receipt):
             await self.queue.delivery_retry(claim, retryable=False)
             return
         # No external data or stored URL goes through this transition; only verified object metadata.
@@ -276,18 +286,3 @@ def _valid_remote_id(value):
 
 def _matching_remote_id(claim, received):
     return _valid_remote_id(received) and claim.provider_job_id in (None, received)
-
-
-def _valid_receipt(asset, receipt):
-    if not (isinstance(receipt, Delivery) and type(receipt.size_bytes) is int
-            and receipt.size_bytes > 0 and isinstance(receipt.checksum, str)
-            and receipt.checksum.strip() and len(receipt.checksum) <= 256
-            and isinstance(receipt.preview_keys, dict) and set(receipt.preview_keys) == set(_VIEWS)):
-        return False
-    base = asset.model_key.rsplit("/", 1)[0]
-    return all(
-        receipt.preview_keys[view] in {
-            f"{base}/previews/{view}.{extension}" for extension in ("png", "jpg", "jpeg")
-        } if isinstance(receipt.preview_keys[view], str) else False
-        for view in _VIEWS
-    )

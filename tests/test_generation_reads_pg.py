@@ -110,7 +110,7 @@ def test_workspace_scope_and_actual_queue_pagination(db_urls, monkeypatch, tmp_p
                 staged = (await c.post(BASE + "/status", json={"jobId": str(target)})).json()["data"]
                 assert staged["assetId"] is None
                 await queue.delivery_succeeded(claim, asset.id, Delivery(
-                    100, "checksum", {v: f"private/{v}" for v in (
+                    100, "a"*64, {v: f"{asset.model_key.rsplit('/', 1)[0]}/previews/{v}.png" for v in (
                         "front", "back", "left", "right", "top", "bottom"
                     )},
                 ))

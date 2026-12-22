@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from sqlalchemy.exc import IntegrityError
 from test_postgresql_expand import alembic
 
 from workshop_api.db import AsyncDatabase, DatabaseProfile
@@ -13,7 +12,9 @@ from workshop_api.generation_queue import Delivery, GenerationQueue, QueueConfli
 pytest_plugins = ("test_postgresql_expand",)
 
 PROFILE = DatabaseProfile(pool_size=1, max_overflow=0, pool_timeout=4)
-VIEWS = {v: f"previews/{v}.png" for v in ("front", "back", "left", "right", "top", "bottom")}
+def preview_keys(asset):
+    root = asset.model_key.rsplit("/", 1)[0]
+    return {v: f"{root}/previews/{v}.png" for v in ("front", "back", "left", "right", "top", "bottom")}
 
 
 class ProviderStub:
@@ -202,18 +203,18 @@ def test_authoritative_release_then_ready_is_fenced_and_atomic(db_urls):
                 takeover, actor="member", name="generated result", bucket="test", format_="glb",
             )
             with pytest.raises(StaleClaim):
-                await queue.delivery_succeeded(collector, stage.id, Delivery(12, "test-sha", VIEWS))
-            with pytest.raises(IntegrityError):
+                await queue.delivery_succeeded(collector, stage.id, Delivery(12, "a"*64, preview_keys(stage)))
+            with pytest.raises(QueueConflict, match="Invalid generated delivery metadata"):
                 await queue.delivery_succeeded(
-                    takeover, stage.id, Delivery(12, "test-sha", {"front": "only-one.png"}),
+                    takeover, stage.id, Delivery(12, "a"*64, {"front": "only-one.png"}),
                 )
             assert change(dsn, "SELECT state FROM assets WHERE id=%s", stage.id) == [("staging",)]
             assert inspect(dsn, collector)[0] == "collecting"
-            await queue.delivery_succeeded(takeover, stage.id, Delivery(12, "test-sha", VIEWS))
+            await queue.delivery_succeeded(takeover, stage.id, Delivery(12, "a"*64, preview_keys(stage)))
             assert change(dsn, "SELECT phase FROM generation_jobs WHERE id=%s", job) == [("delivered",)]
             assert change(dsn, "SELECT state FROM assets WHERE id=%s", stage.id) == [("pending_review",)]
             with pytest.raises(StaleClaim):
-                await queue.delivery_succeeded(takeover, stage.id, Delivery(12, "test-sha", VIEWS))
+                await queue.delivery_succeeded(takeover, stage.id, Delivery(12, "a"*64, preview_keys(stage)))
         finally:
             await db.dispose()
 

@@ -48,7 +48,7 @@ class Collector:
     async def collect(self, claim, asset):
         self.staged.append(asset)
         base = asset.model_key.rsplit("/", 1)[0]
-        return Delivery(128, "test-sha", {view: f"{base}/previews/{view}.png" for view in VIEWS})
+        return Delivery(128, "a"*64, {view: f"{base}/previews/{view}.png" for view in VIEWS})
 
 
 def database(url):
