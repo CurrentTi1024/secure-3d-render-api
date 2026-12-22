@@ -25,3 +25,21 @@ Job fields: `id, sourceType, phase, modelName, createdAt, updatedAt, attemptNo, 
 Model name and asset fields may be null. Only the current attempt can expose an asset, never while
 staging or once soft-deleted. No prompt, raw model bytes, MinIO path, or provider IDs are returned.
 No upstream calls, previews, review decisions, submissions, or retries are invoked by these reads.
+
+## Opt-in generation writes
+
+Wire `generation_write_router(db, verified_editor)` only after verifying the website identity
+contract. `VerifiedEditor` has verified event and stable actor ID, default team, and writable
+memberships. Explicit team selection cannot broaden write scope; even an admin needs real edit
+permission in the default team. Reuse `generation_editor_scope` for other mutation routes.
+
+- `submit`: `{clientRequestId, sourceType, modelName, prompt}` returns `{jobId}`. Reuse the same
+  request ID on transport retries. Matching normalized input returns the existing job; changed
+  input with that ID returns code 409. Prefix is normalized once to uppercase `SINGLE-`.
+- `retry`: `{jobId, expectedAttempt}` returns `{jobId, attemptNo}`. Use the attempt from status.
+  One simultaneous retry can advance a failed attempt. A stale, ineligible or inaccessible
+  attempt returns the same code 409. Delivery-only retries preserve the original attempt.
+- Image/video submissions fail closed. Before enabling them, define a server-issued,
+  nonexpired upload reference bound to the verified workspace and caller. Validate media using
+  actual bytes; do not accept a caller-supplied URL, filename or MinIO key as authorization.
+- These routes only operate on PostgreSQL; they do not call an upstream service, Render, or S3.

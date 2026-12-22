@@ -1,7 +1,7 @@
 """Exercise the opt-in HTTP router with the real migrated PostgreSQL schema."""
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from test_generation_queue_pg import change
@@ -10,6 +10,7 @@ from test_postgresql_expand import alembic
 from workshop_api.db import AsyncDatabase, DatabaseProfile
 from workshop_api.generation_queue import Delivery, GenerationQueue
 from workshop_api.routes.generation_reads import VerifiedReader, generation_read_router
+from workshop_api.routes.generation_writes import VerifiedEditor, generation_write_router
 
 pytest_plugins = ("test_postgresql_expand",)
 BASE = "/api/generation/v1"
@@ -41,8 +42,16 @@ def test_workspace_scope_and_actual_queue_pagination(db_urls, monkeypatch, tmp_p
             async def identity():
                 return identities.get(selected)
 
+            async def editor():
+                if selected == "member":
+                    return VerifiedEditor("event-a", "member", "first", frozenset({"first"}))
+                if selected == "admin":
+                    return VerifiedEditor("event-a", "admin", "first", frozenset())
+                return None
+
             app = create_app()
             app.include_router(generation_read_router(db, identity))
+            app.include_router(generation_write_router(db, editor))
             queue = GenerationQueue(db)
 
             async def enqueue(team, model, source):
@@ -118,6 +127,38 @@ def test_workspace_scope_and_actual_queue_pagination(db_urls, monkeypatch, tmp_p
                 other = (await c.post(BASE + "/list?teamId=second", json={})).json()["data"]
                 assert [row["id"] for row in other["items"]] == [str(foreign)]
                 assert (await c.get(BASE + "/list")).status_code == 405
+                payload = {"clientRequestId": str(uuid4()), "sourceType": "text",
+                           "prompt": "  a robot stand  ", "modelName": "single-SINGLE-Stand"}
+                selected = None
+                assert (await c.post(BASE + "/submit", json=payload, headers={
+                    "x-role": "admin", "x-team-id": "first"
+                })).status_code == 401
+                selected = "admin"
+                assert (await c.post(BASE + "/submit", json=payload)).json()["code"] == 403
+                selected = "member"
+                assert (await c.post(BASE + "/submit?teamId=second", json=payload)).json()["code"] == 403
+                assert (await c.post(BASE + "/submit", json={**payload, "sourceType": "image_video"})).json()["code"] == 422
+                assert (await c.post(BASE + "/submit", json={**payload, "modelName": "../stand"})).json()["code"] == 422
+                responses = await asyncio.gather(*(c.post(BASE + "/submit", json=payload) for _ in range(2)))
+                submitted = responses[0].json()["data"]["jobId"]
+                assert responses[1].json()["data"]["jobId"] == submitted
+                assert (await c.post(BASE + "/submit", json={**payload, "modelName": "SINGLE-Stand"})).json()["data"]["jobId"] == submitted
+                assert (await c.post(BASE + "/submit", json={**payload, "modelName": "Changed"})).json()["code"] == 409
+                by_id = (await c.post(BASE + "/status", json={"jobId": submitted})).json()["data"]
+                assert by_id["modelName"] == "SINGLE-Stand"
+                retry = {"jobId": submitted, "expectedAttempt": 1}
+                assert (await c.post(BASE + "/retry", json=retry)).json()["code"] == 409
+                assert (await c.post(BASE + "/retry", json={**retry, "jobId": str(foreign)})).json()["code"] == 409
+                claim = await queue.claim("worker")
+                assert str(claim.job_id) == submitted
+                await queue.submission_accepted(claim, "failed-provider")
+                change(dsn, "UPDATE job_execution_logs SET due_at=now() WHERE job_id=%s", UUID(submitted))
+                claim = await queue.claim("worker")
+                await queue.provider_finished(claim, provider_job_id="failed-provider", outcome="failed")
+                attempts = await asyncio.gather(*(c.post(BASE + "/retry", json=retry) for _ in range(2)))
+                assert sorted(r.json()["code"] for r in attempts) == [0, 409]
+                status = (await c.post(BASE + "/status", json={"jobId": submitted})).json()["data"]
+                assert status["attemptNo"] == 2 and status["phase"] == "queued"
         finally:
             await db.dispose()
 

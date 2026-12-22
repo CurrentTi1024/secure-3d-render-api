@@ -77,11 +77,9 @@ def _ok(data):
     return JSONResponse(jsonable_encoder({"code": 0, "message": "Success", "data": data}))
 
 
-def generation_read_router(
+def generation_read_workspace(
     db: AsyncDatabase, verified_identity: Callable[..., Awaitable[VerifiedReader | None]]
-) -> APIRouter:
-    router = APIRouter(prefix="/api/generation/v1")
-
+):
     async def workspace(
         identity: VerifiedReader | None = Depends(verified_identity),
         team_id: str | None = Query(None, alias="teamId", min_length=1, max_length=128),
@@ -99,6 +97,15 @@ def generation_read_router(
         if result is None:
             raise HTTPException(404, "Team workspace not found.")
         return result
+
+    return workspace
+
+
+def generation_read_router(
+    db: AsyncDatabase, verified_identity: Callable[..., Awaitable[VerifiedReader | None]]
+) -> APIRouter:
+    router = APIRouter(prefix="/api/generation/v1")
+    workspace = generation_read_workspace(db, verified_identity)
 
     @router.post("/list")
     async def list_jobs(body: ListBody, scope: UUID = Depends(workspace)):
