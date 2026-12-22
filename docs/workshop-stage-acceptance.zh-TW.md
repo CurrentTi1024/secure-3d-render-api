@@ -7,7 +7,7 @@
 | 範圍 | 已測條件 | 結果 |
 |---|---|---|
 | API 完整 regression（含舊入口） | fcab34e（獨立審查修正後）；實際隔離 PG 19.0 beta、舊與新 loopback Render，VTK 9.7.3 / Mesa EGL llvmpipe；測試 AI / 身分 | 190 passed, 6 skipped, 4 subtests；39.06 s |
-| Windows PG＋MinIO | 準確驗證 tree 324f752a608a5e696a6a2b97b699ee45bf4f164e；PG 16.16、開發版 MinIO DEVELOPMENT.GOGET；真實 S3 條件寫入與讀回 | 21 passed；11.55 s；無正式 AI。另兩客戶端同舊 ETag：200 / 412，讀回成功寫入者 bytes（只驗 CAS，未實作 overwrite） |
+| Windows PG＋MinIO | 最終審查 tree ba7a14a2652e497789148d98e2c343d974795270（fcab34e）；PG 16.16、開發版 MinIO DEVELOPMENT.GOGET；真實 S3 條件寫入與讀回 | 26 passed；15.32 s；無跳過、無正式 AI。含新 dispatch fence 5 項。另兩客戶端同舊 ETag：200 / 412，讀回成功寫入者 bytes（只驗 CAS，未實作 overwrite） |
 | Render | 39dd247，實際 Uvicorn / VTK EGL llvmpipe；僅互動 POST，不加入 PG job | 88 passed；5.48 s |
 | 前端 | 871e39f 後獨立修正 ef653ad；Axios、18 語系 key 覆蓋、Production build，實際 Chromium（API stub） | 29 unit PASS、Chromium PASS |
 | 前端 → PG | API 7f517a0，FE c102a64；真實 Chromium、Vite 同源代理、Uvicorn、PG；圖片與登入為測試替身 | 真 HTTP 51 個回應；隊伍隔離、六視角、決策、提交與重試 PASS。fded3ad/ef653ad 最新實測 55 個生成 HTTP 回應及模型清單、軟刪和 demo 路由；真 PG 保留刪除資料列 |
@@ -53,7 +53,7 @@
 
 ## 依序完成，而非提早合併
 
-1. 已修正獨立審查發現的競態、回應大小與 multipart 邊界，重新跑完整 suite。Windows 最後一輪以 reviewed tree 另行記錄。
+1. 已修正獨立審查發現的競態、回應大小與 multipart 邊界，重新跑完整 suite。Windows 最後一輪 reviewed tree 26/26 通過。
 2. 對接正式 AI POST 生成、狀態查詢與模型＋6 個視角的回傳，以及官網受信任的身分／賽事、隊伍和管理員權限；取消與查詢須能權威確認上游執行是否終止。
 3. 接入影像/影片私有輸入、模型存量遷移、normalized asset 匯入／組裝／尺寸／互動 Render 與 Robot Library 真實驗證及存儲。保留既有版本引用語意，不猜映射。
 4. 目標版本 MinIO 條件覆蓋與復原實驗、4 Pod 壓測並驗證生產連線預算；完成三倉 CI、審查與新分支 push，再依放行門檻合併 main。GLB 裁切/挖孔獨立後續分支，不提前開始正式功能。
