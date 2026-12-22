@@ -51,6 +51,8 @@ class PrivateRobotStorage(Protocol):
 class ValidatedRobot:
     file_format: str
     png_previews: dict[str, bytes]
+    render_glb: bytes | None = None
+    metadata_json: bytes | None = None
 
 
 class RobotUploadValidator(Protocol):
@@ -119,6 +121,17 @@ class RobotLibraryUploader:
                or not png.startswith(b"\x89PNG\r\n\x1a\n")
                for png in valid.png_previews.values()):
             raise InvalidRobotUpload("The validator returned an invalid preview.")
+        extras = []
+        if valid.render_glb is not None:
+            if (valid.file_format == "glb" or not isinstance(valid.render_glb, bytes)
+                    or not 20 <= len(valid.render_glb) <= MAX_UPLOAD
+                    or not valid.render_glb.startswith(b"glTF")):
+                raise InvalidRobotUpload("The validator returned an invalid render asset.")
+            extras.append(("render.glb", valid.render_glb, _MIME["glb"]))
+        if valid.metadata_json is not None:
+            if not isinstance(valid.metadata_json, bytes) or not 0 < len(valid.metadata_json) <= 256 * 1024:
+                raise InvalidRobotUpload("The validator returned invalid render metadata.")
+            extras.append(("render-metadata.json", valid.metadata_json, "application/json"))
         ext = valid.file_format
         checksum = _sha(upload)
         async with self.db.engine.begin() as conn:
@@ -146,15 +159,19 @@ class RobotLibraryUploader:
                 return AssetDraft(row.id, row.status, True)
 
         keys = {view: f"{prefix}/previews/{view}.png" for view in VIEWS}
-        manifest = json.dumps({
+        manifest_items = {
             "model": checksum, "format": ext,
             "previews": {view: _sha(png) for view, png in valid.png_previews.items()},
-        }, sort_keys=True, separators=(",", ":")).encode("ascii")
+        }
+        if extras:
+            manifest_items["render_artifacts"] = {name: _sha(data) for name, data, _ in extras}
+        manifest = json.dumps(manifest_items, sort_keys=True, separators=(",", ":")).encode("ascii")
         # Creating the manifest first prevents mixing two sets of non-identical
         # previews after a crash or conflicting simultaneous retry.
         for key, data, content_type in [
             (f"{prefix}/manifest.json", manifest, "application/json"),
             (model_key, upload, _MIME[ext]),
+            *((f"{prefix}/{name}", data, kind) for name, data, kind in extras),
             *((keys[view], valid.png_previews[view], "image/png") for view in VIEWS),
         ]:
             await self.storage.create_or_same(bucket=self.bucket, key=key, data=data,

@@ -39,3 +39,30 @@ two concurrent uploads per app bound disk, parsing and downstream activity.
 The validator still receives one complete file buffer (max 32 MiB) and an
 environment-appropriate temporary disk budget and timeouts remain rollout
 requirements. Storage and Render adapters are intentionally not configured.
+
+### Real Render importer adapter (opt-in)
+
+`RenderRobotUploadValidator(PostRenderClient(...))` uses private Render POST,
+not an AI Worker. GLB is inspected and rendered directly. Standalone URDF,
+ZIP and 7z are converted and inspected; the original source is used for rig
+metadata and neutral articulated previews so format/dependency checks are
+not replaced by an AI validator or static export. The adapter validates
+all six decoded 512×360, nonempty, single-frame RGBA PNGs.
+
+The original stays at `model.<format>` with the exact source digest. URDF
+variants additionally save `render.glb` and all variants save
+`render-metadata.json` with dimensions, original format and optional rig
+metadata. Manifest digests cover both source and derived files. Public
+catalog listings continue to expose none of these keys. No DB migration is
+required because derived names are stable children of the immutable original
+asset path and are verified by the manifest.
+
+Native tests ship with a synthetic fixture generator and use only loopback
+Render. Retry byte reproducibility is tested for repeated imports on the
+same pinned worker; it is not guaranteed across versions or different
+graphics backends. Use consistent Render workers until upload sessions drain,
+or introduce immutable first-render result recovery before heterogeneous
+deployment. Existing controlled fixtures/staged drafts with no derived files
+cannot be advertised as proof of this native path. Actual MinIO catalog
+adapter/policy, editor/preview readers, official auth and app lifecycle wiring
+remain explicit release gates.
