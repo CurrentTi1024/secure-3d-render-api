@@ -1,4 +1,5 @@
 """Opt-in PostgreSQL connection manager for the new repository layer."""
+import asyncio
 import ssl
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -29,6 +30,18 @@ class DatabaseProfile:
             raise ValueError("PostgreSQL connection settings are outside safe bounds.")
 
 
+    @property
+    def command_timeout(self):
+        # Prefer PostgreSQL's explicit statement/lock timeout; bound the driver
+        # independently when the server is no longer responding at all.
+        return self.statement_timeout_ms / 1000 + 2
+
+    @property
+    def transaction_timeout(self):
+        # A total budget independent of individual commands/pool retries.
+        return self.pool_timeout + self.connect_timeout + 2 * self.command_timeout + 2
+
+
 API_PROFILE = DatabaseProfile(pool_size=4, max_overflow=1)
 WORKER_PROFILE = DatabaseProfile(pool_size=2, max_overflow=0)
 MIGRATION_PROFILE = DatabaseProfile(
@@ -56,6 +69,7 @@ def connection_options(
         tls = ssl.create_default_context(cafile=ca_file)
     return url.set(drivername="postgresql+asyncpg"), {
         "timeout": profile.connect_timeout,
+        "command_timeout": profile.command_timeout,
         "ssl": tls,
         "server_settings": {
             "timezone": "UTC",
@@ -82,13 +96,15 @@ class AsyncDatabase:
             pool_size=profile.pool_size, max_overflow=profile.max_overflow,
             pool_timeout=profile.pool_timeout,
         )
+        self._profile = profile
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
     async def transaction(self):
         """A new, bounded AsyncSession and transaction for one DB operation."""
-        async with self._sessions.begin() as session:
-            yield session
+        async with asyncio.timeout(self._profile.transaction_timeout):
+            async with self._sessions.begin() as session:
+                yield session
 
     async def check_schema(self):
         """Readiness only; mismatch blocks callers, never initializes the database."""
@@ -100,4 +116,5 @@ class AsyncDatabase:
                 raise RuntimeError("Workshop PostgreSQL schema revision is incompatible.")
 
     async def dispose(self):
-        await self.engine.dispose()
+        async with asyncio.timeout(self._profile.connect_timeout + self._profile.command_timeout + 2):
+            await self.engine.dispose()

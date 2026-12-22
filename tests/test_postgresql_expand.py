@@ -138,27 +138,42 @@ def test_async_runtime_role_is_bounded_and_recovers(db_urls):
         conn.execute(sql.SQL("GRANT SELECT ON alembic_version TO {}").format(sql.Identifier(role)))
     runtime_url = make_url(url).set(username=role, password=pword).render_as_string(hide_password=False)
 
+    def terminate(pid):
+        # Avoid blocking the coroutine watchdog on the independent admin connection.
+        with psycopg.connect(dsn, autocommit=True, connect_timeout=3,
+                             options="-c statement_timeout=5000") as admin:
+            # Wait for the terminated backend rather than racing the next pre-ping.
+            assert admin.execute("SELECT pg_terminate_backend(%s, 3000)", (pid,)).fetchone() == (True,)
+
     async def verify():
         db = AsyncDatabase(runtime_url, DatabaseProfile(1, 0, pool_timeout=0.12),
                            allow_local_plaintext=True)
+        phase = "initial schema check"
         try:
-            await db.check_schema()
-            async with db.transaction() as one:
-                assert await one.scalar(text("SELECT current_user")) == role
-                assert await one.scalar(text("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")) is False
-                assert await one.scalar(text("SHOW statement_timeout")) == "15s"
-                with pytest.raises(PoolTimeout):
-                    async with db.transaction() as two:
-                        await two.execute(text("SELECT 1"))
-            async with db.transaction() as three:
-                pid = await three.scalar(text("SELECT pg_backend_pid()"))
-            with psycopg.connect(dsn, autocommit=True) as admin:
-                assert admin.execute("SELECT pg_terminate_backend(%s)", (pid,)).fetchone() == (True,)
-            async with db.transaction() as recovered:
-                assert await recovered.scalar(text("SELECT 1")) == 1
-            await db.check_schema()
+            async with asyncio.timeout(24):
+                await db.check_schema()
+                phase = "pool exhaustion"
+                async with db.transaction() as one:
+                    assert await one.scalar(text("SELECT current_user")) == role
+                    assert await one.scalar(text("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")) is False
+                    assert await one.scalar(text("SHOW statement_timeout")) == "15s"
+                    with pytest.raises(PoolTimeout):
+                        async with db.transaction() as two:
+                            await two.execute(text("SELECT 1"))
+                phase = "terminate checked-in backend"
+                async with db.transaction() as three:
+                    pid = await three.scalar(text("SELECT pg_backend_pid()"))
+                await asyncio.to_thread(terminate, pid)
+                phase = "pool pre-ping and reconnect"
+                async with db.transaction() as recovered:
+                    assert await recovered.scalar(text("SELECT 1")) == 1
+                phase = "recovered schema check"
+                await db.check_schema()
+        except TimeoutError as exc:
+            pytest.fail(f"Runtime recovery exceeded its deadline during {phase}: {type(exc).__name__}")
         finally:
-            await db.dispose()
+            async with asyncio.timeout(4):
+                await db.dispose()
 
     try:
         asyncio.run(verify())
@@ -174,6 +189,9 @@ def test_tls_is_required_except_explicit_loopback():
     url, options = connection_options(dsn, profile)
     assert url.drivername == "postgresql+asyncpg"
     assert options["ssl"].check_hostname is True
+    assert options["command_timeout"] == 17
+    assert options["timeout"] == 5
+    assert profile.transaction_timeout == 44
     with pytest.raises(ValueError, match="local tests"):
         connection_options(dsn, profile, allow_local_plaintext=True)
     with pytest.raises(ValueError, match="without DSN query"):
@@ -235,3 +253,65 @@ def test_normalized_constraints_in_real_postgresql(db_urls):
         with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
             conn.execute("UPDATE job_runtime_config SET heartbeat_seconds = lease_seconds")
         conn.commit()  # Deferred FK succeeds only once the matching execution exists.
+
+
+def test_driver_deadline_when_postgres_response_stalls(db_urls):
+    import asyncpg
+
+    backend, _ = db_urls
+    url = make_url(backend)
+
+    async def verify():
+        stall = asyncio.Event()
+        clients = set()
+
+        async def relay(reader, writer, *, pg_response):
+            while chunk := await reader.read(65536):
+                if pg_response and stall.is_set():
+                    continue  # Keep TCP live, deliberately drop the SQL reply.
+                writer.write(chunk)
+                await writer.drain()
+
+        async def connection(source, output):
+            task = asyncio.current_task()
+            clients.add(task)
+            pg, server = await asyncio.open_connection(url.host, url.port)
+            pair = [asyncio.create_task(relay(source, server, pg_response=False)),
+                    asyncio.create_task(relay(pg, output, pg_response=True))]
+            try:
+                await asyncio.wait(pair, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for child in pair:
+                    child.cancel()
+                await asyncio.gather(*pair, return_exceptions=True)
+                output.close()
+                server.close()
+                clients.remove(task)
+
+        tcp = await asyncio.start_server(connection, "127.0.0.1", 0)
+        profile = DatabaseProfile(1, 0, statement_timeout_ms=100, lock_timeout_ms=50)
+        target = url.set(host="127.0.0.1", port=tcp.sockets[0].getsockname()[1])
+        _, options = connection_options(
+            target.render_as_string(hide_password=False), profile, allow_local_plaintext=True,
+        )
+        conn = None
+        try:
+            async with tcp, asyncio.timeout(7):
+                conn = await asyncpg.connect(target.render_as_string(hide_password=False), **options)
+                assert await conn.fetchval("SELECT 1") == 1
+                stall.set()
+                started = asyncio.get_running_loop().time()
+                with pytest.raises(TimeoutError):
+                    await conn.fetchval("SELECT 2")
+                elapsed = asyncio.get_running_loop().time() - started
+                assert 1.8 <= elapsed < 6
+        finally:
+            if conn is not None:
+                conn.terminate()
+            tcp.close()
+            await tcp.wait_closed()
+            for task in tuple(clients):
+                task.cancel()
+            await asyncio.gather(*tuple(clients), return_exceptions=True)
+
+    asyncio.run(verify())
