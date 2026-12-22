@@ -456,3 +456,52 @@ def test_official_identity_network_failure_is_sanitized():
         asyncio.run(OfficialIdentityAdapter(None, broken).resolve(request))
     assert failure.value.status_code == 503
     assert "private upstream" not in failure.value.detail
+
+
+def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
+    import logging
+    import re
+
+    from fastapi import APIRouter, HTTPException
+    from fastapi.testclient import TestClient
+
+    from workshop_api.v23_app import create_v23_app
+
+    class Database:
+        async def check_schema(self):
+            return None
+
+        async def dispose(self):
+            return None
+
+    class Identity:
+        async def resolve(self, _request):
+            return object()
+
+    router = APIRouter()
+
+    @router.post("/api/v1/test/fail")
+    async def fail():
+        raise RuntimeError("private diagnostic token=secret")
+
+    @router.post("/api/v1/test/business")
+    async def business():
+        raise HTTPException(422, "Invalid model.")
+
+    application = create_v23_app(
+        Database(), origin="http://127.0.0.1", identity=Identity(), routers=[router]
+    )
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"), TestClient(application) as client:
+        headers = {"Authorization": "Bearer secret"}
+        failed = client.post("/api/v1/test/fail", json={}, headers=headers)
+        assert failed.status_code == 500
+        assert failed.json() == {"code": 500, "message": "The service could not complete the request.", "data": None}
+        assert re.fullmatch(r"[0-9a-f]{32}", failed.headers["X-Request-Id"])
+        rejected = client.post("/api/v1/test/business", json={}, headers=headers)
+        assert rejected.status_code == 200 and rejected.json()["code"] == 422
+        unknown = client.post("/api/v1/secret-unknown", json={}, headers=headers)
+        assert unknown.status_code == 404
+    logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
+    assert "route=/api/v1/test/business http_status=200 business_code=422" in logged
+    assert "route=unmatched" in logged and "duration_ms=" in logged
+    assert "private diagnostic" not in logged and "secret-unknown" not in logged and "Bearer" not in logged

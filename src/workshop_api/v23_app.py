@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from time import perf_counter
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,6 +31,7 @@ _MULTIPART = {
     "/api/v1/library/upload": 32 * 1024**2 + 256 * 1024,
 }
 _MAX_JSON = 1024 * 1024
+_LOG = logging.getLogger("uvicorn.error")
 
 
 def failure(code, message, *, status=200, headers=None):
@@ -77,14 +81,50 @@ def _strict_json(data):
 class V23Boundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
-    def __init__(self, app, *, origin, identity):
+    def __init__(self, app, *, origin, identity, routes=()):
         self.app, self.origin, self.identity = app, origin, identity
+        self.routes = frozenset(routes)
         # Local per-process admission for large request spooling. No AI job quota here.
         self.spool_slots = asyncio.Semaphore(2)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        request_id, start = uuid4().hex, perf_counter()
+        path = scope.get("path", "")
+        route = path if path in self.routes else "unmatched"
+        state = scope.setdefault("state", {})
+        status = None
+
+        async def observed_send(event):
+            nonlocal status
+            if event["type"] == "http.response.start":
+                status = event["status"]
+                outgoing = MutableHeaders(scope=event)
+                outgoing["X-Request-Id"] = request_id
+            await send(event)
+
+        try:
+            await self.dispatch(scope, receive, observed_send)
+        except Exception as exc:
+            # Unexpected dependency/handler failures still use the same envelope.
+            # Do not log exception messages, request data, tokens, names or query strings.
+            if status is not None:
+                raise  # A streaming response cannot be replaced after headers.
+            _LOG.error("workshop_api unexpected_failure request_id=%s type=%s", request_id, type(exc).__name__)
+            state["v23_business_code"] = 500
+            await failure(500, "The service could not complete the request.", status=500)(
+                scope, receive, observed_send
+            )
+        finally:
+            _LOG.info(
+                "workshop_api request_id=%s route=%s http_status=%s business_code=%s duration_ms=%.1f",
+                request_id, route, status or 0,
+                state.get("v23_business_code", 0 if status == 200 else (status or 0)),
+                (perf_counter() - start) * 1000,
+            )
+
+    async def dispatch(self, scope, receive, send):
         headers = Headers(scope=scope)
         path = scope.get("path", "")
         state = scope.setdefault("state", {})
@@ -97,6 +137,7 @@ class V23Boundary:
             await send(event)
 
         async def reject(code, message, *, transport=True, extra=None):
+            state["v23_business_code"] = code
             await failure(code, message, status=code if transport else 200, headers=extra)(
                 scope, receive, protected_send
             )
@@ -262,11 +303,14 @@ def create_v23_app(
             await db.dispose()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.add_middleware(V23Boundary, origin=origin, identity=identity)
+    registered = {route.path for router in routers for route in router.routes}
+    registered.add("/api/v1/system/ready")
+    app.add_middleware(V23Boundary, origin=origin, identity=identity, routes=registered)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, _exc):
         limited = getattr(request.state, "v23_body_limited", None)
+        request.state.v23_business_code = limited or 422
         if limited is not None:
             return failure(
                 limited, "Request body exceeded its limit or length.", status=limited
@@ -276,6 +320,7 @@ def create_v23_app(
     @app.exception_handler(HTTPException)
     async def business(request, exc):
         code = getattr(request.state, "v23_body_limited", exc.status_code)
+        request.state.v23_business_code = code
         return failure(
             code, _message(exc), status=code if code in _TRANSPORT else 200, headers=exc.headers
         )
@@ -283,13 +328,15 @@ def create_v23_app(
     @app.exception_handler(RoutingError)
     async def routing(request, exc):
         code = getattr(request.state, "v23_body_limited", exc.status_code)
+        request.state.v23_business_code = code
         return failure(code, _message(exc), status=code, headers=exc.headers)
 
     @app.exception_handler(DBTimeout)
     @app.exception_handler(DBAPIError)
     @app.exception_handler(OSError)
     @app.exception_handler(TimeoutError)
-    async def unavailable(_request, _exc):
+    async def unavailable(request, _exc):
+        request.state.v23_business_code = 503
         return failure(503, "The service is temporarily unavailable.", status=503)
 
     @app.post("/api/v1/system/ready", include_in_schema=False)

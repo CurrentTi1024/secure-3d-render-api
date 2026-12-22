@@ -82,3 +82,4 @@
 - 以獨立私有 Docker network、現場生成的一日測試 CA、PostgreSQL 16、MinIO 及最終候選 API/Render image，實測 Alembic migration 成功；PG `verify-full` 確認 TLS 1.3，MinIO HTTPS 以受信任 CA 驗證。
 - API 與 image worker 以 UID/GID 10001、read-only root filesystem、128 MiB tmpfs、1 CPU/512 MiB 啟動；Render 1 CPU/1 GiB。實際 API readiness 200，合成身分 token 正常授權到測試隊伍，無效 token 401。合成 cube GLB 經 API 匯入、編輯器 frame PNG、六視角 PNG 均成功，瀏覽端未回傳原始 geometry。
 - 流程完成後的 Docker stats 快照：API 89.37 MiB / 0.13% CPU、Worker 83.73 MiB / 2.06%、Render 154.7 MiB / 0.14%。這不是峰值、不是上游 AI 執行時量測。Worker 僅 idle，未呼叫真實 AI；公司 TLS/IAM、官方 SSO、兩個 AI provider 仍未驗收。獨立資源已清理。
+- 補強 API 未預期錯誤統一 HTTP500/code-message-data、server request ID、限定路徑與 HTTP/business code/耗時紀錄，拒絕把原始 query、token 或 exception message 放入日誌。實際測試 1 passed，另新增維運 SQL/監控指標手冊；中央監控與正式警報尚需現場設定。

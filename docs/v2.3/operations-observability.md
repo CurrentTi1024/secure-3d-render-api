@@ -1,0 +1,44 @@
+# Workshop V2.3 production operations and observability
+
+This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, authorization, team names, source filenames, geometry, prompts or model storage keys in telemetry.
+
+## API / Render
+
+- API Docker disables standard access logs and emits sanitized `workshop_api request_id=... route=... http_status=... business_code=... duration_ms=...`. Request ID is server-generated and returned in X-Request-Id; route is fixed registered path or `unmatched`, no user path values. Unknown exceptions return HTTP500 code/message/data without internal diagnostics. Log type + request ID only, not exception messages.
+- Ingress must similarly suppress/redact query strings and Authorization. Maintain distinct transport status and business code dashboards; HTTP200/code!=0 is not a transport failure.
+- Render already logs fixed action, HTTP status, duration. Observe container CPU throttling, cgroup memory peak, OOM, restarts and 503 rejected frames separately from successful frame latency. Track cold/warm and approximate/exact workload in synthetic performance dashboards, not by logging raw assets.
+- Suggested initial alarm: any OOM/restart or geometry confidentiality incident; rising 503 at observed 1 RPS sustained dense baseline; P95 > validated baseline for 5-minute sustained window. These are engineering thresholds, not a production SLA. Recalibrate after corporate load test.
+- API identity verification is fail-closed, bounded at 32 active tasks per pod and 5s wait. Repeated 503 from token verifier after recovery (e.g. misbehaving SDK that ignores cancellation) requires operator investigation, not permissive auth fallback.
+
+## Generation queue (restricted read-only monitoring queries)
+
+The job table is user lifecycle and the execution log is the worker lifecycle. A successful AI receipt that releases its permit does not imply its files have been validated/published. Never automatically clear an unknown submission or stale permit simply from a dashboard threshold.
+
+```sql
+SELECT source_type, state, count(*) AS jobs,
+       EXTRACT(epoch FROM clock_timestamp()-min(created_at)) AS oldest_age_s
+FROM workshop.generation_jobs
+GROUP BY source_type, state;
+
+SELECT j.source_type, e.state, count(*) AS attempts,
+       count(*) FILTER (WHERE e.admitted_at IS NOT NULL AND e.released_at IS NULL) AS active_ai_permits,
+       count(*) FILTER (WHERE e.lease_until < clock_timestamp() AND e.finished_at IS NULL) AS expired_leases,
+       count(*) FILTER (WHERE e.observed_state IN ('unknown','transport_error') AND e.released_at IS NULL) AS unreconciled
+FROM workshop.job_execute_log e
+JOIN workshop.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
+WHERE e.finished_at IS NULL
+GROUP BY j.source_type,e.state;
+
+SELECT j.source_type, count(*) AS finished_attempts,
+       count(*) FILTER (WHERE e.state='failed') AS failed_attempts,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM e.finished_at-e.admitted_at))
+         FILTER (WHERE e.admitted_at IS NOT NULL) AS p95_attempt_s
+FROM workshop.job_execute_log e
+JOIN workshop.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
+WHERE e.finished_at >= clock_timestamp()-interval '1 hour'
+GROUP BY j.source_type;
+```
+
+Use a dedicated monitoring database role with bounded query timeout; never let monitors alter queue state or application data. Monitor global/source permit configured values alongside live usage; PG transaction/connection-pool timeout and saturation, unknown submission age against runtime policy, input expiration/candidate cleanup errors, asset verification lag, worker restarts. Compare provider known duration (2–6 minutes is user planning assumption) with actual receipt timing; provider outage does not authorize permit release. The current 4 Pods × (API+two Worker pools) must fit corporate PG connection budget plus rollout surge. Alert on sustained queue age above agreed capacity, not on one ordinary six-minute task.
+
+Local TLS/HTTP synthetic integration and four-Pod render benchmark are documented separately. Actual central dashboards, enterprise alert routing, production ingress access-log policy, company PG roles and retention are release gates. No extra queue technology or observability service is required in the seven-AP architecture.
