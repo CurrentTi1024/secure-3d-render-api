@@ -8,25 +8,17 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from workshop_api.db import MIGRATION_PROFILE, connection_options
-from workshop_api.db_schema import metadata
 
 # Same lock as the old projects bootstrap, not a new independent lock namespace.
 _LOCK = 723812641105
 
 
-def include_name(name, type_, _parents):
-    if type_ == "schema":
-        return name is None
-    if type_ == "table":
-        return name in metadata.tables
-    return True
-
-
 def migrate(connection):
+    # Frozen, reviewed SQL revisions are authoritative; do not autogenerate a
+    # migration from retired phase-1 metadata or a live database reflection.
     context.configure(
-        connection=connection, target_metadata=metadata, compare_type=True,
-        compare_server_default=True, version_table_schema="public",
-        include_name=include_name,
+        connection=connection, target_metadata=None, version_table_schema="public",
+        include_schemas=True,
     )
     with context.begin_transaction():
         context.run_migrations()

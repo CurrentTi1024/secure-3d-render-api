@@ -29,7 +29,7 @@ def validate_binary(response, *, strict=False):
     return raw
 
 
-def validate_render_data(op, payload):
+def validate_render_data(op, payload, *, interaction_proxy=False):
     invalid = invalid_render()
     if not isinstance(payload, dict):
         raise invalid
@@ -55,4 +55,32 @@ def validate_render_data(op, payload):
         raise invalid
     elif op == "preview-six" and not isinstance(payload.get("views"), dict):
         raise invalid
+    if op in ("frame", "preview-six"):
+        names = {"approximate", "originalTriangles", "renderedTriangles"}
+        present = names & payload.keys()
+        if interaction_proxy:
+            if present != names or type(payload.get("approximate")) is not bool:
+                raise invalid
+            original, rendered = payload["originalTriangles"], payload["renderedTriangles"]
+            if (
+                type(original) is not int
+                or type(rendered) is not int
+                or not 0 < rendered <= min(original, 1_000_000)
+                or not 0 < original <= 3_000_000
+                or payload["approximate"] != (rendered < original)
+            ):
+                raise invalid
+            if op == "frame" and "distance" in payload:
+                raise invalid
+            if op == "preview-six":
+                dimensions = payload.get("dimensionsMm")
+                if (
+                    not isinstance(dimensions, list)
+                    or len(dimensions) != 3
+                    or any(not valid_number(v) or v <= 0 for v in dimensions)
+                ):
+                    raise invalid
+        elif present:
+            # Exact operations must never silently use simplified geometry.
+            raise invalid
     return payload

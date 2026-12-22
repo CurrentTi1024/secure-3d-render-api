@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1740" height="1100" viewBox="0 0 1740 1100">
+<defs><linearGradient id="b" x2="1" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#edf2f7"/></linearGradient><filter id="s" x="-10%" y="-15%" width="125%" height="135%"><feDropShadow dx="0" dy="3" stdDeviation="7" flood-color="#1d344c" flood-opacity=".12"/></filter><marker id="arr" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#687e94"/></marker><style>
+text{font-family:'Microsoft YaHei',Arial,sans-serif;fill:#20364a}.title{font-size:33px;font-weight:700}.subtitle{font-size:16px;fill:#657b8f}.head{font-family:Arial,'Microsoft YaHei',sans-serif;font-size:22px;font-weight:700;fill:#fff}.cap{font-size:14px;fill:#e4edf7}.body{font-family:Arial,'Microsoft YaHei',sans-serif;font-size:17px}.key{font-weight:700;fill:#285d99}.line{fill:none;stroke:#687e94;stroke-width:2.8;stroke-linejoin:round;stroke-linecap:round;marker-end:url(#arr)}.lab{font-size:14px;font-weight:700;fill:#506982;paint-order:stroke;stroke:#f7f9fc;stroke-width:6}.card{fill:#fff;stroke:#d6e1ed;stroke-width:1.4;filter:url(#s)}.hint{font-size:14px;fill:#526c84}.rule{stroke:#e4ebf4;stroke-width:1.2}</style></defs>
+<rect width="1740" height="1100" rx="18" fill="url(#b)"/>
+<text x="70" y="57" class="title">Workshop PostgreSQL V2.3 · 九表 ERD</text>
+<text x="70" y="93" class="subtitle">資料正規化｜Team scope · Job lifecycle · Asset manifest · Shared configuration｜完整欄位以 SQL 與 Mermaid 為準</text>
+<rect x="1360" y="32" width="310" height="61" rx="13" fill="#e2edf8"/><text x="1383" y="57" class="hint" font-weight="700">PostgreSQL 15+ / Alembic</text><text x="1383" y="78" class="hint">9 個業務表 · 不新增版本歷史表</text>
+
+<!-- relation arrows -->
+<path d="M520 277H625" class="line"/><text x="572" y="259" text-anchor="middle" class="lab">1 : N owns</text>
+<path d="M1075 277H1180" class="line"/><text x="1127" y="259" text-anchor="middle" class="lab">1 : N retries</text>
+<path d="M296 372 V414 H574 V536 H625" class="line"/><text x="448" y="406" text-anchor="middle" class="lab">1 : N asset scope</text>
+<path d="M1399 372V411H1117V495H1075" class="line"/><text x="1242" y="405" text-anchor="middle" class="lab">0..1 : 0..1 staging</text>
+<path d="M1075 591H1180" class="line"/><text x="1127" y="572" text-anchor="middle" class="lab">1 : N overwrite</text>
+<path d="M520 852H625" class="line"/><text x="571" y="830" text-anchor="middle" class="lab">2 FK</text>
+<path d="M1630 810H1690V277H1650" class="line" stroke-dasharray="6 6"/><text x="1680" y="553" transform="rotate(-90 1680 553)" text-anchor="middle" class="lab">邏輯配額，非 FK</text>
+
+<!-- team -->
+<rect x="70" y="176" width="450" height="196" rx="14" class="card"/><path d="M84 176H506Q520 176 520 190V228H70V190Q70 176 84 176Z" fill="#306cae"/>
+<text x="89" y="203" class="head">team_workspaces</text><text x="90" y="220" class="cap">隊伍 / 官方 roster</text>
+<text x="90" y="252" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">UK</tspan> official_team_id（全域唯一）</text>
+<text x="90" y="277" class="body">team_name · member_nt[]</text>
+<text x="90" y="302" class="body">roster_revision · is_active</text>
+<text x="90" y="327" class="body">roster_updated_at</text><path d="M90 338H500" class="rule"/><text x="90" y="359" class="hint">只信任官網單調版本；不拼 event namespace。</text>
+
+<!-- jobs -->
+<rect x="625" y="176" width="450" height="196" rx="14" class="card"/><path d="M639 176H1061Q1075 176 1075 190V228H625V190Q625 176 639 176Z" fill="#765fc0"/>
+<text x="644" y="203" class="head">generation_jobs</text><text x="645" y="220" class="cap">一次業務提交，重試保留同 Job ID</text>
+<text x="645" y="252" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">FK</tspan> workspace_id · created_by</text>
+<text x="645" y="277" class="body">request_id · request_fingerprint · source_type</text>
+<text x="645" y="302" class="body">input_state · input_payload · input_expires_at</text>
+<text x="645" y="327" class="body">upload_owner / fence / lease_until</text><path d="M645 338H1055" class="rule"/><text x="645" y="359" class="hint">上傳未完成不產生 attempt。</text>
+
+<!-- execute -->
+<rect x="1180" y="176" width="450" height="196" rx="14" class="card"/><path d="M1194 176H1616Q1630 176 1630 190V228H1180V190Q1180 176 1194 176Z" fill="#765fc0"/>
+<text x="1199" y="203" class="head">job_execute_log</text><text x="1200" y="220" class="cap">每次執行 / provider receipt / 入場名額</text>
+<text x="1200" y="252" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">FK</tspan> job_id · attempt_no</text>
+<text x="1200" y="277" class="body">state · provider_state · observed_state</text>
+<text x="1200" y="302" class="body">admitted_at · released_at · accepted_snapshot</text>
+<text x="1200" y="327" class="body">lease_owner / fence / due_at · error_code</text><path d="M1200 338H1610" class="rule"/><text x="1200" y="359" class="hint">一個活躍 attempt；可信計算完成才釋放。</text>
+
+<!-- role audit -->
+<rect x="70" y="468" width="450" height="225" rx="14" class="card"/><path d="M84 468H506Q520 468 520 482V520H70V482Q70 468 84 468Z" fill="#647c93"/>
+<text x="89" y="495" class="head">workspace_role_grants</text><text x="90" y="512" class="cap">官方管理員角色稽核 · 無獨立授權 FK</text>
+<text x="90" y="547" class="body"><tspan class="key">PK</tspan> id · nt · role</text>
+<text x="90" y="575" class="body">granted_by · granted_at</text>
+<text x="90" y="603" class="body">revoked_by · revoked_at</text>
+<path d="M90 623H500" class="rule"/><text x="90" y="648" class="hint">實際權限由 fresh 官方 token verifier 判定，</text><text x="90" y="671" class="hint">本表觀測紀錄不能自行授予瀏覽器管理員。</text>
+
+<!-- assets -->
+<rect x="625" y="468" width="450" height="225" rx="14" class="card"/><path d="M639 468H1061Q1075 468 1075 482V520H625V482Q625 468 639 468Z" fill="#198675"/>
+<text x="644" y="495" class="head">assets</text><text x="645" y="512" class="cap">AI / 匯入 / 組裝；單一有效 manifest</text>
+<text x="645" y="547" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">FK</tspan> workspace_id · attempt_id?</text>
+<text x="645" y="575" class="body">source · kind · format · state · name · revision</text>
+<text x="645" y="603" class="body">model_key · file_manifest · preview_keys</text>
+<text x="645" y="631" class="body">scale_xyz · joint_preset · assembly_dependencies</text>
+<text x="645" y="658" class="body">creation_owner/fence · retired_creations</text><text x="645" y="679" class="hint">soft-delete；初次建立與覆寫均保留邏輯 asset ID。</text>
+
+<!-- asset ops -->
+<rect x="1180" y="468" width="450" height="225" rx="14" class="card"/><path d="M1194 468H1616Q1630 468 1630 482V520H1180V482Q1180 468 1194 468Z" fill="#198675"/>
+<text x="1199" y="495" class="head">asset_write_ops</text><text x="1200" y="512" class="cap">既有完整資產組合的原子覆寫 / GC</text>
+<text x="1200" y="547" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">FK</tspan> asset_id · request_id</text>
+<text x="1200" y="575" class="body">previous_revision · previous_manifest</text>
+<text x="1200" y="603" class="body">target_manifest · dependencies · metadata</text>
+<text x="1200" y="631" class="body">state · lease_owner/fence · staging_map</text>
+<text x="1200" y="658" class="body">gc_after · gc_done_at · observations</text><text x="1200" y="679" class="hint">可重放、核對完整鍵集，再切換有效 manifest。</text>
+
+<!-- config -->
+<rect x="70" y="766" width="450" height="205" rx="14" class="card"/><path d="M84 766H506Q520 766 520 780V818H70V780Q70 766 84 766Z" fill="#647c93"/>
+<text x="89" y="793" class="head">common_configs</text><text x="90" y="810" class="cap">共同配置、厂商／類別 stable slug</text>
+<text x="90" y="846" class="body"><tspan class="key">PK</tspan> id · config_group · config_key (UK)</text>
+<text x="90" y="874" class="body">value_json · revision</text>
+<text x="90" y="902" class="body">created/updated_by · deleted_at</text>
+<path d="M90 918H500" class="rule"/><text x="90" y="943" class="hint">通用 CRUD · 停用不破壞歷史引用。</text>
+
+<!-- library -->
+<rect x="625" y="766" width="450" height="205" rx="14" class="card"/><path d="M639 766H1061Q1075 766 1075 780V818H625V780Q625 766 639 766Z" fill="#198675"/>
+<text x="644" y="793" class="head">robot_library_assets</text><text x="645" y="810" class="cap">獨立公共模型庫；非 team assets</text>
+<text x="645" y="846" class="body"><tspan class="key">PK</tspan> id · <tspan class="key">FK</tspan> vendor_id · category_id</text>
+<text x="645" y="874" class="body">creation_state · visible · file_manifest</text>
+<text x="645" y="902" class="body">creation_owner/fence/lease · reference_url</text>
+<text x="645" y="930" class="body">retired_creations · revision · deleted_at</text>
+<text x="645" y="950" class="hint">建檔完整核驗且 ready 才可 publish。</text>
+
+<!-- quota -->
+<rect x="1180" y="766" width="450" height="205" rx="14" class="card"/><path d="M1194 766H1616Q1630 766 1630 780V818H1180V780Q1180 766 1194 766Z" fill="#647c93"/>
+<text x="1199" y="793" class="head">job_runtime_config</text><text x="1200" y="810" class="cap">4 Pod 共用 · global / image_video / text</text>
+<text x="1200" y="846" class="body"><tspan class="key">PK</tspan> scope</text>
+<text x="1200" y="874" class="body">max_active · worker_max_active</text>
+<text x="1200" y="902" class="body">max_starts · window_seconds</text>
+<text x="1200" y="930" class="body">lease / heartbeat / poll_seconds · revision</text>
+<text x="1200" y="950" class="hint">熱調參數；不取消既有 AI 正在計算。</text>
+
+<rect x="70" y="1000" width="1560" height="66" rx="13" fill="#e4f1ec" stroke="#c9ded5"/>
+<text x="92" y="1025" class="body" font-weight="700">資料安全：</text><text x="197" y="1025" class="hint">MinIO 私有物件持久化 · PG 僅記錄鍵/摘要/狀態 · 明確 lease/fence/manifest · 無獨立版本歷史表</text>
+<text x="92" y="1048" class="hint">實線 = 外鍵或唯一關聯；虛線 = 邏輯控制（非外鍵）。此為摘要 ERD。完整 SQL 與業務狀態機請見最新 V2.3 MD。</text>
+</svg>

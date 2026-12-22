@@ -1,0 +1,46 @@
+# V2.3 production release checklist（證據放行）
+
+2026-12-23。以下為獨立審查與驗收項目，不代表已完成 30 次正式企業環境部署。Local pass = 實際本機隔離測試或明確標示的替身；任何未完成的關鍵項不得合併 main。
+
+| # | 驗收項目 | 證據 / 狀態 |
+|---:|---|---|
+| 01 | Fresh schema exactly 9 domain tables | Local pass：final frozen Alembic DDL，真 PG16.16。 |
+| 02 | 跨副本 migration 序列化 | Local pass：實際 concurrent upgrade。 |
+| 03 | Legacy projects 保留、不能靜默遺失 | Local pass：old nonempty 無部署對帳憑證時拒絕切換；BLOCKED：真目標盤點及 rollback。 |
+| 04 | 隊伍身份全域唯一、不加 event namespace | Local pass：team unique、scope 與 path。 |
+| 05 | 官方 roster revision、移除/停用 | Local pass：monotonic concurrent sync、同 revision 衝突；BLOCKED：官網實際同步介面。 |
+| 06 | Admin 不能自我賦權、跨隊唯讀 | Local pass：fresh 官方 claim 替身、admin audit 非權限源；BLOCKED：真 SSO。 |
+| 07 | 正式啟動不掛 legacy | Local pass：V2.3 factory、schema fail closed。 |
+| 08 | 第一方業務全 POST、無 URL ID | Local pass：25 條實際路由、contract path 集合一致。 |
+| 09 | code/message/data、HTTP 與 binary | Local pass：嚴格 JSON、body/framing/Origin、缺 token、無效 JSON。 |
+| 10 | Axios 與 Token 隔離 | Local pass：真 Chromium、A 不傳 token、C Bearer；BLOCKED：正式 Gateway ACL。 |
+| 11 | 圖片原檔 SHA、mask 內容 | Local pass：真 PNG 實際 pixels/尺寸。 |
+| 12 | 影片資源、VFR、PTS | Local pass：真 FFmpeg MP4/WebM、非零 PTS、旋轉未確認拒絕、多軌/破損/超時長/超像素/playlist 拒絕；BLOCKED：官方瀏覽器/模型時間軸一致。 |
+| 13 | 大檔上傳與認證先於 spool | Local pass：actual byte count、併發限制；BLOCKED：目标網關最大影片長測。 |
+| 14 | Job 幂等、原 ID 重試 | Local pass：immutable accepted snapshot、相同 requestId 不重建、衝突 409。 |
+| 15 | ACK lost / unknown / same UUID | Local pass：fake provider + 真 PG；BLOCKED：真上游 durable replay/retention。 |
+| 16 | 跨 Pod/global/source/local 限流 | Local pass：75 teams、8 Worker identities、真 PG admission。 |
+| 17 | Lease 過期與舊 owner 隔離 | Local pass：fence 遞增、stale commit reject、recovery。 |
+| 18 | 收到 delivering 或可信終態才 release | Local pass：fake provider + 真 DB；BLOCKED：真 AI 計算完成語義。 |
+| 19 | 7 個指定 keys / 格式 / SHA | Local pass：實際檔案；BLOCKED：真模型與六圖質量、正式 producer。 |
+| 20 | 私有 MinIO conditional write | Local pass：真本機 MinIO、readback、衝突、遲到寫入 stream ownership；BLOCKED：公司 MinIO TLS/IAM。 |
+| 21 | 初次匯入 / 公共庫 / 新建組裝 GC | Local pass：真 PG/MinIO、live duplicate、ACK loss、取消、24h expiry、fence、max16 retired、精確前綴回收。 |
+| 22 | 同 assetId 原子替換 | Local pass：完整模型與預覽/metadata、CAS、退休檔案回收、不保留 user 版本。 |
+| 23 | 原模型 soft delete 不破壞組裝 | Local pass：真三源 native assembly pin，刪來源後重新渲染及覆寫。 |
+| 24 | GLB、原生 URDF、ZIP/7z edge | Local pass：8 種異常檔案拒絕；GLB visual、standalone、ZIP、7z、關節、六視圖。 |
+| 25 | 精確關節、尺寸、量測 | Local pass：真 VTK + Chrome 關節和校準；approximate frame 不執行精確量測。 |
+| 26 | 路由/18 語言/多隊/操作 race | Local pass：31 單元、targeted Chromium、真 native flow；BLOCKED：完整產品視覺比對和實際官網。 |
+| 27 | Render overload 不 OOM | 原 inflight3 真 4RPS 有三 Pod OOM；改1 真測 4RPS 無 OOM、受控503，需目標部署實測。 |
+| 28 | 高面數與顯示精度隔離 | 1.5M 靜態來源、3M 可見原始面、<=1M display、質量檢查；exact 限制保持；跨 Pod cold-cache latency 仍待共用 cache。 |
+| 29 | Raw bytes/decoded accessor/pixels | Local pass：32MiB 正式上限，38.9MiB test-only 診斷成功但不作全面放行；需 broader target evidence。 |
+| 30 | Docker / K8s / 連線資源 | Local images 有驗證，nonroot/limits；BLOCKED：公司 ingress、K8s 配額/持續流量、registry、TLS。 |
+| 31 | 設計、ERD、SQL、程式一致性 | 最新 API OpenAPI/MD、PG 九表、七 AP PNG/SVG/Mermaid、route matrix、實際測試記錄。 |
+| 32 | 正式 main merge | **BLOCKED**，只在正式上游/身份/MinIO/遷移/性能和使用者場景全部驗證後解除。 |
+
+## 結論
+
+本機已驗證的 feature branch 可以保全和推送 review；外部缺口不得以本機身份替身、假模型結果或短壓測宣稱解決。工廠部署要求長期資源監控、快取與容量策略和正式接口確認。Render 近似顯示僅供互動，原始資料和保存組裝的源檔精度不變。
+
+
+
+2026-12-23 最終本機整合驗收：44 passed、0 skipped、78.95s；Chrome 高面數組裝 2,288,200 原始面 → 983,040 顯示面，儲存與 pin 重新開啟成功；9.736s cold frame 不符合流暢交互目標。API / Render image build smoke 通過。維持第 32 項 BLOCKED。

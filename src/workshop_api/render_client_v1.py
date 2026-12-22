@@ -17,10 +17,10 @@ _ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "health"}) | BIN
 _MIB = 1024**2
 _BINARY_LIMIT = 32 * _MIB  # Render's GLB export/validation limit.
 _JSON_LIMIT = {
-    "frame": 5 * _MIB,       # 1000x700 PNG plus base64 and frame metadata.
-    "preview-six": 8 * _MIB, # Set of 512x360 PNGs plus base64.
-    "inspect": 43 * _MIB,    # Optional <=32 MiB interaction proxy, base64-encoded.
-    "rig": 8 * _MIB,        # Bounded URDF links, joints and identifiers.
+    "frame": 12 * _MIB,  # Canonical bounded PNG plus selection layers and metadata.
+    "preview-six": 8 * _MIB,  # Set of 512x360 PNGs plus base64.
+    "inspect": 43 * _MIB,  # Optional <=32 MiB interaction proxy, base64-encoded.
+    "rig": 8 * _MIB,  # Bounded URDF links, joints and identifiers.
     "health": 16 * 1024,
 }
 _ERROR_LIMIT = 16 * 1024
@@ -36,9 +36,13 @@ def _bounded_body(response, limit):
     lengths = response.headers.get_list("content-length")
     expected = None
     if lengths:
-        if (len(lengths) != 1 or response.headers.get_list("transfer-encoding")
-                or not lengths[0].isascii() or not lengths[0].isdecimal()
-                or len(lengths[0]) > 9):
+        if (
+            len(lengths) != 1
+            or response.headers.get_list("transfer-encoding")
+            or not lengths[0].isascii()
+            or not lengths[0].isdecimal()
+            or len(lengths[0]) > 9
+        ):
             raise invalid_render()
         expected = int(lengths[0])
         if not 0 < expected <= limit:
@@ -75,6 +79,20 @@ def error_payload(code, message):
     if code == 422:
         if message.startswith("URDF · ") and len(message) <= 512:
             return HTTPException(422, message)
+        if message in {
+            "Scene triangle budget exceeded",
+            "Triangle budget exceeded",
+            "Original scene exceeds display capacity; isolate a subset",
+            "Protected model minimum exceeds display capacity; isolate a subset",
+            "Topology-preserving display reduction could not reach its safe budget",
+            "Display proxy would change model bounds beyond tolerance",
+            "Display proxy sampled surface drift exceeds tolerance",
+            "Display model bounds changed beyond tolerance",
+            "Display triangle budget exceeded",
+            "Derived GLB exceeds 32 MiB limit",
+            "Display proxy cannot be used for pick, measurement or export",
+        }:
+            return HTTPException(422, message)
         if message == "No surface":
             return RenderPickMiss()
         return HTTPException(422, "Unsupported model or scene.")
@@ -84,16 +102,25 @@ def error_payload(code, message):
 class PostRenderClient:
     """The caller supplies a private, configured HTTP client and owns its lifecycle."""
 
-    def __init__(self, client: httpx.Client, *, origin: str, token: str):
+    def __init__(
+        self, client: httpx.Client, *, origin: str, token: str, canonical: bool = False
+    ):
         url = httpx.URL(origin)
         if (
-            url.scheme not in {"https", "http"} or not url.host
-            or url.path not in {"", "/"} or url.query or url.fragment
-            or url.username or url.password or not token.isascii() or len(token) < 24
+            url.scheme not in {"https", "http"}
+            or not url.host
+            or url.path not in {"", "/"}
+            or url.query
+            or url.fragment
+            or url.username
+            or url.password
+            or not token.isascii()
+            or len(token) < 24
         ):
             raise ValueError("Invalid Render origin or worker token.")
         self._client = client
         self._origin = str(url).rstrip("/")
+        self._canonical = canonical
         self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
 
     def call(self, action, files=None, **options):
@@ -101,17 +128,30 @@ class PostRenderClient:
             raise ValueError("Unknown Render action.")
         if files and sum(map(len, files.values())) > 64 * 1024**2:
             raise HTTPException(413, "The scene exceeds 64 MiB.")
-        url = self._origin + "/api/render/v1/" + action
+        url = (
+            self._origin
+            + ("/api/v1/render/" if self._canonical else "/api/render/v1/")
+            + action
+        )
+        method = "POST"
+        if self._canonical and action == "health":
+            url = self._origin + "/health"
+            method = "GET"
         request_body = (
             {
                 "data": None if action in {"urdf", "rig"} else {"options": json.dumps(options)},
                 "files": {key: ("part.glb", value) for key, value in files.items()},
             }
-            if files else {"json": options}
+            if files
+            else {"json": options}
         )
         try:
             with self._client.stream(
-                "POST", url, headers=self._headers, follow_redirects=False, **request_body,
+                method,
+                url,
+                headers=self._headers,
+                follow_redirects=False,
+                **({} if method == "GET" else request_body),
             ) as response:
                 if response.status_code == 413:
                     raise HTTPException(413, "The scene exceeds the rendering input limit.")
@@ -122,9 +162,14 @@ class PostRenderClient:
                 kind = media_type(response)
                 if action in BINARY_ACTIONS and kind == "model/gltf-binary":
                     raw = bytes(_bounded_body(response, _BINARY_LIMIT))
-                    return validate_binary(httpx.Response(
-                        200, content=raw, headers={"Content-Type": kind},
-                    ), strict=True)
+                    return validate_binary(
+                        httpx.Response(
+                            200,
+                            content=raw,
+                            headers={"Content-Type": kind},
+                        ),
+                        strict=True,
+                    )
                 if kind != "application/json":
                     raise invalid_render()
                 raw = _bounded_body(response, _JSON_LIMIT.get(action, _ERROR_LIMIT))
@@ -135,8 +180,10 @@ class PostRenderClient:
         except (ValueError, RecursionError):
             raise invalid_render() from None
         if (
-            not isinstance(body, dict) or set(body) != {"code", "message", "data"}
-            or type(body["code"]) is not int or not isinstance(body["message"], str)
+            not isinstance(body, dict)
+            or set(body) != {"code", "message", "data"}
+            or type(body["code"]) is not int
+            or not isinstance(body["message"], str)
         ):
             raise invalid_render()
         if body["code"]:
@@ -146,8 +193,15 @@ class PostRenderClient:
         if action in BINARY_ACTIONS:
             raise invalid_render()
         if action == "health" and (
-            not isinstance(body["data"], dict) or body["data"].get("ready") is not True
+            not isinstance(body["data"], dict)
+            or body["data"].get("ready") is not True
             or not isinstance(body["data"].get("backend"), str)
         ):
             raise invalid_render()
-        return validate_render_data(action, body["data"])
+        return validate_render_data(
+            action,
+            body["data"],
+            interaction_proxy=(
+                options.get("interactionProxy") is True and action in {"frame", "preview-six"}
+            ),
+        )

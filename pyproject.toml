@@ -15,7 +15,7 @@ dependencies = {file = ["requirements.txt"]}
 where = ["src"]
 
 [project.optional-dependencies]
-test = ["pytest", "ruff"]
+test = ["pytest==9.2.0", "ruff==0.17.8", "trimesh==5.2.6", "numpy==2.5.5", "py7zr==1.1.4", "jsonschema==4.26.0", "openapi-spec-validator==0.9.0"]
 atomic-storage = ["boto3==1.45.5", "botocore==1.45.5"]
 
 [tool.pytest.ini_options]

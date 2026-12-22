@@ -9,7 +9,13 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-PHASE1_REVISION = "0002_workshop_expand"
+PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
+V23_REVISION = "0002_workshop_v23"
+V23_SCHEMA_TABLES = frozenset({
+    "team_workspaces", "workspace_role_grants", "generation_jobs", "job_execute_log",
+    "job_runtime_config", "assets", "asset_write_ops", "common_configs",
+    "robot_library_assets",
+})
 
 
 @dataclass(frozen=True)
@@ -21,12 +27,14 @@ class DatabaseProfile:
     statement_timeout_ms: int = 15_000
     lock_timeout_ms: int = 3_000
     idle_in_tx_timeout_ms: int = 20_000
+    pool_recycle_seconds: int = 900
 
     def __post_init__(self):
         if not (1 <= self.pool_size <= 100 and 0 <= self.max_overflow <= 100
                 and 0 < self.pool_timeout <= 60 and 0 < self.connect_timeout <= 60
                 and 0 < self.lock_timeout_ms <= self.statement_timeout_ms <= 120_000
-                and 0 < self.idle_in_tx_timeout_ms <= 120_000):
+                and 0 < self.idle_in_tx_timeout_ms <= 120_000
+                and 1 <= self.pool_recycle_seconds <= 86_400):
             raise ValueError("PostgreSQL connection settings are outside safe bounds.")
 
 
@@ -44,6 +52,16 @@ class DatabaseProfile:
 
 API_PROFILE = DatabaseProfile(pool_size=4, max_overflow=1)
 WORKER_PROFILE = DatabaseProfile(pool_size=2, max_overflow=0)
+# Production sizing: 4 Pods × (API 4+2 + image worker 2+1 + text worker 2+1)
+# = 48 maximum SQL sessions, with a one-Pod rolling surge = 60. Leave DB headroom.
+V23_API_PROFILE = DatabaseProfile(
+    pool_size=4, max_overflow=2, pool_timeout=5, lock_timeout_ms=2_000,
+    idle_in_tx_timeout_ms=30_000,
+)
+V23_WORKER_PROFILE = DatabaseProfile(
+    pool_size=2, max_overflow=1, pool_timeout=5, lock_timeout_ms=2_000,
+    idle_in_tx_timeout_ms=30_000,
+)
 MIGRATION_PROFILE = DatabaseProfile(
     pool_size=1, max_overflow=0, statement_timeout_ms=120_000, lock_timeout_ms=60_000,
 )
@@ -94,7 +112,7 @@ class AsyncDatabase:
         self.engine = create_async_engine(
             url, connect_args=options, pool_pre_ping=True, hide_parameters=True, echo=False,
             pool_size=profile.pool_size, max_overflow=profile.max_overflow,
-            pool_timeout=profile.pool_timeout,
+            pool_timeout=profile.pool_timeout, pool_recycle=profile.pool_recycle_seconds,
         )
         self._profile = profile
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
@@ -118,3 +136,38 @@ class AsyncDatabase:
     async def dispose(self):
         async with asyncio.timeout(self._profile.connect_timeout + self._profile.command_timeout + 2):
             await self.engine.dispose()
+
+
+class V23Database(AsyncDatabase):
+    """Production schema connection pool; schema creation is migration-only.
+
+    Keep public as the connection default to avoid accidentally shadowing
+    legacy projects. Every v2.3 operation explicitly names workshop.*.
+    """
+
+    def __init__(
+        self, dsn: str, profile: DatabaseProfile = V23_API_PROFILE, *,
+        ca_file: str | None = None, allow_local_plaintext: bool = False,
+    ):
+        super().__init__(dsn, profile, ca_file=ca_file,
+                         allow_local_plaintext=allow_local_plaintext)
+
+    async def check_schema(self):
+        async with self.transaction() as session:
+            revisions = set((await session.scalars(text(
+                "SELECT version_num FROM public.alembic_version",
+            ))).all())
+            if revisions != {V23_REVISION}:
+                raise RuntimeError("Workshop v2.3 PostgreSQL schema revision is incompatible.")
+            names = set((await session.scalars(text(
+                "SELECT c.relname FROM pg_catalog.pg_class c "
+                "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname='workshop' AND c.relkind IN ('r','p')"
+            ))).all())
+            if names != V23_SCHEMA_TABLES:
+                raise RuntimeError("Workshop v2.3 PostgreSQL business tables are incomplete.")
+            scopes = set((await session.scalars(text(
+                "SELECT scope FROM workshop.job_runtime_config",
+            ))).all())
+            if scopes != {"global", "image_video", "text"}:
+                raise RuntimeError("Workshop v2.3 runtime configuration is incomplete.")

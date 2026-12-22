@@ -1,0 +1,100 @@
+# Example only: fill corporate image digest, verified official adapter and secrets.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workshop-api-v23
+spec:
+  replicas: 4
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: workshop-api-v23}
+  template:
+    metadata:
+      labels: {app: workshop-api-v23}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: api
+        image: registry.invalid/workshop/api-v23:replace-before-release
+        envFrom:
+        - configMapRef: {name: workshop-v23-runtime}
+        - secretRef: {name: workshop-v23-api}
+        ports:
+        - {name: http, containerPort: 8000}
+        resources:
+          requests: {cpu: 100m, memory: 512Mi, ephemeral-storage: 1Gi}
+          limits: {cpu: 1000m, memory: 1536Mi, ephemeral-storage: 3Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: api-tmp, mountPath: /tmp}
+        readinessProbe:
+          exec:
+            command:
+            - python
+            - -c
+            - "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); urllib.request.urlopen(r,timeout=3).read()"
+          timeoutSeconds: 4
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket: {port: http}
+          initialDelaySeconds: 15
+          periodSeconds: 20
+      - name: image-cad-worker
+        image: registry.invalid/workshop/api-v23:replace-before-release
+        command: ["python","-m","workshop_api.v23_bootstrap","--scope","image_video"]
+        envFrom:
+        - configMapRef: {name: workshop-v23-runtime}
+        - secretRef: {name: workshop-v23-image-worker}
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 1Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: image-tmp, mountPath: /tmp}
+      - name: text-cad-worker
+        image: registry.invalid/workshop/api-v23:replace-before-release
+        command: ["python","-m","workshop_api.v23_bootstrap","--scope","text"]
+        envFrom:
+        - configMapRef: {name: workshop-v23-runtime}
+        - secretRef: {name: workshop-v23-text-worker}
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 1Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: text-tmp, mountPath: /tmp}
+      volumes:
+      - name: api-tmp
+        emptyDir: {sizeLimit: 2Gi}
+      - name: image-tmp
+        emptyDir: {sizeLimit: 512Mi}
+      - name: text-tmp
+        emptyDir: {sizeLimit: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: workshop-api-v23
+spec:
+  type: ClusterIP
+  selector: {app: workshop-api-v23}
+  ports:
+  - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,205 @@
+"""Deployment entry points for the explicitly configured Workshop V2.3 service.
+
+API: uvicorn workshop_api.v23_bootstrap:create_app --factory
+Worker: python -m workshop_api.v23_bootstrap --scope image_video|text
+
+Official website and Text2CAD adapters are intentionally supplied by the deployment.
+Missing adapters fail closed instead of granting access or guessing an upstream contract.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import importlib
+import os
+import shutil
+import signal
+
+import httpx
+
+from .db import V23_WORKER_PROFILE, V23Database
+from .render_client_v1 import PostRenderClient
+from .v23_app import create_v23_app, identity_dependency
+from .v23_generation import GenerationV23Service
+from .v23_generation_input import FFprobeDecoder
+from .v23_generation_routes import generation_v23_router
+from .v23_generation_worker import GenerationV23Worker, Image2CADProvider
+from .v23_platform.identity import OfficialIdentityAdapter
+from .v23_platform.metadata import create_metadata_router
+from .v23_preflight import assert_legacy_cutover
+from .v23_storage import V23ObjectStore
+
+
+def required(name):
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required Workshop configuration: {name}")
+    return value
+
+
+def local_test():
+    return os.getenv("WORKSHOP_V23_LOCAL_TEST") == "1"
+
+
+def load_factory(name, *, optional=False):
+    target = os.getenv(name, "").strip()
+    if not target and optional:
+        return None
+    if not target or target.count(":") != 1:
+        raise RuntimeError(f"Configure {name} as a deployment-owned module:factory.")
+    module, attribute = target.split(":")
+    factory = getattr(importlib.import_module(module), attribute)
+    if not callable(factory):
+        raise RuntimeError(f"Invalid factory: {name}")
+    return factory()
+
+
+def database(*, worker=False):
+    options = {
+        "ca_file": os.getenv("PG_CA_FILE") or None,
+        "allow_local_plaintext": local_test(),
+    }
+    if worker:
+        options["profile"] = V23_WORKER_PROFILE
+    return V23Database(required("DATABASE_URL"), **options)
+
+
+def storage():
+    return V23ObjectStore.configure(
+        endpoint=required("MINIO_ENDPOINT_URL"),
+        bucket=required("MINIO_BUCKET"),
+        access_key=required("MINIO_ACCESS_KEY"),
+        secret_key=required("MINIO_SECRET_KEY"),
+        region=os.getenv("MINIO_REGION", "us-east-1"),
+        ca_file=os.getenv("MINIO_CA_BUNDLE") or None,
+        allow_loopback_http=local_test(),
+    )
+
+
+class SyncClientResource:
+    def __init__(self, client):
+        self.client = client
+
+    async def aclose(self):
+        await asyncio.to_thread(self.client.close)
+
+
+def make_generation(db, objects):
+    ffprobe = required("FFPROBE_PATH")
+    executable = shutil.which(ffprobe)
+    if not executable:
+        raise RuntimeError("FFPROBE_PATH does not resolve to an installed ffprobe.")
+    spool_dir = os.getenv("WORKSHOP_SPOOL_DIR") or None
+    decoder = FFprobeDecoder(executable, spool_dir=spool_dir)
+    text_factory = os.getenv("WORKSHOP_TEXT_PROVIDER_FACTORY", "").strip()
+    if text_factory:
+        if text_factory.count(":") != 1:
+            raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
+        module, attribute = text_factory.split(":")
+        if not callable(getattr(importlib.import_module(module), attribute)):
+            raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
+    return GenerationV23Service(
+        db, objects, video_decoder=decoder, spool_dir=spool_dir, text_enabled=bool(text_factory)
+    )
+
+
+def create_app():
+    """Public HTTP app, with no legacy or insecure compatibility route registration."""
+    from .v23_platform.editor import create_editor_router
+
+    origin = required("WORKSHOP_ORIGIN")
+    verifier = load_factory("WORKSHOP_IDENTITY_FACTORY")
+    if not callable(verifier):
+        raise RuntimeError("Official identity factory must return an async token verifier.")
+    # This is independently configured; no browser credential is handed to the upstream.
+    required("IMAGE_CAD_URL")
+    db = database()
+    objects = storage()
+    identity = OfficialIdentityAdapter(db, verifier)
+    render_http = httpx.Client(
+        timeout=httpx.Timeout(45, connect=3, pool=3),
+        limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+        trust_env=False,
+    )
+    renderer = PostRenderClient(
+        render_http,
+        origin=required("RENDER_URL"),
+        token=required("WORKER_TOKEN"),
+        canonical=True,
+    )
+    generation = make_generation(db, objects)
+    routers = [
+        generation_v23_router(generation, identity_dependency(identity)),
+        create_metadata_router(db, identity, objects),
+        create_editor_router(db, identity, objects, renderer),
+    ]
+
+    async def readiness():
+        await assert_legacy_cutover(db, os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"))
+
+    return create_v23_app(
+        db,
+        origin=origin,
+        identity=identity,
+        routers=routers,
+        resources=(objects, SyncClientResource(render_http)),
+        readiness_checker=readiness,
+    )
+
+
+async def run_worker(scope):
+    db = database(worker=True)
+    objects = storage()
+    provider = None
+    try:
+        await db.check_schema()
+        await assert_legacy_cutover(db, os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"))
+        generation = make_generation(db, objects)
+        if scope == "image_video":
+            # Must be enabled only after upstream proves durable duration-bounded exact replay.
+            provider = Image2CADProvider(
+                required("IMAGE_CAD_URL"),
+                durable_exact_replay=os.getenv("IMAGE_CAD_DURABLE_REPLAY") == "1",
+                allow_loopback=local_test(),
+            )
+        elif scope == "text":
+            provider = load_factory("WORKSHOP_TEXT_PROVIDER_FACTORY")
+        else:
+            raise RuntimeError("Invalid worker scope.")
+
+        async def maintenance():
+            from .v23_platform.garbage import collect_asset_garbage
+
+            return await collect_asset_garbage(db, objects, limit=1)
+
+        worker = GenerationV23Worker(
+            generation,
+            provider,
+            scope=scope,
+            maintenance=maintenance if scope == "image_video" else None,
+        )
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except NotImplementedError:
+                # Windows local verification only; production workers use Linux containers.
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
+        await worker.serve(stop)
+    finally:
+        if provider is not None and hasattr(provider, "aclose"):
+            await provider.aclose()
+        await objects.aclose()
+        await db.dispose()
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("--scope", required=True, choices=("image_video", "text"))
+    asyncio.run(run_worker(args.parse_args().scope))
+
+
+if __name__ == "__main__":
+    main()

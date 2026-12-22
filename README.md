@@ -1,57 +1,62 @@
-# Secure 3D Render API
+# Robotic Workshop API · V2.3
 
-## 目录与入口
+> Production-oriented local release candidate. **Do not deploy or merge main until the release gates in the verification document pass.** The older `workshop_api.main:app` and phase-one modules are historical compatibility fixtures, not production entry points.
 
-安装开发包请执行 python -m pip install -e ".[test]"。src/workshop_api/ 下 main.py 注册路由，schemas.py 定义请求，auth.py 校验身份，render_client.py 调用渲染服务，assets.py 处理资产，generation.py 管理生成任务，store.py 对接存储。tests/ 需配合独立测试 Worker。
+## Architecture and current contracts
 
-Python 3.14，独立虚拟环境安装 requirements.txt。先启动 Render，再启动 API。开发时只监听 127.0.0.1，不对局域网开放。
+- [Seven AP architecture (PNG/SVG, Mermaid)](docs/v2.3/workshop-seven-ap-architecture.md)
+- [Image2CAD V2.3, 14 POST](docs/v2.3/Image2CAD_API_v2.3.md) · [OpenAPI](docs/v2.3/Image2CAD_API_v2.3.openapi.json)
+- [Platform/Render V2.3](docs/v2.3/workshop-platform-api-v2.3.md) · [route matrix](docs/v2.3/workshop-platform-routes-v2.3.csv)
+- [PostgreSQL ERD, Job state machine](docs/v2.3/workshop-pg-v2.3.md) · [frozen reference DDL](docs/v2.3/workshop-schema-v2.3.sql)
+- [Architecture-to-implementation review](docs/v2.3/architecture-conformance-v2.3.md)
+- [Verification and release gates](docs/v2.3/implementation-verification-v2.3.md) · [Deployment](deploy/v2.3/README.md)
 
-```powershell
-python -m pip install -r requirements.txt
-$env:LOCAL_DEMO='1'
-# WORKER_TOKEN 与 Render 进程一致，从同一父终端继承
-python -m uvicorn --app-dir src workshop_api.main:app --host 127.0.0.1 --port 8920
+## Production commands
+
+Python 3.12, install pinned direct dependencies with `python -m pip install -r requirements.txt`. Use a verified PostgreSQL TLS endpoint, private MinIO HTTPS endpoint and a deployment-owned official identity adapter. Legacy demo mode is not enabled for this application.
+
+```bash
+# Single authorized migration principal; backup/legacy inventory checked first.
+python -m alembic upgrade head
+python -m workshop_api.v23_preflight
+# Verified official roster ingestion, never inferred from browser claims.
+python -m workshop_api.v23_roster_sync
+# First-party HTTP backend
+python -m uvicorn workshop_api.v23_bootstrap:create_app --factory --host 0.0.0.0 --port 8000
+# Independent worker processes/containers, deployed with API as three containers per Pod.
+python -m workshop_api.v23_bootstrap --scope image_video
+python -m workshop_api.v23_bootstrap --scope text
 ```
 
-演示用 .local 下的 SQLite 和文件对象。正式模式禁止 LOCAL_DEMO，配置 DATABASE_URL、MINIO_ENDPOINT（不含协议，HTTPS）、MINIO_BUCKET、MINIO_ACCESS_KEY、MINIO_SECRET_KEY、RENDER_URL、WORKER_TOKEN 和 GATEWAY_TOKEN。预建私有桶。仅允许受信网关调用，覆盖外来身份头，注入 X-Gateway-Token、X-Workshop-Project（YYYY/team/project）、X-Workshop-Role（editor 或 judge）。网关负责 SSO、请求体限制、速率限制及审计。当前实现未做企业联调。
+Set `PYTHONPATH=src` for checkout execution or install the package. See deployment README for environment names and trust boundaries. Text generation is disabled unless the real Text2CAD provider adapter is configured. Do not enable durable Image2CAD replay until confirmed by the upstream owner. The production app checks schema head `0002_workshop_v23`; it does not run schema migrations at startup.
 
-## HTTP
+### Build and verification
 
-变更请求带 X-Workshop: 1。GET /api/state 返回资产、节点和 revision。POST /api/upload 用 multipart(file,name,revision)。POST /api/edit 接收 revision、action 和参数，支持 add/remove/pose/resize/rename/undo/redo/submit。实例 ID 用于 pose/remove，资产 ID 用于 add/resize/rename。POST /api/frame 传 revision、view、span、center 和可选 selected、points。0/1/2 个归一化点分别为渲染、拾取、量测。GET /api/preview/{id}/{view} 首次按需生成，后续复用。视角 iso/front/top/right/left/back。前端无模型下载路由。
+```bash
+docker build -t workshop-api:v2.3-local .
+python -m pip install '.[test]'
+python -m pytest -q tests/test_v23_boundary_storage.py
+```
 
-## 内部 AI 适配契约（需与部署方对齐）
+Run `python scripts/verify-v23-release.py` for the full real local suite. Real integration tests are opt-in against **disposable loopback only**. Use the explicit `WORKSHOP_V23_TEST_*` and `WORKSHOP_PLATFORM_TEST_*` environment variables in the test files; never point these tests to a real workshop database or bucket. See verification MD for exact environment, counts and covered cases.
 
-设置 AI_URL 与 AI_TOKEN，服务端附带 Bearer 和 X-Project。未配置时返回 503。上游仅接收选定帧，浏览器不上传整段视频。
+### Repository structure
 
-| 请求 | 响应 |
-|---|---|
-| POST /segment，frame 为 JPEG Base64，points 为 x,y,positive 数组 | maskId、maskPng 灰度 PNG Base64。上游保存同一帧与掩膜绑定 |
-| POST /reconstruct，maskId、requestId | jobId |
-| POST /generate，prompt、requestId | jobId |
-| GET /jobs/{jobId} | status 为 queued/running/succeeded/failed |
-| GET /jobs/{jobId}/model | 图像任务返回独立 GLB，文本任务可返回 GLB、URDF 或含单个 URDF 及 STL、OBJ、静态 DAE 或 PLY 的 ZIP。由 API 归档源文件并调用 Render 转换 |
+```
+src/workshop_api/
+  v23_bootstrap.py           Explicit API/Worker composition
+  v23_app.py                 POST/Bearer/response/request limits
+  v23_roster_sync.py         Official roster sync and admin audit
+  v23_preflight.py           Fail-closed legacy cutover inventory
+  v23_generation*.py         Job, input/codec, routes, worker/provider
+  v23_platform/              Identity, assets/config/library/editor/GC
+  v23_storage.py             Private atomic immutable S3, readback, bounded GC listing
+  db.py                      Async PostgreSQL pool and readiness
+  render_client_v1.py        Private sync Render client (canonical V2.3 mode)
+migrations/                  Frozen Alembic revisions
+docs/v2.3/                   Current API/PG and architecture
+deploy/v2.3/                 Example 4-Pod / 3-container Deployment
+tests/test_v23_*.py          V2.3 tests
+```
 
-前端通过 /api/segment、/api/generate、/api/jobs、/api/jobs/{本地ID}/sync 使用。外部标识不用于拼接浏览器 URL。生产上线前将慢调用移出写事务，补偿失败任务、确认幂等和超时规则。
-
-测试需运行 Render，使用隔离的本地目录，取消生产存储环境变量。执行 python -m pip install pytest 和 python -m pytest -q。
-
-## 交互预览
-
-先升级 Render，再升级 API 和前端。上传 GLB、URDF、含 STL、OBJ、静态 DAE 或 PLY 的 URDF ZIP，或生成、校准、提交快照时，在保存完整 model.glb 的同一次请求中尝试生成 interaction.glb。副本摘要保存在项目内部，浏览器仅获取 PNG。既有资产继续使用原件，重新校准后生成副本。
-
-POST /api/frame 在拖动环视时传 interactive=true，旋转实例的 previewRotation 自动启用。带 points 的请求始终使用完整模型。松手重绘省略 interactive。副本缺失或摘要不符时使用原件，提交导出只读原件。生成同步占用 Worker，高面数模型上线前需复测导入时延。
-
-
-## 浏览器 API 约定
-
-/api 的 JSON 成功响应为 `{"code":0,"message":"Success","data":{}}`。业务错误仍使用 HTTP 200，code 使用对应 HTTP 语义的非零整数，message 为默认英文提示，data 为 null。调用方先检查 HTTP 状态，再检查 code。权限校验失败返回 HTTP 401，路由或外层网关失败保留 404、405、502 等。PNG 成功响应仍为图片。内部 Worker 和 AI 服务各自遵循原协议。
-
-单次 multipart 上传一个 file。无外部依赖可直接传 .urdf，含引用时将一个已展开的 URDF 与依赖按原路径压成 ZIP。图像或视频重建返回 GLB。文字生成可直接返回 URDF、URDF ZIP 或 GLB，服务端保留原始机器人定义和网格，并构建静态预览。
-
-## 模块边界与提交前检查
-
-main.py 装配应用、错误响应和中间件。routes/catalog.py 对接模型库，routes/drafts.py 对接编辑帧和保存，routes/legacy.py 保留旧版协议。scenes.py 负责版本引用、归档和场景解析。新增路由依赖服务模块，服务不反向导入 main。生成任务沿用 generation.install。
-
-使用 python -m pip install -e ".[test]" 安装开发依赖。提交前执行 ruff check src tests、ruff format --check src tests 和 python -m pytest -q。Ruff 检查导入顺序、未定义名称和基本风格。测试所需环境见本仓库说明，完整联调从 Render 执行 python -m benchmarks.check_editor。
-
-[V2 public API contract and operational notes](docs/api-v2.md)
+Former implementations of project JSON, early demo routes, old generation and phase-one tables are retained for historical regression/legacy inventory only. V2.3's production app does not mount those routes or use those tables. An existing legacy `projects` installation must be explicitly inventoried and mapped before switching traffic, or confirmed empty; do not interpret a successful schema migration as business data migration.

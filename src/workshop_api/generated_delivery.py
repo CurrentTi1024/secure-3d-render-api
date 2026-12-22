@@ -182,15 +182,18 @@ def _entry(items, index):
     return items[index]
 
 
-def _glb(data, max_texture_pixels=_MAX_TEXTURE_PIXELS):
+def _glb(data, max_texture_pixels=_MAX_TEXTURE_PIXELS, *,
+         max_triangles=_MAX_TRIANGLES, max_accessor_count=3_000_000):
     """Bounded static GLB container, referential, resource and topology checks, no native decoder."""
     try:
-        return _inspect_glb(data, max_texture_pixels)
+        _require(type(max_triangles) is int and 0 < max_triangles <= 1_500_000
+                 and type(max_accessor_count) is int and 0 < max_accessor_count <= 4_500_000)
+        return _inspect_glb(data, max_texture_pixels, max_triangles, max_accessor_count)
     except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, struct.error):
         raise InvalidDelivery("Invalid GLB container or metadata.") from None
 
 
-def _inspect_glb(data, max_texture_pixels):
+def _inspect_glb(data, max_texture_pixels, max_triangles, max_accessor_count):
     _require(len(data) >= 32)
     magic, version, total, json_len, json_kind = struct.unpack_from("<4sIII4s", data)
     _require((magic, version, total, json_kind) == (b"glTF", 2, len(data), b"JSON"))
@@ -238,7 +241,7 @@ def _inspect_glb(data, max_texture_pixels):
         unit, width = components[acc["componentType"]], widths[acc["type"]]
         width *= unit
         stride = view.get("byteStride", width)
-        _require(_nonnegative(count) and 0 < count <= 3_000_000 and _nonnegative(offset)
+        _require(_nonnegative(count) and 0 < count <= max_accessor_count and _nonnegative(offset)
                  and stride >= width and offset % unit == 0
                  and (view.get("byteOffset", 0) + offset) % unit == 0
                  and offset + (count - 1) * stride + width <= view["byteLength"])
@@ -302,7 +305,7 @@ def _inspect_glb(data, max_texture_pixels):
                         _require(struct.unpack_from(code, data, pointer)[0] < vertices)
             _require(count % 3 == 0)
             triangles += count // 3
-            _require(triangles <= _MAX_TRIANGLES)
+            _require(triangles <= max_triangles)
     # Reject orphan scenes/nodes and hidden unused geometry from this deliberately narrow intake.
     _require(len(scenes) == 1 and len(walked) == len(nodes) and triangles > 0)
     return triangles, texture_pixels

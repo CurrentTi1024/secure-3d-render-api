@@ -1,0 +1,840 @@
+"""Real disposable PostgreSQL checks with explicit fake upstream + in-memory storage."""
+
+import asyncio
+import base64
+import hashlib
+import io
+import json
+import os
+import struct
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from PIL import Image
+
+from workshop_api.db import V23Database
+from workshop_api.v23_generation import GenerationV23Service, ObjectData, Scope, row, run
+from workshop_api.v23_generation_routes import generation_v23_router
+from workshop_api.v23_generation_worker import GenerationV23Worker, ProviderUnavailable
+
+DSN = os.environ.get("WORKSHOP_V23_GENERATION_TEST_DSN")
+pytestmark = pytest.mark.skipif(
+    not DSN, reason="Requires explicitly isolated V2.3 PostgreSQL test database"
+)
+
+
+class MemoryStore:
+    bucket = "workshop-private"
+
+    def __init__(self):
+        self.objects = {}
+
+    async def put_file(self, bucket, key, file, content_type, sha256, size):
+        assert bucket == self.bucket
+        raw = file.read()
+        assert len(raw) == size and hashlib.sha256(raw).hexdigest() == sha256
+        current = self.objects.get(key)
+        if current and current.data != raw:
+            raise OSError("immutable conflict")
+        self.objects[key] = ObjectData(raw, content_type, sha256)
+        return sha256
+
+    async def verify(self, bucket, key, sha256, size, content_type):
+        value = await self.get(bucket, key, size)
+        if (
+            len(value.data) != size
+            or value.etag != sha256
+            or value.content_type != content_type
+        ):
+            raise OSError("integrity")
+        return value.etag
+
+    async def get(self, bucket, key, max_bytes):
+        assert bucket == self.bucket
+        if key not in self.objects:
+            raise FileNotFoundError()
+        value = self.objects[key]
+        if len(value.data) > max_bytes:
+            raise OSError("limit")
+        return value
+
+    async def delete(self, bucket, key):
+        self.objects.pop(key, None)
+
+
+def png(size, mode):
+    img = Image.new(mode, size, 255 if mode == "L" else (30, 50, 80))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def glb():
+    blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(blob)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(blob), "target": 34962}
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            }
+        ],
+    }
+    raw = json.dumps(doc, separators=(",", ":")).encode()
+    raw += b" " * ((-len(raw)) % 4)
+    chunks = (
+        struct.pack("<I4s", len(raw), b"JSON")
+        + raw
+        + struct.pack("<I4s", len(blob), b"BIN\0")
+        + blob
+    )
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+class FakeProvider:
+    durable_exact_replay = False
+    replay_seconds = 0
+
+    def __init__(self, store):
+        self.store = store
+        self.payloads = {}
+        self.next = "delivering"
+        self.execute_count = 0
+        self.fail_execute = False
+
+    async def execute(self, payload, source_type):
+        self.execute_count += 1
+        self.payloads[payload["requestId"]] = payload
+        if self.fail_execute:
+            raise ProviderUnavailable()
+        return {"requestId": payload["requestId"], "state": "accepted"}
+
+    async def receipt(self, request_id, source_type):
+        if self.next == "succeeded":
+            p = self.payloads[request_id]
+            files = []
+            for key, mime, raw in [(p["output"]["modelKey"], "model/gltf-binary", glb())] + [
+                (key, "image/png", png((512, 360), "RGB"))
+                for key in p["output"]["views"].values()
+            ]:
+                sha = hashlib.sha256(raw).hexdigest()
+                await self.store.put_file(
+                    p["output"]["bucket"], key, io.BytesIO(raw), mime, sha, len(raw)
+                )
+                files.append(
+                    {"key": key, "bytes": len(raw), "sha256": sha, "contentType": mime}
+                )
+            return {"requestId": request_id, "state": "succeeded", "files": files}
+        if self.next == "failed":
+            return {
+                "requestId": request_id,
+                "state": "failed",
+                "errorCode": "GENERATION_FAILED",
+                "errorMessage": "Model returned a confirmed failure.",
+            }
+        return {"requestId": request_id, "state": self.next}
+
+
+async def seed(db, team, actor):
+    async with db.transaction() as c:
+        await run(
+            c,
+            """INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
+          VALUES(:id,:team,:team,ARRAY[:nt],1)""",
+            id=team,
+            team="TEST-" + str(team),
+            nt=actor,
+        )
+        await run(
+            c,
+            "UPDATE workshop.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10",
+        )
+    return Scope(team, actor, "TEST-" + str(team), True)
+
+
+async def due_now(db, jid):
+    async with db.transaction() as c:
+        await run(
+            c,
+            "UPDATE workshop.job_execute_log SET due_at=clock_timestamp() WHERE job_id=:id",
+            id=jid,
+        )
+
+
+async def attempt(db, jid):
+    async with db.transaction() as c:
+        return await row(
+            c,
+            "SELECT * FROM workshop.job_execute_log WHERE job_id=:id ORDER BY attempt_no DESC LIMIT 1",
+            id=jid,
+        )
+
+
+async def cleanup(db, teams):
+    async with db.transaction() as c:
+        for team in teams:
+            await run(c, "DELETE FROM workshop.assets WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workshop.job_execute_log WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workshop.generation_jobs WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workshop.team_workspaces WHERE id=:w", w=team)
+        await run(
+            c,
+            "UPDATE workshop.job_runtime_config SET max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,max_starts=2,worker_max_active=2",
+        )
+
+
+def test_real_pg_http_generation_lifecycle():
+    async def scenario():
+        from uuid import UUID
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = [uuid4(), uuid4()]
+        s = await seed(db, teams[0], "NT1")
+        other = await seed(db, teams[1], "NT2")
+        storage = MemoryStore()
+        service = GenerationV23Service(db, storage, text_enabled=True)
+        provider = FakeProvider(storage)
+        worker = GenerationV23Worker(service, provider, scope="image_video")
+
+        async def resolve(req):
+            m = s if req.headers.get("x-test-scope") != "other" else other
+            return SimpleNamespace(
+                workspace_id=m.workspace_id,
+                nt=m.actor,
+                team_id=m.team_id,
+                can_read=True,
+                can_edit=True,
+                is_admin=False,
+            )
+
+        app = FastAPI()
+        app.include_router(generation_v23_router(service, resolve))
+
+        @app.exception_handler(HTTPException)
+        async def handler(req, e):
+            return JSONResponse(
+                {"code": e.status_code, "message": e.detail, "data": None},
+                status_code=200 if e.status_code < 500 else e.status_code,
+            )
+
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                raw = png((2, 2), "RGB")
+                mask = base64.b64encode(png((2, 2), "L")).decode()
+                rid = str(uuid4())
+                selection = {"width": 2, "height": 2, "maskBase64": mask}
+
+                def files(media_sha=None):
+                    return [
+                        ("requestId", (None, rid)),
+                        ("name", (None, "LoadPort")),
+                        ("sourceType", (None, "image")),
+                        ("mediaSha256", (None, media_sha or hashlib.sha256(raw).hexdigest())),
+                        ("selection", (None, json.dumps(selection), "application/json")),
+                        ("file", ("source.png", raw, "image/png")),
+                    ]
+
+                async def call(path, data, other_scope=False):
+                    x = await client.post(
+                        "/api/v1/job/" + path,
+                        json=data,
+                        headers={"x-test-scope": "other"} if other_scope else {},
+                    )
+                    return x.json()
+
+                response = await client.post("/api/v1/job/create", files=files())
+                assert response.json()["code"] == 0, response.text
+                created = response.json()["data"]
+                jid = UUID(created["jobId"])
+                assert created["attemptNo"] == 1 and created["phase"] == "queued"
+                duplicate = await client.post("/api/v1/job/create", files=files())
+                assert duplicate.json()["data"]["jobId"] == str(jid)
+                assert (await call("detail", {"jobId": str(jid)}, True))["code"] == 404
+                assert (
+                    await call("list", {"page": 1, "pageSize": 9, "sourceType": "image_video"})
+                )["data"]["summary"]["queued"] == 1
+                assert await worker.tick()
+                a = await attempt(db, jid)
+                assert a["state"] == "running" and a["released_at"] is None
+                await due_now(db, jid)
+                assert await worker.tick()
+                a = await attempt(db, jid)
+                released = a["released_at"]
+                assert released is not None and a["provider_state"] == "delivering"
+                provider.next = "succeeded"
+                await due_now(db, jid)
+                assert await worker.tick()
+                a = await attempt(db, jid)
+                assert a["state"] == "succeeded" and a["released_at"] == released, a
+                detail = (await call("detail", {"jobId": str(jid)}))["data"]
+                assert detail["phase"] == "pending_review", detail
+                preview = await client.post(
+                    "/api/v1/job/preview",
+                    json={"jobId": str(jid), "attemptNo": 1, "view": "front"},
+                )
+                assert preview.headers[
+                    "content-type"
+                ] == "image/png" and preview.content.startswith(b"\x89PNG")
+                did = str(uuid4())
+                decision = {
+                    "jobId": str(jid),
+                    "attemptNo": 1,
+                    "requestId": did,
+                    "action": "save",
+                    "name": "Checked",
+                }
+                first = (await call("decide", decision))["data"]
+                assert first["name"] == "SINGLE-Checked"
+                second = await call("decide", decision)
+                assert second["data"] == first
+                assert (await call("decide", {**decision, "requestId": str(uuid4())}))[
+                    "code"
+                ] == 409
+                assert (await call("detail", {"jobId": str(jid)}))["data"]["phase"] == "saved"
+
+                async def revoked():
+                    return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)
+
+                admin = Scope(s.workspace_id, "NT-admin", s.team_id, False, True)
+                with pytest.raises(HTTPException) as deny:
+                    await service.preview(admin, jid, 1, "front", reauthorize=revoked)
+                assert deny.value.status_code == 403
+                assert await service.cleanup_input()
+                async with db.transaction() as c:
+                    old = await row(
+                        c,
+                        "SELECT input_state,input_payload FROM workshop.generation_jobs WHERE id=:id",
+                        id=jid,
+                    )
+                assert (
+                    old["input_state"] == "deleted"
+                    and old["input_payload"]["mediaKey"] not in storage.objects
+                )
+                assert (
+                    await client.post(
+                        "/api/v1/job/preview",
+                        json={"jobId": str(jid), "attemptNo": 1, "view": "front"},
+                    )
+                ).status_code == 200
+                # A failed upload is attempt 0 and does not enter the worker queue.
+                rid = str(uuid4())
+                failed = await client.post("/api/v1/job/create", files=files("0" * 64))
+                assert failed.json()["code"] == 422
+                status = (
+                    await call("list", {"page": 1, "pageSize": 9, "phase": "upload_failed"})
+                )["data"]
+                assert status["items"][0]["attemptNo"] == 0
+                # Text create is internal platform contract; fake provider, explicitly not official.
+                text_rid = str(uuid4())
+                tx = await call(
+                    "text-create",
+                    {
+                        "requestId": text_rid,
+                        "name": "Gripper",
+                        "prompt": "A small clamp",
+                        "options": {"format": "glb"},
+                    },
+                )
+                tjid = UUID(tx["data"]["jobId"])
+                tw = GenerationV23Worker(service, provider, scope="text")
+                provider.fail_execute = True
+                provider.next = "unknown"
+                assert await tw.tick()
+                a = await attempt(db, tjid)
+                assert (
+                    a["state"] == "reconciling"
+                    and a["released_at"] is None
+                    and a["observed_state"] == "transport_error"
+                )
+                await due_now(db, tjid)
+                assert await tw.tick()
+                a = await attempt(db, tjid)
+                assert a["released_at"] is None and a["provider_state"] is None
+                provider.next = "failed"
+                await due_now(db, tjid)
+                assert await tw.tick()
+                a = await attempt(db, tjid)
+                assert a["state"] == "failed" and a["released_at"] is not None
+                retry = {"jobId": str(tjid), "requestId": str(uuid4()), "expectedAttemptNo": 1}
+                assert (await call("retry", {**retry, "requestId": text_rid}))["code"] == 409
+                new = (await call("retry", retry))["data"]
+                assert new["attemptNo"] == 2
+                assert (await call("retry", retry))["data"] == new
+                assert (await call("retry", {**retry, "requestId": str(uuid4())}))[
+                    "code"
+                ] == 409
+                assert provider.execute_count == 2
+        finally:
+            await cleanup(db, teams)
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_claims_and_stale_fence():
+    async def scenario():
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        scope = await seed(db, team, "NT1")
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        provider = FakeProvider(store)
+        a = GenerationV23Worker(svc, provider, scope="text")
+        b = GenerationV23Worker(svc, provider, scope="text")
+        try:
+            await svc.create_text(scope, uuid4(), "A", "Test", {})
+            await svc.create_text(scope, uuid4(), "B", "Test", {})
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET max_active=1 WHERE scope='global'",
+                )
+            one, two = await asyncio.gather(a.claim(), b.claim())
+            assert (one is None) != (two is None)
+            owner, old = (a, one) if one is not None else (b, two)
+            next_worker = b if owner is a else a
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_execute_log SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
+                    id=old.id,
+                )
+            new = await next_worker.claim()
+            assert new.id == old.id and new.fence == old.fence + 1
+            assert not await owner.mark_sent(old, owner.payload(old))
+            assert await next_worker.mark_sent(new, next_worker.payload(new))
+            assert not await next_worker.observe(
+                new,
+                "failed",
+                {
+                    "requestId": str(new.id),
+                    "state": "failed",
+                    "errorCode": "E",
+                    "errorMessage": "Failed.",
+                },
+            )
+            assert await owner.claim() is not None
+        finally:
+            await cleanup(db, [team])
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_invalid_provider_state_retains_slot():
+    async def scenario():
+        from uuid import UUID
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        scope = await seed(db, team, "NT1")
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+
+        class Malformed(FakeProvider):
+            async def execute(self, payload, source_type):
+                self.payloads[payload["requestId"]] = payload
+                return {"requestId": payload["requestId"], "state": []}
+
+        provider = Malformed(store)
+        worker = GenerationV23Worker(svc, provider, scope="text")
+        try:
+            created = await svc.create_text(scope, uuid4(), "Poison", "Test", {})
+            jid = UUID(created["jobId"])
+            assert await worker.tick()
+            a = await attempt(db, jid)
+            assert (
+                a["provider_state"] is None
+                and a["released_at"] is None
+                and a["state"] == "reconciling"
+            )
+            provider.next = "failed"
+            await due_now(db, jid)
+            assert await worker.tick()
+            assert (await attempt(db, jid))["state"] == "failed"
+        finally:
+            await cleanup(db, [team])
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_orphan_upload_gc_never_touches_current_or_future_fence():
+    async def scenario():
+        from datetime import datetime, timedelta, timezone
+
+        from workshop_api.v23_generation import prefix
+        from workshop_api.v23_generation_input import validate_metadata
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        scope = await seed(db, team, "NT1")
+
+        class Listed(MemoryStore):
+            async def list_job_input(self, bucket, p):
+                return [
+                    {"key": k, "lastModified": datetime.now(timezone.utc) - timedelta(hours=2)}
+                    for k in self.objects
+                    if k.startswith(p + "/")
+                ]
+
+        store = Listed()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        try:
+            raw = png((2, 2), "RGB")
+            mask = base64.b64encode(png((2, 2), "L")).decode()
+            meta = validate_metadata(
+                {
+                    "requestId": str(uuid4()).encode(),
+                    "name": b"Old upload",
+                    "sourceType": b"image",
+                    "mediaSha256": hashlib.sha256(raw).hexdigest().encode(),
+                    "selection": json.dumps(
+                        {"width": 2, "height": 2, "maskBase64": mask}
+                    ).encode(),
+                }
+            )
+            old = await svc.reserve_upload(scope, meta)
+            async with db.transaction() as c:
+                job = await row(
+                    c,
+                    "SELECT created_at FROM workshop.generation_jobs WHERE id=:id",
+                    id=old.job_id,
+                )
+                await run(
+                    c,
+                    "UPDATE workshop.generation_jobs SET upload_lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
+                    id=old.job_id,
+                )
+            new = await svc.reserve_upload(scope, meta)
+            assert new.fence == old.fence + 1
+            base = f"{prefix(scope.team_id, job['created_at'])}/jobs/{old.job_id}/input"
+            stale = f"{base}/{old.fence}-{old.owner}/source.png"
+            current = f"{base}/{new.fence}-{new.owner}/source.png"
+            future = f"{base}/{new.fence + 1}-{uuid4()}/source.png"
+            for key in [stale, current, future]:
+                await store.put_file(
+                    store.bucket, key, io.BytesIO(raw), "image/png", meta.media_sha, len(raw)
+                )
+            assert await svc.collect_orphan_garbage() == 1
+            assert (
+                stale not in store.objects
+                and current in store.objects
+                and future in store.objects
+            )
+            with pytest.raises(HTTPException) as exc:
+                await svc.finish_upload(scope, old, meta, io.BytesIO(raw), len(raw))
+            assert exc.value.status_code == 409
+            await svc.finish_upload(scope, new, meta, io.BytesIO(raw), len(raw))
+        finally:
+            await cleanup(db, [team])
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_confirmed_failed_delivery_gc_exact_keys():
+    async def scenario():
+        from uuid import UUID
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        scope = await seed(db, team, "NT1")
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        provider = FakeProvider(store)
+        worker = GenerationV23Worker(svc, provider, scope="text")
+        try:
+            created = await svc.create_text(scope, uuid4(), "Failed", "Test", {})
+            jid = UUID(created["jobId"])
+            await worker.tick()
+            provider.next = "failed"
+            await due_now(db, jid)
+            await worker.tick()
+            a = await attempt(db, jid)
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log SET created_at=clock_timestamp()-interval '3 hours',
+                 admitted_at=clock_timestamp()-interval '3 hours',sent_at=clock_timestamp()-interval '3 hours',
+                 released_at=clock_timestamp()-interval '2 hours',finished_at=clock_timestamp()-interval '2 hours' WHERE id=:id""",
+                    id=a["id"],
+                )
+                asset = await row(
+                    c,
+                    "SELECT model_key,preview_keys FROM workshop.assets WHERE attempt_id=:id",
+                    id=a["id"],
+                )
+            keys = [asset["model_key"], *asset["preview_keys"].values()]
+            raw = b"abandoned"
+            sha = hashlib.sha256(raw).hexdigest()
+            for key in keys + ["unrelated/key.png"]:
+                await store.put_file(
+                    store.bucket, key, io.BytesIO(raw), "image/png", sha, len(raw)
+                )
+            assert await svc.collect_failed_delivery_garbage()
+            assert set(store.objects) == {"unrelated/key.png"}
+        finally:
+            await cleanup(db, [team])
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_http_image_provider_contract_paths_and_envelope():
+    from workshop_api.v23_generation_worker import Image2CADProvider, ProviderUnavailable
+
+    async def scenario():
+        rid = str(uuid4())
+        seen = []
+
+        def handle(req):
+            seen.append(req.url.path)
+            assert "authorization" not in req.headers
+            if req.url.path.endswith("execute"):
+                assert json.loads(req.content)["requestId"] == rid
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": 0,
+                        "message": "Success",
+                        "data": {"requestId": rid, "state": "accepted"},
+                    },
+                )
+            if req.url.path.endswith("receipt"):
+                return httpx.Response(
+                    200,
+                    content=b'{"code":0,"code":0,"message":"Success","data":{}}',
+                    headers={"content-type": "application/json"},
+                )
+            return httpx.Response(404)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            provider = Image2CADProvider("https://model.example.invalid", client=client)
+            assert (await provider.execute({"requestId": rid}, "image"))["state"] == "accepted"
+            with pytest.raises(ProviderUnavailable):
+                await provider.receipt(rid, "image")
+        assert seen == ["/api/v1/reconstruction/execute", "/api/v1/reconstruction/receipt"]
+
+    asyncio.run(scenario())
+
+
+def test_provider_rejects_huge_progress_slow_drip_and_injected_credentials():
+    from workshop_api.v23_generation_worker import Claim, Image2CADProvider
+
+    rid = uuid4()
+    claim = Claim({"id": rid, "fence": 1}, 240, 30, 30)
+    with pytest.raises(ProviderUnavailable):
+        GenerationV23Worker.inspect_state(
+            claim, {"requestId": str(rid), "state": "running", "progress": 10**1000}
+        )
+
+    class SlowBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                yield b"x"
+
+    async def scenario():
+        def handler(req):
+            assert "authorization" not in req.headers and "cookie" not in req.headers
+            assert "x-workspace-id" not in req.headers
+            assert req.headers["accept-encoding"] == "identity"
+            if req.url.path.endswith("execute"):
+                return httpx.Response(
+                    200, headers={"content-type": "application/json"}, stream=SlowBody()
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json", "content-encoding": "gzip"},
+                content=b"not actually compressed",
+            )
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            headers={
+                "Authorization": "Bearer should-not-leak",
+                "Cookie": "session=private",
+                "X-Workspace-Id": "private-scope",
+            },
+        ) as client:
+            provider = Image2CADProvider(
+                "https://model.example.invalid", client=client, deadline_seconds=0.05
+            )
+            with pytest.raises(ProviderUnavailable):
+                await provider.execute({"requestId": str(rid)}, "image")
+            with pytest.raises(ProviderUnavailable):
+                await provider.receipt(str(rid), "image")
+
+    asyncio.run(scenario())
+
+
+def test_four_replicas_75_team_admission_and_source_limits():
+    """Actual PG, 8 logical workers across 4 Pods. Upstream is a deterministic stub.
+
+    The 60-second rate window is advanced by changing test admission timestamps,
+    not a claim about measured production AI completion throughput.
+    """
+    from workshop_api.v23_generation_input import validate_metadata
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = []
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        provider = FakeProvider(store)
+        workers = [
+            GenerationV23Worker(svc, provider, scope=scope)
+            for _ in range(4)
+            for scope in ("image_video", "text")
+        ]
+        try:
+            raw = png((2, 2), "RGB")
+            mask = base64.b64encode(png((2, 2), "L")).decode()
+            for index in range(75):
+                team = uuid4()
+                teams.append(team)
+                scope = await seed(db, team, f"TEST_{index}")
+                if index % 2:
+                    await svc.create_text(scope, uuid4(), f"Task {index}", "Test", {})
+                else:
+                    meta = validate_metadata(
+                        {
+                            "requestId": str(uuid4()).encode(),
+                            "name": f"Task {index}".encode(),
+                            "sourceType": b"image",
+                            "mediaSha256": hashlib.sha256(raw).hexdigest().encode(),
+                            "selection": json.dumps(
+                                {"width": 2, "height": 2, "maskBase64": mask}
+                            ).encode(),
+                        }
+                    )
+                    reserve = await svc.reserve_upload(scope, meta)
+                    await svc.finish_upload(scope, reserve, meta, io.BytesIO(raw), len(raw))
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET
+                    max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,
+                    max_starts=2,window_seconds=60,worker_max_active=2""",
+                )
+                total = await row(
+                    c,
+                    "SELECT count(*) AS n FROM workshop.job_execute_log "
+                    "WHERE workspace_id=ANY(CAST(:teams AS uuid[]))",
+                    teams=teams,
+                )
+                assert total["n"] == 75
+
+            async def burst():
+                # 8 worker identities, each simultaneously making a DB claim.
+                return [
+                    pair
+                    for pair in zip(
+                        workers, await asyncio.gather(*(w.claim() for w in workers))
+                    )
+                    if pair[1] is not None
+                ]
+
+            async def counts():
+                async with db.transaction() as c:
+                    active = await row(
+                        c,
+                        """SELECT count(*) AS total,
+                        count(*) FILTER(WHERE j.source_type='text') texts,
+                        count(*) FILTER(WHERE j.source_type<>'text') images
+                        FROM workshop.job_execute_log e JOIN workshop.generation_jobs j
+                        ON j.id=e.job_id WHERE e.admitted_at IS NOT NULL
+                        AND e.released_at IS NULL AND e.workspace_id=ANY(CAST(:teams AS uuid[]))""",
+                        teams=teams,
+                    )
+                    assert (
+                        active["total"] <= 4 and active["texts"] <= 2 and active["images"] <= 2
+                    )
+                    per_worker = await row(
+                        c,
+                        """SELECT coalesce(max(n),0) AS n FROM
+                        (SELECT count(*) n FROM workshop.job_execute_log
+                        WHERE admitted_at IS NOT NULL AND released_at IS NULL
+                        AND workspace_id=ANY(CAST(:teams AS uuid[]))
+                        GROUP BY admission_worker) x""",
+                        teams=teams,
+                    )
+                    assert per_worker["n"] <= 2
+                    return active["total"]
+
+            first = await burst()
+            assert len(first) == 2 and await counts() == 2
+            assert not await burst()  # start quota, not model queue length
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log
+                    SET admitted_at=clock_timestamp()-interval '61 seconds'
+                    WHERE admitted_at IS NOT NULL AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
+                    teams=teams,
+                )
+            second = await burst()
+            assert len(second) == 2 and await counts() == 4
+            assert len({c.id for _, c in first + second}) == 4
+            assert not await burst()  # all four global slots occupied
+
+            worker, chosen = first[0]
+            assert await worker.mark_sent(chosen, worker.payload(chosen))
+            # Unconfirmed receipt must not release the GPU admission slot.
+            await worker.observe(chosen, "unknown")
+            assert await counts() == 4
+            assert not await burst()
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log
+                    SET due_at=clock_timestamp()-interval '1 second',
+                        lease_until=clock_timestamp()-interval '1 second',
+                        lease_owner=:owner WHERE id=:id""",
+                    owner=worker.worker_id,
+                    id=chosen.id,
+                )
+            takeover = next(w for w in workers if w.scope == worker.scope and w is not worker)
+            recovered = await takeover.claim()
+            assert recovered.id == chosen.id and recovered.fence > chosen.fence
+            assert not await worker.mark_sent(chosen, worker.payload(chosen))
+            await takeover.observe(
+                recovered, "delivering", {"requestId": str(recovered.id), "state": "delivering"}
+            )
+            assert await counts() == 3
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log
+                    SET admitted_at=clock_timestamp()-interval '62 seconds'
+                    WHERE admitted_at IS NOT NULL AND sent_at IS NULL
+                    AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
+                    teams=teams,
+                )
+            third = await burst()
+            assert len(third) == 1 and await counts() == 4
+        finally:
+            await cleanup(db, teams)
+            await db.dispose()
+
+    asyncio.run(scenario())

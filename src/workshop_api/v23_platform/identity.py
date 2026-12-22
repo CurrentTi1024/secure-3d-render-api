@@ -1,0 +1,206 @@
+"""Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
+
+import re
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+from uuid import UUID
+
+from fastapi import HTTPException, Request
+from sqlalchemy import text
+
+from workshop_api.v23_roster_sync import audit_official_admin_observation
+
+
+@dataclass(frozen=True)
+class OfficialClaims:
+    nt: str
+    is_admin: bool
+    team_ids: tuple[str, ...]
+    default_team_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Principal:
+    nt: str
+    is_admin: bool
+    workspace_id: UUID | None
+    team_id: str | None
+    can_read: bool
+    can_edit: bool
+    own_team_ids: tuple[str, ...]
+    workspaces: tuple[dict, ...]
+
+
+Verifier = Callable[[str], Awaitable[OfficialClaims | None]]
+
+
+def require_workspace(p: Principal, *, write: bool = False):
+    if not p.workspace_id:
+        raise HTTPException(403, "Select an authorized workspace first.")
+    if not p.can_read or (write and not p.can_edit):
+        raise HTTPException(403, "This workspace operation is not permitted.")
+    return p.workspace_id
+
+
+def require_admin(p: Principal):
+    if p.is_admin is not True:
+        raise HTTPException(403, "Administrator access is required.")
+    return p
+
+
+class OfficialIdentityAdapter:
+    """Inject a verified website token resolver; never infer identity from the token itself."""
+
+    def __init__(self, db, verifier: Verifier | None):
+        self.db = db
+        self.verifier = verifier
+
+    async def resolve(self, request: Request) -> Principal:
+        return await self._resolve(request, use_cache=True)
+
+    async def resolve_fresh(self, request: Request) -> Principal:
+        return await self._resolve(request, use_cache=False)
+
+    async def _resolve(self, request: Request, *, use_cache: bool) -> Principal:
+        cached = getattr(request.state, "v23_principal", None)
+        if use_cache and isinstance(cached, Principal):
+            return cached
+        headers = request.headers.getlist("authorization")
+        if len(headers) != 1:
+            raise HTTPException(401, "Verified identity is required.")
+        header = headers[0]
+        if not header.startswith("Bearer ") or len(header) > 8192:
+            raise HTTPException(401, "Verified identity is required.")
+        token = header[7:]
+        if not token or not token.isascii() or any(c.isspace() or ord(c) < 32 for c in token):
+            raise HTTPException(401, "Verified identity is required.")
+        if self.verifier is None:
+            raise HTTPException(503, "Official identity service is not configured.")
+        try:
+            claims = await self.verifier(token)
+        except HTTPException:
+            raise
+        except (OSError, TimeoutError):
+            raise HTTPException(
+                503, "Official identity service is temporarily unavailable."
+            ) from None
+        if (
+            not isinstance(claims, OfficialClaims)
+            or type(claims.is_admin) is not bool
+            or not isinstance(claims.nt, str)
+            or not 1 <= len(claims.nt) <= 128
+            or claims.nt != claims.nt.strip()
+            or any(not c.isprintable() for c in claims.nt)
+            or not isinstance(claims.team_ids, tuple)
+            or len(claims.team_ids) > 1000
+            or not all(
+                isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", x)
+                for x in claims.team_ids
+            )
+            or len(set(claims.team_ids)) != len(claims.team_ids)
+            or (
+                claims.default_team_id is not None
+                and claims.default_team_id not in claims.team_ids
+            )
+        ):
+            raise HTTPException(401, "Verified identity is required.")
+        selectors = request.headers.getlist("x-workspace-id")
+        if len(selectors) > 1:
+            raise HTTPException(403, "Workspace selection is invalid.")
+        selected = None
+        if selectors:
+            try:
+                selected = UUID(selectors[0])
+            except (ValueError, AttributeError):
+                raise HTTPException(403, "Workspace selection is invalid.") from None
+
+        async with self.db.transaction() as session:
+            await audit_official_admin_observation(session, claims.nt, claims.is_admin)
+            rows = (
+                (
+                    await session.execute(
+                        text("""
+                SELECT id, official_team_id, team_name,
+                       (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))) AS owns
+                FROM workshop.team_workspaces
+                WHERE is_active AND (:admin OR
+                   (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))))
+                ORDER BY team_name, id
+            """),
+                        {
+                            "nt": claims.nt,
+                            "teams": list(claims.team_ids),
+                            "admin": claims.is_admin,
+                        },
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
+        if selected is not None:
+            row = next((r for r in rows if r["id"] == selected), None)
+            if row is None:
+                raise HTTPException(403, "Workspace selection is not permitted.")
+        else:
+            owned = [r for r in rows if r["owns"]]
+            row = next(
+                (r for r in owned if r["official_team_id"] == claims.default_team_id), None
+            )
+            if row is None and len(owned) == 1:
+                row = owned[0]
+        options = tuple(
+            {
+                "id": str(r["id"]),
+                "teamName": r["team_name"],
+                "role": {
+                    "canRead": True,
+                    "canEdit": bool(r["owns"]),
+                    "canSubmitRegistration": bool(r["owns"]),
+                },
+            }
+            for r in rows
+        )
+        return Principal(
+            claims.nt,
+            claims.is_admin,
+            row["id"] if row else None,
+            row["official_team_id"] if row else None,
+            row is not None,
+            bool(row["owns"]) if row else False,
+            own,
+            options,
+        )
+
+
+async def recheck_workspace(session, p: Principal):
+    """Verify roster again inside a mutation's final transaction; no external IO under lock."""
+    workspace = require_workspace(p, write=True)
+    found = await session.scalar(
+        text("""
+        SELECT id FROM workshop.team_workspaces
+        WHERE id=:workspace AND official_team_id=:team AND is_active AND :nt = ANY(member_nt)
+        FOR SHARE
+    """),
+        {"workspace": workspace, "team": p.team_id, "nt": p.nt},
+    )
+    if found is None:
+        raise HTTPException(403, "Workspace membership has changed.")
+    return workspace
+
+
+async def fresh_identity(
+    identity, request: Request, previous: Principal, *, admin=False, write=False
+):
+    """Reverify official token after slow IO, before any protected result or commit."""
+    verifier = getattr(identity, "resolve_fresh", None)
+    if verifier is None:
+        raise HTTPException(503, "Official identity refresh is unavailable.")
+    current = await verifier(request)
+    if current.nt != previous.nt or current.workspace_id != previous.workspace_id:
+        raise HTTPException(403, "Workspace authorization has changed.")
+    if admin:
+        require_admin(current)
+    if write:
+        require_workspace(current, write=True)
+    return current

@@ -1,0 +1,951 @@
+"""PostgreSQL-backed V2.3 generation application; all writes are scoped and fenced."""
+
+import asyncio
+import hashlib
+import io
+from dataclasses import dataclass
+from datetime import timezone
+from typing import BinaryIO, Protocol
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
+
+VIEWS = ("front", "back", "left", "right", "top", "bottom")
+PHASES = (
+    "uploading",
+    "upload_failed",
+    "queued",
+    "running",
+    "pending_review",
+    "failed",
+    "saved",
+    "discarded",
+)
+MIME = {"glb": "model/gltf-binary", "zip": "application/zip"}
+
+
+@dataclass(frozen=True)
+class ObjectData:
+    data: bytes
+    content_type: str
+    etag: str
+
+
+class GenerationStorage(Protocol):
+    bucket: str
+
+    async def put_file(
+        self, bucket: str, key: str, file: BinaryIO, content_type: str, sha256: str, size: int
+    ) -> str: ...
+    async def verify(
+        self, bucket: str, key: str, sha256: str, size: int, content_type: str
+    ) -> str: ...
+    async def get(self, bucket: str, key: str, max_bytes: int) -> ObjectData: ...
+    async def delete(self, bucket: str, key: str) -> None: ...
+    async def list_job_input(self, bucket: str, prefix: str) -> list[dict]: ...
+
+
+@dataclass(frozen=True)
+class Scope:
+    workspace_id: UUID
+    actor: str
+    team_id: str
+    can_edit: bool
+    is_admin: bool = False
+
+
+@dataclass(frozen=True)
+class Reservation:
+    job_id: UUID
+    owner: UUID | None
+    fence: int
+    snapshot: dict
+
+
+async def row(conn, stmt, **values):
+    r = (await conn.execute(text(stmt), values)).mappings().one_or_none()
+    return dict(r) if r is not None else None
+
+
+async def rows(conn, stmt, **values):
+    return [dict(x) for x in (await conn.execute(text(stmt), values)).mappings().all()]
+
+
+async def run(conn, stmt, **values):
+    return await conn.execute(text(stmt), values)
+
+
+async def verified_same(old, reauthorize, *, write=False):
+    current = await reauthorize()
+    if (
+        current.workspace_id != old.workspace_id
+        or current.actor != old.actor
+        or current.team_id != old.team_id
+        or (write and not current.can_edit)
+    ):
+        raise err(403, "Workspace authorization changed.")
+    return current
+
+
+def err(code, message):
+    return HTTPException(code, message)
+
+
+def jsonstr(v):
+    return canonical(v).decode()
+
+
+def ts(v):
+    return v.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def prefix(team, date):
+    # IANA zoneinfo is optional in some Windows deployments, UTC+8 fixed for modern dates.
+    from datetime import timedelta
+
+    return f"robotic_workshop/3d_workbench/{team}/{date.astimezone(timezone(timedelta(hours=8))):%Y/%m/%d}"
+
+
+def snapshot(job, attempt, phase, error_code=None, progress=None):
+    out = {"jobId": str(job), "attemptNo": attempt, "phase": phase}
+    if error_code is not None:
+        out["errorCode"] = error_code
+    if phase == "running" and progress is not None:
+        out["progress"] = progress
+    return out
+
+
+def make_summary(r, detail=False):
+    phase = r["phase"]
+    data = snapshot(r["id"], r["attempt_no"], phase, r["error_code"], r["progress"])
+    data.update(
+        name=r["name"],
+        sourceType=r["source_type"],
+        createdBy=r["created_by"],
+        createdAt=ts(r["created_at"]),
+        updatedAt=ts(r["last_update"]),
+        canRetry=bool(r["can_retry"]),
+    )
+    if detail:
+        if phase in {"failed", "upload_failed"}:
+            data["errorMessage"] = r["error_message"]
+        if r["input_expires_at"] is not None:
+            data["inputExpiresAt"] = ts(r["input_expires_at"])
+    return data
+
+
+_VIEW = """SELECT j.id,j.workspace_id,coalesce(a.name,j.name) name,j.source_type,j.created_by,j.created_at,j.input_state,j.input_expires_at,
+ coalesce(e.attempt_no,0) attempt_no, greatest(j.updated_at,coalesce(e.updated_at,j.updated_at),coalesce(a.updated_at,j.updated_at)) last_update,
+ CASE WHEN e.id IS NULL THEN CASE WHEN j.input_state='uploading' THEN 'uploading' ELSE 'upload_failed' END
+ WHEN e.state='queued' THEN 'queued' WHEN e.state='failed' THEN 'failed'
+ WHEN e.state='succeeded' THEN coalesce(a.state,'running') ELSE 'running' END phase,
+ CASE WHEN e.id IS NULL THEN j.upload_error_code ELSE e.error_code END error_code,
+ CASE WHEN e.id IS NULL THEN j.upload_error_message ELSE e.error_message END error_message,
+ e.progress,
+ (coalesce(e.state='failed',false) AND j.input_state='ready'
+ AND (j.source_type='text' OR (j.input_expires_at IS NOT NULL AND j.input_expires_at>clock_timestamp()))) can_retry,
+ a.id asset_id,a.bucket,a.file_manifest,a.revision,a.deleted_at,a.decision_name,a.decided_by,a.decision_request_id,a.decision_fingerprint,a.state asset_state,
+ e.id attempt_id
+ FROM workshop.generation_jobs j
+ LEFT JOIN LATERAL (SELECT * FROM workshop.job_execute_log e1 WHERE e1.job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
+ LEFT JOIN workshop.assets a ON a.attempt_id=e.id
+ WHERE j.workspace_id=:workspace"""
+
+
+class GenerationV23Service:
+    def __init__(
+        self,
+        db,
+        storage: GenerationStorage,
+        *,
+        video_decoder=None,
+        spool_dir=None,
+        text_enabled=False,
+    ):
+        self.db, self.storage, self.video_decoder, self.spool_dir = (
+            db,
+            storage,
+            video_decoder,
+            spool_dir,
+        )
+        self.upload_slots = asyncio.Semaphore(2)
+        self.text_enabled = text_enabled
+
+    async def check_scope(self, conn, scope: Scope, *, write=False):
+        # Recheck PG membership/read-admin even after external identity was verified.
+        r = await row(
+            conn,
+            """SELECT official_team_id,member_nt,is_active
+            FROM workshop.team_workspaces WHERE id=:workspace"""
+            + (" FOR SHARE" if write else ""),
+            workspace=scope.workspace_id,
+        )
+        if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
+            raise err(404, "Workspace not found.")
+        member = scope.actor in r["member_nt"]
+        if (
+            write
+            and (not member or not scope.can_edit)
+            or not write
+            and not (member or scope.is_admin)
+        ):
+            raise err(403, "Workspace access is not permitted.")
+
+    async def reserve_upload(self, scope, meta: UploadMeta):
+        owner = uuid4()
+        job = uuid4()
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            await run(
+                c,
+                """INSERT INTO workshop.generation_jobs
+              (id,workspace_id,created_by,request_id,request_fingerprint,source_type,name,input_state,upload_owner,upload_fence,upload_lease_until)
+              VALUES(:id,:w,:actor,:request,:fingerprint,:source,:name,'uploading',:owner,1,clock_timestamp()+interval '10 minutes')
+              ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING""",
+                id=job,
+                w=scope.workspace_id,
+                actor=scope.actor,
+                request=meta.request_id,
+                fingerprint=meta.fingerprint,
+                source=meta.source_type,
+                name="SINGLE-" + meta.name,
+                owner=owner,
+            )
+            r = await row(
+                c,
+                """SELECT *,upload_lease_until>clock_timestamp() AS lease_valid
+              FROM workshop.generation_jobs WHERE workspace_id=:w AND created_by=:actor AND request_id=:request FOR UPDATE""",
+                w=scope.workspace_id,
+                actor=scope.actor,
+                request=meta.request_id,
+            )
+            if r["request_fingerprint"] != meta.fingerprint:
+                raise err(409, "Request ID is already associated with different input.")
+            jid = r["id"]
+            if r["upload_owner"] == owner:
+                return Reservation(jid, owner, r["upload_fence"], snapshot(jid, 0, "uploading"))
+            if r["input_state"] == "uploading" and r["lease_valid"]:
+                return Reservation(jid, None, r["upload_fence"], snapshot(jid, 0, "uploading"))
+            if r["input_state"] in {"uploading", "upload_failed"}:
+                rr = await row(
+                    c,
+                    """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
+                  upload_fence=upload_fence+1,upload_lease_until=clock_timestamp()+interval '10 minutes',
+                  upload_error_code=NULL,upload_error_message=NULL,updated_at=clock_timestamp()
+                  WHERE id=:id RETURNING upload_fence""",
+                    owner=owner,
+                    id=jid,
+                )
+                return Reservation(
+                    jid, owner, rr["upload_fence"], snapshot(jid, 0, "uploading")
+                )
+            v = await row(c, _VIEW + " AND j.id=:id", workspace=scope.workspace_id, id=jid)
+            return Reservation(
+                jid,
+                None,
+                r["upload_fence"],
+                snapshot(jid, v["attempt_no"], v["phase"], v["error_code"], v["progress"]),
+            )
+
+    async def upload_fail(self, reservation, code, message):
+        if reservation is None or reservation.owner is None:
+            return
+        async with self.db.transaction() as c:
+            await run(
+                c,
+                """UPDATE workshop.generation_jobs SET input_state='upload_failed',upload_owner=NULL,
+              upload_lease_until=NULL,upload_error_code=:code,upload_error_message=:message,updated_at=clock_timestamp()
+              WHERE id=:id AND input_state='uploading' AND upload_owner=:owner AND upload_fence=:fence AND upload_lease_until>clock_timestamp()""",
+                id=reservation.job_id,
+                owner=reservation.owner,
+                fence=reservation.fence,
+                code=code,
+                message=message,
+            )
+
+    async def finish_upload(self, scope, reservation, meta, file, size, reauthorize=None):
+        if reservation.owner is None:
+            return reservation.snapshot
+        if meta.source_type == "image":
+            ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
+        elif self.video_decoder is not None:
+            ext, mime = await asyncio.to_thread(self.video_decoder, file, meta.selection)
+        else:
+            raise err(503, "Video decoding is temporarily unavailable.")
+        # Reserve path using original persisted date. No PG transaction spans external I/O.
+        async with self.db.transaction() as c:
+            r = await row(
+                c,
+                """SELECT created_at FROM workshop.generation_jobs WHERE id=:id AND upload_owner=:owner
+             AND upload_fence=:fence AND input_state='uploading' AND upload_lease_until>clock_timestamp()""",
+                id=reservation.job_id,
+                owner=reservation.owner,
+                fence=reservation.fence,
+            )
+            if not r:
+                raise err(409, "Upload reservation expired.")
+        base = f"{prefix(scope.team_id, r['created_at'])}/jobs/{reservation.job_id}/input/{reservation.fence}-{reservation.owner}"
+        media = f"{base}/source.{ext}"
+        selection = f"{base}/selection.json"
+        bucket = self.storage.bucket
+        file.seek(0)
+        await self.storage.put_file(bucket, media, file, mime, meta.media_sha, size)
+        await self.storage.verify(bucket, media, meta.media_sha, size, mime)
+        await self.storage.put_file(
+            bucket,
+            selection,
+            io.BytesIO(meta.selection_raw),
+            "application/json",
+            meta.selection_sha,
+            len(meta.selection_raw),
+        )
+        await self.storage.verify(
+            bucket, selection, meta.selection_sha, len(meta.selection_raw), "application/json"
+        )
+        payload = {
+            "bucket": bucket,
+            "mediaKey": media,
+            "selectionKey": selection,
+            "mediaSha256": meta.media_sha,
+            "selectionSha256": meta.selection_sha,
+            "mediaBytes": size,
+            "selectionBytes": len(meta.selection_raw),
+            "mediaContentType": mime,
+        }
+        if reauthorize is not None:
+            scope = await verified_same(scope, reauthorize, write=True)
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            result = await run(
+                c,
+                """UPDATE workshop.generation_jobs SET input_state='ready',input_payload=CAST(:payload AS jsonb),
+              upload_owner=NULL,upload_lease_until=NULL,updated_at=clock_timestamp()
+              WHERE id=:id AND workspace_id=:w AND upload_owner=:owner AND upload_fence=:fence
+              AND input_state='uploading' AND upload_lease_until>clock_timestamp() AND request_fingerprint=:fingerprint""",
+                payload=jsonstr(payload),
+                id=reservation.job_id,
+                w=scope.workspace_id,
+                owner=reservation.owner,
+                fence=reservation.fence,
+                fingerprint=meta.fingerprint,
+            )
+            if result.rowcount != 1:
+                raise err(409, "Upload reservation changed.")
+            return await self.enqueue_attempt(
+                c,
+                scope,
+                reservation.job_id,
+                1,
+                meta.request_id,
+                meta.fingerprint,
+                "glb",
+                r["created_at"],
+                "SINGLE-" + meta.name,
+            )
+
+    async def enqueue_attempt(
+        self, c, scope, jid, number, request_id, fingerprint, fmt, created, name
+    ):
+        eid = uuid4()
+        aid = uuid4()
+        out = snapshot(jid, number, "queued")
+        await run(
+            c,
+            """INSERT INTO workshop.job_execute_log
+          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state)
+          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued')""",
+            eid=eid,
+            w=scope.workspace_id,
+            jid=jid,
+            number=number,
+            rid=request_id,
+            actor=scope.actor,
+            fingerprint=fingerprint,
+            snapshot=jsonstr(out),
+        )
+        base = f"{prefix(scope.team_id, created)}/assets/{aid}"
+        model = f"{base}/{'model.glb' if fmt == 'glb' else 'robot.zip'}"
+        previews = {v: f"{base}/previews/{v}.png" for v in VIEWS}
+        await run(
+            c,
+            """INSERT INTO workshop.assets
+          (id,workspace_id,created_by,name,attempt_id,source,kind,format,state,bucket,model_key,preview_keys)
+          VALUES(:aid,:w,:actor,:name,:eid,'ai','single',:fmt,'staging',:bucket,:model,CAST(:previews AS jsonb))""",
+            aid=aid,
+            w=scope.workspace_id,
+            actor=scope.actor,
+            name=name,
+            eid=eid,
+            fmt=fmt,
+            bucket=self.storage.bucket,
+            model=model,
+            previews=jsonstr(previews),
+        )
+        return out
+
+    async def create_text(self, scope, request_id, name, prompt, options):
+        if not self.text_enabled:
+            raise err(503, "Text generation is temporarily unavailable.")
+        suffix = name_suffix(name)
+        if (
+            not isinstance(prompt, str)
+            or not 1 <= len(prompt.strip()) <= 32000
+            or any(
+                ord(ch) < 32
+                and ch not in "\t\n\r"
+                or 0xD800 <= ord(ch) <= 0xDFFF
+                or ord(ch) == 127
+                for ch in prompt
+            )
+        ):
+            raise err(422, "Enter a valid generation prompt.")
+        if (
+            not isinstance(options, dict)
+            or set(options) - {"format"}
+            or options.get("format", "glb") not in {"glb", "urdf"}
+        ):
+            raise err(422, "Invalid generation options.")
+        fmt = "zip" if options.get("format") == "urdf" else "glb"
+        payload = {"prompt": prompt.strip(), "options": options}
+        fingerprint = digest({"name": suffix, "sourceType": "text", **payload})
+        jid = uuid4()
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            r = await row(
+                c,
+                """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
+            source_type,name,input_payload,input_state) VALUES(:id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready')
+            ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING RETURNING id,created_at""",
+                id=jid,
+                w=scope.workspace_id,
+                actor=scope.actor,
+                rid=request_id,
+                fingerprint=fingerprint,
+                name="SINGLE-" + suffix,
+                payload=jsonstr(payload),
+            )
+            if r:
+                return await self.enqueue_attempt(
+                    c,
+                    scope,
+                    jid,
+                    1,
+                    request_id,
+                    fingerprint,
+                    fmt,
+                    r["created_at"],
+                    "SINGLE-" + suffix,
+                )
+            exists = await row(
+                c,
+                """SELECT id,request_fingerprint FROM workshop.generation_jobs WHERE workspace_id=:w
+              AND created_by=:actor AND request_id=:rid FOR UPDATE""",
+                w=scope.workspace_id,
+                actor=scope.actor,
+                rid=request_id,
+            )
+            if exists["request_fingerprint"] != fingerprint:
+                raise err(409, "Request ID is already associated with different input.")
+            e = await row(
+                c,
+                "SELECT accepted_snapshot FROM workshop.job_execute_log WHERE job_id=:jid AND attempt_no=1",
+                jid=exists["id"],
+            )
+            return e["accepted_snapshot"]
+
+    async def get_view(self, conn, scope, jid):
+        v = await row(conn, _VIEW + " AND j.id=:id", workspace=scope.workspace_id, id=jid)
+        if not v:
+            raise err(404, "Job not found.")
+        return v
+
+    async def list_jobs(self, scope, page, page_size, keyword, source_type, phase):
+        where = ""
+        params = {"workspace": scope.workspace_id}
+        if keyword is not None:
+            where += " AND position(lower(:keyword) in lower(coalesce(a.name,j.name)))>0"
+            params["keyword"] = keyword
+        if source_type == "image_video":
+            where += " AND j.source_type IN ('image','video')"
+        elif source_type:
+            where += " AND j.source_type=:source"
+            params["source"] = source_type
+        async with self.db.transaction() as c:
+            # Snapshot across aggregate + result page (repeatable read must be first statement).
+            await run(c, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            await self.check_scope(c, scope)
+            base = _VIEW + where
+            counts = await rows(
+                c, "SELECT phase,count(*) n FROM (" + base + ") v GROUP BY phase", **params
+            )
+            summary = {p: 0 for p in PHASES}
+            for x in counts:
+                if x["phase"] in summary:
+                    summary[x["phase"]] = x["n"]
+            filt = " WHERE phase=:phase" if phase else ""
+            if phase:
+                params["phase"] = phase
+            records = await rows(
+                c,
+                "SELECT * FROM ("
+                + base
+                + ") v"
+                + filt
+                + " ORDER BY created_at DESC,id DESC LIMIT :lim OFFSET :off",
+                **params,
+                lim=page_size,
+                off=(page - 1) * page_size,
+            )
+        items = [make_summary(x) for x in records]
+        for item in items:
+            if not scope.can_edit or (item["sourceType"] == "text" and not self.text_enabled):
+                item["canRetry"] = False
+        return {
+            "summary": summary,
+            "total": summary[phase] if phase else sum(summary.values()),
+            "items": items,
+        }
+
+    async def detail(self, scope, jid):
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope)
+            v = await self.get_view(c, scope, jid)
+        result = make_summary(v, True)
+        if not scope.can_edit or (result["sourceType"] == "text" and not self.text_enabled):
+            result["canRetry"] = False
+        return result
+
+    async def retry(self, scope, jid, rid, expected, reauthorize=None):
+        fingerprint = digest({"jobId": str(jid), "expectedAttemptNo": expected})
+        # Check exact replay before external work.
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            replay = await self.retry_snapshot(c, scope, rid, jid, fingerprint)
+            if replay:
+                return replay
+            job = await row(
+                c,
+                "SELECT * FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w",
+                id=jid,
+                w=scope.workspace_id,
+            )
+            if not job:
+                raise err(404, "Job not found.")
+            if job["source_type"] == "text" and not self.text_enabled:
+                raise err(503, "Text generation is temporarily unavailable.")
+            current = await self.get_view(c, scope, jid)
+            if current["attempt_no"] != expected or current["phase"] != "failed":
+                raise err(409, "Generation attempt changed or is not retryable.")
+            if not current["can_retry"]:
+                raise err(410, "Generation input expired.")
+            payload = job["input_payload"]
+        if job["source_type"] != "text":
+            try:
+                await self.storage.verify(
+                    payload["bucket"],
+                    payload["mediaKey"],
+                    payload["mediaSha256"],
+                    payload["mediaBytes"],
+                    payload["mediaContentType"],
+                )
+                await self.storage.verify(
+                    payload["bucket"],
+                    payload["selectionKey"],
+                    payload["selectionSha256"],
+                    payload["selectionBytes"],
+                    "application/json",
+                )
+            except FileNotFoundError:
+                raise err(410, "Generation input expired.") from None
+            except ValueError:
+                raise err(410, "Generation input integrity could not be verified.") from None
+            except OSError:
+                raise err(503, "Generation input storage is temporarily unavailable.") from None
+        if reauthorize is not None:
+            scope = await verified_same(scope, reauthorize, write=True)
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            # Scope-wide request lock serializes different jobs using same retry ID.
+            await run(
+                c,
+                "SELECT pg_advisory_xact_lock(hashtextextended(:key,0))",
+                key=f"retry:{scope.workspace_id}:{scope.actor}:{rid}",
+            )
+            replay = await self.retry_snapshot(c, scope, rid, jid, fingerprint)
+            if replay:
+                return replay
+            latest = await row(
+                c,
+                "SELECT * FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
+                id=jid,
+                w=scope.workspace_id,
+            )
+            v = await self.get_view(c, scope, jid)
+            if v["attempt_no"] != expected or v["phase"] != "failed":
+                raise err(409, "Generation attempt changed or is not retryable.")
+            if not v["can_retry"] or latest["input_payload"] != payload:
+                raise err(410, "Generation input expired.")
+            if await row(
+                c,
+                "SELECT id FROM workshop.job_execute_log WHERE job_id=:jid AND requested_by=:actor AND request_id=:rid",
+                jid=jid,
+                actor=scope.actor,
+                rid=rid,
+            ):
+                raise err(409, "Use a new request ID for retry.")
+            if expected >= 2147483647:
+                raise err(409, "Attempt limit reached.")
+            fmt = (
+                "zip"
+                if latest["source_type"] == "text"
+                and payload.get("options", {}).get("format") == "urdf"
+                else "glb"
+            )
+            await run(
+                c,
+                "UPDATE workshop.generation_jobs SET updated_at=clock_timestamp(),input_expires_at=NULL WHERE id=:id",
+                id=jid,
+            )
+            return await self.enqueue_attempt(
+                c,
+                scope,
+                jid,
+                expected + 1,
+                rid,
+                fingerprint,
+                fmt,
+                latest["created_at"],
+                latest["name"],
+            )
+
+    async def retry_snapshot(self, c, scope, rid, jid, fingerprint):
+        existing = await row(
+            c,
+            """SELECT job_id,request_fingerprint,accepted_snapshot FROM workshop.job_execute_log
+          WHERE workspace_id=:w AND requested_by=:actor AND request_id=:rid AND attempt_no>1""",
+            w=scope.workspace_id,
+            actor=scope.actor,
+            rid=rid,
+        )
+        if existing:
+            if existing["job_id"] != jid or existing["request_fingerprint"] != fingerprint:
+                raise err(409, "Request ID is already associated with different input.")
+            return existing["accepted_snapshot"]
+        return None
+
+    async def decide(self, scope, jid, attempt, rid, action, name=None):
+        suffix = name_suffix(name) if name is not None else None
+        fingerprint = digest(
+            {"jobId": str(jid), "attemptNo": attempt, "action": action, "name": suffix}
+        )
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            # Match platform name-lock order; request-key lock precedes per-asset decision.
+            await run(
+                c,
+                "SELECT pg_advisory_xact_lock(hashtextextended(:key,0))",
+                key=f"workshop-name:{scope.workspace_id}",
+            )
+            await run(
+                c,
+                "SELECT pg_advisory_xact_lock(hashtextextended(:key,0))",
+                key=f"decide:{scope.workspace_id}:{scope.actor}:{rid}",
+            )
+            replay = await row(
+                c,
+                """SELECT id,state,decision_name,decision_fingerprint,attempt_id FROM workshop.assets WHERE
+              workspace_id=:w AND decided_by=:actor AND decision_request_id=:rid""",
+                w=scope.workspace_id,
+                actor=scope.actor,
+                rid=rid,
+            )
+            if replay:
+                if replay["decision_fingerprint"] != fingerprint:
+                    raise err(409, "Request ID is already associated with different input.")
+                return {
+                    "assetId": str(replay["id"]),
+                    "state": replay["state"],
+                    "name": replay["decision_name"],
+                }
+            await row(
+                c,
+                "SELECT id FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
+                id=jid,
+                w=scope.workspace_id,
+            )
+            v = await self.get_view(c, scope, jid)
+            if (
+                v["attempt_no"] != attempt
+                or v["phase"] != "pending_review"
+                or not v["asset_id"]
+            ):
+                raise err(409, "Asset is not pending review.")
+            a = await row(
+                c, "SELECT * FROM workshop.assets WHERE id=:id FOR UPDATE", id=v["asset_id"]
+            )
+            if a["state"] != "pending_review":
+                raise err(409, "Asset is already decided.")
+            final = a["name"] if suffix is None else "SINGLE-" + suffix
+            state = "saved" if action == "save" else "discarded"
+            if state == "saved":
+                import unicodedata
+
+                folded = unicodedata.normalize("NFKC", final).casefold()
+                names = await rows(
+                    c,
+                    "SELECT name FROM workshop.assets WHERE workspace_id=:w AND state='saved' AND deleted_at IS NULL",
+                    w=scope.workspace_id,
+                )
+                if any(
+                    unicodedata.normalize("NFKC", n["name"]).casefold() == folded for n in names
+                ):
+                    raise err(409, "Model name already exists.")
+            await run(
+                c,
+                """UPDATE workshop.assets SET state=:state,name=:name,decided_by=:actor,decided_at=clock_timestamp(),
+             decision_request_id=:rid,decision_fingerprint=:fingerprint,decision_name=:name,updated_at=clock_timestamp() WHERE id=:id""",
+                state=state,
+                name=final,
+                actor=scope.actor,
+                rid=rid,
+                fingerprint=fingerprint,
+                id=a["id"],
+            )
+            return {"assetId": str(a["id"]), "state": state, "name": final}
+
+    async def preview(self, scope, jid, attempt, view, reauthorize=None):
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope)
+            v = await self.get_view(c, scope, jid)
+            if v["attempt_no"] != attempt or v["phase"] not in {"pending_review", "saved"}:
+                raise err(409, "Preview not ready or attempt changed.")
+            if v["deleted_at"] is not None:
+                raise err(404, "Preview not found.")
+            manifest = v["file_manifest"]
+            revision = v["revision"]
+            bucket = v["bucket"]
+            obj = manifest[view]
+            aid = v["asset_id"]
+        try:
+            stored = await self.storage.get(bucket, obj["key"], 8 * 1024**2)
+        except FileNotFoundError:
+            raise err(404, "Preview not found.") from None
+        except (ValueError, OSError):
+            raise err(503, "Preview integrity could not be verified.") from None
+        if (
+            stored.content_type != "image/png"
+            or len(stored.data) != obj["bytes"]
+            or hashlib.sha256(stored.data).hexdigest() != obj["sha256"]
+            or stored.etag != obj["etag"]
+        ):
+            raise err(503, "Preview integrity could not be verified.")
+        if reauthorize is not None:
+            scope = await verified_same(scope, reauthorize)
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope)
+            latest = await self.get_view(c, scope, jid)
+            if latest["deleted_at"] is not None:
+                raise err(404, "Preview not found.")
+            if (
+                latest["asset_id"] != aid
+                or latest["revision"] != revision
+                or latest["file_manifest"] != manifest
+                or latest["phase"] not in {"pending_review", "saved"}
+            ):
+                raise err(409, "Preview changed; refresh the result.")
+        return stored.data
+
+    async def expire_uploads(self):
+        async with self.db.transaction() as c:
+            return (
+                await run(
+                    c,
+                    """UPDATE workshop.generation_jobs SET input_state='upload_failed',upload_owner=NULL,upload_lease_until=NULL,
+             upload_error_code='UPLOAD_INTERRUPTED',upload_error_message='Upload was interrupted.',updated_at=clock_timestamp()
+             WHERE input_state='uploading' AND upload_lease_until<=clock_timestamp()""",
+                )
+            ).rowcount
+
+    async def cleanup_input(self):
+        """Reclaim one terminal visual input; job lock excludes retry across external delete."""
+        async with self.db.transaction() as c:
+            item = await row(
+                c,
+                """SELECT j.id,j.input_payload FROM workshop.generation_jobs j
+              WHERE j.source_type IN ('image','video') AND j.input_state IN ('ready','deleting')
+              AND j.input_expires_at IS NOT NULL AND j.input_expires_at<=clock_timestamp()
+              AND NOT EXISTS(SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)
+              AND EXISTS(SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id)
+              ORDER BY j.input_expires_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
+            )
+            if not item:
+                return False
+            await run(
+                c,
+                "UPDATE workshop.generation_jobs SET input_state='deleting',input_expires_at=clock_timestamp()+interval '1 minute' WHERE id=:id",
+                id=item["id"],
+            )
+        payload = item["input_payload"]
+        try:
+            for key in ("mediaKey", "selectionKey"):
+                try:
+                    await self.storage.delete(payload["bucket"], payload[key])
+                except FileNotFoundError:
+                    pass
+        except (OSError, ValueError):
+            # A deletion may have completed despite network interruption. Resume idempotently.
+            return False
+        async with self.db.transaction() as c:
+            await run(
+                c,
+                """UPDATE workshop.generation_jobs SET input_state='deleted',input_expires_at=NULL
+              WHERE id=:id AND input_state='deleting' AND input_payload=CAST(:payload AS jsonb)""",
+                id=item["id"],
+                payload=jsonstr(payload),
+            )
+        return True
+
+    async def collect_orphan_garbage(self, *, limit=4, grace_seconds=3600):
+        """Bounded inventory restricted to one known job; old owner fences can never be reused."""
+        import re
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=grace_seconds)
+        cursor = getattr(self, "_job_gc_cursor", None)
+        async with self.db.transaction() as c:
+            extra = " AND j.id>:cursor" if cursor else ""
+            args = {"cursor": cursor} if cursor else {}
+            job = await row(
+                c,
+                """SELECT j.id,j.created_at,w.official_team_id FROM workshop.generation_jobs j
+              JOIN workshop.team_workspaces w ON w.id=j.workspace_id WHERE j.source_type IN ('image','video')"""
+                + extra
+                + " ORDER BY j.id LIMIT 1",
+                **args,
+            )
+        if job is None:
+            self._job_gc_cursor = None
+            return 0
+        self._job_gc_cursor = job["id"]
+        base = f"{prefix(job['official_team_id'], job['created_at'])}/jobs/{job['id']}/input"
+        bucket = self.storage.bucket
+        try:
+            listed = await self.storage.list_job_input(bucket, base)
+        except (OSError, ValueError):
+            return 0
+        if not isinstance(listed, list) or len(listed) > 128:
+            return 0
+        removed = 0
+        attempted = 0
+        for obj in listed:
+            if attempted >= limit:
+                break
+            if not isinstance(obj, dict) or set(obj) != {"key", "lastModified"}:
+                continue
+            key, modified = obj["key"], obj["lastModified"]
+            if (
+                not isinstance(key, str)
+                or not key.startswith(base + "/")
+                or not isinstance(modified, datetime)
+                or modified.tzinfo is None
+                or modified.utcoffset() is None
+                or modified >= cutoff
+            ):
+                continue
+            rel = key[len(base) + 1 :]
+            hit = re.fullmatch(
+                r"([1-9][0-9]{0,18})-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/(source\.(?:png|jpg|mp4|webm)|selection\.json)",
+                rel,
+            )
+            if not hit:
+                continue
+            fence, owner = int(hit[1]), UUID(hit[2])
+            async with self.db.transaction() as c:
+                latest = await row(
+                    c,
+                    "SELECT * FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                    id=job["id"],
+                )
+                if not latest:
+                    continue
+                payload = latest["input_payload"]
+                if (
+                    key in {payload.get("mediaKey"), payload.get("selectionKey")}
+                    or fence > latest["upload_fence"]
+                ):
+                    continue
+                # A currently reserved owner, even one whose lease expired, remains protected until
+                # expiry/reclaim has fenced it out. A lower fence or cleared owner can never return.
+                if latest["upload_owner"] == owner and latest["upload_fence"] == fence:
+                    continue
+                if fence == latest["upload_fence"] and latest["input_state"] == "uploading":
+                    continue
+            attempted += 1
+            try:
+                await self.storage.delete(bucket, key)
+            except FileNotFoundError:
+                pass
+            except (ValueError, OSError):
+                continue
+            removed += 1
+        return removed
+
+    async def collect_failed_delivery_garbage(self, *, grace_seconds=3600):
+        """Only authoritative provider FAILED + unreviewed discarded staging asset, exact allocated files."""
+        cursor = getattr(self, "_failed_gc_cursor", None)
+        async with self.db.transaction() as c:
+            extra = " AND a.id>:cursor" if cursor else ""
+            args = {"cursor": cursor} if cursor else {}
+            candidate = await row(
+                c,
+                """SELECT a.id,a.bucket,a.model_key,a.preview_keys,e.job_id
+              FROM workshop.assets a JOIN workshop.job_execute_log e ON e.id=a.attempt_id
+              WHERE a.source='ai' AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
+              AND e.state='failed' AND e.provider_state='failed'
+              AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)"""
+                + extra
+                + " ORDER BY a.id LIMIT 1",
+                grace=grace_seconds,
+                **args,
+            )
+            if candidate is None:
+                self._failed_gc_cursor = None
+                return False
+            self._failed_gc_cursor = candidate["id"]
+            await row(
+                c,
+                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                id=candidate["job_id"],
+            )
+            valid = await row(
+                c,
+                """SELECT a.bucket,a.model_key,a.preview_keys FROM workshop.assets a
+             JOIN workshop.job_execute_log e ON e.id=a.attempt_id WHERE a.id=:id
+             AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
+             AND e.state='failed' AND e.provider_state='failed' AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
+             FOR UPDATE OF e,a""",
+                id=candidate["id"],
+                grace=grace_seconds,
+            )
+            if valid is None:
+                return False
+        # Provider's confirmed failed terminal proves no more writes; this asset was never reviewable.
+        # All keys are preallocated under this specific discarded asset; never use upstream-returned keys.
+        keys = [valid["model_key"], *valid["preview_keys"].values()]
+        if (
+            len(keys) != 7
+            or len(set(keys)) != 7
+            or any(f"/assets/{candidate['id']}/" not in k for k in keys)
+        ):
+            return False
+        for key in keys:
+            try:
+                await self.storage.delete(valid["bucket"], key)
+            except FileNotFoundError:
+                pass
+            except (ValueError, OSError):
+                return False
+        return True
