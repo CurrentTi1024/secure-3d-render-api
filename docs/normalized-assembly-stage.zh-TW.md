@@ -132,3 +132,17 @@ MinIO 的 If-Match 只保證單一鍵，不提供多物件交易。不能用八�
 4. 完整內容驗證後，在 PG 同一交易更新 checksum、大小、六視角鍵、ready 與 done；
    這才是讀取恢復的唯一點。控制物件不是歷史版本，只有確認操作結束才可回收。
    必須先在目標 bucket 驗證 CAS、版本設定、部份失敗及跨程序復原，否則不啟用覆蓋。
+
+### 已裝接物件的拖曳座標
+
+沿用受保護 `/frame`：選中附著 instance 時，搭配同一幀的
+`selected`、`frameSeq` 回傳經驗證的一對三維 `localRight` /
+`localUp` 單位向量。兩向量均在父 link 的局部座標；原生 Render 已用
+`mount = parent_world @ link_pose`，再以 `mount[:3,:3].T` 變換
+鏡頭的 right/up。URDF scale 已處理 link 位移與視覺幾何，沒有額外
+縮放旋轉矩陣。整個 child local pose 的位移仍以 mm 表達。
+
+`local_delta_mm = span_mm / displayed_image_height * (dx * localRight - dy * localUp)`。
+前端只使用所選 instance 且序號一致的幀。附著物件沒有有效局部向量時
+不允許退回世界軸，避免拖到錯誤方向。未附著物件仍使用世界 right/up。
+路徑不回傳模型，也沒有新增公開 endpoint。

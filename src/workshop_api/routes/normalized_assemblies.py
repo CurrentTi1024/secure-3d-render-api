@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, FiniteFloat
 
+from ..assembly_drag_basis import verified_drag_basis
 from ..assembly_render import AssemblyPreviewError, AssemblyPreviewRenderer
 from ..assembly_sources import ScopedAssemblySources
 from ..atomic_s3 import StorageIncompatible, StorageRetry
@@ -21,7 +22,7 @@ Unit = Annotated[FiniteFloat, Field(strict=True, ge=0, le=1)]
 Point = tuple[Unit, Unit]
 _FRAME_FIELDS = frozenset({
     "view", "azimuth", "elevation", "image", "span", "center", "right", "up", "selected",
-    "linkId", "background", "layer", "distance", "localRight", "localUp",
+    "linkId", "background", "layer", "distance",
 })
 
 
@@ -117,7 +118,11 @@ def assembly_editor_router(
                 raise HTTPException(403, "Team write is not permitted.")
         except (AssemblyError, AssemblyPreviewError) as exc:
             raise HTTPException(422, str(exc)) from None
-        return _ok({k: v for k, v in result.items() if k in _FRAME_FIELDS} | {"frameSeq": body.frameSeq})
+        basis = verified_drag_basis(
+            result, instances=body.manifest.instances, selected=body.selected, points=body.points,
+        )
+        return _ok({k: v for k, v in result.items() if k in _FRAME_FIELDS}
+                   | basis | {"frameSeq": body.frameSeq})
 
     @router.post("/save")
     async def save(body: SaveBody, editor: tuple[UUID, str] = Depends(editor_scope)):

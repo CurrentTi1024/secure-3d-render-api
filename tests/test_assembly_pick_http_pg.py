@@ -12,7 +12,7 @@ from test_normalized_assembly_pg import instance, seed
 from test_stage_app_pg import ORIGIN, reader
 
 from workshop_api.db import AsyncDatabase
-from workshop_api.normalized_assembly import NormalizedAssembly
+from workshop_api.normalized_assembly import NormalizedAssembly, RigProfile
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.routes.generation_writes import VerifiedEditor, generation_editor_scope
 from workshop_api.routes.normalized_assemblies import assembly_editor_router
@@ -51,7 +51,9 @@ def test_scoped_pick_hit_link_miss_and_not_authorized(db_urls):
             return candidate == workspace
 
         async def profiles_for(self, manifest):
-            return {}
+            return {("library", robot): RigProfile(
+                hashlib.sha256(urdf).hexdigest(), frozenset({"base"}), {},
+            )}
 
         async def read(self, *, workspace_id, ref):
             assert workspace_id == workspace
@@ -93,6 +95,18 @@ def test_scoped_pick_hit_link_miss_and_not_authorized(db_urls):
                 assert invalid.json()["code"] == 422 and invalid.json()["data"] is None
                 invalid = await web.post(path, json=options | {"frameSeq": True})
                 assert invalid.json()["code"] == 422
+                frame_payload = {key: value for key, value in options.items() if key != "point"}
+                frame_payload["selected"] = "part"
+                frame_payload["manifest"] = {"schemaVersion": 1, "instances": [
+                    instance("arm", robot, "library", rotationDeg=[0, 0, 90]),
+                    instance("part", model, parentId="arm", linkId="base"),
+                ]}
+                attached = await web.post("/api/assemblies/v1/frame", json=frame_payload)
+                frame = attached.json()["data"]
+                assert frame is not None, attached.text
+                assert frame["selected"] == "part" and frame["frameSeq"] == 7
+                assert frame["localRight"] == pytest.approx([0, 0, -1], abs=1e-8)
+                assert frame["localUp"] == pytest.approx([1, 0, 0], abs=1e-8)
                 denied = await web.post(path, json=options | {"manifest": {
                     "schemaVersion": 1, "instances": [instance("outside", foreign)],
                 }})
