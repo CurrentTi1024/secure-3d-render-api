@@ -96,3 +96,5 @@
 - 前端逐頁比對：16 實際 React／11 原型畫面、31 unit及正式 build、5 canonical Chrome 測試、162 語言×路由布局無結構裁切/水平溢出，18步動態示範／前後步/無原始模型下載；首頁列 geometry Δx/width=0、Δheight≤3px、Δy≤7px。修復 model/library 卡片、任務中心、六視角、編輯器、釘選重用；實際 browser 巢狀 flow 用真實契約形狀的 synthetic fixture，實際 backend 如上獨立通過。不是整站逐像素一致或官網驗收，見 frontend `docs/visual-parity/`。
 
 **仍不能合併 main**：不將本機／合成 provider 的結果當作正式公司 SSO、Image2CAD/Text2CAD、MinIO/K8s 連線及混合負載、舊資料完整對帳、正式官網使用者驗收。完整發布門檻見 release-checklist；裁切/挖空按需求在發布之後另開分支。
+
+- 02:58 最終 UI 補強：40-entry 本機 scene 復原/重做，原始 pin 保留，不回退服務端儲存/刪除/上傳、camera-only excluded；Ctrl/Cmd Z、Shift Z，drag/slider 同一 gesture 合併成一筆，焦點輸入無快捷鍵衝突。35/35 unit + build，實際 Chrome synthetic pointer regression（30 canonical frame requests）、native editor/nested pin regression 通過；修正組裝資源分頁追加與 native 等比 UI。
