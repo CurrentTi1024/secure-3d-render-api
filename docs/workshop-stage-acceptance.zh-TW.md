@@ -6,7 +6,7 @@
 
 | 範圍 | 已測條件 | 結果 |
 |---|---|---|
-| API 完整 regression（含舊入口） | fded3ad；實際隔離 PG 19.0 beta、舊與新 loopback Render，VTK 9.7.3 / Mesa EGL llvmpipe；測試 AI / 身分 | 165 passed, 6 skipped, 4 subtests；34.94 s |
+| API 完整 regression（含舊入口） | fcab34e（獨立審查修正後）；實際隔離 PG 19.0 beta、舊與新 loopback Render，VTK 9.7.3 / Mesa EGL llvmpipe；測試 AI / 身分 | 190 passed, 6 skipped, 4 subtests；39.06 s |
 | Windows PG＋MinIO | 準確驗證 tree 324f752a608a5e696a6a2b97b699ee45bf4f164e；PG 16.16、開發版 MinIO DEVELOPMENT.GOGET；真實 S3 條件寫入與讀回 | 21 passed；11.55 s；無正式 AI。另兩客戶端同舊 ETag：200 / 412，讀回成功寫入者 bytes（只驗 CAS，未實作 overwrite） |
 | Render | 39dd247，實際 Uvicorn / VTK EGL llvmpipe；僅互動 POST，不加入 PG job | 88 passed；5.48 s |
 | 前端 | 871e39f 後獨立修正 ef653ad；Axios、18 語系 key 覆蓋、Production build，實際 Chromium（API stub） | 29 unit PASS、Chromium PASS |
@@ -34,7 +34,7 @@
 | 12 | 隔離通過 | Provider ACK 不釋放。 |
 | 13 | 隔離通過 | terminal 先釋放，MinIO 交付及待儲存不占 AI 名額；真上游需驗。 |
 | 14 | 隔離通過 | 逾時／ACK 丟失不盲送；正式 idempotency/reconciliation 尚需契約。 |
-| 15 | 部分 | lease/fence 及優雅退出驗證；實際 K8s SIGTERM/pre-dispatch修正回歸另記。 |
+| 15 | 部分 | lease/fence 及優雅退出驗證；未送出前的 graceful stop fence 已修正並跑 PG 回歸；實際 K8s SIGTERM 仍未驗。 |
 | 16 | 部分 | 已驗證終止/重試判斷；正式取消與 upstream race 未串接。 |
 | 17 | 未驗 | 回調契約、來源驗證、重送與亂序。 |
 | 18 | 部分 | 六個 PNG/JPEG 格式、名稱、限制與真 S3 bytes；方向正確性需真上游非對稱模型。 |
@@ -44,7 +44,7 @@
 | 22 | 部分 | PG overwrite reservation；實際目標 MinIO If-Match、ETag/recovery、完整 editor 接入未完成。 |
 | 23 | 部分 | soft delete PG 記錄與 object key 留存、前端消失；舊組裝及清理 policy 未切換。 |
 | 24 | 隔離通過 | common config CRUD/restore/slug、group 鎖、admin 角色，未接官網 SSO。 |
-| 25 | 部分 | Robot Library facets & draft/publish/unlist 真 PG + 受控 adapters；真 importer / S3 / admin 網頁尚待完成。 |
+| 25 | 部分 | Robot Library facets & draft/publish/unlist 真 PG + 受控 adapters；multipart 安全邊界已補並測試；真 importer / S3 / admin 網頁尚待完成。 |
 | 26 | 部分 | 真 PG pool bounded/recovery、worker config；4 Pod+ rollout 連線預算需驗。 |
 | 27 | 隔離通過 | pool timeout、交易 rollback、遠端 I/O 不持有 SQL session。 |
 | 28 | 部分 | fresh/legacy shape migration、重複與不相容阻擋、fixture inventory；無正式 schema adoption/rollback。 |
@@ -53,7 +53,7 @@
 
 ## 依序完成，而非提早合併
 
-1. 修正獨立審查發現的競態、回應大小與 multipart 邊界，重新跑完整 suite。
+1. 已修正獨立審查發現的競態、回應大小與 multipart 邊界，重新跑完整 suite。Windows 最後一輪以 reviewed tree 另行記錄。
 2. 對接正式 AI POST 生成、狀態查詢與模型＋6 個視角的回傳，以及官網受信任的身分／賽事、隊伍和管理員權限；取消與查詢須能權威確認上游執行是否終止。
 3. 接入影像/影片私有輸入、模型存量遷移、normalized asset 匯入／組裝／尺寸／互動 Render 與 Robot Library 真實驗證及存儲。保留既有版本引用語意，不猜映射。
 4. 目標版本 MinIO 條件覆蓋與復原實驗、4 Pod 壓測並驗證生產連線預算；完成三倉 CI、審查與新分支 push，再依放行門檻合併 main。GLB 裁切/挖孔獨立後續分支，不提前開始正式功能。
