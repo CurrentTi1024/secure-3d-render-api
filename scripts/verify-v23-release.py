@@ -31,6 +31,7 @@ TESTS = (
     "tests/test_v23_schema_pg.py",
     "tests/test_v23_boundary_storage.py",
     "tests/test_v23_generation_pg.py",
+    "tests/test_v23_worker_real_io.py",
     "tests/test_v23_platform.py",
     "tests/test_v23_composed_e2e.py",
     "tests/test_v23_native_archives_e2e.py",
@@ -75,6 +76,10 @@ def run(env):
                     check=True,
                 )
             env.update(
+                WORKSHOP_V23_REAL_IO_DSN=env["WORKSHOP_V23_TEST_DSN"],
+                WORKSHOP_V23_REAL_IO_S3=env["WORKSHOP_V23_TEST_S3_ENDPOINT"],
+                WORKSHOP_V23_REAL_IO_ACCESS_KEY=env["WORKSHOP_V23_TEST_S3_USER"],
+                WORKSHOP_V23_REAL_IO_SECRET_KEY=env["WORKSHOP_V23_TEST_S3_PASSWORD"],
                 WORKSHOP_PLATFORM_TEST_S3=env["WORKSHOP_V23_TEST_S3_ENDPOINT"],
                 WORKSHOP_PLATFORM_TEST_S3_KEY=env["WORKSHOP_V23_TEST_S3_USER"],
                 WORKSHOP_PLATFORM_TEST_S3_SECRET=env["WORKSHOP_V23_TEST_S3_PASSWORD"],

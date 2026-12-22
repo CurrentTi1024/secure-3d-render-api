@@ -17,6 +17,7 @@ import httpx
 import psycopg
 import pytest
 from psycopg import sql
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from test_v23_generation_pg import attempt, due_now, glb, png, seed
 
@@ -321,6 +322,17 @@ def test_real_worker_http_and_storage():
                 assert (await attempt(db, second))["state"] == "succeeded"
                 assert not state["errors"], state["errors"]
                 assert len(state["ledgers"]) == 3
+                # Run the documented read-only monitoring queries against the actual
+                # current schema with populated job/attempt/asset states.
+                runbook = (ROOT / "docs/v2.3/operations-observability.md").read_text(encoding="utf-8")
+                sql_block = runbook.split("```sql\n", 1)[1].split("```", 1)[0]
+                queries = [q.strip() for q in sql_block.split(";") if q.strip()]
+                assert len(queries) == 3
+                async with db.transaction() as conn:
+                    results = [(await conn.execute(text(q))).mappings().all() for q in queries]
+                assert sum(r["jobs"] for r in results[0]) == 2
+                assert not results[1]
+                assert sum(r["finished_attempts"] for r in results[2]) == 3
         finally:
             await provider_http.aclose()
             await store.aclose()

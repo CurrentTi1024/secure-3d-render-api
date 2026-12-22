@@ -15,10 +15,17 @@ This is a deployment runbook, not proof of a corporate monitoring integration. N
 The job table is user lifecycle and the execution log is the worker lifecycle. A successful AI receipt that releases its permit does not imply its files have been validated/published. Never automatically clear an unknown submission or stale permit simply from a dashboard threshold.
 
 ```sql
-SELECT source_type, state, count(*) AS jobs,
-       EXTRACT(epoch FROM clock_timestamp()-min(created_at)) AS oldest_age_s
-FROM workshop.generation_jobs
-GROUP BY source_type, state;
+SELECT j.source_type, j.input_state, latest.state AS latest_attempt_state,
+       a.state AS asset_state, count(*) AS jobs,
+       EXTRACT(epoch FROM clock_timestamp()-min(j.created_at)) AS oldest_age_s
+FROM workshop.generation_jobs j
+LEFT JOIN LATERAL (
+  SELECT id, state FROM workshop.job_execute_log e
+  WHERE (e.job_id,e.workspace_id)=(j.id,j.workspace_id)
+  ORDER BY e.attempt_no DESC LIMIT 1
+) latest ON true
+LEFT JOIN workshop.assets a ON (a.attempt_id,a.workspace_id)=(latest.id,j.workspace_id)
+GROUP BY j.source_type,j.input_state,latest.state,a.state;
 
 SELECT j.source_type, e.state, count(*) AS attempts,
        count(*) FILTER (WHERE e.admitted_at IS NOT NULL AND e.released_at IS NULL) AS active_ai_permits,
