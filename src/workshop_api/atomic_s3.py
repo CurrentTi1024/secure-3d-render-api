@@ -84,8 +84,8 @@ def sdk_client(
     )
 
 
-class S3AtomicObjectStore:
-    """Private generated delivery bucket; one instance and event loop per process."""
+class _BoundedS3:
+    """Shared bounded S3 transport; one instance and event loop per process."""
 
     def __init__(self, client, *, bucket: str, limits: S3Limits = S3Limits()):
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
@@ -96,23 +96,19 @@ class S3AtomicObjectStore:
         self._inflight = set()
         self._closed = self._client_closed = False
 
-    async def create_or_same(self, *, bucket: str, key: str, blob: Blob) -> None:
-        limit, media = _key_limits(key)
-        if (bucket != self._bucket or not isinstance(blob, Blob) or not isinstance(blob.data, bytes)
-                or not 0 < len(blob.data) <= limit or blob.content_type != media):
-            raise StorageIncompatible("Delivery object is outside its bucket, byte or content-type budget.")
+    async def _call(self, operation, *args):
         if self._closed:
-            raise StorageRetry("Delivery storage is shutting down.")
+            raise StorageRetry("Object storage is shutting down.")
         try:
             async with asyncio.timeout(self._limits.queue_seconds):
                 await self._slots.acquire()
         except TimeoutError:
-            raise StorageRetry("Delivery storage concurrency is full; retry the same result.") from None
+            raise StorageRetry("Object storage concurrency is full; retry later.") from None
         try:
             if self._closed:
-                raise StorageRetry("Delivery storage is shutting down.")
+                raise StorageRetry("Object storage is shutting down.")
             future = asyncio.get_running_loop().run_in_executor(
-                self._executor, self._put, key, blob, monotonic() + self._limits.operation_seconds,
+                self._executor, operation, *args, monotonic() + self._limits.operation_seconds,
             )
         except BaseException:
             self._slots.release()
@@ -121,10 +117,10 @@ class S3AtomicObjectStore:
         future.add_done_callback(self._completed)
         try:
             async with asyncio.timeout(self._limits.operation_seconds):
-                await asyncio.shield(future)
+                return await asyncio.shield(future)
         except TimeoutError:
             # A canceled waiter must not free capacity for an SDK call still draining.
-            raise StorageRetry("Storage deadline expired; conditional result is unconfirmed.") from None
+            raise StorageRetry("Storage deadline expired; result is unconfirmed.") from None
 
     def _completed(self, future):
         self._inflight.discard(future)
@@ -144,6 +140,16 @@ class S3AtomicObjectStore:
             self._client.close()
             self._client_closed = True
         return True
+
+class S3AtomicObjectStore(_BoundedS3):
+    """Write or verify immutable data in the configured private bucket."""
+
+    async def create_or_same(self, *, bucket: str, key: str, blob: Blob) -> None:
+        limit, media = _key_limits(key)
+        if (bucket != self._bucket or not isinstance(blob, Blob) or not isinstance(blob.data, bytes)
+                or not 0 < len(blob.data) <= limit or blob.content_type != media):
+            raise StorageIncompatible("Delivery object is outside its bucket, byte or content-type budget.")
+        await self._call(self._put, key, blob)
 
     def _put(self, key, blob, deadline):
         if hashlib.sha256(blob.data).hexdigest() != blob.sha256:
@@ -225,7 +231,7 @@ def _storage_error(status, code, *, comparing=False):
 
 def _check_time(deadline):
     if monotonic() >= deadline:
-        raise StorageRetry("Storage deadline expired; conditional result is unconfirmed.")
+        raise StorageRetry("Storage deadline expired; result is unconfirmed.")
 
 
 def _key_limits(key):
