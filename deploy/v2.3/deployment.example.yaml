@@ -39,6 +39,7 @@ spec:
           capabilities: {drop: [ALL]}
         volumeMounts:
         - {name: api-tmp, mountPath: /tmp}
+        - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
         readinessProbe:
           exec:
             command:
@@ -66,6 +67,7 @@ spec:
           capabilities: {drop: [ALL]}
         volumeMounts:
         - {name: image-tmp, mountPath: /tmp}
+        - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
       - name: text-cad-worker
         image: registry.invalid/workshop/api-v23:replace-before-release
         command: ["python","-m","workshop_api.v23_bootstrap","--scope","text"]
@@ -81,7 +83,12 @@ spec:
           capabilities: {drop: [ALL]}
         volumeMounts:
         - {name: text-tmp, mountPath: /tmp}
+        - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
       volumes:
+      # Optional for truly empty legacy source. For nonempty legacy data, mount an
+      # operator-verified reconciliation.json and configure both evidence env keys.
+      - name: legacy-cutover-report
+        secret: {secretName: workshop-v23-legacy-cutover-report, optional: true}
       - name: api-tmp
         emptyDir: {sizeLimit: 2Gi}
       - name: image-tmp

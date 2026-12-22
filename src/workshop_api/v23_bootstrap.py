@@ -136,7 +136,11 @@ def create_app():
     ]
 
     async def readiness():
-        await assert_legacy_cutover(db, os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"))
+        await assert_legacy_cutover(
+            db,
+            os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"),
+            report_path=os.getenv("WORKSHOP_LEGACY_CUTOVER_REPORT"),
+        )
 
     return create_v23_app(
         db,
@@ -154,7 +158,11 @@ async def run_worker(scope):
     provider = None
     try:
         await db.check_schema()
-        await assert_legacy_cutover(db, os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"))
+        await assert_legacy_cutover(
+            db,
+            os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"),
+            report_path=os.getenv("WORKSHOP_LEGACY_CUTOVER_REPORT"),
+        )
         generation = make_generation(db, objects)
         if scope == "image_video":
             # Must be enabled only after upstream proves durable duration-bounded exact replay.

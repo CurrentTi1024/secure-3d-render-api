@@ -1,14 +1,15 @@
 """Create the frozen Workshop v2.3 nine-table schema in its own namespace.
 
-The never-released phase-1 migration has been retired. A database stamped
-0002_workshop_expand is intentionally rejected by Alembic, not silently reset.
-Legacy public.projects from 0001 is preserved.
+The historical phase-1 migration is preserved exactly. Append the v2.3
+schema after its revision without changing any legacy public table or data.
+A deployment-owned reconciliation report is required before nonempty legacy
+data can be cut over; data migration is deliberately not guessed here.
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0002_workshop_v23"
-down_revision = "0001_legacy_projects"
+down_revision = "0002_workshop_expand"
 branch_labels = None
 depends_on = None
 
@@ -76,16 +77,20 @@ _FUNCTIONS = (
 
 def upgrade():
     conn = op.get_bind()
-    # The old unreleased stage used public domain tables. Refuse an unversioned
-    # or incorrectly stamped staged database instead of creating a second set.
-    if conn.execute(sa.text(
-        "SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
-        "ON n.oid=c.relnamespace WHERE n.nspname='public' "
-        "AND c.relname IN ('team_workspaces','generation_jobs','job_execution_logs',"
-        "'job_execute_log','assets','asset_write_ops','common_configs',"
-        "'robot_library_assets','job_runtime_config','workspace_role_grants') LIMIT 1"
-    )).first():
-        raise RuntimeError("Unreleased public workshop stage detected; migrate reviewed data explicitly.")
+    # Inspect only relation names/types. Existing historical data must remain
+    # untouched; do not infer tenant mappings or silently copy/mutate records.
+    legacy_tables = {
+        "projects", "team_workspaces", "generation_jobs", "job_execution_logs",
+        "assets", "asset_write_ops", "common_configs", "robot_library_assets",
+        "job_runtime_config",
+    }
+    present = set(conn.execute(sa.text(
+        "SELECT c.relname FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname='public' AND c.relkind='r'"
+    )).scalars().all())
+    if not legacy_tables.issubset(present):
+        raise RuntimeError("Historical phase-one schema incomplete; verify backup/migration stamp.")
     for statement in STATEMENTS:
         conn.exec_driver_sql(statement)
 

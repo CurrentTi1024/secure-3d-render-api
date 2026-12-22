@@ -290,10 +290,16 @@ sequenceDiagram
 
 
 ## 9. Post-review 追加验收 2026-12-23
-本次修正冻结同一未发布 0002_workshop_v23 migration；未修改 PROD 已应用 revision，旧 stage 0002 仍拒绝静默覆盖。文件 SHA256：5d6ab7a6a682c568661b67b46a45c6d28da0d860fd93aa9c34b61b78644da356（43 条冻结 SQL 语句，排除参考脚本 BEGIN/COMMIT）。
+本次修正冻结同一未发布 0002_workshop_v23 migration；未修改 PROD 已应用 revision，历史 stage 0002 通过后续追加 migration 保留原记录，不静默覆盖。文件 SHA256：5d6ab7a6a682c568661b67b46a45c6d28da0d860fd93aa9c34b61b78644da356（43 条冻结 SQL 语句，排除参考脚本 BEGIN/COMMIT）。
 Windows Docker PostgreSQL16.16，以精确 SQLAlchemy2.0.59、asyncpg0.32.0、Alembic1.20.1 执行 tests/test_v23_schema_pg.py 共 11 项通过（16.94s），覆盖此前 migration/降版/完整字段限制及新首次建档：
 - 没有 owner+fence 的非AI staging、错误 model prefix、超过 expiry 的 lease、未清 owner 的 saved 均拒绝。
 - 过期候选退休、新 fence、新 keys，老 writer CAS affected rows=0；正确当前候选发布后仍保留退休描述。
 - stock 未验收不得 visible/ready，缺少失败错误状态拒绝，完整已验收后方可显式 publish。
 - retired prefix 跨资产、遍历、未来 fence、重复、当前 active prefix、超16与非法时间均拒绝。
 上述证明 PG 结构与迁移有效；平台实际上传/MinIO 的断点I/O、对象删除、晚到PUT、权限与GC硬期限仍需真实集成测试，不能只以数据库测试承诺 PROD。
+
+
+## 10. 历史 Phase-one 进版桥接与上线闸门
+保留历史 0002_workshop_expand 的冻结文件原样（Git blob 3a525443fa7e6f45d76a29b917fc81d853752b6f）；0002_workshop_v23 的 Alembic parent 直接接历史 revision。此前已 stamp 且结构正确的 PG 旧库可正常 forward upgrade；fresh 进版也会建立历史 public Phase-one 八张表及 public.projects，作为非活动、只读的兼容保留层（含一条精确 bootstrap runtime 默认记录），**仍只有 workshop schema 九张活跃业务表**。不为减少表数改写已存在的 revision 或删除历史数据。历史无归属内容不能自动拷贝至 V2.3，更不猜测官网身份与模型映射。
+上线前只读盘点 public.projects、public Phase-one 每表与 workshop 九表行数/结构、migration head。旧 Phase-one runtime 仅当完整原始 bootstrap 默认值且只有一行才不算业务数据；部分历史表或异常结构拒绝上线。如果任一旧业务表非空或配置被实质修改，API/Worker 仅允许部署方真实核验的 reconciliation report（挂载本地文件+精确SHA、reviewer/time、完整 checks、实际源和目标 baseline counts）。任意 64hex 值本身不能绕过；报告不是内容级验证的替代，必须真实完成官网映射、对象完整性、执行与审核、软删、组装引用、备份回滚以及停用/撤销旧写入。首次 CLI 严格比较源与目标统计；运行中源统计固定，目标基线之后正常增量允许、不允许低于已批准行数。旧记录等数量替换不能靠 count-only 盘点发现，所以必须停止旧写入并完成详细数据核对。报告不含私有实体值，错误/CLI仅输出必要计数，不泄露记录。详细配置见 deploy/v2.3/README.md。
+最终 release head 0003_legacy_cutover_guard 新增一个固定、无调用参数的 SECURITY DEFINER 聚合盘点函数（不是业务表），撤销 PUBLIC EXECUTE；只向实际 API/Worker DB角色授予 EXECUTE 与 workshop USAGE，应用角色无需历史 public 表的 SELECT 或 DML。函数固定 search_path=pg_catalog、所有旧表全限定名且仅输出数量、存在性和默认配置布尔事实；迁移角色持有最小授权。旧 RC 单独 stamp 0002_workshop_v23 的库也可仅追加此函数。新 workshop schema 没业务数据且默认配置未修改时可安全降回历史 revision；不删除 public.projects 或 Phase-one 表/行。任何有新业务数据、修改运行配置或未知对象依赖的 downgrade 拒绝 destructive operation。

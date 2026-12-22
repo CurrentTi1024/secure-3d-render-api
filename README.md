@@ -28,7 +28,7 @@ python -m workshop_api.v23_bootstrap --scope image_video
 python -m workshop_api.v23_bootstrap --scope text
 ```
 
-Set `PYTHONPATH=src` for checkout execution or install the package. See deployment README for environment names and trust boundaries. Text generation is disabled unless the real Text2CAD provider adapter is configured. Do not enable durable Image2CAD replay until confirmed by the upstream owner. The production app checks schema head `0002_workshop_v23`; it does not run schema migrations at startup.
+Set `PYTHONPATH=src` for checkout execution or install the package. See deployment README for environment names and trust boundaries. Text generation is disabled unless the real Text2CAD provider adapter is configured. Do not enable durable Image2CAD replay until confirmed by the upstream owner. The production app checks schema head `0003_legacy_cutover_guard`; it does not run schema migrations at startup.
 
 ### Build and verification
 

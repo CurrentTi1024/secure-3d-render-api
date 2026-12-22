@@ -1,8 +1,10 @@
 """Real PostgreSQL migration/connection/constraint tests (disposable loopback only)."""
 
 import asyncio
+import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import uuid
@@ -16,12 +18,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from workshop_api.db import (
+    PHASE1_REVISION,
     V23_API_PROFILE,
     V23_REVISION,
     V23_SCHEMA_TABLES,
     V23_WORKER_PROFILE,
     V23Database,
 )
+from workshop_api.v23_preflight import CHECKS, PHASE_ONE_TABLES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,7 +87,7 @@ def test_fresh_migrate_and_concurrent_admission_to_migration(dsn):
         legacy = conn.execute(
             "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public'"
         ).fetchall()
-        assert {row[0] for row in legacy} == {"alembic_version", "projects"}
+        assert {row[0] for row in legacy} == {"alembic_version", "projects", *PHASE_ONE_TABLES}
         assert conn.execute(
             "SELECT scope,max_active,worker_max_active,max_starts,window_seconds "
             "FROM workshop.job_runtime_config ORDER BY scope"
@@ -99,21 +103,21 @@ def test_legacy_projects_preserved_and_pristine_downgrade(dsn):
         conn.execute("CREATE TABLE public.projects(id TEXT PRIMARY KEY,body TEXT NOT NULL)")
         conn.execute("INSERT INTO projects VALUES (%s,%s)", ("legacy", '{"retained":true}'))
     alembic(dsn, "upgrade", "head")
-    alembic(dsn, "downgrade", "0001_legacy_projects")
+    alembic(dsn, "downgrade", PHASE1_REVISION)
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT * FROM public.projects").fetchall() == [
             ("legacy", '{"retained":true}'),
         ]
         assert conn.execute("SELECT to_regnamespace('workshop')").fetchone() == (None,)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
-            "0001_legacy_projects",
+            PHASE1_REVISION,
         )
     alembic(dsn, "upgrade", "head")
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT count(*) FROM public.projects").fetchone() == (1,)
 
 
-def test_retired_stamp_refuses_without_destructive_migration(dsn):
+def test_incomplete_historical_stamp_refuses_without_destructive_migration(dsn):
     with psycopg.connect(dsn) as conn:
         conn.execute("CREATE TABLE public.alembic_version(version_num VARCHAR(32) PRIMARY KEY)")
         conn.execute("INSERT INTO public.alembic_version VALUES ('0002_workshop_expand')")
@@ -121,7 +125,7 @@ def test_retired_stamp_refuses_without_destructive_migration(dsn):
         conn.execute("INSERT INTO public.generation_jobs VALUES ('do not delete')")
     result = alembic(dsn, "upgrade", "head", ok=False)
     assert result.returncode != 0
-    assert "0002_workshop_expand" in (result.stdout + result.stderr)
+    assert "Historical phase-one schema incomplete" in (result.stdout + result.stderr)
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT sentinel FROM public.generation_jobs").fetchone() == (
             "do not delete",
@@ -135,7 +139,7 @@ def test_unstamped_retired_tables_fail_closed(dsn):
         conn.execute("INSERT INTO public.assets VALUES ('do not delete')")
     result = alembic(dsn, "upgrade", "head", ok=False)
     assert result.returncode != 0
-    assert "Unreleased public workshop stage detected" in (result.stdout + result.stderr)
+    assert "assets" in (result.stdout + result.stderr)
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT sentinel FROM public.assets").fetchone() == (
             "do not delete",
@@ -150,7 +154,7 @@ def test_downgrade_refuses_nonempty_business_tables(dsn):
             "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision) "
             "VALUES ('TEAM-1','Team',0)"
         )
-    result = alembic(dsn, "downgrade", "0001_legacy_projects", ok=False)
+    result = alembic(dsn, "downgrade", PHASE1_REVISION, ok=False)
     assert result.returncode != 0
     assert "destructive downgrade refused" in (result.stdout + result.stderr)
     with psycopg.connect(dsn) as conn:
@@ -169,7 +173,7 @@ def test_downgrade_refuses_changed_runtime_config(dsn):
             "UPDATE workshop.job_runtime_config SET max_active=3,revision=1 "
             "WHERE scope='global'"
         )
-    result = alembic(dsn, "downgrade", "0001_legacy_projects", ok=False)
+    result = alembic(dsn, "downgrade", PHASE1_REVISION, ok=False)
     assert result.returncode != 0
     assert "runtime configuration changed" in (result.stdout + result.stderr)
     with psycopg.connect(dsn) as conn:
@@ -604,10 +608,121 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
     asyncio.run(scenario())
 
 
-def test_legacy_preflight_blocks_nonempty_cutover_without_attestation(dsn):
+def _phase_one_snapshot(conn):
+    result = {}
+    for table in ("projects", *PHASE_ONE_TABLES):
+        result[table] = conn.execute(
+            sql.SQL("SELECT row_to_json(t)::text FROM public.{} t ORDER BY 1").format(
+                sql.Identifier(table)
+            )
+        ).fetchall()
+    return result
+
+
+def test_historical_phase_one_empty_forward_upgrade(dsn):
+    alembic(dsn, "upgrade", PHASE1_REVISION)
+    with psycopg.connect(dsn) as conn:
+        before = _phase_one_snapshot(conn)
+        assert len(before["job_runtime_config"]) == 1
+        assert all(not rows for table, rows in before.items() if table != "job_runtime_config")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert _phase_one_snapshot(conn) == before
+
+    async def scenario():
+        from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+
+        db = V23Database(dsn, allow_local_plaintext=True)
+        try:
+            await db.check_schema()
+            inventory = await legacy_inventory(db)
+            assert inventory["legacyPhaseOnePresent"] is True
+            assert inventory["legacyPhaseOneRuntimeBootstrapOnly"] is True
+            assert inventory["legacyProjectCount"] == 0
+            await assert_legacy_cutover(db)  # No evidence needed for untouched seed only.
+        finally:
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_historical_phase_one_populated_forward_preserves_every_row(dsn):
+    alembic(dsn, "upgrade", PHASE1_REVISION)
+    wid, jid, eid, aid, oid, vendor, category, stock = (uuid.uuid4() for _ in range(8))
+    with psycopg.connect(dsn) as conn:
+        conn.execute("INSERT INTO public.projects VALUES ('legacy','{\"kept\":true}')")
+        conn.execute(
+            "INSERT INTO public.team_workspaces(id,event_id,official_team_id,created_at)"
+            " VALUES(%s,'prior-event','prior-team',clock_timestamp())",
+            (wid,),
+        )
+        conn.execute(
+            "INSERT INTO public.generation_jobs(id,workspace_id,created_by,client_request_id,"
+            "request_fingerprint,source_type,input_payload,phase,current_attempt_no,created_at,updated_at)"
+            " VALUES(%s,%s,'prior-actor',%s,'unchanged','text','{}','queued',1,clock_timestamp(),clock_timestamp())",
+            (jid, wid, uuid.uuid4()),
+        )
+        conn.execute(
+            "INSERT INTO public.job_execution_logs(id,job_id,workspace_id,attempt_no,execution_state,"
+            "provider_request_id,fence,step_retry_count) VALUES(%s,%s,%s,1,'waiting_admission',%s,0,0)",
+            (eid, jid, wid, uuid.uuid4()),
+        )
+        conn.execute(
+            "INSERT INTO public.assets(id,workspace_id,created_by,source,kind,state,name,bucket,model_key,"
+            "format,preview_status,created_at,updated_at)"
+            " VALUES(%s,%s,'prior-actor','upload','single','saved','prior-name','bucket','legacy/key.glb',"
+            "'glb','absent',clock_timestamp(),clock_timestamp())",
+            (aid, wid),
+        )
+        conn.execute(
+            "INSERT INTO public.asset_write_ops(id,asset_id,requested_by,state,expected_checksum,created_at)"
+            " VALUES(%s,%s,'prior-actor','prepared','prior-checksum',clock_timestamp())",
+            (oid, aid),
+        )
+        for ident, group in ((vendor, "vendor"), (category, "category")):
+            conn.execute(
+                "INSERT INTO public.common_configs(id,config_group,config_key,value_json,created_at,updated_at,updated_by)"
+                " VALUES(%s,%s,'prior','{}',clock_timestamp(),clock_timestamp(),'prior-admin')",
+                (ident, group),
+            )
+        conn.execute(
+            "INSERT INTO public.robot_library_assets(id,vendor_config_id,category_config_id,model_name,status,"
+            "uploaded_by,bucket,model_key,format,size_bytes,checksum,preview_keys,created_at,updated_at)"
+            " VALUES(%s,%s,%s,'prior-model','draft','prior-admin','bucket','legacy/stock.glb','glb',1,"
+            "'prior-sha','{}',clock_timestamp(),clock_timestamp())",
+            (stock, vendor, category),
+        )
+        conn.execute(
+            "UPDATE public.job_runtime_config SET admission_limit=7,updated_by='prior-admin'"
+        )
+        before = _phase_one_snapshot(conn)
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert _phase_one_snapshot(conn) == before
+        for table in V23_SCHEMA_TABLES - {"job_runtime_config"}:
+            assert conn.execute(
+                sql.SQL("SELECT count(*) FROM workshop.{}").format(sql.Identifier(table))
+            ).fetchone() == (0,)  # No invented mapping or automatic payload copies.
+    # A pristine new schema may be rolled back, but historical data remains.
+    alembic(dsn, "downgrade", PHASE1_REVISION)
+    with psycopg.connect(dsn) as conn:
+        assert _phase_one_snapshot(conn) == before
+    result = alembic(dsn, "downgrade", "base", ok=False)
+    assert result.returncode != 0
+    with psycopg.connect(dsn) as conn:
+        assert _phase_one_snapshot(conn) == before
+
+
+def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, tmp_path):
     from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
 
     alembic(dsn, "upgrade", "head")
+    report_path = tmp_path / "synthetic-reconciliation.json"
+
+    def write_report(report):
+        raw = json.dumps(report, sort_keys=True).encode()
+        report_path.write_bytes(raw)
+        return hashlib.sha256(raw).hexdigest()
 
     async def scenario():
         db = V23Database(dsn, allow_local_plaintext=True)
@@ -615,18 +730,235 @@ def test_legacy_preflight_blocks_nonempty_cutover_without_attestation(dsn):
             await assert_legacy_cutover(db)
             assert (await legacy_inventory(db))["legacyProjectCount"] == 0
             async with db.transaction() as c:
+                # Previous phase-one source alone must block, regardless of projects count.
                 await c.execute(
-                    text("INSERT INTO public.projects(id,body) VALUES ('legacy-test','{}')")
+                    text(
+                        "INSERT INTO public.team_workspaces(id,event_id,official_team_id,created_at)"
+                        " VALUES(gen_random_uuid(),'source-event','source-team',clock_timestamp())"
+                    )
                 )
-            assert (await legacy_inventory(db))["legacyProjectCount"] == 1
+            inventory = await legacy_inventory(db)
+            assert inventory["legacyProjectCount"] == 0
+            assert inventory["legacyPhaseOneCounts"]["team_workspaces"] == 1
             with pytest.raises(RuntimeError):
                 await assert_legacy_cutover(db)
             with pytest.raises(RuntimeError):
-                await assert_legacy_cutover(db, "not-a-sha")
-            # A deployment-owned SHA attestation allows cutover; the operator, not
-            # this test, must independently verify the migration report contents.
-            await assert_legacy_cutover(db, "a" * 64)
+                await assert_legacy_cutover(db, "a" * 64)
+            # Synthetic explicit test-only attestation; not a claim of actual migration.
+            report = {
+                "schemaVersion": 1,
+                "decision": "approved",
+                "reviewedBy": "test-reviewer",
+                "reviewedAt": "2026-12-23T02:30:00Z",
+                "inventory": inventory,
+                "checks": {check: True for check in CHECKS},
+            }
+            digest = write_report(report)
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db, "0" * 64, report_path=report_path)
+            defective = {
+                **report,
+                "checks": {**report["checks"], "legacyWritersStopped": False},
+            }
+            defective_digest = write_report(defective)
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db, defective_digest, report_path=report_path)
+            digest = write_report(report)
+            await assert_legacy_cutover(db, digest, report_path=report_path, strict_target=True)
+            async with db.transaction() as c:
+                await c.execute(
+                    text(
+                        "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision)"
+                        " VALUES('NEWTEAM','New team',0)"
+                    )
+                )
+            # Normal post-cutover additions do not fail runtime readiness;
+            # first-cutover CLI exact baseline check still rejects drift.
+            await assert_legacy_cutover(db, digest, report_path=report_path)
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(
+                    db, digest, report_path=report_path, strict_target=True
+                )
+            current = await legacy_inventory(db)
+            digest = write_report({**report, "inventory": current})
+            async with db.transaction() as c:
+                await c.execute(
+                    text(
+                        "DELETE FROM workshop.team_workspaces WHERE official_team_id='NEWTEAM'"
+                    )
+                )
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db, digest, report_path=report_path)
+            digest = write_report(report)
+            async with db.transaction() as c:
+                await c.execute(
+                    text("INSERT INTO public.projects(id,body) VALUES ('legacy-test','{}')")
+                )
+            # Source/target proof must not be reused if any source count changes.
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db, digest, report_path=report_path)
+            # Losing the entire source must not make an approved report optional.
+            async with db.transaction() as c:
+                await c.execute(text("DELETE FROM public.projects"))
+                await c.execute(text("DELETE FROM public.team_workspaces"))
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db, digest, report_path=report_path)
         finally:
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def test_legacy_preflight_modified_runtime_seed_is_not_empty(dsn):
+    from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        conn.execute("UPDATE public.job_runtime_config SET admission_limit=3")
+
+    async def scenario():
+        db = V23Database(dsn, allow_local_plaintext=True)
+        try:
+            count = await legacy_inventory(db)
+            assert count["legacyProjectCount"] == 0
+            assert count["legacyPhaseOneRuntimeBootstrapOnly"] is False
+            with pytest.raises(RuntimeError):
+                await assert_legacy_cutover(db)
+        finally:
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_forward_guard_upgrade_from_original_rc_only_stamp(dsn):
+    # Reproduce the original V2.3 candidate's actual state: 0001 plus the core
+    # workshop DDL, without historical public Phase-one tables or the new guard.
+    alembic(dsn, "upgrade", "0001_legacy_projects")
+    frozen = runpy.run_path(str(ROOT / "migrations" / "versions" / "0002_workshop_v23.py"))[
+        "STATEMENTS"
+    ]
+    with psycopg.connect(dsn) as conn:
+        for statement in frozen:
+            conn.execute(statement)
+        conn.execute("UPDATE public.alembic_version SET version_num='0002_workshop_v23'")
+        conn.execute("INSERT INTO public.projects VALUES ('prior-rc','{}')")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
+            V23_REVISION,
+        )
+        assert conn.execute("SELECT to_regclass('public.team_workspaces')").fetchone() == (
+            None,
+        )
+        assert conn.execute(
+            "SELECT body FROM public.projects WHERE id='prior-rc'"
+        ).fetchone() == ("{}",)
+        counts = conn.execute("SELECT workshop.legacy_source_counts()").fetchone()[0]
+        assert counts["legacyPhaseOnePresent"] is False
+        assert counts["legacyProjectCount"] == 1
+        assert not any(counts["legacyPhaseOneCounts"].values())
+
+
+def test_legacy_inventory_least_privilege_guard_only(dsn):
+    from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+
+    alembic(dsn, "upgrade", "head")
+    role = f"test_bridge_reader_{uuid.uuid4().hex}"
+    password = uuid.uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(role),
+                sql.Literal(password),
+            )
+        )
+        try:
+            conn.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA workshop,public TO {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            conn.execute(
+                sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA workshop TO {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            conn.execute(
+                sql.SQL("GRANT SELECT ON public.alembic_version TO {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            assert conn.execute(
+                "SELECT has_function_privilege(%s,'workshop.legacy_source_counts()','EXECUTE'),"
+                "has_table_privilege(%s,'public.projects','SELECT'),"
+                "has_table_privilege(%s,'public.team_workspaces','SELECT')",
+                (role, role, role),
+            ).fetchone() == (False, False, False)
+            guard = conn.execute(
+                "SELECT prosecdef,proconfig FROM pg_proc WHERE oid='workshop.legacy_source_counts()'::regprocedure"
+            ).fetchone()
+            assert guard == (True, ["search_path=pg_catalog"])
+
+            runtime = (
+                make_url(dsn)
+                .set(username=role, password=password)
+                .render_as_string(hide_password=False)
+            )
+
+            async def check_denied():
+                db = V23Database(runtime, allow_local_plaintext=True)
+                try:
+                    with pytest.raises(RuntimeError, match="EXECUTE grant"):
+                        await db.check_schema()
+                finally:
+                    await db.dispose()
+
+            asyncio.run(check_denied())
+
+            conn.execute(
+                sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION workshop.legacy_source_counts() TO {}"
+                ).format(sql.Identifier(role))
+            )
+            assert conn.execute(
+                "SELECT has_function_privilege(%s,'workshop.legacy_source_counts()','EXECUTE'),"
+                "has_table_privilege(%s,'public.projects','SELECT'),"
+                "has_table_privilege(%s,'public.team_workspaces','SELECT')",
+                (role, role, role),
+            ).fetchone() == (True, False, False)
+
+            async def check_granted():
+                db = V23Database(runtime, allow_local_plaintext=True)
+                try:
+                    await db.check_schema()
+                    assert (await legacy_inventory(db))["legacyProjectCount"] == 0
+                    await assert_legacy_cutover(db)
+                    async with db.transaction() as c:
+                        from sqlalchemy.exc import DBAPIError
+
+                        # This denial must roll back the transaction; isolate it.
+                        with pytest.raises(DBAPIError):
+                            async with c.begin_nested():
+                                await c.execute(text("SELECT * FROM public.projects"))
+                finally:
+                    await db.dispose()
+
+            asyncio.run(check_granted())
+            conn.execute("INSERT INTO public.projects VALUES ('legacy-sensitive','{}')")
+
+            async def check_nonempty():
+                db = V23Database(runtime, allow_local_plaintext=True)
+                try:
+                    await db.check_schema()
+                    counts = await legacy_inventory(db)
+                    assert counts["legacyProjectCount"] == 1
+                    assert "legacy-sensitive" not in json.dumps(counts)
+                    with pytest.raises(RuntimeError):
+                        await assert_legacy_cutover(db)
+                finally:
+                    await db.dispose()
+
+            asyncio.run(check_nonempty())
+        finally:
+            conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+            conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
