@@ -50,14 +50,20 @@ def create_robot_library_upload_router(
                 upload=content,
             ))
         except RobotStorageConflict as exc:
-            raise HTTPException(409, "A different payload already reserved this upload.") from exc
+            raise HTTPException(409, "Stored data conflicts with this upload. Use a new upload ID.") from exc
         except RobotStorageUnavailable as exc:
             raise HTTPException(503, "Library storage is unavailable. Retry with the same upload ID.") from exc
         return _success(asdict(result))
 
     @router.post("/publish")
     async def publish(body: ModelRef, admin=Depends(administrator)):
-        return _success(asdict(await _run(service.publish(admin, body.id))))
+        try:
+            result = await _run(service.publish(admin, body.id))
+        except RobotStorageConflict as exc:
+            raise HTTPException(409, "Stored data conflicts with this upload. Do not publish it.") from exc
+        except RobotStorageUnavailable as exc:
+            raise HTTPException(503, "Private library storage could not be verified.") from exc
+        return _success(asdict(result))
 
     @router.post("/unlist")
     async def unlist(body: ModelRef, admin=Depends(administrator)):

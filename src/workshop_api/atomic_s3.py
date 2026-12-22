@@ -141,15 +141,8 @@ class _BoundedS3:
             self._client_closed = True
         return True
 
-class S3AtomicObjectStore(_BoundedS3):
-    """Write or verify immutable data in the configured private bucket."""
-
-    async def create_or_same(self, *, bucket: str, key: str, blob: Blob) -> None:
-        limit, media = _key_limits(key)
-        if (bucket != self._bucket or not isinstance(blob, Blob) or not isinstance(blob.data, bytes)
-                or not 0 < len(blob.data) <= limit or blob.content_type != media):
-            raise StorageIncompatible("Delivery object is outside its bucket, byte or content-type budget.")
-        await self._call(self._put, key, blob)
+class _ImmutableS3(_BoundedS3):
+    """Shared private immutable write semantics; subclasses enforce distinct key policies."""
 
     def _put(self, key, blob, deadline):
         if hashlib.sha256(blob.data).hexdigest() != blob.sha256:
@@ -210,6 +203,17 @@ class S3AtomicObjectStore(_BoundedS3):
         except BotoCoreError:
             raise StorageIncompatible("S3 client cannot read the conditional conflict object.") from None
 
+
+
+class S3AtomicObjectStore(_ImmutableS3):
+    """Write or verify immutable data in the configured private delivery bucket."""
+
+    async def create_or_same(self, *, bucket: str, key: str, blob: Blob) -> None:
+        limit, media = _key_limits(key)
+        if (bucket != self._bucket or not isinstance(blob, Blob) or not isinstance(blob.data, bytes)
+                or not 0 < len(blob.data) <= limit or blob.content_type != media):
+            raise StorageIncompatible("Delivery object is outside its bucket, byte or content-type budget.")
+        await self._call(self._put, key, blob)
 
 def _status(response):
     return response.get("ResponseMetadata", {}).get("HTTPStatusCode")

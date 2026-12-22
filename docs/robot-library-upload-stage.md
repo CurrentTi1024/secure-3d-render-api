@@ -66,3 +66,38 @@ deployment. Existing controlled fixtures/staged drafts with no derived files
 cannot be advertised as proof of this native path. Actual MinIO catalog
 adapter/policy, editor/preview readers, official auth and app lifecycle wiring
 remain explicit release gates.
+
+### Scoped conditional S3 binding and recovery
+
+`bind_native_catalog(db, bucket=..., storage=RobotLibraryS3Store(...), render=...)`
+binds the trusted Render client and immutable storage adapter. Use the existing
+`sdk_client` for a fixed private HTTPS origin, bounded SDK timeouts and dedicated
+credentials. The bucket policy must limit Put/Get to
+`robotic_workshop/robot_library/*` (including the readiness marker), without
+granting browser access, public ACL changes or DeleteObject to the service.
+
+Run `await storage.assert_ready()` explicitly during staging or rollout
+preflight: it installs one fixed private marker, requires a genuine 412 on
+repeated conditional creation and verifies its exact bytes. It does not contact
+Render. Before a draft becomes ready and before publication, the adapter streams
+and verifies manifest, model, six previews and derived artifacts. Individual
+GETs have byte limits and the bundle has one transport deadline; no open DB row
+lock is held during readback. The manifest is created before the siblings.
+Any retry with different rendered bytes fails on the manifest before creating
+more siblings; keep the previous draft, use the same pinned Render for a same-
+bytes retry or explicitly create a fresh upload ID, never overwrite the first
+attempt's objects. Production should separately document stale-draft retention
+and garbage collection.
+
+Live test (use disposable loopback PG/S3 and Render only):
+1. Run `python tests/fixtures/make_robot_catalog_render_fixtures.py <temp-dir>`
+   with the Render test environment's Python. Set `WORKSHOP_CATALOG_FIXTURE_DIR`
+   to that directory. The generator prints the exact digests produced; archive
+   container metadata hashes may vary with the fixture build, so the test checks
+   exact original bytes against each generated input, not against a prior build.
+2. Set `WORKSHOP_CATALOG_RENDER_TEST_ORIGIN` / `WORKSHOP_CATALOG_RENDER_TEST_TOKEN`,
+   `WORKSHOP_PHASE1_TEST_DSN`, and the existing
+   `WORKSHOP_ATOMIC_STORE_TEST_{ENDPOINT,ACCESS_KEY,SECRET_KEY}`.
+3. `pytest -q tests/test_robot_library_import.py tests/test_robot_library_s3.py`.
+   The live test creates and removes its own randomly named bucket and database.
+   Controlled SDK tests are separate, and do not count as live MinIO verification.

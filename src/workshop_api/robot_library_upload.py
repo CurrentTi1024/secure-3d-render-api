@@ -47,6 +47,12 @@ class PrivateRobotStorage(Protocol):
         """Create atomically or verify exact bytes on duplicate; never overwrite."""
 
 
+class RobotStorageVerification(Protocol):
+    async def verify_complete(self, *, bucket: str, model_key: str, source_checksum: str,
+                              source_size: int, preview_keys: dict[str, str]) -> None:
+        """Verify every persisted artifact against the pinned immutable manifest."""
+
+
 @dataclass(frozen=True)
 class ValidatedRobot:
     file_format: str
@@ -86,13 +92,15 @@ class AssetDraft:
 
 class RobotLibraryUploader:
     def __init__(self, db: AsyncDatabase, *, bucket: str, storage: PrivateRobotStorage,
-                 validator: RobotUploadValidator):
+                 validator: RobotUploadValidator,
+                 verification: RobotStorageVerification | None = None):
         if not bucket:
             raise ValueError("Private Robot Library bucket is required.")
         self.db = db
         self.bucket = bucket
         self.storage = storage
         self.validator = validator
+        self.verification = verification
 
     async def upload_draft(
         self, admin: VerifiedConfigAdmin, *, request_id: UUID, vendor: UUID, category: UUID,
@@ -177,6 +185,7 @@ class RobotLibraryUploader:
             await self.storage.create_or_same(bucket=self.bucket, key=key, data=data,
                                               content_type=content_type)
 
+        await self._verify(model_key, checksum, len(upload), keys)
         async with self.db.engine.begin() as conn:
             await validate_robot_taxonomy(conn, vendor=vendor, category=category)
             stmt = (update(assets).where(assets.c.id == request_id, assets.c.status == "draft",
@@ -207,20 +216,40 @@ class RobotLibraryUploader:
                 admin.subject, vendor, category, name, number, ref, len(upload), _sha(upload)):
             raise ConfigConflict("Upload identifier was already used for a different request.")
 
+    async def _verify(self, key, checksum, size, previews):
+        if self.verification is not None:
+            await self.verification.verify_complete(bucket=self.bucket, model_key=key,
+                                                    source_checksum=checksum, source_size=size,
+                                                    preview_keys=previews)
+
+    @staticmethod
+    def _publishable(row):
+        if row is None:
+            raise ConfigNotFound("Robot Library model was not found.")
+        prefix = row.model_key.rsplit("/", 1)[0]
+        keys = {view: f"{prefix}/previews/{view}.png" for view in VIEWS}
+        if row.preview_keys != keys:
+            raise ConfigConflict("The model is not ready for publication.")
+        return (row.bucket, row.model_key, row.checksum, row.size_bytes, keys)
+
     async def publish(self, admin: VerifiedConfigAdmin, ident: UUID) -> AssetDraft:
         _admin(admin)
+        # No database row lock is held while S3 hashes up to the entire payload.
+        async with self.db.engine.connect() as conn:
+            row = (await conn.execute(select(assets).where(assets.c.id == ident))).mappings().one_or_none()
+        snapshot = self._publishable(row)
+        bucket, model_key, checksum, size, previews = snapshot
+        if bucket != self.bucket:
+            raise ConfigConflict("Robot Library model is outside the configured private bucket.")
+        await self._verify(model_key, checksum, size, previews)
         async with self.db.engine.begin() as conn:
             row = (await conn.execute(
                 select(assets).where(assets.c.id == ident).with_for_update()
             )).mappings().one_or_none()
-            if row is None:
-                raise ConfigNotFound("Robot Library model was not found.")
+            if self._publishable(row) != snapshot:
+                raise ConfigConflict("Model metadata changed during publication.")
             if row.status == "published":
                 return AssetDraft(row.id, row.status, True)
-            prefix = row.model_key.rsplit("/", 1)[0]
-            keys = {view: f"{prefix}/previews/{view}.png" for view in VIEWS}
-            if row.preview_keys != keys:
-                raise ConfigConflict("The model is not ready for publication.")
             await validate_robot_taxonomy(conn, vendor=row.vendor_config_id, category=row.category_config_id)
             await conn.execute(update(assets).where(assets.c.id == ident)
                                .values(status="published", updated_at=func.now()))

@@ -3,6 +3,7 @@
 Run in the Render project's test environment (trimesh and py7zr).
 """
 
+import hashlib
 import sys
 from pathlib import Path
 from zipfile import ZipFile
@@ -31,3 +32,7 @@ with ZipFile(DEST / "fixture.zip", "w") as output:
 with py7zr.SevenZipFile(DEST / "fixture.7z", "w") as output:
     for name, data in paths.items():
         output.writestr(data, name)
+
+for fixture_file in sorted(DEST.glob("fixture.*")):
+
+    print(f"{hashlib.sha256(fixture_file.read_bytes()).hexdigest()}  {fixture_file.name}")
