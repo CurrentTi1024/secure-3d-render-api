@@ -76,3 +76,9 @@
 
 - 獨立 API route/七 AP 責任交叉 review：25 平台 POST、6 Browser 直連 A POST、2 producer 私有 B；已確認最新核准路徑為 /api/v1/{feature}/{function}，而非舊 /api/{feature}/v1。Render GET health 為非業務私有 probe。Axios 只對工作台 API 附官方 Authorization，不向 A/B 轉發；原始模型只在私有服務內傳輸。
 - 官方 SSO adapter 新增 5s deadline、1s admission wait、32 真實 in-flight slots，timeout 不使用舊身分；不合作取消的 verifier 無法提前釋放 slot；HTTP 連線異常不洩漏內部訊息。2 個針對性回歸通過。實際企業驗證仍須接正式 adapter。
+
+### 追加 Linux 容器 TLS 實驗（獨立測試環境）
+
+- 以獨立私有 Docker network、現場生成的一日測試 CA、PostgreSQL 16、MinIO 及最終候選 API/Render image，實測 Alembic migration 成功；PG `verify-full` 確認 TLS 1.3，MinIO HTTPS 以受信任 CA 驗證。
+- API 與 image worker 以 UID/GID 10001、read-only root filesystem、128 MiB tmpfs、1 CPU/512 MiB 啟動；Render 1 CPU/1 GiB。實際 API readiness 200，合成身分 token 正常授權到測試隊伍，無效 token 401。合成 cube GLB 經 API 匯入、編輯器 frame PNG、六視角 PNG 均成功，瀏覽端未回傳原始 geometry。
+- 流程完成後的 Docker stats 快照：API 89.37 MiB / 0.13% CPU、Worker 83.73 MiB / 2.06%、Render 154.7 MiB / 0.14%。這不是峰值、不是上游 AI 執行時量測。Worker 僅 idle，未呼叫真實 AI；公司 TLS/IAM、官方 SSO、兩個 AI provider 仍未驗收。獨立資源已清理。
