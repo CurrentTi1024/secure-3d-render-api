@@ -18,7 +18,7 @@ from .assembly_render import MAX_RENDER_SOURCE_BYTES, AssemblyPreviewError, Rend
 from .atomic_s3 import _BoundedS3, _check_time, _status
 from .common_config import CATEGORY, VENDOR
 from .db_schema import asset_write_ops, assets, common_configs, robot_library_assets
-from .normalized_assembly import RigProfile, Source
+from .normalized_assembly import MAX_MANIFEST_BYTES, RigProfile, Source
 from .robot_library_import import _rig
 from .robot_library_upload import _SLUG, RobotStorageConflict, RobotStorageUnavailable
 from .team_import import import_prefix
@@ -49,6 +49,14 @@ class TeamGeometryStore(_BoundedS3):
         if resolved.key != expected or not 0 < ref.size_bytes <= MAX_RENDER_SOURCE_BYTES:
             raise _denied()
         return await self._call(self._read_geometry, expected, fmt[1], ref.size_bytes, ref.checksum)
+
+    async def read_saved_manifest(self, *, bucket, workspace_id, asset_id, checksum, size):
+        if (bucket != self._bucket or not isinstance(workspace_id, UUID) or not isinstance(asset_id, UUID)
+                or not isinstance(checksum, str) or not _SHA.fullmatch(checksum)
+                or type(size) is not int or not 0 < size <= MAX_MANIFEST_BYTES):
+            raise _denied()
+        key = f"robotic_workshop/workspaces/{workspace_id}/assets/{asset_id}/assembly.json"
+        return await self._call(self._read_geometry, key, "application/json", size, checksum)
 
     def _read_geometry(self, key, media, size, checksum, deadline):
         _check_time(deadline)
@@ -90,7 +98,7 @@ class ScopedAssemblySources:
         self.import_store = import_store
         self.rig_capacity = rig_capacity if rig_capacity is not None else CapacityLimiter(1)
 
-    async def _resolve(self, workspace: UUID, source: Source, asset_id: UUID):
+    async def _resolve(self, workspace: UUID, source: Source, asset_id: UUID, *, existing=False):
         if workspace != self.workspace_id or await self.authorize(workspace) is not True:
             raise _denied()
         async with self.db.transaction() as session:
@@ -100,7 +108,7 @@ class ScopedAssemblySources:
                               a.kind, a.source).where(
                     a.workspace_id == workspace, a.id == asset_id,
                     (a.kind == "single") | ((a.kind == "assembly") & (a.source == "upload")),
-                    a.state == "saved", a.deleted_at.is_(None),
+                    a.state == "saved",
                     ~select(asset_write_ops.c.id).where(
                         asset_write_ops.c.asset_id == a.id,
                         asset_write_ops.c.state.in_(("writing", "needs_reconcile")),
@@ -115,7 +123,7 @@ class ScopedAssemblySources:
                     vendor.c.config_key.label("vendor"), category.c.config_key.label("category"),
                 ).select_from(robot_library_assets.join(vendor, vendor.c.id == r.vendor_config_id)
                               .join(category, category.c.id == r.category_config_id)).where(
-                    r.id == asset_id, r.status == "published",
+                    r.id == asset_id, r.status.in_(("published", "unlisted") if existing else ("published",)),
                     vendor.c.config_group == VENDOR, category.c.config_group == CATEGORY,
                 )
             else:
@@ -216,7 +224,7 @@ class ScopedAssemblySources:
             rig = _rig(self.rig_render.call("rig", files))
         return self.rig_render.call("inspect", {"model": glb})["dimensions"], rig
 
-    async def profiles_for(self, manifest):
+    async def profiles_for(self, manifest, *, existing=False):
         """Verify only rigs whose links or named joints are used; no inferred limits."""
         index = {n.id: n for n in manifest.instances}
         requiring = {(i.source, i.assetId) for i in manifest.instances if i.joints}
@@ -228,7 +236,7 @@ class ScopedAssemblySources:
                 requiring.add((parent.source, parent.assetId))
         profiles = {}
         for source, asset_id in sorted(requiring):
-            before = await self._resolve(self.workspace_id, source, asset_id)
+            before = await self._resolve(self.workspace_id, source, asset_id, existing=existing)
             if before.ref.format == "glb":
                 raise _denied()
             try:
@@ -243,14 +251,14 @@ class ScopedAssemblySources:
                     if self.rig_render is None:
                         raise _denied()
                     raw = await self.team_store.read_original(self.workspace_id, before)
-                    if before != await self._resolve(self.workspace_id, source, asset_id):
+                    if before != await self._resolve(self.workspace_id, source, asset_id, existing=existing):
                         raise _denied()
                     rig = await to_thread.run_sync(
                         lambda: _rig(self.rig_render.call("rig", {"file": raw})), limiter=self.rig_capacity,
                     )
             except (HTTPException, ValueError, RecursionError):
                 raise _denied() from None
-            if before != await self._resolve(self.workspace_id, source, asset_id):
+            if before != await self._resolve(self.workspace_id, source, asset_id, existing=existing):
                 raise _denied()
             profiles[source, asset_id] = RigProfile(
                 before.ref.checksum, frozenset(rig["links"]),

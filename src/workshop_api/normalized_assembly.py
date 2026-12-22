@@ -276,37 +276,51 @@ class NormalizedAssembly:
             refs = await self._validate(session, workspace_id, manifest, profiles, existing=False)
         return plan_render(workspace_id, manifest, refs)
 
+    async def existing_manifest_descriptor(self, *, workspace_id: UUID, assembly_id: UUID):
+        async with self.db.transaction() as session:
+            return await self._existing_manifest_descriptor(session, workspace_id, assembly_id)
+
+    async def _existing_manifest_descriptor(self, session, workspace_id, assembly_id):
+        a = assets.c
+        key = _canonical_key(workspace_id, assembly_id)
+        row = (await session.execute(select(a.checksum, a.size_bytes).where(
+            a.workspace_id == workspace_id, a.id == assembly_id, a.state == "saved",
+            a.kind == "assembly", a.source == "assembly", a.format == "assembly_json",
+            a.bucket == self.bucket, a.model_key == key, a.deleted_at.is_(None),
+        ))).one_or_none()
+        if (row is None or type(row.size_bytes) is not int or not 0 < row.size_bytes <= MAX_MANIFEST_BYTES
+                or not isinstance(row.checksum, str) or not _HASH.fullmatch(row.checksum)):
+            raise AssemblyError("The stored assembly is unavailable.")
+        return row.checksum, row.size_bytes
+
     async def validate_existing(
         self, *, workspace_id: UUID, assembly_id: UUID, stored_bytes: bytes,
         profiles: Mapping[tuple[Source, UUID], RigProfile] | None = None,
+        load_profiles: Callable[[Manifest], Awaitable[Mapping[tuple[Source, UUID], RigProfile]]] | None = None,
     ) -> Manifest:
-        """Caller reads exact private object, then verifies DB scope and checksum here.
-
-        Never pass a browser-supplied assembly through this path as a new scene.
-        """
+        """Authenticate exact canonical private bytes before looking up persisted references."""
         if not isinstance(stored_bytes, bytes) or not 0 < len(stored_bytes) <= MAX_MANIFEST_BYTES:
             raise AssemblyError("The stored assembly is unavailable.")
-        a = assets.c
-        key = _canonical_key(workspace_id, assembly_id)
+        expected = (hashlib.sha256(stored_bytes).hexdigest(), len(stored_bytes))
+        if await self.existing_manifest_descriptor(
+            workspace_id=workspace_id, assembly_id=assembly_id,
+        ) != expected:
+            raise AssemblyError("The stored assembly is unavailable.")
+        try:
+            manifest = Manifest.model_validate_json(stored_bytes)
+            if manifest_bytes(manifest) != stored_bytes:
+                raise AssemblyError("Noncanonical assembly manifest.")
+        except ValueError:
+            # Legacy pinned geometry is deliberately not normalized as a side effect.
+            raise AssemblyError("The stored assembly needs explicit migration review.") from None
+        # Rig/object IO occurs outside SQL transactions, only after authenticating the scene.
+        if load_profiles is not None:
+            profiles = await load_profiles(manifest)
         async with self.db.transaction() as session:
-            row = (await session.execute(select(a.checksum, a.size_bytes).where(
-                a.workspace_id == workspace_id, a.id == assembly_id, a.state == "saved",
-                a.kind == "assembly", a.source == "assembly", a.format == "assembly_json",
-                a.bucket == self.bucket, a.model_key == key, a.deleted_at.is_(None),
-            ))).one_or_none()
-            if row is None or row.size_bytes != len(stored_bytes) or row.checksum != hashlib.sha256(
-                stored_bytes
-            ).hexdigest():
+            if await self._existing_manifest_descriptor(session, workspace_id, assembly_id) != expected:
                 raise AssemblyError("The stored assembly is unavailable.")
-            try:
-                manifest = Manifest.model_validate_json(stored_bytes)
-                if manifest_bytes(manifest) != stored_bytes:
-                    raise AssemblyError("Noncanonical assembly manifest.")
-            except ValueError:
-                # Never parse legacy pinned versions through this stable-reference schema.
-                raise AssemblyError("The stored assembly needs explicit migration review.") from None
             await self._validate(session, workspace_id, manifest, profiles or {}, existing=True)
-            return manifest
+        return manifest
 
     async def _validate(self, session, workspace_id, manifest, profiles, *, existing):
         index = _hierarchy(manifest)
