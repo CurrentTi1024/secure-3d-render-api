@@ -72,3 +72,4 @@
 - 最終前端 31/31 unit、build、Chrome editor/18 locale tests，Render 103 cases；前端 `eef9a240b66e035f6ace9186fb7432e3229f7ce1`、Render `9c0e53f2fd6492f2f99e88c6d69756d91a84a78f` 已推送 `feat/workshop-production-v23` 且遠端 SHA 一致。此分支是候選版，main 未被修改。
 
 **仍未完成正式 PROD gate**：企業 SSO / 兩個正式 AI provider / MinIO IAM 與 K8s 實機 / 舊資料遷移 dry-run / 跨 Pod cold cache 及真實混合流量 / 官方網站及完整使用者視覺驗收。不能以測試 fake provider 或本機成功取代這些確認。GLB 裁切/挖空按需求另在後續新分支實現，不混入本候選版。
+- 補跑既有共用模組回歸時，發現 legacy frame 的 5MiB response 上限被 V2.3 selection layer 擴充為 12MiB。修正為只對 canonical V2.3 frame 使用 12MiB，舊 frame 保留 5MiB；新增 2 個邊界案例。指定既有單元回歸 85 passed / 16 skipped（需 legacy PG/Render fixtures），另以真實 MinIO 重跑 atomic store 22 passed（包含競爭寫入）；這些數字與上述 44 個 V2.3 整合案例分開報告，不宣稱 legacy 全套已驗收。

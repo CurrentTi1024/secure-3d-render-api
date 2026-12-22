@@ -17,12 +17,13 @@ _ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "health"}) | BIN
 _MIB = 1024**2
 _BINARY_LIMIT = 32 * _MIB  # Render's GLB export/validation limit.
 _JSON_LIMIT = {
-    "frame": 12 * _MIB,  # Canonical bounded PNG plus selection layers and metadata.
+    "frame": 5 * _MIB,  # Legacy private frame, without V2.3 selection layers.
     "preview-six": 8 * _MIB,  # Set of 512x360 PNGs plus base64.
     "inspect": 43 * _MIB,  # Optional <=32 MiB interaction proxy, base64-encoded.
     "rig": 8 * _MIB,  # Bounded URDF links, joints and identifiers.
     "health": 16 * 1024,
 }
+_CANONICAL_FRAME_LIMIT = 12 * _MIB  # Bounded PNG plus selection layers and metadata.
 _ERROR_LIMIT = 16 * 1024
 
 
@@ -172,7 +173,12 @@ class PostRenderClient:
                     )
                 if kind != "application/json":
                     raise invalid_render()
-                raw = _bounded_body(response, _JSON_LIMIT.get(action, _ERROR_LIMIT))
+                limit = (
+                    _CANONICAL_FRAME_LIMIT
+                    if self._canonical and action == "frame"
+                    else _JSON_LIMIT.get(action, _ERROR_LIMIT)
+                )
+                raw = _bounded_body(response, limit)
         except httpx.HTTPError:
             raise unavailable() from None
         try:

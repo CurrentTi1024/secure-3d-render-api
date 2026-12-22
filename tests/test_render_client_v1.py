@@ -181,3 +181,20 @@ def test_busy_preserves_header_without_draining_body():
         call_stream("frame", stream, status=503, headers={"Retry-After": "3"})
     assert exc.value.status_code == 503 and exc.value.headers == {"Retry-After": "3"}
     assert stream.yielded == 0 and stream.closed
+
+
+@pytest.mark.parametrize("length, expected_yielded", [(5 * 1024**2 + 1, 1), (12 * 1024**2 + 1, 0)])
+def test_canonical_frame_has_distinct_bounded_layer_budget(length, expected_yielded):
+    stream = ObservedStream(b"deliberately incomplete")
+
+    def handle(req):
+        assert str(req.url) == ORIGIN + "/api/v1/render/frame"
+        return httpx.Response(200, headers={
+            "Content-Type": "application/json", "Content-Length": str(length),
+        }, stream=stream)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(HTTPException) as error:
+            PostRenderClient(client, origin=ORIGIN, token=TOKEN, canonical=True).call("frame")
+    assert error.value.status_code == 502
+    assert stream.yielded == expected_yielded and stream.closed
