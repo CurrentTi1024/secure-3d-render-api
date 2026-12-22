@@ -98,3 +98,11 @@
 **仍不能合併 main**：不將本機／合成 provider 的結果當作正式公司 SSO、Image2CAD/Text2CAD、MinIO/K8s 連線及混合負載、舊資料完整對帳、正式官網使用者驗收。完整發布門檻見 release-checklist；裁切/挖空按需求在發布之後另開分支。
 
 - 02:58 最終 UI 補強：40-entry 本機 scene 復原/重做，原始 pin 保留，不回退服務端儲存/刪除/上傳、camera-only excluded；Ctrl/Cmd Z、Shift Z，drag/slider 同一 gesture 合併成一筆，焦點輸入無快捷鍵衝突。35/35 unit + build，實際 Chrome synthetic pointer regression（30 canonical frame requests）、native editor/nested pin regression 通過；修正組裝資源分頁追加與 native 等比 UI。
+
+
+## 2026-12-23 morning follow-up
+
+- 派工統計改用原有 partial indexes 可辨識的必要列 predicate，不掃描過期且已釋放的歷史任務；SQL 時點固定，舊未釋放 permit 和較長 source window 保留。完整本機真實 PG/MinIO/Render release suite **54 passed, 0 skipped, 94.05s** (1 existing Starlette/httpx deprecation warning)；三個測試容器均無 OOM 並移除。100,010 筆合成資料的獨立 EXPLAIN 比較，55.882ms -> 0.074ms，結果一致，非端到端 SLA。詳見 `queue-admission-performance.md`。
+- 前端慢 frame 採每個 editor 一個 active request、只保留最新 pending；Chromium 實際模擬 slow response：X=1 尚未返回期間輸入 10、100，無重疊送出；完成後只送 100。38/38 unit + build、31 frame UI history/pose 測試通過。
+- Render 125/125 unit，新增 native URDF metadata cache 隔離、來源變更、eviction、關節姿勢及拒絕超限回歸。原始 mesh / 關節 / exact path 不變。新 Render image 是原本已驗證 runtime 的離線 source overlay，仍須正式 registry 重建驗收。最新混合負載詳見 Render `docs/v23-mixed-vendor-capacity.md`，不要把先前全 synthetic GLB 容量當作多隊伍實際 SLA。
+- main 放行條件未變更；正式 SSO/隊伍身分、兩個 AI producer POST 契約、企業 PG/MinIO/K8s 與 legacy cutover 仍需正式驗收。

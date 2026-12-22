@@ -46,3 +46,11 @@
 2026-12-23 最終本機整合驗收：44 passed、0 skipped、78.95s；Chrome 高面數組裝 2,288,200 原始面 → 983,040 顯示面，儲存與 pin 重新開啟成功；9.736s cold frame 不符合流暢交互目標。API / Render image build smoke 通過。維持第 32 項 BLOCKED。
 
 2026-12-23 02:54 最終加強候選版：53/53 無 skip、Render 124、前端 31 與 5 Chrome，實際 PG 遷移守衛、私有 Worker HTTP/PG/MinIO、MinIO TLS+STS/workspace scoped cache、重用組裝與拒絕偽造 scope、模型/六圖/高面數皆通過。跨 Pod 本機 7.80→1.61 秒；shared cache 預設關閉。公司真實上游、既有資料 cutover、K8s/IAM/混合負載與正式官網仍未提供驗收證據，32 項 main merge 保持 BLOCKED。
+
+
+## 2026-12-23 morning follow-up
+
+- 派工統計改用原有 partial indexes 可辨識的必要列 predicate，不掃描過期且已釋放的歷史任務；SQL 時點固定，舊未釋放 permit 和較長 source window 保留。完整本機真實 PG/MinIO/Render release suite **54 passed, 0 skipped, 94.05s** (1 existing Starlette/httpx deprecation warning)；三個測試容器均無 OOM 並移除。100,010 筆合成資料的獨立 EXPLAIN 比較，55.882ms -> 0.074ms，結果一致，非端到端 SLA。詳見 `queue-admission-performance.md`。
+- 前端慢 frame 採每個 editor 一個 active request、只保留最新 pending；Chromium 實際模擬 slow response：X=1 尚未返回期間輸入 10、100，無重疊送出；完成後只送 100。38/38 unit + build、31 frame UI history/pose 測試通過。
+- Render 125/125 unit，新增 native URDF metadata cache 隔離、來源變更、eviction、關節姿勢及拒絕超限回歸。原始 mesh / 關節 / exact path 不變。新 Render image 是原本已驗證 runtime 的離線 source overlay，仍須正式 registry 重建驗收。最新混合負載詳見 Render `docs/v23-mixed-vendor-capacity.md`，不要把先前全 synthetic GLB 容量當作多隊伍實際 SLA。
+- main 放行條件未變更；正式 SSO/隊伍身分、兩個 AI producer POST 契約、企業 PG/MinIO/K8s 與 legacy cutover 仍需正式驗收。

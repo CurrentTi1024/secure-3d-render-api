@@ -239,21 +239,28 @@ class GenerationV23Worker:
                 if recovered.rowcount != 1:
                     return None
             else:
+                # Only unreleased permits and starts inside either rate window
+                # can contribute. Existing partial indexes cover both sets.
+                # Use the same statement-stable cutoff throughout; lock order
+                # and admission update remain unchanged.
                 counts = await row(
                     c,
                     """SELECT
                  count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL) active,
                  count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL AND admission_worker=:worker) worker_active,
-                 count(*) FILTER(WHERE admitted_at>clock_timestamp()-make_interval(secs=>:gw)) global_starts,
+                 count(*) FILTER(WHERE admitted_at>statement_timestamp()-make_interval(secs=>:gw)) global_starts,
                  count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL AND
                     (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active,
-                 count(*) FILTER(WHERE admitted_at>clock_timestamp()-make_interval(secs=>:sw) AND
+                 count(*) FILTER(WHERE admitted_at>statement_timestamp()-make_interval(secs=>:sw) AND
                     (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_starts
-                 FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id""",
+                 FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                 WHERE admitted_at IS NOT NULL AND (released_at IS NULL
+                    OR admitted_at>statement_timestamp()-make_interval(secs=>:mw))""",
                     worker=self.worker_id,
                     scope=self.scope,
                     gw=global_cfg["window_seconds"],
                     sw=cfg["window_seconds"],
+                    mw=max(global_cfg["window_seconds"], cfg["window_seconds"]),
                 )
                 if (
                     counts["active"] >= global_cfg["max_active"]

@@ -838,3 +838,93 @@ def test_four_replicas_75_team_admission_and_source_limits():
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
+    """Historical pruning must preserve permits and the longer independent window."""
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        worker = GenerationV23Worker(svc, FakeProvider(store), scope="text")
+        try:
+            scope = await seed(db, team, "WINDOW_TEST")
+            for i in range(3):
+                await svc.create_text(scope, uuid4(), f"Window {i}", "Test", {})
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET
+                max_active=2,worker_max_active=2,
+                max_starts=CASE WHEN scope='text' THEN 1 ELSE 10 END,
+                window_seconds=CASE WHEN scope='text' THEN 120 ELSE 30 END""",
+                )
+            first = await worker.claim()
+            assert first is not None
+            assert await worker.mark_sent(first, worker.payload(first))
+            await worker.observe(
+                first,
+                "failed",
+                {
+                    "requestId": str(first.id),
+                    "state": "failed",
+                    "errorCode": "GENERATION_FAILED",
+                    "errorMessage": "Confirmed test failure.",
+                },
+            )
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log SET
+                admitted_at=clock_timestamp()-interval '80 seconds',
+                created_at=clock_timestamp()-interval '80 seconds'
+                WHERE id=:id""",
+                    id=first.id,
+                )
+            # Outside the global window, but still a released start in text's 120s window.
+            assert await worker.claim() is None
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log SET
+                admitted_at=clock_timestamp()-interval '130 seconds',
+                created_at=clock_timestamp()-interval '130 seconds'
+                WHERE id=:id""",
+                    id=first.id,
+                )
+            second = await worker.claim()
+            assert second is not None and second.id != first.id
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_execute_log SET
+                admitted_at=clock_timestamp()-interval '130 seconds',
+                created_at=clock_timestamp()-interval '130 seconds'
+                WHERE id=:id""",
+                    id=second.id,
+                )
+                await run(c, "UPDATE workshop.job_runtime_config SET max_active=1")
+            # The old, still unresolved permit must count even outside both windows.
+            assert await worker.claim() is None
+            assert await worker.mark_sent(second, worker.payload(second))
+            await worker.observe(
+                second,
+                "failed",
+                {
+                    "requestId": str(second.id),
+                    "state": "failed",
+                    "errorCode": "GENERATION_FAILED",
+                    "errorMessage": "Confirmed test failure.",
+                },
+            )
+            third = await worker.claim()
+            assert third is not None and third.id not in {first.id, second.id}
+        finally:
+            await cleanup(db, [team])
+            async with db.transaction() as c:
+                await run(c, "UPDATE workshop.job_runtime_config SET window_seconds=60")
+            await db.dispose()
+
+    asyncio.run(scenario())
