@@ -29,3 +29,13 @@ Production still requires official admin identity, bounded archive/Render
 adapter and immutable storage adapter binding, actual GLB/URDF/ZIP/7z fixture
 verification, private preview reads, plus an explicit policy to manage
 incomplete drafts and orphaned files. No production route is mounted.
+
+When composing the staged app, explicitly opt into this exact upload URL with
+`enable_robot_upload=True` and mount its router. Other routes retain the
+64 KiB JSON-only cap. Multipart wire verification checks the actual byte
+count, content length, footer, part names/counts and header/field ceilings
+before replay to FastAPI. It spools to disk and replays in 64 KiB chunks;
+two concurrent uploads per app bound disk, parsing and downstream activity.
+The validator still receives one complete file buffer (max 32 MiB) and an
+environment-appropriate temporary disk budget and timeouts remain rollout
+requirements. Storage and Render adapters are intentionally not configured.

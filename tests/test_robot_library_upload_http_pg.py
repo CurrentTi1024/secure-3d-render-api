@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from io import BytesIO
 from uuid import uuid4
 
@@ -7,6 +6,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from test_postgresql_expand import alembic
 from test_robot_library_read_http_pg import seed
+from test_stage_app_pg import ORIGIN, reader, writer
 
 from workshop_api.db import AsyncDatabase, DatabaseProfile
 from workshop_api.robot_library_upload import (
@@ -19,6 +19,8 @@ from workshop_api.robot_library_upload import (
 )
 from workshop_api.routes.common_config import VerifiedConfigPrincipal
 from workshop_api.routes.robot_library_upload import create_robot_library_upload_router
+from workshop_api.stage_app import create_stage_app
+from workshop_api.stage_multipart import MAX_MULTIPART_BYTES
 
 pytest_plugins = ("test_postgresql_expand",)
 
@@ -54,11 +56,7 @@ class ControlledStorage:
             raise RobotStorageConflict()
 
 
-def test_draft_partial_storage_retry_publish_unlist(db_urls, monkeypatch, tmp_path):
-    monkeypatch.setenv("LOCAL_DEMO", "1")
-    monkeypatch.setenv("WORKER_TOKEN", "unused-config-test-token")
-    monkeypatch.setenv("DATA_ROOT", str(tmp_path))
-    from workshop_api.main import create_app
+def test_draft_partial_storage_retry_publish_unlist(db_urls):
 
     dsn, url = db_urls
     alembic(url, "upgrade", "head")
@@ -72,18 +70,11 @@ def test_draft_partial_storage_retry_publish_unlist(db_urls, monkeypatch, tmp_pa
     def verified():
         return identity
 
-    @asynccontextmanager
-    async def lifespan(_):
-        try:
-            yield
-        finally:
-            await db.dispose()
-
-    app = create_app()
-    app.router.lifespan_context = lifespan
-    app.include_router(create_robot_library_upload_router(service, verified))
+    router = create_robot_library_upload_router(service, verified)
+    app = create_stage_app(db, origin=ORIGIN, verified_reader=reader, verified_editor=writer,
+                           additional_routers=(router,), enable_robot_upload=True)
     url = "/api/robot-library-admin/v1/"
-    with TestClient(app) as client:
+    with TestClient(app, headers={"x-workshop": "1", "origin": ORIGIN}) as client:
         request_id = str(uuid4())
         fields = {"request_id": request_id, "vendor_id": vendor, "category_id": category,
                   "model_name": "包裝整合", "reference_url": "https://example.test/model"}
@@ -109,7 +100,7 @@ def test_draft_partial_storage_retry_publish_unlist(db_urls, monkeypatch, tmp_pa
         upload(422, reference_url="https://user:password@example.test/model")
         upload(422, content=b"invalid")
         assert not storage.files
-        upload(503)
+        upload(503, 503)
         assert len(storage.files) == 3
         mutate("publish", 409)
         validation.color = 2
@@ -133,3 +124,67 @@ def test_draft_partial_storage_retry_publish_unlist(db_urls, monkeypatch, tmp_pa
         with psycopg.connect(dsn) as pg:
             pg.execute("UPDATE common_configs SET is_active=false WHERE id=%s", (vendor,))
         mutate("publish", 422)
+
+
+def test_stage_multipart_boundary_is_path_local_and_actually_counts_wire_bytes(db_urls):
+    import pytest
+
+    _, url = db_urls
+    alembic(url, "upgrade", "head")
+    db = AsyncDatabase(url, DatabaseProfile(pool_size=1, max_overflow=0), allow_local_plaintext=True)
+    validation = ControlledValidator()
+    service = RobotLibraryUploader(db, bucket="private-catalog", storage=ControlledStorage(),
+                                   validator=validation)
+    router = create_robot_library_upload_router(
+        service, lambda: VerifiedConfigPrincipal("ops", True))
+    opts = {"origin": ORIGIN, "verified_reader": reader, "verified_editor": writer}
+    with pytest.raises(ValueError, match="must be mounted"):
+        create_stage_app(db, **opts, enable_robot_upload=True)
+    path = "/api/robot-library-admin/v1/upload"
+    headers = {"x-workshop": "1", "origin": ORIGIN}
+    disabled = create_stage_app(db, **opts, additional_routers=(router,))
+    with TestClient(disabled, headers=headers) as client:
+        response = client.post(path, files={"model": ("x.glb", b"abc")})
+        assert response.status_code == 415
+    app = create_stage_app(db, **opts, additional_routers=(router,), enable_robot_upload=True)
+    with TestClient(app, headers=headers) as client:
+        assert client.post(path, json={}).status_code == 415
+        assert client.post(path, content=b"file", headers={
+            "content-type": "multipart/form-data"
+        }).status_code == 415
+        assert client.post(path, content=b"not multipart", headers={
+            "content-type": "multipart/form-data; boundary=valid"
+        }).status_code == 400
+        assert client.post(path, content=b"--x\r\nContent-Disposition: form-data; name=foo\r\n\r\n",
+                           headers={"content-type": "multipart/form-data; boundary=x"}).status_code == 400
+        assert client.post(path + "2", files={"model": ("x", b"x")}).status_code == 415
+        assert client.post("/api/system/v1/ready", files={"model": ("x", b"x")}).status_code == 415
+        assert client.post("/api/system/v1/ready", json={}).status_code == 200
+        assert client.post(path, files={"model": ("x", b"x")},
+                           headers={"origin": "https://forged.invalid"}).status_code == 401
+        assert client.post(path, files={"model": ("x", b"x")},
+                           headers={"x-workshop": "0"}).status_code == 401
+        assert client.post(path, files={"model": ("x", b"x")},
+                           headers={"content-encoding": "gzip"}).status_code == 415
+        assert client.post(path, data={"model_name": "a" * 2049},
+                           files={"model": ("x", b"x")}).status_code == 413
+        assert client.post(path, files=[("model", ("x", b"x")), ("model", ("y", b"y"))]).status_code == 400
+        assert client.post(path, files={"model": ("x" * 4097, b"x")}).status_code == 413
+        assert client.post(path, files={"model": ("x", b"x")},
+                           headers={"content-length": "1"}).status_code == 400
+        assert client.post(path, content=b"", headers={
+            "content-type": "multipart/form-data; boundary=b",
+            "content-length": str(MAX_MULTIPART_BYTES + 1),
+        }).status_code == 413
+
+        def large_payload():
+            yield b'--b\r\nContent-Disposition: form-data; name="model"; filename="x"\r\n\r\n'
+            chunk = b"A" * (1024 * 1024)
+            for _ in range(33):
+                yield chunk
+            yield b"\r\n--b--\r\n"
+
+        assert client.post(path, content=large_payload(), headers={
+            "content-type": "multipart/form-data; boundary=b", "content-length": "1",
+        }).status_code == 413
+        assert validation.calls == 0
