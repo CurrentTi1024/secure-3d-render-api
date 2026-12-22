@@ -7,11 +7,13 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from botocore.exceptions import ClientError
 from test_postgresql_expand import alembic
 from test_robot_library_import import render_client  # noqa: F401
 from test_robot_library_read_http_pg import seed
+from test_stage_app_pg import ORIGIN, reader, writer
 
 from workshop_api.atomic_s3 import S3Limits, sdk_client
 from workshop_api.common_config import VerifiedConfigAdmin
@@ -23,6 +25,9 @@ from workshop_api.robot_library_upload import (
     RobotStorageConflict,
     RobotStorageUnavailable,
 )
+from workshop_api.routes.common_config import VerifiedConfigPrincipal
+from workshop_api.routes.robot_library_preview import create_robot_library_preview_router
+from workshop_api.stage_app import create_stage_app
 
 pytest_plugins = ("test_postgresql_expand",)
 
@@ -197,6 +202,20 @@ def test_live_catalog_render_postgres_and_minio(db_urls, render_client):  # noqa
                 await service.publish(admin, ident)
             admin_s3.put_object(Bucket=bucket, Key=preview_key, Body=preview, ContentType="image/png")
             assert (await service.publish(admin, ident)).status == "published"
+            preview_router = create_robot_library_preview_router(
+                db, store, lambda: VerifiedConfigPrincipal("verified-member"),
+            )
+            app = create_stage_app(db, origin=ORIGIN, verified_reader=reader, verified_editor=writer,
+                                   additional_routers=(preview_router,))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN,
+                                          headers={"x-workshop": "1", "origin": ORIGIN}) as web:
+                endpoint = "/api/robot-library/v1/preview"
+                request = {"assetId": str(ident), "view": "front"}
+                result = await web.post(endpoint, json=request)
+                assert result.status_code == 200 and result.headers["content-type"] == "image/png"
+                assert result.content == preview
+                await service.unlist(admin, ident)
+                assert (await web.post(endpoint, json=request)).json()["code"] == 404
             body = admin_s3.get_object(Bucket=bucket, Key=f"{prefix}/model.7z")["Body"]
             try:
                 assert body.read() == orig

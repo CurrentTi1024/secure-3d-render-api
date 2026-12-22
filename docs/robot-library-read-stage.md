@@ -18,3 +18,17 @@ and write, upload, preview and download interfaces are not part of this route.
 - No storage keys, hashes, preview object names, or uploader identities are
   returned. External links are optional HTTP(S) references; the server does
   not fetch them. Any later preview endpoint must authorize each model lookup.
+
+### Protected six-view images
+
+Opt in to `create_robot_library_preview_router(db, scoped_store, verified_identity)`.
+`POST /api/robot-library/v1/preview` takes `{"assetId":"UUID","view":"front"}`;
+views are `front|back|left|right|top|bottom`. Success is `image/png` binary
+with private/no-store and nosniff. Failures use the ordinary API envelope.
+Only verified readers and provisioned, published models qualify; even a global
+administrator cannot use this route to preview drafts or unlisted models.
+The server alone derives canonical storage coordinates, reads the digest
+manifest and requested view, validates exact bytes and actual PNG format,
+then rechecks the database publication snapshot. No model, key, URL or storage
+credentials are served. The client can fetch six single views and cancel
+requests it no longer needs; it must revoke transient Blob URLs on close.

@@ -73,23 +73,31 @@ def _rig(raw):
     return raw
 
 
+def verify_catalog_png(data: bytes):
+    """Verify bounded, nonempty, single-frame native catalog PNG bytes."""
+    if not 24 <= len(data) <= MAX_VIEW or not data.startswith(_PNG):
+        raise ValueError("Invalid catalog preview PNG.")
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            if image.size != _VIEW_SIZE or image.n_frames != 1:
+                raise ValueError("Invalid catalog preview dimensions or frame count.")
+            image.verify()
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            image.load()
+            if image.mode != "RGBA" or image.getchannel("A").getextrema()[1] == 0:
+                raise ValueError("The catalog preview has no visible content.")
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid catalog preview PNG.") from exc
+
+
 def _view_png(encoded):
     if not isinstance(encoded, str) or len(encoded) > ((MAX_VIEW + 2) // 3) * 4:
         raise invalid_render()
     try:
         data = base64.b64decode(encoded, validate=True)
-        if not 24 <= len(data) <= MAX_VIEW or not data.startswith(_PNG):
-            raise invalid_render()
-        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            if image.size != _VIEW_SIZE or image.n_frames != 1:
-                raise invalid_render()
-            image.verify()
-        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            image.load()
-            if image.mode != "RGBA" or image.getchannel("A").getextrema()[1] == 0:
-                raise invalid_render()
+        verify_catalog_png(data)
         return data
-    except (binascii.Error, OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+    except (binascii.Error, ValueError):
         raise invalid_render() from None
 
 

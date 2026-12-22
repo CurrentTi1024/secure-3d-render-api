@@ -19,6 +19,7 @@ from workshop_api.atomic_s3 import (
     _storage_error,
 )
 from workshop_api.generated_delivery import Blob, ObjectDigestConflict
+from workshop_api.robot_library_import import verify_catalog_png
 from workshop_api.robot_library_upload import (
     _MIME,
     _SLUG,
@@ -129,7 +130,30 @@ class RobotLibraryS3Store(_ImmutableS3):
         await self._catalog_call(self._complete, prefix, model_key, leaf[6:],
                                  source_checksum, source_size, preview_keys)
 
-    def _complete(self, prefix, model_key, fmt, digest, size, preview_keys, deadline):
+    async def read_published_preview(self, *, bucket: str, model_key: str, source_checksum: str,
+                                     view: str) -> bytes:
+        _key_budget(model_key)
+        prefix, leaf = model_key.rsplit("/", 1)
+        if (bucket != self._bucket or not leaf.startswith("model.")
+                or view not in VIEWS or not isinstance(source_checksum, str)
+                or not _DIGEST.fullmatch(source_checksum)):
+            raise RobotStorageConflict("Preview is outside the allowed Robot Library image scope.")
+        return await self._catalog_call(self._preview, prefix, leaf[6:], source_checksum, view)
+
+    def _preview(self, prefix, fmt, digest, view, deadline):
+        manifest = self._manifest(prefix, fmt, digest, deadline)
+        actual, data = self._read(f"{prefix}/previews/{view}.png", deadline, retain=True)
+        if actual != manifest["previews"][view]:
+            raise ObjectDigestConflict("Robot Library stored preview digest differs.")
+        data = bytes(data)
+        try:
+            verify_catalog_png(data)
+        except ValueError:
+            raise StorageIncompatible("Robot Library stored preview is invalid.") from None
+        _check_time(deadline)
+        return data
+
+    def _manifest(self, prefix, fmt, digest, deadline):
         manifest_key = f"{prefix}/{_MANIFEST}"
         _, raw = self._read(manifest_key, deadline, retain=True)
         try:
@@ -143,12 +167,17 @@ class RobotLibraryS3Store(_ImmutableS3):
                 raise ValueError
             if not isinstance(spec["previews"], dict) or set(spec["previews"]) != set(VIEWS):
                 raise ValueError
-            checks = {preview_keys[name]: value for name, value in spec["previews"].items()}
-            checks.update({f"{prefix}/{name}": value for name, value in spec["render_artifacts"].items()})
-            if any(not isinstance(value, str) or not _DIGEST.fullmatch(value) for value in checks.values()):
+            digests = (*spec["previews"].values(), *spec["render_artifacts"].values())
+            if any(not isinstance(value, str) or not _DIGEST.fullmatch(value) for value in digests):
                 raise ValueError
         except (ValueError, RecursionError, UnicodeError):
             raise StorageIncompatible("Robot Library manifest does not match the required artifacts.") from None
+        return spec
+
+    def _complete(self, prefix, model_key, fmt, digest, size, preview_keys, deadline):
+        spec = self._manifest(prefix, fmt, digest, deadline)
+        checks = {preview_keys[name]: value for name, value in spec["previews"].items()}
+        checks.update({f"{prefix}/{name}": value for name, value in spec["render_artifacts"].items()})
         checks[model_key] = digest
         for key, expected in checks.items():
             actual, _ = self._read(key, deadline, expected_length=size if key == model_key else None)
@@ -165,7 +194,7 @@ class RobotLibraryS3Store(_ImmutableS3):
             size = result.get("ContentLength")
             if (_status(result) != 200 or body is None or type(size) is not int or not 0 < size <= limit
                     or (expected_length is not None and size != expected_length)
-                    or result.get("ContentType") != media):
+                    or result.get("ContentType") != media or bool(result.get("ContentEncoding"))):
                 raise StorageIncompatible("Robot Library object metadata cannot be verified.")
             checksum = hashlib.sha256()
             chunks = bytearray() if retain else None
