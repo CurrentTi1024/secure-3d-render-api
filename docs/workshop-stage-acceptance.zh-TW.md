@@ -7,10 +7,10 @@
 | 範圍 | 已測條件 | 結果 |
 |---|---|---|
 | API 完整 regression（含舊入口） | fded3ad；實際隔離 PG 19.0 beta、舊與新 loopback Render，VTK 9.7.3 / Mesa EGL llvmpipe；測試 AI / 身分 | 165 passed, 6 skipped, 4 subtests；34.94 s |
-| Windows PG＋MinIO | 準確驗證 tree 324f752a608a5e696a6a2b97b699ee45bf4f164e；PG 16.16、開發版 MinIO DEVELOPMENT.GOGET；真實 S3 條件寫入與讀回 | 21 passed；11.55 s；無正式 AI |
+| Windows PG＋MinIO | 準確驗證 tree 324f752a608a5e696a6a2b97b699ee45bf4f164e；PG 16.16、開發版 MinIO DEVELOPMENT.GOGET；真實 S3 條件寫入與讀回 | 21 passed；11.55 s；無正式 AI。另兩客戶端同舊 ETag：200 / 412，讀回成功寫入者 bytes（只驗 CAS，未實作 overwrite） |
 | Render | 39dd247，實際 Uvicorn / VTK EGL llvmpipe；僅互動 POST，不加入 PG job | 88 passed；5.48 s |
 | 前端 | 871e39f 後獨立修正 ef653ad；Axios、18 語系 key 覆蓋、Production build，實際 Chromium（API stub） | 29 unit PASS、Chromium PASS |
-| 前端 → PG | API 7f517a0，FE c102a64；真實 Chromium、Vite 同源代理、Uvicorn、PG；圖片與登入為測試替身 | 真 HTTP 51 個回應；隊伍隔離、六視角、決策、提交與重試 PASS。fded3ad/871e39f 另驗模型清單、軟刪和 demo 路由 |
+| 前端 → PG | API 7f517a0，FE c102a64；真實 Chromium、Vite 同源代理、Uvicorn、PG；圖片與登入為測試替身 | 真 HTTP 51 個回應；隊伍隔離、六視角、決策、提交與重試 PASS。fded3ad/ef653ad 最新實測 55 個生成 HTTP 回應及模型清單、軟刪和 demo 路由；真 PG 保留刪除資料列 |
 
 上述數量有重疊，不可相加當作獨立測試總數；PG19 測試版與 MinIO 開發版不是正式環境版本承諾。CPU GPU 百萬面壓測仍需正式資源與真實模型。
 

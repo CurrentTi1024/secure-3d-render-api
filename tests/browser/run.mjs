@@ -119,6 +119,43 @@ try {
   await page.goto(origin + "/tasks/" + ids.alphaFailed[0]);
   await page.getByRole("button", { name: "重新提交", exact: true }).click();
   await page.getByText("SINGLE-Failed: 排隊中", { exact: true }).waitFor();
+  await page.goto(origin + "/models");
+  await page.getByText("SINGLE-EFEM", { exact: true }).waitFor();
+  assert.equal(await page.getByText("SINGLE-Beta-Saved", { exact: true }).count(), 0);
+  await page.getByLabel("搜尋").fill("no matching model");
+  await page.getByRole("button", { name: "搜尋", exact: true }).click();
+  await page.getByText("暫無已儲存模型", { exact: true }).waitFor();
+  await page.getByLabel("搜尋").fill("efem");
+  await page.getByRole("button", { name: "搜尋", exact: true }).click();
+  const remove = page.getByRole("button", { name: "刪除模型: SINGLE-EFEM", exact: true });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  await remove.waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await page.getByText("暫無已儲存模型", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText("暫無已儲存模型", { exact: true }).waitFor();
+  await page.goto(origin + "/models?teamId=beta");
+  await page.getByText("SINGLE-Beta-Saved", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "刪除模型: SINGLE-Beta-Saved", exact: true }).count(), 0);
+  const assetDeny = await page.request.post(origin + "/api/assets/v1/delete?teamId=beta", {
+    data: { assetId: ids.betaSaved[1] }, headers: { "x-workshop": "1" },
+  });
+  assert.equal((await assetDeny.json()).code, 403);
+  run(env.WORKSHOP_TEST_PYTHON, ["-c", `
+import os
+import psycopg
+with psycopg.connect(os.environ["WORKSHOP_PHASE1_TEST_DSN"]) as conn:
+    for asset, deleted in (("${ids.alphaSave[1]}", True), ("${ids.betaSaved[1]}", False)):
+        assert conn.execute(
+            "SELECT state, deleted_at IS NOT NULL FROM assets WHERE id=%s", (asset,)
+        ).fetchone() == ("saved", deleted)
+  `], api);
+  const demo = await page.goto(origin + "/workshop-live-demo.html");
+  assert.equal(demo.status(), 200);
+  assert.equal(new URL(page.url()).pathname, "/workshop-live-demo.html");
+  assert.match(await page.title(), /Robotic Workshop/);
   assert(calls.every((c) => c.method === "POST"));
   assert(calls.some((c) => c.path === "submit" && c.status === 200));
   assert(calls.some((c) => c.path === "retry" && c.status === 200));

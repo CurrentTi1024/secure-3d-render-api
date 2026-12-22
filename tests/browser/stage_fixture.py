@@ -1,5 +1,6 @@
 """Test-only subprocess for loopback Chromium integration; not a deployment entry point."""
 import asyncio
+import hashlib
 import io
 import ipaddress
 import json
@@ -16,6 +17,7 @@ from workshop_api.common_config import CommonConfigService
 from workshop_api.db import AsyncDatabase
 from workshop_api.db_schema import job_execution_logs, job_runtime_config, team_workspaces
 from workshop_api.generation_queue import Delivery, GenerationQueue
+from workshop_api.generation_review import GenerationReview
 from workshop_api.routes.common_config import (
     VerifiedConfigPrincipal,
     create_common_config_router,
@@ -90,10 +92,18 @@ async def seed(db, preview):
             stream = io.BytesIO()
             Image.new("RGB", (16 + i, 16), (i * 30, 80, 150)).save(stream, format="PNG")
             preview.blobs[views[view]] = stream.getvalue()
-        await queue.delivery_succeeded(claim, a.id, Delivery(255, "fixture-checksum", views))
+        fixture_model = b"synthetic model receipt; no model bytes served"
+        await queue.delivery_succeeded(claim, a.id, Delivery(
+            len(fixture_model), hashlib.sha256(fixture_model).hexdigest(), views,
+        ))
         return str(job), str(a.id)
 
+    beta_saved = await create(OTHER, "SINGLE-Beta-Saved", "succeeded")
+    await GenerationReview(db).decide(
+        workspace_id=OTHER, job_id=UUID(beta_saved[0]), expected_attempt=1, action="save",
+    )
     return {
+        "betaSaved": beta_saved,
         "alphaSave": await create(HOME, "SINGLE-EFEM", "succeeded"),
         "alphaDiscard": await create(HOME, "SINGLE-Discard", "succeeded"),
         "alphaFailed": await create(HOME, "SINGLE-Failed", "failed"),
