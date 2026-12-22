@@ -84,3 +84,8 @@ POST /api/assemblies/v1/source 為同一個未正式掛載的編輯器路由，�
 沒有現成 metadata 的生成結果，只在使用者進入編輯器提出請求後使用私有 Render
 inspect（原生模型先轉換並取 rig），不是 AI Worker 的任何階段。跨隊、未發佈、
 已刪除或授權撤離不得讀取。絕不回傳原始檔、儲存位置或下載網址。
+
+組裝結果相簿可選擇掛載 POST /api/assemblies/v1/saved-preview（assetId、view）。
+僅回傳同隊已儲存且未軟刪除的原生組裝 PNG。讀取前後驗證資料列和六向標準鍵，
+以預覽 manifest 核對原組裝摘要、視角的圖片長度、格式、摘要及尺寸，不呼叫 Render，
+也不讀模型檔。匯入的組裝模型依原匯入相簿端點檢視。該路由未預設掛載。
