@@ -1,253 +1,37 @@
 <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Image2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
-*{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main><div class="banner"><span class="tag">V2.4 开发候选</span> · 14 POST · 9 PG 表 · 七视角 · Callback 防重与异步对账<br><span class="small">基于 V2.3 main f6fc63e；未变更生产 Runtime。完整内容与同版本 OpenAPI JSON 配套。页内 Mermaid 源码保留以便编辑。</span></div><nav><a href="#v2.3-v2.4">0. V2.3 → V2.4 变更总览</a><a href="#section">1. 模块职责与公共规范</a><a href="#section-6">2. 完整状态与时序</a><a href="#image2cad-service7">3. Image2CAD Service：7 个接口</a><a href="#workshop-backend7-6-1-callback">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</a><a href="#section-8">5. 嵌套数据结构及验证边界</a><a href="#v2.4">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</a><a href="#v2.4-1">7. 迁移与联合验收（V2.4 冻结前）</a></nav><h1 id="image2cad-v2.4">Image2CAD 开发接口规范 · V2.4</h1>
-<p>2026-12-24 ｜ HTTP API v1 ｜ 联合评审／开发候选（未切换正式服务）</p>
+*{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main><div class="banner"><span class="tag">V2.4 已完成五轮联合设计评审</span> · 14 POST · 9 PG 表 · 七视角 · Callback 异步生成<br><span class="small">设计准入，运行时代码与真实服务联合验收尚未完成。同版本 Markdown／OpenAPI 与评审记录一并维护；四张离线技术图保留 Mermaid 源码。</span></div><nav><a href="#h6">0. V2.3 → V2.4 变更总览</a><a href="#h24">1. 模块职责与公共规范</a><a href="#h106">2. 完整状态与时序</a><a href="#h257">3. Image2CAD Service：7 个接口</a><a href="#h899">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</a><a href="#h1634">5. 嵌套数据结构及验证边界</a><a href="#h1745">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</a><a href="#h1851">7. 迁移与联合验收（V2.4 冻结前）</a></nav><h1 id="h1">Image2CAD 开发接口规范 · V2.4</h1>
+<p>2026-12-24 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）</p>
 <p><strong>结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。</strong> 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。V2.3 原稿保留；本稿仅是 V2.4 设计与联调契约，现有 V2.3 main 不代表已实现 V2.4。</p>
-<h2 id="v2.3-v2.4">0. V2.3 → V2.4 变更总览</h2>
-<table>
-<thead>
-<tr>
-<th>项目</th>
-<th>V2.3 已验证本机实现</th>
-<th>V2.4 变更</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>执行</td>
-<td>POST execute；PG Worker 主动查 provider receipt</td>
-<td>execute 快速受理；先取得平台原子启动授权，模型后台推理</td>
-</tr>
-<tr>
-<td>状态</td>
-<td>POST reconstruction/receipt</td>
-<td>删除此接口；模型 POST job/callback（claim、可选 running、delivering、succeeded/failed）</td>
-</tr>
-<tr>
-<td>跨 Pod</td>
-<td>模型侧需共享持久执行记录</td>
-<td>不要求模型 PG；每个 Pod 本地限额，PG 原子 claim 确定唯一执行者</td>
-</tr>
-<tr>
-<td>计量</td>
-<td>执行记录 admission、released、全域／类别／Worker 约束</td>
-<td>保留逻辑配额；扩充同一执行日志的当前分发字段，PG 配置行保存限流窗口，明确区分预占、已授权、不确定、释放</td>
-</tr>
-<tr>
-<td>BUSY</td>
-<td>上游不可用语义尚未区分</td>
-<td>明确未受理才安全退回；同 requestId、新 dispatchId、退避，不无限循环</td>
-</tr>
-<tr>
-<td>恢复</td>
-<td>receipt 轮询、可选精确重放</td>
-<td>PG claim 与 fence 消除未授权迟到任务；已授权等待回调；异常才读指定 MinIO 终态标记</td>
-</tr>
-<tr>
-<td>存储</td>
-<td>指定 GLB+6 PNG</td>
-<td>GLB+7 PNG（六正交＋iso），追加一个私有 receipt.json（不展示给用户）</td>
-</tr>
-<tr>
-<td>部署</td>
-<td>Workshop 三独立容器，历史默认 4 replicas</td>
-<td>三容器不新增；各 Deployment replicas、类别及全域并发由配置决定，4 只是举例</td>
-</tr>
-<tr>
-<td>其余</td>
-<td>分割、视频会话、权限、模型审核、Render</td>
-<td>延续原接口与安全边界；任务中心预览枚举新增 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调</td>
-</tr>
-</tbody>
-</table>
+<h2 id="h6">0. V2.3 → V2.4 变更总览</h2>
+<p><strong>设计原则：最小必要设计，生产级可靠性。</strong> 优先复用现有架构与表结构；只引入对业务、并发一致性、安全或故障恢复有明确必要性的字段、接口及组件。每项新增复杂性必须有可验证的功能、边界和测试，不用省略异常处理来换取表面精简。</p>
+<table><thead><tr><th>项目</th><th>V2.3 已验证本机实现</th><th>V2.4 变更</th></tr></thead><tbody><tr><td>执行</td><td>POST execute；PG Worker 主动查 provider receipt</td><td>execute 快速受理；先取得平台原子启动授权，模型后台推理</td></tr><tr><td>状态</td><td>POST reconstruction/receipt</td><td>删除此接口；模型 POST job/callback（claim、可选 running、delivering、succeeded/failed）</td></tr><tr><td>跨 Pod</td><td>模型侧需共享持久执行记录</td><td>不要求模型 PG；每个 Pod 本地限额，PG 原子 claim 确定唯一执行者</td></tr><tr><td>计量</td><td>执行记录 admission、released、全域／类别／Worker 约束</td><td>保留逻辑配额；扩充同一执行日志的当前分发字段，PG 配置行保存限流窗口，明确区分预占、已授权、不确定、释放</td></tr><tr><td>BUSY</td><td>上游不可用语义尚未区分</td><td>明确未受理才安全退回；同 requestId、新 dispatchId、退避，不无限循环</td></tr><tr><td>恢复</td><td>receipt 轮询、可选精确重放</td><td>PG claim 与 fence 消除未授权迟到任务；已授权等待回调；异常才读指定 MinIO 终态标记</td></tr><tr><td>存储</td><td>指定 GLB+6 PNG</td><td>GLB+7 PNG（六正交＋iso），追加一个私有 receipt.json（不展示给用户）</td></tr><tr><td>部署</td><td>Workshop 三独立容器，历史默认 4 replicas</td><td>三容器不新增；各 Deployment replicas、类别及全域并发由配置决定，4 只是举例</td></tr><tr><td>其余</td><td>分割、视频会话、权限、模型审核、Render</td><td>延续原接口与安全边界；任务中心预览枚举新增 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调</td></tr></tbody></table>
 <p><strong>升级性质：</strong> B、D 内部交互是 breaking change；不得让 V2.3 Worker 轮询已移除的 receipt。A 不变；C 调用路径不变，job/preview 的 view 新增 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。</p>
-<h2 id="section">1. 模块职责与公共规范</h2>
-<h3 id="section-1">1.1 模块定位</h3>
+<h2 id="h24">1. 模块职责与公共规范</h2>
+<h3 id="h26">1.1 模块定位</h3>
 <p>Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交 PNG＋一张等角 PNG 检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，关闭分割会话后仍能提交已确认的完整输入。Text2CAD 的<strong>生成入口</strong>独立定义，但任务查询、重试、审核为工作台的公共任务模块。本文七视角交付改动先明确适用于 V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约确认。</p>
-<table>
-<thead>
-<tr>
-<th>模块</th>
-<th>负责方</th>
-<th>关键交付</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>交互分割</td>
-<td>Image2CAD Service（模型团队）</td>
-<td>图片 mask；视频会话、追踪、16 帧自动选择</td>
-</tr>
-<tr>
-<td>确认生成</td>
-<td>Workshop Backend</td>
-<td>队伍权限、完整输入验收、MinIO 暂存、PG Job/Attempt</td>
-</tr>
-<tr>
-<td>执行重建</td>
-<td>Image Worker ＋ Image2CAD</td>
-<td>平台授予执行权、异步回调、八个指定对象和一个私有回执</td>
-</tr>
-<tr>
-<td>结果审核</td>
-<td>Workshop Backend</td>
-<td>七视角 PNG、保存或废弃、团队资产可见性</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>模块</th><th>负责方</th><th>关键交付</th></tr></thead><tbody><tr><td>交互分割</td><td>Image2CAD Service（模型团队）</td><td>图片 mask；视频会话、追踪、16 帧自动选择</td></tr><tr><td>确认生成</td><td>Workshop Backend</td><td>队伍权限、完整输入验收、MinIO 暂存、PG Job/Attempt</td></tr><tr><td>执行重建</td><td>Image Worker ＋ Image2CAD</td><td>平台授予执行权、异步回调、八个指定对象和一个私有回执</td></tr><tr><td>结果审核</td><td>Workshop Backend</td><td>七视角 PNG、保存或废弃、团队资产可见性</td></tr></tbody></table>
 <p><strong>不新增独立服务、Redis 或消息队列。</strong> Workshop Deployment 每个 Pod 仍可包含 Workshop API、Image/Video Worker、Text Worker 三个独立容器；各 Deployment 副本数由 Helm／K8s 环境配置，可扩缩容，不绑定 AI 副本。V2.4 保持 V2.3 九张 domain PG 表，不新增 dispatch 表；<code>generation_jobs</code> 仍是业务任务；<code>job_execute_log</code> 一行对应一次生成 attempt，增加当前分发 epoch/授权/回调信息及有界历史；<code>job_runtime_config</code> 增加持久限流时间窗口队列，BUSY 重排不丢失分发速率计数。使用 SQLAlchemy async + asyncpg、Alembic migration。Image2CAD、Text2CAD 和 Render 仍是外部服务；Render 不被生成 Worker 调用。Text2CAD 的生成契约独立签署，未确认前保留旧 adapter；公共配额仍由同一 PG 控制，不自动把已有 Text2CAD 切成新 provider 协议。</p>
-<h3 id="http">1.2 HTTP、路径与调用通道</h3>
+<h3 id="h39">1.2 HTTP、路径与调用通道</h3>
 <p><strong>业务接口全部 POST，禁止 GET。</strong> 路径沿用此份 V2.1 已约定的 <code>/api/v1/{module}/{function}</code>，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ <code>/api/v1</code>，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C 路径不变；C 仅增加 iso 预览枚举与可用视角元数据。不得混用 V2.3 provider receipt 与 V2.4 callback。</p>
-<table>
-<thead>
-<tr>
-<th>通道</th>
-<th>调用关系</th>
-<th>认证与网络边界</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>A（6 个）</td>
-<td>浏览器 → 官网同源网关 → Image2CAD 交互接口</td>
-<td>暂不校验 Authorization；不转发工作台 Token</td>
-</tr>
-<tr>
-<td>B（1 个）</td>
-<td>Image Worker → Image2CAD execute</td>
-<td>不要求浏览器 Authorization；仅内网精确路由，浏览器不可访问</td>
-</tr>
-<tr>
-<td>C（6 个）</td>
-<td>浏览器 → 官网同源网关 → Workshop Backend</td>
-<td>必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍</td>
-</tr>
-<tr>
-<td>D（1 个）</td>
-<td>Image2CAD → Workshop 内部 job/callback</td>
-<td>同事配置固定 Workshop 私网 Origin；仅可信模型 workload 可访问，不使用浏览器 Token</td>
-</tr>
-</tbody>
-</table>
-<p>开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。</p>
-<h3 id="section-2">1.3 序列化／幂等／传输</h3>
-<ul>
-<li>JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400，格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。</li>
-<li>multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 <code>application/json</code> 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。</li>
-<li>同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。</li>
-<li>文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。</li>
-</ul>
-<h3 id="http-axios">1.4 统一响应、HTTP 和前端 Axios</h3>
+<table><thead><tr><th>通道</th><th>调用关系</th><th>认证与网络边界</th></tr></thead><tbody><tr><td>A（6 个）</td><td>浏览器 → 官网同源网关 → Image2CAD 交互接口</td><td>暂不校验 Authorization；不转发工作台 Token</td></tr><tr><td>B（1 个）</td><td>Image Worker → Image2CAD execute</td><td>不要求浏览器 Authorization；仅内网精确路由，浏览器不可访问</td></tr><tr><td>C（6 个）</td><td>浏览器 → 官网同源网关 → Workshop Backend</td><td>必填 Authorization: Bearer &lt;token&gt;；由可信身份解析真实操作者及队伍</td></tr><tr><td>D（1 个）</td><td>Image2CAD → Workshop 内部 job/callback</td><td>同事配置固定 Workshop 私网 Origin；仅可信模型 workload 可访问，不使用浏览器 Token</td></tr></tbody></table>
+<p>开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。内部入口必须由可信 workload 身份区分来源（Image 与未来 Text），以 PG attempt 实际 sourceType 核验授权；可通过 mTLS/受控网关身份断言或独立的私网入口身份实现，不信任客户端自报来源。K8s NetworkPolicy 是 L3/L4，不能单独限制 HTTP URI 或在共享 listener 证明来源；D 使用受保护的内部 listener/ingress 或 mTLS 代理，NetworkPolicy 仅允许指定 namespace/workload label（受控 service account 对应）的请求到该代理，限制直接 Pod/Service 访问；代理剥离客户端伪造的身份和转发头后注入认证身份，应用只信真实可信代理。公共网关精确拒绝 D/B 路由，receipt_v23 的 attempt 拒绝 D。必须实测直接访问、伪造头/身份和跨来源 callback 拒绝。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。</p>
+<h3 id="h52">1.3 序列化／幂等／传输</h3>
+<ul><li>JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（V2.3 实际 handler 仍返回业务422，V2.4 实现时须明确修正并测试），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。</li><li>multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 <code>application/json</code> 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。</li><li>同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。</li><li>文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。</li></ul>
+<h3 id="h59">1.4 统一响应、HTTP 和前端 Axios</h3>
 <p>除 job/preview 的成功 PNG 外，业务处理成功或失败一律 HTTP 200 application/json，只有 code、message、data 三个顶层字段。成功 code=0、message=&quot;Success&quot;、data=规定对象；非零失败 code、英文 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将 HTTP 200 理解为生成成功。</p>
-<table>
-<thead>
-<tr>
-<th>层级</th>
-<th>值</th>
-<th>含义/前端动作</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>HTTP 非 200</td>
-<td>400/401/404/405/413/415/429/500/502/503/504</td>
-<td>Axios error 原始 message 统一 error toast；401 走登录流程，429 退避</td>
-</tr>
-<tr>
-<td>业务 403/404</td>
-<td>权限或不可见</td>
-<td>warning 后停止读取；敏感对象可统一 not found</td>
-</tr>
-<tr>
-<td>业务 409</td>
-<td>版本/状态/幂等冲突</td>
-<td>warning，刷新详情，不用新 requestId 自动重试</td>
-</tr>
-<tr>
-<td>业务 410</td>
-<td>会话或原输入已过期</td>
-<td>退出不可恢复阶段或重新选择素材</td>
-</tr>
-<tr>
-<td>业务 422</td>
-<td>参数、输入、模型、Mask 无效</td>
-<td>修正后发起合适的新操作</td>
-</tr>
-<tr>
-<td>业务 429/503</td>
-<td>暂不可用</td>
-<td>退避，幂等操作相同 requestId</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>层级</th><th>值</th><th>含义/前端动作</th></tr></thead><tbody><tr><td>HTTP 非 200</td><td>400/401/404/405/413/415/429/500/502/503/504</td><td>Axios error 原始 message 统一 error toast；401 走登录流程，429 退避</td></tr><tr><td>业务 403/404</td><td>权限或不可见</td><td>warning 后停止读取；敏感对象可统一 not found</td></tr><tr><td>业务 409</td><td>版本/状态/幂等冲突</td><td>warning，刷新详情，不用新 requestId 自动重试</td></tr><tr><td>业务 410</td><td>会话或原输入已过期</td><td>退出不可恢复阶段或重新选择素材</td></tr><tr><td>业务 422</td><td>参数、输入、模型、Mask 无效</td><td>修正后发起合适的新操作</td></tr><tr><td>业务 429/503</td><td>暂不可用</td><td>退避，幂等操作相同 requestId</td></tr></tbody></table>
 <p>Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP response.message，否则 Axios error.message；HTTP 200 JSON code != 0 → warning，展示后端英文 message，不二次翻译；code=0 → 解包 data。业务 403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview 请求 responseType=blob，若 Content-Type=application/json 先解 Blob 再走同一规则，不能把错误 JSON 当 PNG。成功 PNG 加 Cache-Control: private, no-store、nosniff；创建/替换 Blob URL 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出 requestId、jobId、状态、时延/大小及错误码，不输出 Token、模型、点集或原片。</p>
-<h3 id="section-3">1.5 初始资源与超时预算</h3>
+<h3 id="h74">1.5 初始资源与超时预算</h3>
 <p>以下是<strong>拟定的可执行初始预算</strong>，发布时与模型部署环境、Render 接收上限、网关实测共同确认；不是已测吞吐承诺。二进制字节上限按未压缩请求/响应计，避免 gzip 绕过。</p>
-<table>
-<thead>
-<tr>
-<th>对象</th>
-<th>初始上限/行为</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>图片</td>
-<td>JPEG/PNG，20 MiB；校正后宽、高各≤8192，总像素≤16,777,216</td>
-</tr>
-<tr>
-<td>视频</td>
-<td>MP4/WebM，200,000,000 bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap</td>
-</tr>
-<tr>
-<td>单 Mask</td>
-<td>原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars</td>
-</tr>
-<tr>
-<td>视频传播</td>
-<td>16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分</td>
-</tr>
-<tr>
-<td>批量 Mask</td>
-<td>最多30帧且响应 JSON≤8 MiB；可提前截止，由 nextStart 推进</td>
-</tr>
-<tr>
-<td>job/create multipart</td>
-<td>整体≤250,000,000 bytes；先验元数据、后流式接收 file，禁止堆积到 Python heap。初始 API 每 Pod 同时最多2个上传处理，拒绝排满时 HTTP429/503；实际容量测试后调参</td>
-</tr>
-<tr>
-<td>输出 GLB</td>
-<td>生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制</td>
-</tr>
-<tr>
-<td>七视角 PNG</td>
-<td>每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型</td>
-</tr>
-<tr>
-<td>视频 Session</td>
-<td>空闲 10 min 回收；传播进行时有界续期，设置绝对生命周期和最大活跃会话，不无限驻留</td>
-</tr>
-<tr>
-<td>分割/传播</td>
-<td>初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确 connect/read/overall timeout、按真实体验调整</td>
-</tr>
-<tr>
-<td>Worker</td>
-<td>全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认 15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节</td>
-</tr>
-<tr>
-<td>用户轮询</td>
-<td>任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI</td>
-</tr>
-</tbody>
-</table>
-<h3 id="section-4">1.6 上传缓冲、部署资源与发布前验收</h3>
+<table><thead><tr><th>对象</th><th>初始上限/行为</th></tr></thead><tbody><tr><td>图片</td><td>JPEG/PNG，20 MiB；校正后宽、高各≤8192，总像素≤16,777,216</td></tr><tr><td>视频</td><td>MP4/WebM，200,000,000 bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap</td></tr><tr><td>单 Mask</td><td>原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars</td></tr><tr><td>视频传播</td><td>16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分</td></tr><tr><td>批量 Mask</td><td>最多30帧且响应 JSON≤8 MiB；可提前截止，由 nextStart 推进</td></tr><tr><td>job/create multipart</td><td>整体≤250,000,000 bytes；先验元数据、后流式接收 file，禁止堆积到 Python heap。初始 API 每 Pod 同时最多2个上传处理，拒绝排满时 HTTP429/503；实际容量测试后调参</td></tr><tr><td>输出 GLB</td><td>生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制</td></tr><tr><td>七视角 PNG</td><td>每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型</td></tr><tr><td>视频 Session</td><td>空闲 10 min 回收；传播进行时有界续期，设置绝对生命周期和最大活跃会话，不无限驻留</td></tr><tr><td>分割/传播</td><td>初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确 connect/read/overall timeout、按真实体验调整</td></tr><tr><td>Worker</td><td>全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认 15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节</td></tr><tr><td>用户轮询</td><td>任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI</td></tr></tbody></table>
+<h3 id="h93">1.6 上传缓冲、部署资源与发布前验收</h3>
 <p>每请求原件/结构化 selection 与 HTTP multipart parser 的额外占用均必须计入限制。建议先做流式 spoolfile，文件部分只保留有限小缓冲（例如每流 1 MiB），大文件使用专用磁盘 emptyDir 而非内存；原件写入前先验证元数据与队伍，逐 chunk hash/计数后再解析，解码也有界。以 2 个上传/Pod、请求最大 250 MB 估计，最少原始缓冲约 500 MB；考虑解码临时文件、副本、清理重启释放及安全余量，初始专用临时空间 ≥1 GiB/Pod（现有 128 MiB /tmp 不足），最终以实测磁盘峰值重新配置；所有其他服务对解码缓存分别限制。必须独立限制 multipart field bytes/数量、头长度、并发与总临时字节。空间不足或达到并发上限时在创建 attempt 之前拒绝，不泄露上游异常；清理失败要监控。服务器实际支持的媒体容量取网关、API、模型与 Render 所有真实限额的最小可验值，不能只调一个上限。</p>
-<h3 id="section-5">1.7 时间、坐标和输入完整性</h3>
+<h3 id="h97">1.7 时间、坐标和输入完整性</h3>
 <p>图片方向经 EXIF 校正；归一化 x/y 基于校正后有效像素矩形，原点左上，0≤x,y≤1，至少一个正点，完整点集。二值 mask 背景 0、目标 255，不含原图内容。实际 PNG 完整解码并验证像素值及尺寸，生成 mask 必须非空，预览追踪丢失允许全黑。</p>
 <p>视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按 revision 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频 Session。后台可验证文件对应性与数据结构，但在会话已经关闭且未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。</p>
 <p><strong>视频会话跨 Pod 独立验收：</strong> A 的 upload/segment/propagate/masks/close 仍按 videoId、revision 工作。生成 Callback 不解决视频交互会话的路由；若会话驻留某个 Pod 内存，模型团队必须通过可验证的会话路由或共享会话存储保证 videoId 连续，不能依赖普通 K8s Service 随机分流。会话所在 Pod 已失效时返回明确 410 并重新上传，不静默伪造会话；图片接口无会话。保持 A API 既有请求字段不变。</p>
-<h2 id="section-6">2. 完整状态与时序</h2>
-<h3 id="callback">2.1 浏览器到生成：非同步 Callback</h3>
+<h2 id="h106">2. 完整状态与时序</h2>
+<h3 id="h108">2.1 浏览器到生成：非同步 Callback</h3>
 <figure class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 2437" role="img" aria-label="时序图" font-family="Arial,Microsoft YaHei,sans-serif"><defs><marker id="arrow1" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#375e8a"/></marker></defs><line x1="55.0" x2="55.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="1.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="55.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">F</text><text x="55.0" y="47" text-anchor="middle" fill="white" font-size="10">Browser</text><line x1="261.0" x2="261.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="207.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="261.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">P</text><text x="261.0" y="47" text-anchor="middle" fill="white" font-size="10">Workshop API</text><line x1="467.0" x2="467.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="413.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="467.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">DB</text><text x="467.0" y="47" text-anchor="middle" fill="white" font-size="10">PostgreSQL</text><line x1="673.0" x2="673.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="619.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="673.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">W</text><text x="673.0" y="47" text-anchor="middle" fill="white" font-size="10">Image Worker</text><line x1="879.0" x2="879.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="825.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="879.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">S</text><text x="879.0" y="47" text-anchor="middle" fill="white" font-size="10">Image2CAD Pod A..N</text><line x1="1085.0" x2="1085.0" y1="60" y2="2423" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="1031.0" y="10" width="108" height="50" rx="8" fill="#204e7f"/><text x="1085.0" y="31" text-anchor="middle" fill="white" font-size="13" font-weight="bold">M</text><text x="1085.0" y="47" text-anchor="middle" fill="white" font-size="10">MinIO</text><rect x="14" y="78" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="95" font-size="13" font-weight="bold" fill="#2a4c72">alt image</text><text x="467.0" y="130" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST image/segment</text><line x1="55.0" x2="879.0" y1="152" y2="152" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="467.0" y="182" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">width height maskBase64</text><line x1="879.0" x2="55.0" y1="204" y2="204" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><rect x="14" y="218" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="235" font-size="13" font-weight="bold" fill="#2a4c72">else video</text><text x="467.0" y="270" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST video/upload</text><line x1="55.0" x2="879.0" y1="292" y2="292" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="467.0" y="322" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST video/segment</text><line x1="55.0" x2="879.0" y1="344" y2="344" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="467.0" y="374" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST video/propagate</text><line x1="55.0" x2="879.0" y1="396" y2="396" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="467.0" y="426" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">revision selected 16 or reason</text><line x1="879.0" x2="55.0" y1="448" y2="448" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><text x="467.0" y="478" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST video/masks on demand</text><line x1="55.0" x2="879.0" y1="500" y2="500" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="467.0" y="530" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST video/close</text><line x1="55.0" x2="879.0" y1="552" y2="552" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="566" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="583" font-size="13" font-weight="bold" fill="#2a4c72">end</text><text x="158.0" y="618" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/create (file +</text><text x="158.0" y="634" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">selection)</text><line x1="55.0" x2="261.0" y1="656" y2="656" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="673.0" y="686" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">verified source and selection</text><line x1="261.0" x2="1085.0" y1="708" y2="708" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="364.0" y="738" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">queued, attempt 1</text><line x1="261.0" x2="467.0" y1="760" y2="760" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="158.0" y="790" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">JobResult queued</text><line x1="261.0" x2="55.0" y1="812" y2="812" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><text x="570.0" y="842" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">reserve within</text><text x="570.0" y="858" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">global/source/worker</text><text x="570.0" y="874" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">limits</text><line x1="673.0" x2="467.0" y1="896" y2="896" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="776.0" y="926" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST</text><text x="776.0" y="942" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">reconstruction/execute</text><text x="776.0" y="958" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">(requestId,dispatchId)</text><line x1="673.0" x2="879.0" y1="980" y2="980" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="994" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="1011" font-size="13" font-weight="bold" fill="#2a4c72">alt local generation slot unavailable</text><text x="776.0" y="1046" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">code0 state=busy (no</text><text x="776.0" y="1062" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">claim/no work)</text><line x1="879.0" x2="673.0" y1="1084" y2="1084" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><text x="570.0" y="1114" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">CAS close ungranted</text><text x="570.0" y="1130" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">dispatch, backoff queued</text><line x1="673.0" x2="467.0" y1="1152" y2="1152" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="1166" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="1183" font-size="13" font-weight="bold" fill="#2a4c72">else local slot available</text><text x="570.0" y="1218" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/callback event=claim</text><line x1="879.0" x2="261.0" y1="1240" y2="1240" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="364.0" y="1270" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">atomic grant current</text><text x="364.0" y="1286" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">dispatch to one</text><text x="364.0" y="1302" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">executionId</text><line x1="261.0" x2="467.0" y1="1324" y2="1324" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="570.0" y="1354" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">committed grant ACK</text><line x1="261.0" x2="879.0" y1="1376" y2="1376" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><text x="776.0" y="1406" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">accepted (quick, no wait</text><text x="776.0" y="1422" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">for generation)</text><line x1="879.0" x2="673.0" y1="1444" y2="1444" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><rect x="14" y="1458" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="1475" font-size="13" font-weight="bold" fill="#2a4c72">Note over S: start exactly once after grant; background GPU work</text><text x="982.0" y="1510" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">read verified input, run</text><text x="982.0" y="1526" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">reconstruction</text><line x1="879.0" x2="1085.0" y1="1548" y2="1548" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="1562" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="1579" font-size="13" font-weight="bold" fill="#2a4c72">opt actual GPU computation finished before delivery</text><text x="570.0" y="1614" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">callback delivering</text><line x1="879.0" x2="261.0" y1="1636" y2="1636" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="364.0" y="1666" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">release logical AI permit</text><text x="364.0" y="1682" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">exactly once</text><line x1="261.0" x2="467.0" y1="1704" y2="1704" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="1718" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="1735" font-size="13" font-weight="bold" fill="#2a4c72">end</text><text x="982.0" y="1770" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">write GLB + seven PNG to</text><text x="982.0" y="1786" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">assigned keys</text><line x1="879.0" x2="1085.0" y1="1808" y2="1808" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="982.0" y="1838" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">final receipt.json</text><text x="982.0" y="1854" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">conditional create</text><line x1="879.0" x2="1085.0" y1="1876" y2="1876" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="570.0" y="1906" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">callback succeeded (manifest) or failed</text><line x1="879.0" x2="261.0" y1="1928" y2="1928" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="364.0" y="1958" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">commit terminal</text><text x="364.0" y="1974" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">event/release if still</text><text x="364.0" y="1990" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">held</text><line x1="261.0" x2="467.0" y1="2012" y2="2012" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="570.0" y="2042" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">committed ACK</text><line x1="261.0" x2="879.0" y1="2064" y2="2064" stroke="#375e8a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow1)"/><text x="879.0" y="2094" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">verify eight original objects</text><line x1="673.0" x2="1085.0" y1="2116" y2="2116" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="570.0" y="2146" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">pending_review only after</text><text x="570.0" y="2162" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">all verified</text><line x1="673.0" x2="467.0" y1="2184" y2="2184" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><rect x="14" y="2198" width="1112" height="24" rx="5" fill="#e8f0fa"/><text x="30" y="2215" font-size="13" font-weight="bold" fill="#2a4c72">end</text><text x="158.0" y="2250" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/list/detail</text><text x="158.0" y="2266" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">(read PG)</text><line x1="55.0" x2="261.0" y1="2288" y2="2288" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="158.0" y="2318" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/preview</text><line x1="55.0" x2="261.0" y1="2340" y2="2340" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/><text x="158.0" y="2370" text-anchor="middle" font-size="13" fill="#1b3556" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/decide</text><line x1="55.0" x2="261.0" y1="2392" y2="2392" stroke="#375e8a" stroke-width="1.6" marker-end="url(#arrow1)"/></svg><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">sequenceDiagram
     participant F as Browser
     participant P as Workshop API
@@ -318,7 +102,7 @@
         end
     end</pre></details></figure>
 <p><strong>重点：</strong> Worker 的 HTTP 请求短时结束后可处理其他调度事务，逻辑 AI 名额仍由 PG 持有；没有 1:1 Worker／AI Pod 绑定。生成的执行所有权由 Workshop PG 授权，不由 K8s IP 或 Worker 内存决定。</p>
-<h3 id="section-7">2.2 分发、权威状态及名额（不是用户审核状态）</h3>
+<h3 id="h188">2.2 分发、权威状态及名额（不是用户审核状态）</h3>
 <figure class="diagram"><table><thead><tr><th>当前状态</th><th>触发</th><th>下一状态</th></tr></thead><tbody><tr><td><b>[*]</b></td><td>→ </td><td><b>queued</b></td></tr><tr><td><b>queued</b></td><td>→ atomic reserve dispatchId</td><td><b>dispatching</b></td></tr><tr><td><b>dispatching</b></td><td>→ BUSY or revoke ungranted epoch</td><td><b>queued</b></td></tr><tr><td><b>dispatching</b></td><td>→ callback claim CAS</td><td><b>granted</b></td></tr><tr><td><b>dispatching</b></td><td>→ ACK unknown</td><td><b>reconciling</b></td></tr><tr><td><b>reconciling</b></td><td>→ atomic fence proves no grant</td><td><b>queued</b></td></tr><tr><td><b>reconciling</b></td><td>→ grant already exists</td><td><b>granted</b></td></tr><tr><td><b>granted</b></td><td>→ start exactly once</td><td><b>running</b></td></tr><tr><td><b>granted</b></td><td>→ confirmed no start or stopped</td><td><b>failed</b></td></tr><tr><td><b>running</b></td><td>→ actual GPU released</td><td><b>delivering</b></td></tr><tr><td><b>running</b></td><td>→ compute and delivery done</td><td><b>succeeded</b></td></tr><tr><td><b>running</b></td><td>→ authoritative stop</td><td><b>failed</b></td></tr><tr><td><b>delivering</b></td><td>→ </td><td><b>succeeded</b></td></tr><tr><td><b>delivering</b></td><td>→ </td><td><b>failed</b></td></tr><tr><td><b>succeeded</b></td><td>→ </td><td><b>verifying</b></td></tr><tr><td><b>verifying</b></td><td>→ all 8 verified</td><td><b>pending_review</b></td></tr><tr><td><b>verifying</b></td><td>→ confirmed invalid delivery</td><td><b>failed</b></td></tr><tr><td><b>pending_review</b></td><td>→ </td><td><b>saved</b></td></tr><tr><td><b>pending_review</b></td><td>→ </td><td><b>discarded</b></td></tr></tbody></table><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">stateDiagram-v2
     [*] --&gt; queued
     queued --&gt; dispatching: atomic reserve dispatchId
@@ -339,250 +123,25 @@
     verifying --&gt; failed: confirmed invalid delivery
     pending_review --&gt; saved
     pending_review --&gt; discarded</pre></details></figure>
-<table>
-<thead>
-<tr>
-<th>内部状态 / 事件</th>
-<th>AI 占用</th>
-<th>定义和处理</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>queued</td>
-<td>否</td>
-<td>未分发或<strong>已证明</strong>未授权的旧分发关闭，等待 due_at。</td>
-</tr>
-<tr>
-<td>dispatching</td>
-<td>是（预占）</td>
-<td>当前 dispatchId 已保留，允许模型申请 claim；HTTP ACK 不代表生成完成。</td>
-</tr>
-<tr>
-<td>claim/granted</td>
-<td>是</td>
-<td>Workshop PG 原子指定唯一 executionId，确定授权，不能由其他 Pod 重领。模型只有收到肯定授权且在原本地执行上下文中仍持有锁，才可提交实际推理。</td>
-</tr>
-<tr>
-<td>running</td>
-<td>是</td>
-<td>推理开始（running callback 可选；无可靠进度则不返回 progress）。</td>
-</tr>
-<tr>
-<td>delivering</td>
-<td>否</td>
-<td>模型团队证明该任务所有需 GPU/限制计算资源的计算确已结束，实际释放本地生成锁。文件上传尚可继续。若不能明确分离计算与交付，不发 delivering，等终态再释放。</td>
-</tr>
-<tr>
-<td>succeeded/failed</td>
-<td>否</td>
-<td>权威终态，不再计算或写入；succeeded 交付八个指定对象，failed 提供错误码且资源已经释放。已释放不重复释放。</td>
-</tr>
-<tr>
-<td>reconciling / unknown</td>
-<td>视原许可而定</td>
-<td>观测/内部对账，不是模型可主动宣告的终态。已经授权/不能确认的保留名额；没有授权时可在同一数据库锁下撤销旧 dispatchId 后释放。已确认 delivering 则不会重新占用。</td>
-</tr>
-<tr>
-<td>verifying</td>
-<td>否</td>
-<td>平台核验八件真实对象，待存储状态只在核验成功后出现。</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>内部状态 / 事件</th><th>AI 占用</th><th>定义和处理</th></tr></thead><tbody><tr><td>queued</td><td>否</td><td>未分发或<strong>已证明</strong>未授权的旧分发关闭，等待 due_at。</td></tr><tr><td>dispatching</td><td>是（预占）</td><td>当前 dispatchId 已保留，允许模型申请 claim；HTTP ACK 不代表生成完成。</td></tr><tr><td>claim/granted</td><td>是</td><td>Workshop PG 原子指定唯一 executionId，确定授权，不能由其他 Pod 重领。模型只有收到肯定授权且在原本地执行上下文中仍持有锁，才可提交实际推理。</td></tr><tr><td>running</td><td>是</td><td>推理开始（running callback 可选；无可靠进度则不返回 progress）。</td></tr><tr><td>delivering</td><td>否</td><td>模型团队证明该任务所有需 GPU/限制计算资源的计算确已结束，实际释放本地生成锁。文件上传尚可继续。若不能明确分离计算与交付，不发 delivering，等终态再释放。</td></tr><tr><td>succeeded/failed</td><td>否</td><td>权威终态，不再计算或写入；succeeded 交付八个指定对象，failed 提供错误码且资源已经释放。已释放不重复释放。</td></tr><tr><td>reconciling / unknown</td><td>视原许可而定</td><td>观测/内部对账，不是模型可主动宣告的终态。已经授权/不能确认的保留名额；没有授权时可在同一数据库锁下撤销旧 dispatchId 后释放。已确认 delivering 则不会重新占用。</td></tr><tr><td>verifying</td><td>否</td><td>平台核验八件真实对象，待存储状态只在核验成功后出现。</td></tr></tbody></table>
 <p>终态、delivering 不可逆；失联或 Worker lease 到期<strong>不代表 GPU 已释放</strong>。按当前 attempt、dispatchId、executionId、事件幂等及更新状态比较执行 CAS。收到 delivering/succeeded/failed 的有效 callback 即可按权威事件释放一次名额，不要求先收到 execute accepted 或 running。只有已授权且同一执行者能证明实际资源已释放的失败才可终态化；授权 Pod 突然死亡、没有任何终态证据时不自动释放、新建 attempt 或假定已失败。已确证的失败仍可由用户按既有 retry 创建新 attempt。运行中浏览器离开不取消生成。</p>
-<h3 id="phase">2.3 工作台业务 phase 与并发</h3>
+<h3 id="h226">2.3 工作台业务 phase 与并发</h3>
 <p>浏览器仍使用 V2.3 的八种公开 phase，不暴露 dispatchId、executionId、receiptKey 或内部诊断。初次上传失败 attemptNo=0 等既有语义不变：</p>
-<table>
-<thead>
-<tr>
-<th>公开 phase</th>
-<th style="text-align: right;">attemptNo</th>
-<th>映射</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>uploading / upload_failed</td>
-<td style="text-align: right;">0</td>
-<td>原件上传与完整性校验</td>
-</tr>
-<tr>
-<td>queued</td>
-<td style="text-align: right;">≥1</td>
-<td>未开始分发；明确 BUSY 或已撤销未授权分发后的重排</td>
-</tr>
-<tr>
-<td>running</td>
-<td style="text-align: right;">≥1</td>
-<td>正在分发、已授权运行、未知对账、交付或平台核验</td>
-</tr>
-<tr>
-<td>pending_review</td>
-<td style="text-align: right;">≥1</td>
-<td>八件对象实际完整通过验证后</td>
-</tr>
-<tr>
-<td>failed</td>
-<td style="text-align: right;">≥1</td>
-<td>权威执行失败或已确认的交付失败；不能仅凭网络超时</td>
-</tr>
-<tr>
-<td>saved / discarded</td>
-<td style="text-align: right;">≥1</td>
-<td>用户审核决定，原有幂等及不可逆规则</td>
-</tr>
-</tbody>
-</table>
-<p><strong>准确定义：</strong> AI 活跃名额 = <code>job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL</code>。包含 dispatching、granted、running、未确认是否受理/结束的对账，<strong>不是 COUNT(status='running')</strong>；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 <code>FOR UPDATE SKIP LOCKED</code> 领取到期 queued，写当前 attempt 的分发 epoch，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。</p>
-<h3 id="minio">2.4 MinIO 协议：模型团队只使用平台指定的完整键</h3>
-<p jobId="" requestId="">平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG 验证，实际键由平台分配，Model Service 不解析权限。input.bucket,mediaKey,selectionKey,mediaSha256,selectionSha256 明确给定；output.bucket,modelKey,views.front/back/left/right/top/bottom/iso 是八个完整、互不相同的结果 key；新增 <code>output.receiptKey</code> 为同一执行的独立私有终态回执键（在 jobs//attempts//receipt.json，和可能覆盖的资产目录分离），仍由平台完整指定，<strong>不传 prefix、不让模型自行推导</strong>。示例沿用 V2.1 目录形状（平台可在不改变接口字段的前提下调整）；一个 attempt 使用预先保留唯一 asset ID，重试新 attempt 新输出键，旧执行不能写新键。模型只读当次输入，输出采用 If-None-Match: * 条件创建；同键已有时必须读取实际对象并比较 SHA-256、长度、类型，完全相同才算幂等成功，否则停止并核对，绝不无条件覆盖。模型在同一已授权执行上下文内保存拟交付 manifest，部分写入可在 delivering 按原 manifest 补齐，不得无条件覆盖。成功的终态回执必须在八件已完成后以 If-None-Match:* 写在指定 receiptKey，再发成功 callback；已写的同内容重复可验 SHA 后视为幂等。失败在停止计算及所有写入后也写终态回执，再发失败 callback；若 MinIO 本身不可用，可在权威停止后直接发送 failed callback，并记录告警（若两者均失联则平台继续保留未释放名额）。终态不再写八个结果对象。Receipt JSON 大小≤64 KiB，内容等于终态 Callback 请求体（无外层 envelope），requestId/dispatchId/executionId/event/manifest 全核对；永不将回执展示为第九个结果文件。禁止从上游任意自报 bucket/key 发起读取，仅允许已分配的私有 bucket 和键。服务凭据由部署 Secret 配置，MinIO least privilege 仅授予模型服务所需私有路径读写权；任意用户输入不得直接获得对象权限，凭据不进 API 请求或日志。平台读回验证 size、SHA、MIME、GLB 2.0 真实结构/资源与引用合法性（不止魔数；仅允许内嵌 BIN/bufferView，禁止外部 URI、网络/本地文件加载，结构/顶点/纹理/解码资源限制按 Render 真实加载验收）、7 PNG 完整解码及约定坐标方向；仅对象存在/ETag/上游自报 succeeded 不足以验收。相同视角内容允许在对称模型中真实相同；<strong>八个 key 必须不同</strong>，不能按像素哈希是否不同来判断视角正确。方向约定必须双方用同一个不对称已知模型实测。以实际 Render GLB 世界坐标为准：+X 右、+Y 上、+Z 前（Front 相机位于 +Z 侧）。GLB 原生 Y-up 保持不变；URDF ROS Z-up 到 GLB 世界采用 (x,y,z) → (x,z,-y)，仅进行一次坐标变换，禁止不同组件重复翻转。相机位置为目标中心沿下表轴方向偏移，向目标中心看、正交投影、同一尺寸边界和 padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 camera-up 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB 发给浏览器。</p>
-<table>
-<thead>
-<tr>
-<th>view</th>
-<th>相机所在工作台轴</th>
-<th>相机 up</th>
-<th>图像向右对应轴</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>front</td>
-<td>+Z</td>
-<td>+Y</td>
-<td>+X</td>
-</tr>
-<tr>
-<td>back</td>
-<td>-Z</td>
-<td>+Y</td>
-<td>-X</td>
-</tr>
-<tr>
-<td>left</td>
-<td>-X</td>
-<td>+Y</td>
-<td>+Z</td>
-</tr>
-<tr>
-<td>right</td>
-<td>+X</td>
-<td>+Y</td>
-<td>-Z</td>
-</tr>
-<tr>
-<td>top</td>
-<td>+Y</td>
-<td>-Z</td>
-<td>+X</td>
-</tr>
-<tr>
-<td>bottom</td>
-<td>-Y</td>
-<td>-Z</td>
-<td>-X</td>
-</tr>
-<tr>
-<td>iso</td>
-<td>+X,+Y,+Z 等角（方向向量 (1,1,1) 归一化）</td>
-<td>+Y 在观察平面的投影（不平行 forward）</td>
-<td>按 forward × up，正交、同一目标中心和边界留白</td>
-</tr>
-</tbody>
-</table>
-<p jobId="" uploadFence="" uploadOwner="" opId="">上传阶段临时私有数据用 requestId+digest+upload_fence 控制，未完整不得入队。Workshop 对 normalized name/sourceType/selection SHA 与媒体 SHA 计算服务端指纹；selectionSha256 是最终持久 UTF-8 JSON 的真实字节 SHA-256，不要求浏览器计算跨语言 canonical JSON；模型读取后验证字节值。浏览器声明媒体 SHA 不能替代服务器真实流式 SHA 计算。以随机 owner 和到期时间 + 单调 fence 认领上传，临时键按 jobs//input/-/source.ext 和 selection.json 隔离；上传完成通过 PG compare-and-set 检查 owner/fence/指纹且事务提交 input、attempt=1 和 queued，失败清理仅删除该 owner 拥有且 PG 未引用的临时键。相同内容重传可复用已验证文件，但旧 owner 的提交永远无效。失败原输入默认保留权威终止后24小时，执行/unknown/收集中不得清理；核验成功后可回收原生成输入，不删除保存的模型或既有组装引用。不得通过挂起对象创建永久可见的模型版本。资产保存后的编辑覆盖与 AI 初次生成是不同操作：对同一逻辑 assetId 以及同一资产目录的 candidate// 中的候选整套文件（GLB 或 URDF/model、所有依赖、尺寸/关节预设、assembly 数据及七视图）先完整校验，再通过 PG 一次 compare-and-set 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。</p>
-<h2 id="image2cad-service7">3. Image2CAD Service：7 个接口</h2>
-<table>
-<thead>
-<tr>
-<th>编号</th>
-<th>POST Endpoint</th>
-<th>通道</th>
-<th>用途</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>3.2.1</td>
-<td><code>/api/v1/image/segment</code></td>
-<td>A</td>
-<td>图片点选及修正</td>
-</tr>
-<tr>
-<td>3.2.2</td>
-<td><code>/api/v1/video/upload</code></td>
-<td>A</td>
-<td>视频上传与初始化</td>
-</tr>
-<tr>
-<td>3.2.3</td>
-<td><code>/api/v1/video/segment</code></td>
-<td>A</td>
-<td>视频关键帧点选及修正</td>
-</tr>
-<tr>
-<td>3.2.4</td>
-<td><code>/api/v1/video/propagate</code></td>
-<td>A</td>
-<td>双向传播及自动选择16帧</td>
-</tr>
-<tr>
-<td>3.2.5</td>
-<td><code>/api/v1/video/masks</code></td>
-<td>A</td>
-<td>按需读取预览 Mask 批次</td>
-</tr>
-<tr>
-<td>3.2.6</td>
-<td><code>/api/v1/video/close</code></td>
-<td>A</td>
-<td>主动释放视频会话</td>
-</tr>
-<tr>
-<td>3.2.7</td>
-<td><code>/api/v1/reconstruction/execute</code></td>
-<td>B</td>
-<td>快速受理；原 receipt 移除</td>
-</tr>
-</tbody>
-</table>
-<h3 id="post-apiv1imagesegment">3.2.1 · POST <code>/api/v1/image/segment</code> · 图片点选及修正</h3>
+<table><thead><tr><th>公开 phase</th><th>attemptNo</th><th>映射</th></tr></thead><tbody><tr><td>uploading / upload_failed</td><td>0</td><td>原件上传与完整性校验</td></tr><tr><td>queued</td><td>≥1</td><td>未开始分发；明确 BUSY 或已撤销未授权分发后的重排</td></tr><tr><td>running</td><td>≥1</td><td>正在分发、已授权运行、未知对账、交付或平台核验</td></tr><tr><td>pending_review</td><td>≥1</td><td>八件对象实际完整通过验证后</td></tr><tr><td>failed</td><td>≥1</td><td>权威执行失败或已确认的交付失败；不能仅凭网络超时</td></tr><tr><td>saved / discarded</td><td>≥1</td><td>用户审核决定，原有幂等及不可逆规则</td></tr></tbody></table>
+<p><strong>准确定义：</strong> AI 活跃名额 = <code>job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL</code>。包含 dispatching、granted、running、未确认是否受理/结束的对账，<strong>不是 COUNT(status='running')</strong>；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 <code>FOR UPDATE SKIP LOCKED</code> 领取到期 queued，写当前 attempt 的分发 epoch、稳定不可变 execute_fingerprint，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。</p>
+<h3 id="h241">2.4 MinIO 协议：模型团队只使用平台指定的完整键</h3>
+<p>平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG 验证，实际键由平台分配，Model Service 不解析权限。input.bucket,mediaKey,selectionKey,mediaSha256,selectionSha256 明确给定；output.bucket,modelKey,views.front/back/left/right/top/bottom/iso 是八个完整、互不相同的结果 key；新增 <code>output.receiptKey</code> 为同一执行的独立私有终态回执键（在 jobs/{jobId}/attempts/{requestId}/receipt.json，和可能覆盖的资产目录分离），仍由平台完整指定，<strong>不传 prefix、不让模型自行推导</strong>。示例沿用 V2.1 目录形状（平台可在不改变接口字段的前提下调整）；一个 attempt 使用预先保留唯一 asset ID，重试新 attempt 新输出键，旧执行不能写新键。模型只读当次输入，输出采用 If-None-Match: * 条件创建；同键已有时必须读取实际对象并比较 SHA-256、长度、类型，完全相同才算幂等成功，否则停止并核对，绝不无条件覆盖。模型在同一已授权执行上下文内保存拟交付 manifest，部分写入可在 delivering 按原 manifest 补齐，不得无条件覆盖。成功的终态回执必须在八件已完成后以 If-None-Match:* 写在指定 receiptKey，再发成功 callback；已写的同内容重复可验 SHA 后视为幂等。失败在停止计算及所有写入后也写终态回执，再发失败 callback；若 MinIO 本身不可用，可在权威停止后直接发送 failed callback，并记录告警（若两者均失联则平台继续保留未释放名额）。终态不再写八个结果对象。Receipt JSON 大小≤64 KiB，内容等于终态 Callback 请求体（无外层 envelope），requestId/dispatchId/executionId/event/manifest 全核对；永不将回执展示为第九个结果文件。禁止从上游任意自报 bucket/key 发起读取，仅允许已分配的私有 bucket 和键。服务凭据由部署 Secret 配置，MinIO least privilege 分离模型 input-read/output-create 与 API 管理权限；不需要则禁止模型 List/Delete，禁止写编辑候选和非 AI 保存路径，支持时 IAM 强制条件写。静态 workload 凭据可能覆盖多个 attempt，不能靠 key 字符串独立实现逐 attempt 授权；模型是可信 workload，严格按分配键校验并经平台读取验证；任意用户输入不得直接获得对象权限，凭据不进 API 请求或日志。平台读回验证 size、SHA、MIME、GLB 2.0 真实结构/资源与引用合法性（不止魔数；仅允许内嵌 BIN/bufferView，禁止外部 URI、网络/本地文件加载，结构/顶点/纹理/解码资源限制按 Render 真实加载验收）、7 PNG 完整解码及约定坐标方向；仅对象存在/ETag/上游自报 succeeded 不足以验收。相同视角内容允许在对称模型中真实相同；<strong>八个 key 必须不同</strong>，不能按像素哈希是否不同来判断视角正确。方向约定必须双方用同一个不对称已知模型实测。以实际 Render GLB 世界坐标为准：+X 右、+Y 上、+Z 前（Front 相机位于 +Z 侧）。GLB 原生 Y-up 保持不变；URDF ROS Z-up 到 GLB 世界采用 (x,y,z) → (x,z,-y)，仅进行一次坐标变换，禁止不同组件重复翻转。相机位置为目标中心沿下表轴方向偏移，向目标中心看、正交投影、同一尺寸边界和 padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 camera-up 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB 发给浏览器。</p>
+<table><thead><tr><th>view</th><th>相机所在工作台轴</th><th>相机 up</th><th>图像向右对应轴</th></tr></thead><tbody><tr><td>front</td><td>+Z</td><td>+Y</td><td>+X</td></tr><tr><td>back</td><td>-Z</td><td>+Y</td><td>-X</td></tr><tr><td>left</td><td>-X</td><td>+Y</td><td>+Z</td></tr><tr><td>right</td><td>+X</td><td>+Y</td><td>-Z</td></tr><tr><td>top</td><td>+Y</td><td>-Z</td><td>+X</td></tr><tr><td>bottom</td><td>-Y</td><td>-Z</td><td>-X</td></tr><tr><td>iso</td><td>+X,+Y,+Z 等角（方向向量 (1,1,1) 归一化）</td><td>+Y 在观察平面的投影（不平行 forward）</td><td>按 forward × up，正交、同一目标中心和边界留白</td></tr></tbody></table>
+<p>上传阶段临时私有数据用 requestId+digest+upload_fence 控制，未完整不得入队。Workshop 对 normalized name/sourceType/selection SHA 与媒体 SHA 计算服务端指纹；selectionSha256 是最终持久 UTF-8 JSON 的真实字节 SHA-256，不要求浏览器计算跨语言 canonical JSON；模型读取后验证字节值。浏览器声明媒体 SHA 不能替代服务器真实流式 SHA 计算。以随机 owner 和到期时间 + 单调 fence 认领上传，临时键按 jobs/{jobId}/input/{uploadFence}-{uploadOwner}/source.ext 和 selection.json 隔离；上传完成通过 PG compare-and-set 检查 owner/fence/指纹且事务提交 input、attempt=1 和 queued，失败清理仅删除该 owner 拥有且 PG 未引用的临时键。相同内容重传可复用已验证文件，但旧 owner 的提交永远无效。失败原输入默认保留权威终止后24小时，执行/unknown/收集中不得清理；核验成功后可回收原生成输入，不删除保存的模型或既有组装引用。不得通过挂起对象创建永久可见的模型版本。资产保存后的编辑覆盖与 AI 初次生成是不同操作：对同一逻辑 assetId 以及同一资产目录的 candidate/{opId}/ 中的候选整套文件（GLB 或 URDF/model、所有依赖、尺寸/关节预设、assembly 数据及七视图）先完整校验，再通过 PG 一次 compare-and-set 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。</p>
+<h2 id="h257">3. Image2CAD Service：7 个接口</h2>
+<table><thead><tr><th>编号</th><th>POST Endpoint</th><th>通道</th><th>用途</th></tr></thead><tbody><tr><td>3.2.1</td><td><code>/api/v1/image/segment</code></td><td>A</td><td>图片点选及修正</td></tr><tr><td>3.2.2</td><td><code>/api/v1/video/upload</code></td><td>A</td><td>视频上传与初始化</td></tr><tr><td>3.2.3</td><td><code>/api/v1/video/segment</code></td><td>A</td><td>视频关键帧点选及修正</td></tr><tr><td>3.2.4</td><td><code>/api/v1/video/propagate</code></td><td>A</td><td>双向传播及自动选择16帧</td></tr><tr><td>3.2.5</td><td><code>/api/v1/video/masks</code></td><td>A</td><td>按需读取预览 Mask 批次</td></tr><tr><td>3.2.6</td><td><code>/api/v1/video/close</code></td><td>A</td><td>主动释放视频会话</td></tr><tr><td>3.2.7</td><td><code>/api/v1/reconstruction/execute</code></td><td>B</td><td>快速受理；原 receipt 移除</td></tr></tbody></table>
+<h3 id="h271">3.2.1 · POST <code>/api/v1/image/segment</code> · 图片点选及修正</h3>
 <p><strong>通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制</strong></p>
 <p>每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>points</code></td>
-<td>Point[]</td>
-<td>是</td>
-<td>项数≥1；项数≤64</td>
-</tr>
-<tr>
-<td><code>file</code></td>
-<td>binary</td>
-<td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>points</code></td><td>Point[]</td><td>是</td><td>项数≥1；项数≤64</td></tr><tr><td><code>file</code></td><td>binary</td><td>是</td><td>文件分段；示例 @xx 是文档表示，不是实际字符串</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;points&quot;: [
     {
@@ -592,40 +151,10 @@
     }
   ],
   &quot;file&quot;: &quot;@part.png&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>ImageMask</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>width</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>height</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>maskBase64</code></td>
-<td>string</td>
-<td>是</td>
-<td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>ImageMask</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>width</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>height</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>maskBase64</code></td><td>string</td><td>是</td><td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -633,117 +162,26 @@
     &quot;height&quot;: 2,
     &quot;maskBase64&quot;: &quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;At least one positive point is required.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1videoupload">3.2.2 · POST <code>/api/v1/video/upload</code> · 视频上传与初始化</h3>
+}</code></pre>
+<h3 id="h334">3.2.2 · POST <code>/api/v1/video/upload</code> · 视频上传与初始化</h3>
 <p><strong>通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制</strong></p>
 <p>真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>file</code></td>
-<td>binary</td>
-<td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>file</code></td><td>binary</td><td>是</td><td>文件分段；示例 @xx 是文档表示，不是实际字符串</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;file&quot;: &quot;@clip.mp4&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>VideoSession</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
-</tr>
-<tr>
-<td><code>width</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>height</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>frameCount</code></td>
-<td>integer</td>
-<td>是</td>
-<td>实际显示帧数；初始预算；≥1；≤18000</td>
-</tr>
-<tr>
-<td><code>framePtsUs</code></td>
-<td>integer[]</td>
-<td>是</td>
-<td>项数≥1；项数≤18000</td>
-</tr>
-<tr>
-<td><code>durationUs</code></td>
-<td>integer</td>
-<td>是</td>
-<td>初始最大显示时间 180 秒；≥1；≤180000000</td>
-</tr>
-<tr>
-<td><code>expiresAt</code></td>
-<td>string (date-time)</td>
-<td>是</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>frameRateMode</code></td>
-<td>constant / variable</td>
-<td>是</td>
-<td>真实解码时间轴类型；不得依平均 FPS 推算帧</td>
-</tr>
-<tr>
-<td><code>averageFps</code></td>
-<td>number</td>
-<td>条件/可选</td>
-<td>仅供显示的平均帧率，可省略；≥1e-06；≤240</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>VideoSession</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>videoId</code></td><td>string</td><td>是</td><td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td></tr><tr><td><code>width</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>height</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>frameCount</code></td><td>integer</td><td>是</td><td>实际显示帧数；初始预算；≥1；≤18000</td></tr><tr><td><code>framePtsUs</code></td><td>integer[]</td><td>是</td><td>项数≥1；项数≤18000</td></tr><tr><td><code>durationUs</code></td><td>integer</td><td>是</td><td>初始最大显示时间 180 秒；≥1；≤180000000</td></tr><tr><td><code>expiresAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>frameRateMode</code></td><td>constant / variable</td><td>是</td><td>真实解码时间轴类型；不得依平均 FPS 推算帧</td></tr><tr><td><code>averageFps</code></td><td>number</td><td>条件/可选</td><td>仅供显示的平均帧率，可省略；≥1e-06；≤240</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -774,69 +212,20 @@
     &quot;frameRateMode&quot;: &quot;constant&quot;,
     &quot;averageFps&quot;: 25
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Unsupported video format.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1videosegment">3.2.3 · POST <code>/api/v1/video/segment</code> · 视频关键帧点选及修正</h3>
+}</code></pre>
+<h3 id="h418">3.2.3 · POST <code>/api/v1/video/segment</code> · 视频关键帧点选及修正</h3>
 <p><strong>通道 A | application/json | 不要求 Authorization，按网络边界限制</strong></p>
 <p>首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
-</tr>
-<tr>
-<td><code>expectedRevision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>frameIndex</code></td>
-<td>integer</td>
-<td>是</td>
-<td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td>
-</tr>
-<tr>
-<td><code>points</code></td>
-<td>Point[]</td>
-<td>是</td>
-<td>项数≥1；项数≤64</td>
-</tr>
-<tr>
-<td><code>objectId</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>videoId</code></td><td>string</td><td>是</td><td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td></tr><tr><td><code>expectedRevision</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>frameIndex</code></td><td>integer</td><td>是</td><td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td></tr><tr><td><code>points</code></td><td>Point[]</td><td>是</td><td>项数≥1；项数≤64</td></tr><tr><td><code>objectId</code></td><td>string</td><td>条件/可选</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;videoId&quot;: &quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;,
   &quot;expectedRevision&quot;: 0,
@@ -848,10 +237,9 @@
       &quot;positive&quot;: true
     }
   ]
-}
-</code></pre>
+}</code></pre>
 <p><strong>修正示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;videoId&quot;: &quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;,
   &quot;expectedRevision&quot;: 1,
@@ -864,52 +252,10 @@
     }
   ],
   &quot;objectId&quot;: &quot;O1&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>VideoHit</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>objectId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>width</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>height</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>mask</code></td>
-<td>FrameMask</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>VideoHit</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>objectId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>width</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>height</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>mask</code></td><td>FrameMask</td><td>是</td><td>见业务规则</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -923,113 +269,28 @@
       &quot;maskBase64&quot;: &quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;
     }
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Mask revision changed.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1videopropagate-16">3.2.4 · POST <code>/api/v1/video/propagate</code> · 双向传播及自动选择16帧</h3>
+}</code></pre>
+<h3 id="h513">3.2.4 · POST <code>/api/v1/video/propagate</code> · 双向传播及自动选择16帧</h3>
 <p><strong>通道 A | application/json | 不要求 Authorization，按网络边界限制</strong></p>
 <p>单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
-</tr>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>objectId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>videoId</code></td><td>string</td><td>是</td><td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td></tr><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>objectId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;videoId&quot;: &quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;,
   &quot;objectId&quot;: &quot;O1&quot;,
   &quot;revision&quot;: 1
-}
-</code></pre>
-<p><strong>成功 data：<code>Propagation</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>frameCount</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤18000</td>
-</tr>
-<tr>
-<td><code>validFrameCount</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤18000</td>
-</tr>
-<tr>
-<td><code>canGenerate</code></td>
-<td>boolean</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>selected</code></td>
-<td>FrameMask[]</td>
-<td>是</td>
-<td>项数≥0；项数≤16</td>
-</tr>
-<tr>
-<td><code>reasonCode</code></td>
-<td>INSUFFICIENT_VALID_FRAMES / TRACKING_LOST / INSUFFICIENT_VIEW_COVERAGE</td>
-<td>条件/可选</td>
-<td>最后一项仅在模型团队具有可靠判定能力后启用</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>Propagation</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>frameCount</code></td><td>integer</td><td>是</td><td>≥1；≤18000</td></tr><tr><td><code>validFrameCount</code></td><td>integer</td><td>是</td><td>≥0；≤18000</td></tr><tr><td><code>canGenerate</code></td><td>boolean</td><td>是</td><td>见业务规则</td></tr><tr><td><code>selected</code></td><td>FrameMask[]</td><td>是</td><td>项数≥0；项数≤16</td></tr><tr><td><code>reasonCode</code></td><td>INSUFFICIENT_VALID_FRAMES / TRACKING_LOST / INSUFFICIENT_VIEW_COVERAGE</td><td>条件/可选</td><td>最后一项仅在模型团队具有可靠判定能力后启用</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1120,10 +381,9 @@
       }
     ]
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>不可生成示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1134,102 +394,29 @@
     &quot;reasonCode&quot;: &quot;INSUFFICIENT_VALID_FRAMES&quot;,
     &quot;selected&quot;: []
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Propagation already in progress.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1videomasks-mask">3.2.5 · POST <code>/api/v1/video/masks</code> · 按需读取预览 Mask 批次</h3>
+}</code></pre>
+<h3 id="h675">3.2.5 · POST <code>/api/v1/video/masks</code> · 按需读取预览 Mask 批次</h3>
 <p><strong>通道 A | application/json | 不要求 Authorization，按网络边界限制</strong></p>
 <p>请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
-</tr>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>objectId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>start</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤18000</td>
-</tr>
-<tr>
-<td><code>count</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤30</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>videoId</code></td><td>string</td><td>是</td><td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td></tr><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>objectId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>start</code></td><td>integer</td><td>是</td><td>≥0；≤18000</td></tr><tr><td><code>count</code></td><td>integer</td><td>是</td><td>≥1；≤30</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;videoId&quot;: &quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;,
   &quot;objectId&quot;: &quot;O1&quot;,
   &quot;revision&quot;: 1,
   &quot;start&quot;: 0,
   &quot;count&quot;: 2
-}
-</code></pre>
-<p><strong>成功 data：<code>MaskBatch</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>items</code></td>
-<td>FrameMask[]</td>
-<td>是</td>
-<td>项数≥0；项数≤30</td>
-</tr>
-<tr>
-<td><code>nextStart</code></td>
-<td>integer</td>
-<td>条件/可选</td>
-<td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>MaskBatch</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>items</code></td><td>FrameMask[]</td><td>是</td><td>项数≥0；项数≤30</td></tr><tr><td><code>nextStart</code></td><td>integer</td><td>条件/可选</td><td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1248,130 +435,44 @@
     ],
     &quot;nextStart&quot;: 2
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 410,
   &quot;message&quot;: &quot;Video session expired.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1videoclose">3.2.6 · POST <code>/api/v1/video/close</code> · 主动释放视频会话</h3>
+}</code></pre>
+<h3 id="h747">3.2.6 · POST <code>/api/v1/video/close</code> · 主动释放视频会话</h3>
 <p><strong>通道 A | application/json | 不要求 Authorization，按网络边界限制</strong></p>
 <p>videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>videoId</code></td><td>string</td><td>是</td><td>模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;videoId&quot;: &quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>Ack</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>done</code></td>
-<td>true</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>Ack</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>done</code></td><td>true</td><td>是</td><td>见业务规则</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
     &quot;done&quot;: true
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Invalid video ID.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1reconstructionexecute">3.2.7 · POST <code>/api/v1/reconstruction/execute</code> · 快速分发一次生成</h3>
+}</code></pre>
+<h3 id="h797">3.2.7 · POST <code>/api/v1/reconstruction/execute</code> · 快速分发一次生成</h3>
 <p><strong>通道 B | application/json | 仅 Workshop Worker 私网调用；不转发浏览器 Authorization。</strong></p>
-<ol>
-<li>Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。</li>
-<li>模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。</li>
-<li>有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。</li>
-<li>大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。</li>
-<li>回调 Origin 为部署固定配置，不允许请求注入任意 callback URL。V2.4 删除旧 POST reconstruction/receipt。</li>
-</ol>
+<ol><li>Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。</li><li>模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。</li><li>有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。accepted 回覆本身不授予执行权：若 PG 没有匹配的 executionId，记录协议异常，保留预占至安全撤销检查。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。</li><li>大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。</li><li>回调 Origin 为部署固定配置，不允许请求注入任意 callback URL。V2.4 删除旧 POST reconstruction/receipt。</li></ol>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>requestId</td>
-<td>UUIDv4</td>
-<td>是</td>
-<td>attempt ID，跨 preaccept 重分发不变</td>
-</tr>
-<tr>
-<td>dispatchId</td>
-<td>UUIDv4</td>
-<td>是</td>
-<td>PG 当前分发唯一 ID；只有关闭旧未授予分发才换</td>
-</tr>
-<tr>
-<td>sourceType</td>
-<td>image / video</td>
-<td>是</td>
-<td>保留</td>
-</tr>
-<tr>
-<td>input</td>
-<td>Input</td>
-<td>是</td>
-<td>保留原件/选择的 bucket、两个完整 key、两个 SHA</td>
-</tr>
-<tr>
-<td>output</td>
-<td>Output</td>
-<td>是</td>
-<td>模型 key、七个视角 key（新增 iso）、receiptKey；全为平台分配私有键，互不重复</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>attempt ID，跨 preaccept 重分发不变</td></tr><tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>PG 当前分发唯一 ID；只有关闭旧未授予分发才换</td></tr><tr><td>sourceType</td><td>image / video</td><td>是</td><td>保留</td></tr><tr><td>input</td><td>Input</td><td>是</td><td>保留原件/选择的 bucket、两个完整 key、两个 SHA</td></tr><tr><td>output</td><td>Output</td><td>是</td><td>模型 key、七个视角 key（新增 iso）、receiptKey；全为平台分配私有键，互不重复</td></tr></tbody></table>
 <p><strong>请求示例：</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;sourceType&quot;: &quot;video&quot;,
   &quot;input&quot;: {
@@ -1396,42 +497,11 @@
     &quot;receiptKey&quot;: &quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/attempts/3f837f9a-de59-460d-a899-f66be787b366/receipt.json&quot;
   },
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;
-}
-</code></pre>
+}</code></pre>
 <p><strong>成功 data：ExecuteResult</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填/条件</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>requestId, dispatchId</td>
-<td>UUIDv4</td>
-<td>是，必须与本请求完全匹配</td>
-</tr>
-<tr>
-<td>state</td>
-<td>accepted / busy</td>
-<td>是；accepted=已取得唯一授权且本地任务已登记；busy=本请求未 claim、未计算、无后续执行</td>
-</tr>
-<tr>
-<td>executionId</td>
-<td>UUIDv4</td>
-<td>accepted 必填；busy 禁止</td>
-</tr>
-<tr>
-<td>retryAfterSeconds</td>
-<td>integer 1..60</td>
-<td>busy 必填；accepted 禁止</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填/条件</th></tr></thead><tbody><tr><td>requestId, dispatchId</td><td>UUIDv4</td><td>是，必须与本请求完全匹配</td></tr><tr><td>state</td><td>accepted / busy</td><td>是；accepted=已取得唯一授权且本地任务已登记；busy=本请求未 claim、未计算、无后续执行</td></tr><tr><td>executionId</td><td>UUIDv4</td><td>accepted 必填；busy 禁止</td></tr><tr><td>retryAfterSeconds</td><td>integer 1..60</td><td>busy 必填；accepted 禁止</td></tr></tbody></table>
 <p><strong>已受理（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1440,10 +510,9 @@
     &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
     &quot;state&quot;: &quot;accepted&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>确实忙碌（HTTP 200；成功获取分发决定，不是生成成功）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1452,135 +521,26 @@
     &quot;state&quot;: &quot;busy&quot;,
     &quot;retryAfterSeconds&quot;: 5
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200；没有授权，不得开始）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Dispatch is not granted.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
+}</code></pre>
 <p>code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dispatchId 是否已有 grant。仅 schema 合法、IDs 匹配的 busy 且 PG 未授予 CAS 成立才释放。若授权已提交，迟到的 busy 或旧 ACK 不可改变状态。</p>
-<h2 id="workshop-backend7-6-1-callback">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
-<table>
-<thead>
-<tr>
-<th>编号</th>
-<th>POST Endpoint</th>
-<th>通道</th>
-<th>用途</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>4.2.1</td>
-<td><code>/api/v1/job/create</code></td>
-<td>C</td>
-<td>确认生成，完整输入后才入队</td>
-</tr>
-<tr>
-<td>4.2.2</td>
-<td><code>/api/v1/job/list</code></td>
-<td>C</td>
-<td>公共任务中心分页筛选与状态统计</td>
-</tr>
-<tr>
-<td>4.2.3</td>
-<td><code>/api/v1/job/detail</code></td>
-<td>C</td>
-<td>公共任务详情</td>
-</tr>
-<tr>
-<td>4.2.4</td>
-<td><code>/api/v1/job/retry</code></td>
-<td>C</td>
-<td>原任务安全重试</td>
-</tr>
-<tr>
-<td>4.2.5</td>
-<td><code>/api/v1/job/preview</code></td>
-<td>C</td>
-<td>读取指定执行版本的单张预览</td>
-</tr>
-<tr>
-<td>4.2.6</td>
-<td><code>/api/v1/job/decide</code></td>
-<td>C</td>
-<td>保存或废弃指定执行</td>
-</tr>
-<tr>
-<td>4.2.7</td>
-<td><code>/api/v1/job/callback</code></td>
-<td>D</td>
-<td>内部原子启动授权与执行事件；浏览器不可访问</td>
-</tr>
-</tbody>
-</table>
-<h3 id="post-apiv1jobcreate">4.2.1 · POST <code>/api/v1/job/create</code> · 确认生成，完整输入后才入队</h3>
+<h2 id="h899">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
+<table><thead><tr><th>编号</th><th>POST Endpoint</th><th>通道</th><th>用途</th></tr></thead><tbody><tr><td>4.2.1</td><td><code>/api/v1/job/create</code></td><td>C</td><td>确认生成，完整输入后才入队</td></tr><tr><td>4.2.2</td><td><code>/api/v1/job/list</code></td><td>C</td><td>公共任务中心分页筛选与状态统计</td></tr><tr><td>4.2.3</td><td><code>/api/v1/job/detail</code></td><td>C</td><td>公共任务详情</td></tr><tr><td>4.2.4</td><td><code>/api/v1/job/retry</code></td><td>C</td><td>原任务安全重试</td></tr><tr><td>4.2.5</td><td><code>/api/v1/job/preview</code></td><td>C</td><td>读取指定执行版本的单张预览</td></tr><tr><td>4.2.6</td><td><code>/api/v1/job/decide</code></td><td>C</td><td>保存或废弃指定执行</td></tr><tr><td>4.2.7</td><td><code>/api/v1/job/callback</code></td><td>D</td><td>内部原子启动授权与执行事件；浏览器不可访问</td></tr></tbody></table>
+<h3 id="h913">4.2.1 · POST <code>/api/v1/job/create</code> · 确认生成，完整输入后才入队</h3>
 <p><strong>通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token</strong></p>
 <p>同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。</p>
 <p><strong>请求字段</strong></p>
 <p><strong>ImageGenerateRequest</strong></p>
-<p>| 字段 | 类型 | 必填 | 约束与说明 |
-|---|---|---|---|
-| <code>requestId</code> | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
-| <code>name</code> | string | 是 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
-| <code>sourceType</code> | image | 是 | 见业务规则 |
-| <code>mediaSha256</code> | string | 是 | 实际内容 SHA-256 小写十六进制 |
-| <code>selection</code> | ImageSelection | 是 | 见业务规则 |
-| <code>file</code> | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
-<strong>VideoGenerateRequest</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>name</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>sourceType</code></td>
-<td>video</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>mediaSha256</code></td>
-<td>string</td>
-<td>是</td>
-<td>实际内容 SHA-256 小写十六进制</td>
-</tr>
-<tr>
-<td><code>selection</code></td>
-<td>VideoSelection</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>file</code></td>
-<td>binary</td>
-<td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td></tr><tr><td><code>sourceType</code></td><td>image</td><td>是</td><td>见业务规则</td></tr><tr><td><code>mediaSha256</code></td><td>string</td><td>是</td><td>实际内容 SHA-256 小写十六进制</td></tr><tr><td><code>selection</code></td><td>ImageSelection</td><td>是</td><td>见业务规则</td></tr><tr><td><code>file</code></td><td>binary</td><td>是</td><td>文件分段；示例 @xx 是文档表示，不是实际字符串</td></tr></tbody></table>
+<p><strong>VideoGenerateRequest</strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td></tr><tr><td><code>sourceType</code></td><td>video</td><td>是</td><td>见业务规则</td></tr><tr><td><code>mediaSha256</code></td><td>string</td><td>是</td><td>实际内容 SHA-256 小写十六进制</td></tr><tr><td><code>selection</code></td><td>VideoSelection</td><td>是</td><td>见业务规则</td></tr><tr><td><code>file</code></td><td>binary</td><td>是</td><td>文件分段；示例 @xx 是文档表示，不是实际字符串</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;name&quot;: &quot;LoadPort&quot;,
   &quot;sourceType&quot;: &quot;image&quot;,
@@ -1591,10 +551,9 @@
     &quot;maskBase64&quot;: &quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;
   },
   &quot;file&quot;: &quot;@part.png&quot;
-}
-</code></pre>
+}</code></pre>
 <p><strong>视频提交完整例（16 帧）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;name&quot;: &quot;Wafer Gripper&quot;,
   &quot;sourceType&quot;: &quot;video&quot;,
@@ -1689,58 +648,15 @@
     ]
   },
   &quot;file&quot;: &quot;@clip.mp4&quot;
-}
-</code></pre>
-<pre><code class="language-bash">curl -X POST &quot;$ORIGIN/api/v1/job/create&quot; \
+}</code></pre>
+<pre><code>curl -X POST &quot;$ORIGIN/api/v1/job/create&quot; \
   -H &quot;Authorization: Bearer $TOKEN&quot; \
   -F requestId=3f837f9a-de59-460d-a899-f66be787b366 -F name=LoadPort -F sourceType=image \
   -F mediaSha256=&quot;$MEDIA_SHA256&quot; \
-  -F 'selection=&lt;selection.json;type=application/json' -F file=@part.png
-</code></pre>
-<p><strong>成功 data：<code>JobResult</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>phase</code></td>
-<td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>progress</code></td>
-<td>number</td>
-<td>条件/可选</td>
-<td>仅真实可知的进度；未知省略；≥0；≤1</td>
-</tr>
-<tr>
-<td><code>errorCode</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>稳定英文机器错误码；长度≥1；长度≤64</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+  -F 'selection=&lt;selection.json;type=application/json' -F file=@part.png</code></pre>
+<p>**成功 data：<code>JobResult</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1748,10 +664,9 @@
     &quot;attemptNo&quot;: 1,
     &quot;phase&quot;: &quot;queued&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>上传失败查询可见的 JobResult</strong>（此时并未生成）</p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1760,102 +675,29 @@
     &quot;phase&quot;: &quot;upload_failed&quot;,
     &quot;errorCode&quot;: &quot;UPLOAD_INTERRUPTED&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Expected valid selection and matching media.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1joblist">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
+}</code></pre>
+<h3 id="h1118">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>page</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤1000000</td>
-</tr>
-<tr>
-<td><code>pageSize</code></td>
-<td>9 / 18 / 36</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>keyword</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>sourceType</code></td>
-<td>image / video / image_video / text</td>
-<td>条件/可选</td>
-<td>筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型</td>
-</tr>
-<tr>
-<td><code>phase</code></td>
-<td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td>
-<td>条件/可选</td>
-<td>见业务规则</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>page</code></td><td>integer</td><td>是</td><td>≥1；≤1000000</td></tr><tr><td><code>pageSize</code></td><td>9 / 18 / 36</td><td>是</td><td>见业务规则</td></tr><tr><td><code>keyword</code></td><td>string</td><td>条件/可选</td><td>按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128</td></tr><tr><td><code>sourceType</code></td><td>image / video / image_video / text</td><td>条件/可选</td><td>筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>条件/可选</td><td>见业务规则</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;page&quot;: 1,
   &quot;pageSize&quot;: 9,
   &quot;keyword&quot;: &quot;Gripper&quot;,
   &quot;sourceType&quot;: &quot;video&quot;,
   &quot;phase&quot;: &quot;running&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>Jobs</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>total</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>summary</code></td>
-<td>PhaseSummary</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>items</code></td>
-<td>JobSummary[]</td>
-<td>是</td>
-<td>项数≥0；项数≤36</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>Jobs</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>total</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>summary</code></td><td>PhaseSummary</td><td>是</td><td>见业务规则</td></tr><tr><td><code>items</code></td><td>JobSummary[]</td><td>是</td><td>项数≥0；项数≤36</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -1881,7 +723,8 @@
         &quot;createdBy&quot;: &quot;NT001&quot;,
         &quot;createdAt&quot;: &quot;2026-12-23T01:20:00Z&quot;,
         &quot;updatedAt&quot;: &quot;2026-12-23T01:25:00Z&quot;,
-        &quot;canRetry&quot;: false
+        &quot;canRetry&quot;: false,
+        &quot;availableViews&quot;: []
       },
       {
         &quot;jobId&quot;: &quot;J000&quot;,
@@ -1893,144 +736,30 @@
         &quot;createdBy&quot;: &quot;NT001&quot;,
         &quot;createdAt&quot;: &quot;2026-12-23T01:19:00Z&quot;,
         &quot;updatedAt&quot;: &quot;2026-12-23T01:25:00Z&quot;,
-        &quot;canRetry&quot;: false
+        &quot;canRetry&quot;: false,
+        &quot;availableViews&quot;: []
       }
     ]
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Unsupported page size.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1jobdetail">4.2.3 · POST <code>/api/v1/job/detail</code> · 公共任务详情</h3>
+}</code></pre>
+<h3 id="h1215">4.2.3 · POST <code>/api/v1/job/detail</code> · 公共任务详情</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>读取最新执行与资产决定；不直接调用 AI、不启动任务。失败返回 code=0、phase=failed、errorCode/errorMessage；canRetry 由后台依当前权利、权威终态、输入有效且无活动 attempt 判断，列表与详情的提示来自同一 PG 状态和输入有效期快照，不对每行做外部 HEAD。真正 retry 时再次锁定验证输入存在/完整、上游终止和权限。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;jobId&quot;: &quot;J001&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>JobDetail</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>phase</code></td>
-<td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>progress</code></td>
-<td>number</td>
-<td>条件/可选</td>
-<td>仅真实可知的进度；未知省略；≥0；≤1</td>
-</tr>
-<tr>
-<td><code>errorCode</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>稳定英文机器错误码；长度≥1；长度≤64</td>
-</tr>
-<tr>
-<td><code>name</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td>
-</tr>
-<tr>
-<td><code>sourceType</code></td>
-<td>image / video / text</td>
-<td>是</td>
-<td>公共任务实际来源；Text2CAD 创建另有规范</td>
-</tr>
-<tr>
-<td><code>createdBy</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>createdAt</code></td>
-<td>string (date-time)</td>
-<td>是</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>updatedAt</code></td>
-<td>string (date-time)</td>
-<td>是</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>canRetry</code></td>
-<td>boolean</td>
-<td>是</td>
-<td>后端给出的当前可重试操作权限与条件</td>
-</tr>
-<tr>
-<td><code>errorMessage</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512</td>
-</tr>
-<tr>
-<td><code>inputExpiresAt</code></td>
-<td>string (date-time)</td>
-<td>条件/可选</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>availableViews</code></td>
-<td>View[]</td>
-<td>是</td>
-<td>当前授权且已验证的可读视角；无可读结果为空，历史六视角返回六项，新 V2.4 image/video 成功结果返回七项（front/back/left/right/top/bottom/iso）</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>JobDetail</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr><tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；Text2CAD 创建另有规范</td></tr><tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr><tr><td><code>errorMessage</code></td><td>string</td><td>条件/可选</td><td>面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512</td></tr><tr><td><code>inputExpiresAt</code></td><td>string (date-time)</td><td>条件/可选</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>当前授权且已验证的可读视角；非 pending_review/saved 一律为空；saved 后资产软删除也为空；可读历史资产固定六项，新 V2.4 image/video 固定七项（front/back/left/right/top/bottom/iso），不能返回部分视角。JobSummary 与 JobDetail 均必填，列表仅使用 PG 中已核验的 manifest，不对每行访问 MinIO</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -2048,100 +777,27 @@
     &quot;errorMessage&quot;: &quot;Model generation timed out.&quot;,
     &quot;inputExpiresAt&quot;: &quot;2026-12-24T01:25:00Z&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 404,
   &quot;message&quot;: &quot;Job not found.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1jobretry">4.2.4 · POST <code>/api/v1/job/retry</code> · 原任务安全重试</h3>
+}</code></pre>
+<h3 id="h1289">4.2.4 · POST <code>/api/v1/job/retry</code> · 原任务安全重试</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>只允许 canRetry 且 attemptNo 匹配的 confirmed failed，锁 job + active attempt，返回同 jobId、新 attemptNo 及新输出 asset/key；重复同 requestId 返回持久化的原执行号和原 acceptance（即使其后已开启更新的 attempt）；前端若收到小于已见 attemptNo 的响应必须忽略旧状态并刷新详情。上游未终止或 unknown 不自动开放重试。交付失败优先让 provider 在 delivering 内补交，不重新占用 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>expectedAttemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤2147483647</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>expectedAttemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;expectedAttemptNo&quot;: 1
-}
-</code></pre>
-<p><strong>成功 data：<code>JobResult</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>phase</code></td>
-<td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>progress</code></td>
-<td>number</td>
-<td>条件/可选</td>
-<td>仅真实可知的进度；未知省略；≥0；≤1</td>
-</tr>
-<tr>
-<td><code>errorCode</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>稳定英文机器错误码；长度≥1；长度≤64</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>JobResult</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -2149,151 +805,47 @@
     &quot;attemptNo&quot;: 2,
     &quot;phase&quot;: &quot;queued&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 410,
   &quot;message&quot;: &quot;Generation input expired.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1jobpreview">4.2.5 · POST <code>/api/v1/job/preview</code> · 读取指定执行版本的单张预览</h3>
+}</code></pre>
+<h3 id="h1348">4.2.5 · POST <code>/api/v1/job/preview</code> · 读取指定执行版本的单张预览</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>仅当前 attempt、已验完整的 pending_review/saved、未软删除资产，由同队或授权管理员读取；读取开始时固定当前 PG manifest＋资产 revision 与 attempt，私有桶读取完成后，再次核对授权、同 revision/manifest、状态和未软删除，任一变化拒绝（HTTP 200 code=409 或不可见 404），前端刷新并重新请求。不得从旧 manifest 返回已替换字节。新 V2.4 image/video attempt 必须七视角齐全；V2.3 历史仅六视角的资产不伪造 iso，读取不存在的 iso 返回 code404 / Preview view not available.。读取授权线性化点为最终核验；不能承诺撤销已发出的 bytes。成功 HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON 业务错误。浏览器 POST Blob，Content-Type 分流，及时 revoke。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>view</code></td>
-<td>front / back / left / right / top / bottom / iso</td>
-<td>是</td>
-<td>六个正交视角 + 一个等角视角</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr><tr><td><code>view</code></td><td>front / back / left / right / top / bottom / iso</td><td>是</td><td>六个正交视角 + 一个等角视角</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;attemptNo&quot;: 2,
   &quot;view&quot;: &quot;iso&quot;
-}
-</code></pre>
+}</code></pre>
 <p><strong>成功返回</strong>：HTTP 200，Content-Type: image/png，Cache-Control: private, no-store，Body 为完整 PNG（无 JSON 包装）。</p>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Preview not ready or attempt changed.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1jobdecide">4.2.6 · POST <code>/api/v1/job/decide</code> · 保存或废弃指定执行</h3>
+}</code></pre>
+<h3 id="h1387">4.2.6 · POST <code>/api/v1/job/decide</code> · 保存或废弃指定执行</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>仅当前 pending_review；同一事务锁 job/asset，持久记录决定的 actor、requestId、规范化摘要和稳定响应；save 可传名称后缀，省略沿用任务名；系统统一 SINGLE-，不搬文件不造版本。discard 禁止 name，仅标记不可见。不允许并发 save/discard 双赢；同 requestId+同 payload 重放原决定快照（assetId、state、当时决定的名称），即使后续资产改名或软删；只有原决定的同 actor、同 workspace、同 requestId 且同 payload 可重放快照。决定已完成后不同 requestId 一律业务409（包括相同动作），UI 刷新；同 requestId 但 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。</p>
 <p><strong>请求字段</strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>requestId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>调用方幂等 UUIDv4；重发同一操作保持不变</td>
-</tr>
-<tr>
-<td><code>action</code></td>
-<td>save / discard</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>name</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>action</code></td><td>save / discard</td><td>是</td><td>见业务规则</td></tr><tr><td><code>name</code></td><td>string</td><td>条件/可选</td><td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td></tr></tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;attemptNo&quot;: 2,
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;action&quot;: &quot;save&quot;,
   &quot;name&quot;: &quot;Wafer Gripper&quot;
-}
-</code></pre>
-<p><strong>成功 data：<code>AssetDecision</code></strong></p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>assetId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>state</code></td>
-<td>saved / discarded</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>name</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td>
-</tr>
-</tbody>
-</table>
-<pre><code class="language-json">{
+}</code></pre>
+<p>**成功 data：<code>AssetDecision</code>**</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>assetId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>state</code></td><td>saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr></tbody></table>
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -2301,91 +853,31 @@
     &quot;state&quot;: &quot;saved&quot;,
     &quot;name&quot;: &quot;SINGLE-Wafer Gripper&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Asset already decided.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
-<h3 id="post-apiv1jobcallback">4.2.7 · POST <code>/api/v1/job/callback</code> · 内部启动授权及执行结果回调</h3>
+}</code></pre>
+<h3 id="h1448">4.2.7 · POST <code>/api/v1/job/callback</code> · 内部启动授权及执行结果回调</h3>
 <p><strong>通道 D | application/json | 仅可信 Image2CAD workload 私网访问，不接收浏览器 Bearer；JSON ≤64 KiB。</strong> 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。</p>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填/条件</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>requestId</td>
-<td>UUIDv4</td>
-<td>是</td>
-<td>已有执行 attempt ID</td>
-</tr>
-<tr>
-<td>dispatchId</td>
-<td>UUIDv4</td>
-<td>是</td>
-<td>当前分发 ID，旧分发不可 claim</td>
-</tr>
-<tr>
-<td>executionId</td>
-<td>UUIDv4</td>
-<td>是</td>
-<td>模型端单个本地任务实例 ID，仅获得授权的实例可执行及回调</td>
-</tr>
-<tr>
-<td>event</td>
-<td>claim / running / delivering / succeeded / failed</td>
-<td>是</td>
-<td>claim 必须在计算前，其余限已授权实例</td>
-</tr>
-<tr>
-<td>requestSha256</td>
-<td>64位小写 SHA256</td>
-<td>claim 必填，其他禁止</td>
-<td>模型从 execute 的 requestId、sourceType、input、output 四字段按 UTF8、递归 key 字典序、无额外空白计算；键/路径均 ASCII，无浮点字段。Workshop 使用原有 execute_fingerprint 核对，防止同 ID 不同输入输出；不属于授权 Token</td>
-</tr>
-<tr>
-<td>progress</td>
-<td>number 0..1</td>
-<td>running 可选</td>
-<td>真实进度单次快照；未知省略</td>
-</tr>
-<tr>
-<td>files</td>
-<td>Artifact[]</td>
-<td>succeeded 必填</td>
-<td>精确 8 个：1 GLB＋7 PNG；键集合与平台预分配完全相等</td>
-</tr>
-<tr>
-<td>errorCode / errorMessage</td>
-<td>string</td>
-<td>failed 必填</td>
-<td>稳定机器码＋简洁英文；已确认计算停止、资源释放和不会继续写入</td>
-</tr>
-</tbody>
-</table>
-<p>三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。</p>
-<h4 id="a.claim">A. claim：实际计算前的原子启动门闩</h4>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填/条件</th><th>说明</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>已有执行 attempt ID</td></tr><tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>当前分发 ID，旧分发不可 claim</td></tr><tr><td>executionId</td><td>UUIDv4</td><td>是</td><td>模型端单个本地任务实例 ID，仅获得授权的实例可执行及回调</td></tr><tr><td>event</td><td>claim / running / delivering / succeeded / failed</td><td>是</td><td>claim 必须在计算前，其余限已授权实例</td></tr><tr><td>requestSha256</td><td>64位小写 SHA256</td><td>claim 必填，其他禁止</td><td>模型从 execute 的 requestId、sourceType、input、output 四字段按 UTF8、递归 key 字典序、无额外空白计算；键/路径均 ASCII，无浮点字段。Workshop 使用原有 execute_fingerprint 核对，防止同 ID 不同输入输出；不属于授权 Token</td></tr><tr><td>progress</td><td>number 0..1</td><td>running 可选</td><td>真实进度单次快照；未知省略；每执行仅允许一次可选 running 事件，不提供流式进度更新</td></tr><tr><td>files</td><td>Artifact[]</td><td>succeeded 必填</td><td>精确 8 个：1 GLB＋7 PNG；键集合与平台预分配完全相等</td></tr><tr><td>errorCode / errorMessage</td><td>string</td><td>failed 必填</td><td>稳定机器码＋简洁英文；已确认计算停止、资源释放和不会继续写入</td></tr></tbody></table>
+<p>三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。下表的 R、D、E 为示意；它们不映射 Pod IP。执行者 UUID 由模型端临时创建，不需要模型 PG。若有运维需要，可记录 Kubernetes Pod 名称/UID 作为诊断信息，但不成为防重授权依据。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。</p>
+<table><thead><tr><th>阶段</th><th>requestId（job_execute_log.id）</th><th>当前 dispatchId</th><th>executionId</th><th>结论</th></tr></thead><tbody><tr><td>初次分发到 A</td><td>R1</td><td>D1</td><td>NULL</td><td>预占名额，尚未授权</td></tr><tr><td>A 明确 BUSY 或原子证实未授权后撤销</td><td>R1</td><td>D2（下次领取时）</td><td>NULL</td><td>D1 失效，不创建第二行 execution log</td></tr><tr><td>B claim 成功</td><td>R1</td><td>D2</td><td>E1</td><td>唯一获得开始权</td></tr><tr><td>B terminal callback</td><td>R1</td><td>D2</td><td>E1</td><td>核对三者，终态一次性释放</td></tr></tbody></table>
+<p>如果 D1 已 claim 则不能换 D2，必须等原 D1 的权威终态；如果 D1 从未 claim，则先在 PG 原子撤销再发 D2，迟到 D1 无权开始计算。不存在合规旧 D1 计算完成但平台同时派发 D2 的情形。仅用 requestId 无法在超时后安全区分撤销 epoch；只允许断线后人工对账的设计才可省去这两项识别。</p>
+<h4 id="h1474">A. claim：实际计算前的原子启动门闩</h4>
 <p><strong>请求</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
   &quot;event&quot;: &quot;claim&quot;,
   &quot;requestSha256&quot;: &quot;8fc75c1df2e6c2313b9de6d3422dcb7cd582b92b0242933b217fd3bc7b9cc3e5&quot;
-}
-</code></pre>
-<p>Workshop PG 锁当前 attempt 及配额配置，确认它是未撤销的当前活跃分发、尚在 dispatch_deadline 内、字节摘要一致。若尚无授权者则原子保存 executionId/claimed_at；已授权给同一个仍活跃的 executionId 且内容相同，幂等返回。不同执行者、旧分发、已撤销/终态一律 409，不得启动。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。</p>
+}</code></pre>
+<p>Workshop PG 锁当前 attempt 及配额配置，先核对 attempt、dispatchId、不可变摘要及未释放状态。若已持久授权给同一仍存活 executionId 且 claim 内容完全相同，幂等返回原 grant ACK（即使原 dispatch_deadline 已过），这不是新授权。若尚无授权者，必须有已提交 sent_at 且数据库时钟未超过 dispatch_deadline，才原子保存 executionId/claim 摘要/claimed_at。不同执行实例、不同内容、旧 epoch、已撤销、delivering（已释放）或终态全部 409，不可计算。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。</p>
 <p><strong>成功（HTTP 200）：</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -2395,58 +887,25 @@
     &quot;granted&quot;: true,
     &quot;state&quot;: &quot;accepted&quot;
   }
-}
-</code></pre>
+}</code></pre>
 <p><strong>拒绝（HTTP 200）：</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Dispatch is no longer eligible for execution.&quot;,
   &quot;data&quot;: null
-}
-</code></pre>
+}</code></pre>
 <p>claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确保重放 ACK 不再次启动。进程销毁／重启后禁止复用旧 executionId。若已授权但无法启动，且能确认完全未开始／无后续写入，发送权威 failed；没有确证不能释放名额。</p>
-<h4 id="b">B. 生成状态及终态</h4>
-<table>
-<thead>
-<tr>
-<th>Event</th>
-<th>模型端触发条件</th>
-<th>Workshop PG 处理</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>running</td>
-<td>原授权实例实际开始；可省略</td>
-<td>更新权威状态，不重复占用</td>
-</tr>
-<tr>
-<td>delivering</td>
-<td>所有需要 GPU／计算名额的阶段结束，本地锁实际释放；若生成视图仍需 GPU 不提前发送，可省略</td>
-<td>释放逻辑名额一次；仍等待交付，前端保持 running</td>
-</tr>
-<tr>
-<td>succeeded</td>
-<td>GLB+7 PNG 全齐、验证 manifest、条件写终态 receipt.json 后，无后续写入</td>
-<td>持久终态、释放未释放名额；独立任务读回核验八个对象后才进入 pending_review</td>
-</tr>
-<tr>
-<td>failed</td>
-<td>已停止计算及写入、释放实际资源，并持久失败回执（MinIO 自身不可用见2.4）</td>
-<td>持久终态、英文错误、释放一次；条件满足才允许用户主动重试</td>
-</tr>
-</tbody>
-</table>
+<h4 id="h1518">B. 生成状态及终态</h4>
+<table><thead><tr><th>Event</th><th>模型端触发条件</th><th>Workshop PG 处理</th></tr></thead><tbody><tr><td>running</td><td>原授权实例实际开始；可省略</td><td>更新权威状态，不重复占用</td></tr><tr><td>delivering</td><td>所有需要 GPU／计算名额的阶段结束，本地锁实际释放；若生成视图仍需 GPU 不提前发送，可省略</td><td>释放逻辑名额一次；仍等待交付，前端保持 running</td></tr><tr><td>succeeded</td><td>GLB+7 PNG 全齐、验证 manifest、条件写终态 receipt.json 后，无后续写入</td><td>持久终态、释放未释放名额；独立任务读回核验八个对象后才进入 pending_review</td></tr><tr><td>failed</td><td>已停止计算及写入、释放实际资源，并持久失败回执（MinIO 自身不可用见2.4）</td><td>持久终态、英文错误、释放一次；条件满足才允许用户主动重试</td></tr></tbody></table>
 <p><strong>计算结束／开始交付：</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
   &quot;event&quot;: &quot;delivering&quot;
-}
-</code></pre>
+}</code></pre>
 <p><strong>成功终态：</strong> 下例所有大小及 SHA 合成，仅用于结构验证；私有 receipt.json 即同一终态请求体，不包 envelope、不列入 files。</p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
@@ -2501,20 +960,18 @@
       &quot;contentType&quot;: &quot;image/png&quot;
     }
   ]
-}
-</code></pre>
+}</code></pre>
 <p><strong>确认失败：</strong></p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
   &quot;event&quot;: &quot;failed&quot;,
   &quot;errorCode&quot;: &quot;GENERATION_FAILED&quot;,
   &quot;errorMessage&quot;: &quot;Model generation did not complete.&quot;
-}
-</code></pre>
+}</code></pre>
 <p><strong>成功事件 ACK：</strong> PG 事件已提交，不代表模型输出已由平台核验。</p>
-<pre><code class="language-json">{
+<pre><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -2525,468 +982,33 @@
     &quot;applied&quot;: true,
     &quot;state&quot;: &quot;succeeded&quot;
   }
-}
-</code></pre>
-<p>非 claim 的成功 data 统一为 requestId/dispatchId/executionId/event/applied/state（state=accepted/running/delivering/succeeded/failed）。首次推进 applied=true；同授权实例的有效迟到 running/delivering 可 applied=false，不能倒退；精确重复返回原持久化 ACK。同事件但内容不同，互斥终态矛盾，旧 attempt 或不同 executionId 返回 409 并告警。claim 例外：关闭／终态不可重放成可启动授权。</p>
-<p>回调失败按 5/10/20/40/60 秒＋jitter 重送相同内容，保持有界并超时告警；终态回执已经持久后可停止直接回调重试，由平台异常对账读取。HTTP 非200／业务503 不代表已提交；如果 callback ACK 丢失，原事件安全重送。Workshop 只在 callback 请求事务处理状态及权利，不在事务中下载 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。</p>
-<h2 id="section-8">5. 嵌套数据结构及验证边界</h2>
+}</code></pre>
+<p>非 claim 的成功 data 统一为 requestId/dispatchId/executionId/event/applied/state（state=accepted/running/delivering/succeeded/failed）。首次推进 applied=true 且 state 与 event 相同；applied=false 仅允许同授权实例迟到的 running/delivering。每次执行至多一个 running 快照，完全相同内容重放；files 按 key 规范排序后计算摘要，重复 key 即便不同 SHA 也不合法。同授权实例的有效迟到 running/delivering 可 applied=false，不能倒退；精确重复返回原持久化 ACK。同事件但内容不同，互斥终态矛盾，旧 attempt 或不同 executionId 返回 409 并告警。claim 例外：关闭／终态不可重放成可启动授权。</p>
+<p>传输失败、HTTP 429/5xx 或业务503/429 按 5/10/20/40/60 秒＋jitter 重送相同内容；告警后仍有界退避。终态回执已经持久后可停止直接回调重试，由平台异常对账读取；若回执未能持久化，原存活实例必须持续重试终态事件并告警（不得因时间到期丢弃唯一停止证据）。409 stale/互斥冲突停止并告警，403 未授权停止并告警，422 格式错误仅修正可安全修正的原操作且绝不新建 executionId；若物理计算/写入确定停止、没有已提交终态或矛盾 receipt，可改发真实 failed/DELIVERY_INVALID，否则进入人工对账；其他永久错误人工核对。若 callback ACK 丢失，原事件安全重送。Workshop 只在 callback 请求事务处理状态及权利，不在事务中下载 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。</p>
+<h2 id="h1634">5. 嵌套数据结构及验证边界</h2>
 <p>字段表中 <code>条件/可选</code> 必须结合接口条件及 OpenAPI JSON Schema；例如修正必须 objectId，生成成功必须八件，失败任务须 errorCode，列表可重试信息由后端判断。下面列出公共嵌套类型。</p>
-<h3 id="point">Point</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>x</code></td>
-<td>number</td>
-<td>是</td>
-<td>≥0；≤1</td>
-</tr>
-<tr>
-<td><code>y</code></td>
-<td>number</td>
-<td>是</td>
-<td>≥0；≤1</td>
-</tr>
-<tr>
-<td><code>positive</code></td>
-<td>boolean</td>
-<td>是</td>
-<td>true 选中，false 排除</td>
-</tr>
-</tbody>
-</table>
-<h3 id="framemask">FrameMask</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>frameIndex</code></td>
-<td>integer</td>
-<td>是</td>
-<td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td>
-</tr>
-<tr>
-<td><code>ptsUs</code></td>
-<td>integer</td>
-<td>是</td>
-<td>相对首个显示帧 PTS，微秒（整数）；≥0；≤9007199254740991</td>
-</tr>
-<tr>
-<td><code>maskBase64</code></td>
-<td>string</td>
-<td>是</td>
-<td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td>
-</tr>
-</tbody>
-</table>
-<h3 id="imageselection">ImageSelection</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>width</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>height</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>maskBase64</code></td>
-<td>string</td>
-<td>是</td>
-<td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td>
-</tr>
-</tbody>
-</table>
-<h3 id="videoselection">VideoSelection</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>objectId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>revision</code></td>
-<td>integer</td>
-<td>是</td>
-<td>分割修订号，成功修改递增；≥1；≤2147483647</td>
-</tr>
-<tr>
-<td><code>width</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>height</code></td>
-<td>integer</td>
-<td>是</td>
-<td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td>
-</tr>
-<tr>
-<td><code>frameCount</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥16；≤18000</td>
-</tr>
-<tr>
-<td><code>masks</code></td>
-<td>FrameMask[]</td>
-<td>是</td>
-<td>项数≥16；项数≤16</td>
-</tr>
-</tbody>
-</table>
-<h3 id="input">Input</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>bucket</code></td>
-<td>string</td>
-<td>是</td>
-<td>部署配置的私有 bucket；长度≥3；长度≤63</td>
-</tr>
-<tr>
-<td><code>mediaKey</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>selectionKey</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>mediaSha256</code></td>
-<td>string</td>
-<td>是</td>
-<td>实际内容 SHA-256 小写十六进制</td>
-</tr>
-<tr>
-<td><code>selectionSha256</code></td>
-<td>string</td>
-<td>是</td>
-<td>实际内容 SHA-256 小写十六进制</td>
-</tr>
-</tbody>
-</table>
-<h3 id="output">Output</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>bucket</code></td>
-<td>string</td>
-<td>是</td>
-<td>部署配置的私有 bucket；长度≥3；长度≤63</td>
-</tr>
-<tr>
-<td><code>modelKey</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>views</code></td>
-<td>OutputViews</td>
-<td>是</td>
-<td>七个指定视角键，见业务规则</td>
-</tr>
-<tr>
-<td><code>receiptKey</code></td>
-<td>string</td>
-<td>是</td>
-<td>独立私有终态回执完整对象键，非 URL，长度 1..1024，不与八个结果键相同</td>
-</tr>
-</tbody>
-</table>
-<h3 id="outputviews">OutputViews</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>front</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>back</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>left</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>right</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>top</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>bottom</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>iso</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定的等角视角 PNG 完整对象键，非 URL；长度1..1024</td>
-</tr>
-</tbody>
-</table>
-<h3 id="artifact">Artifact</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>key</code></td>
-<td>string</td>
-<td>是</td>
-<td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td>
-</tr>
-<tr>
-<td><code>bytes</code></td>
-<td>integer</td>
-<td>是</td>
-<td>实际文件长度；PNG 每张最多 8 MiB，GLB 本版协商默认 32 MiB；≥1；≤33554432</td>
-</tr>
-<tr>
-<td><code>sha256</code></td>
-<td>string</td>
-<td>是</td>
-<td>实际内容 SHA-256 小写十六进制</td>
-</tr>
-<tr>
-<td><code>contentType</code></td>
-<td>model/gltf-binary / image/png</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-</tbody>
-</table>
-<h3 id="jobsummary">JobSummary</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>jobId</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>attemptNo</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>phase</code></td>
-<td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-<tr>
-<td><code>progress</code></td>
-<td>number</td>
-<td>条件/可选</td>
-<td>仅真实可知的进度；未知省略；≥0；≤1</td>
-</tr>
-<tr>
-<td><code>errorCode</code></td>
-<td>string</td>
-<td>条件/可选</td>
-<td>稳定英文机器错误码；长度≥1；长度≤64</td>
-</tr>
-<tr>
-<td><code>name</code></td>
-<td>string</td>
-<td>是</td>
-<td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td>
-</tr>
-<tr>
-<td><code>sourceType</code></td>
-<td>image / video / text</td>
-<td>是</td>
-<td>公共任务实际来源；Text2CAD 创建另有规范</td>
-</tr>
-<tr>
-<td><code>createdBy</code></td>
-<td>string</td>
-<td>是</td>
-<td>不透明 ID，区分大小写；长度≥1；长度≤128</td>
-</tr>
-<tr>
-<td><code>createdAt</code></td>
-<td>string (date-time)</td>
-<td>是</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>updatedAt</code></td>
-<td>string (date-time)</td>
-<td>是</td>
-<td>UTC RFC 3339，Z 结尾</td>
-</tr>
-<tr>
-<td><code>canRetry</code></td>
-<td>boolean</td>
-<td>是</td>
-<td>后端给出的当前可重试操作权限与条件</td>
-</tr>
-</tbody>
-</table>
-<h3 id="phasesummary">PhaseSummary</h3>
-<table>
-<thead>
-<tr>
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>uploading</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>upload_failed</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>queued</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>running</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>pending_review</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>failed</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>saved</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-<tr>
-<td><code>discarded</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤2147483647</td>
-</tr>
-</tbody>
-</table>
-<h2 id="v2.4">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
-<h3 id="pod">6.1 部署与并发配置（不固定 Pod 数量）</h3>
+<h3 id="h1639">Point</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>x</code></td><td>number</td><td>是</td><td>≥0；≤1</td></tr><tr><td><code>y</code></td><td>number</td><td>是</td><td>≥0；≤1</td></tr><tr><td><code>positive</code></td><td>boolean</td><td>是</td><td>true 选中，false 排除</td></tr></tbody></table>
+<h3 id="h1647">FrameMask</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>frameIndex</code></td><td>integer</td><td>是</td><td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td></tr><tr><td><code>ptsUs</code></td><td>integer</td><td>是</td><td>相对首个显示帧 PTS，微秒（整数）；≥0；≤9007199254740991</td></tr><tr><td><code>maskBase64</code></td><td>string</td><td>是</td><td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td></tr></tbody></table>
+<h3 id="h1655">ImageSelection</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>width</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>height</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>maskBase64</code></td><td>string</td><td>是</td><td>标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204</td></tr></tbody></table>
+<h3 id="h1663">VideoSelection</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>objectId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>revision</code></td><td>integer</td><td>是</td><td>分割修订号，成功修改递增；≥1；≤2147483647</td></tr><tr><td><code>width</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>height</code></td><td>integer</td><td>是</td><td>校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192</td></tr><tr><td><code>frameCount</code></td><td>integer</td><td>是</td><td>≥16；≤18000</td></tr><tr><td><code>masks</code></td><td>FrameMask[]</td><td>是</td><td>项数≥16；项数≤16</td></tr></tbody></table>
+<h3 id="h1674">Input</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>bucket</code></td><td>string</td><td>是</td><td>部署配置的私有 bucket；长度≥3；长度≤63</td></tr><tr><td><code>mediaKey</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>selectionKey</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>mediaSha256</code></td><td>string</td><td>是</td><td>实际内容 SHA-256 小写十六进制</td></tr><tr><td><code>selectionSha256</code></td><td>string</td><td>是</td><td>实际内容 SHA-256 小写十六进制</td></tr></tbody></table>
+<h3 id="h1684">Output</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>bucket</code></td><td>string</td><td>是</td><td>部署配置的私有 bucket；长度≥3；长度≤63</td></tr><tr><td><code>modelKey</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>views</code></td><td>OutputViews</td><td>是</td><td>七个指定视角键，见业务规则</td></tr><tr><td><code>receiptKey</code></td><td>string</td><td>是</td><td>独立私有终态回执完整对象键，非 URL，长度 1..1024，不与八个结果键相同</td></tr></tbody></table>
+<h3 id="h1693">OutputViews</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>front</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>back</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>left</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>right</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>top</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>bottom</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>iso</code></td><td>string</td><td>是</td><td>平台指定的等角视角 PNG 完整对象键，非 URL；长度1..1024</td></tr></tbody></table>
+<h3 id="h1705">Artifact</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>key</code></td><td>string</td><td>是</td><td>平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024</td></tr><tr><td><code>bytes</code></td><td>integer</td><td>是</td><td>实际文件长度；PNG 每张最多 8 MiB，GLB 本版协商默认 32 MiB；≥1；≤33554432</td></tr><tr><td><code>sha256</code></td><td>string</td><td>是</td><td>实际内容 SHA-256 小写十六进制</td></tr><tr><td><code>contentType</code></td><td>model/gltf-binary / image/png</td><td>是</td><td>见业务规则</td></tr></tbody></table>
+<h3 id="h1714">JobSummary</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr><tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；Text2CAD 创建另有规范</td></tr><tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr><tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>与 JobDetail 相同：固定顺序、仅已核验的 6/7 视图或不可读时空数组</td></tr></tbody></table>
+<h3 id="h1731">PhaseSummary</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>uploading</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>upload_failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>queued</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>running</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>pending_review</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>saved</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>discarded</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr></tbody></table>
+<h2 id="h1745">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
+<h3 id="h1747">6.1 部署与并发配置（不固定 Pod 数量）</h3>
 <figure class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 300" role="img" aria-label="架构图" font-family="Arial,Microsoft YaHei,sans-serif"><defs><marker id="flowarr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#527ab1"/></marker></defs><g fill="#e8f1ff" stroke="#8da9c8" stroke-width="1.2"><rect x="20" y="30" width="150" height="60" rx="10"/><rect x="220" y="30" width="175" height="60" rx="10"/><rect x="220" y="120" width="175" height="60" rx="10"/><rect x="220" y="210" width="175" height="60" rx="10"/><rect x="445" y="30" width="175" height="60" rx="10"/><rect x="445" y="120" width="175" height="60" rx="10"/><rect x="710" y="105" width="265" height="85" rx="10"/><rect x="710" y="220" width="265" height="60" rx="10"/></g><g fill="#17395e" text-anchor="middle" font-size="16"><text x="95" y="65">Browser</text><text x="307" y="57">Workshop API</text><text x="307" y="75" font-size="12">callback / 用户请求</text><text x="307" y="154">Image Workers W</text><text x="307" y="245">Text Workers T</text><text x="532" y="65">PostgreSQL</text><text x="532" y="145">K8s Service</text><text x="532" y="164" font-size="12">短 execute</text><text x="842" y="139">Image2CAD Pods 1..N</text><text x="842" y="164" font-size="12">每 Pod 生成槽=1</text><text x="842" y="255">MinIO · 8结果 + 回执</text></g><g stroke="#527ab1" stroke-width="2" fill="none" marker-end="url(#flowarr)"><path d="M170 60 H220"/><path d="M395 60 H445"/><path d="M395 150 H445"/><path d="M395 135 L445 75"/><path d="M395 240 L470 90"/><path d="M620 150 H710"/><path d="M842 105 V15 H307 V30"/><path d="M842 190 V220"/><path d="M395 85 L710 245"/></g><text x="700" y="14" font-size="12" fill="#22527c">Private callback / claim</text></svg><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">flowchart LR
     B[Browser] --&gt; API[Workshop API replicas N]
     API --&gt; PG[(PG job/attempt/runtime_config)]
@@ -3000,335 +1022,27 @@
     P1 &amp; P2 &amp; PN --&gt; M[(MinIO: inputs, 8 outputs, receipt)]
     API --&gt; M</pre></details></figure>
 <p>K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.6的路由/共享验证。</p>
-<table>
-<thead>
-<tr>
-<th>runtime 配置</th>
-<th>范围／语义</th>
-<th>推荐初始值（仅示例，非固定）</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>maxActive</td>
-<td>global、image_video、text 独立上限</td>
-<td>global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准</td>
-</tr>
-<tr>
-<td>workerMaxActive</td>
-<td>每 Worker 进程当前保留的名额上限</td>
-<td>1或2，按部署 配置；不是每个 Pod 内含多少 Python thread</td>
-</tr>
-<tr>
-<td>maxStarts / windowSeconds</td>
-<td>global 和各 source 的<strong>分发预占频率窗口</strong>，包括 BUSY/未授权撤销；防止风暴</td>
-<td>2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取</td>
-</tr>
-<tr>
-<td>busyBaseSeconds / busyMaxSeconds / busyAlertSeconds</td>
-<td>类别运行配置，退避与异常告警</td>
-<td>5 / 60 / 300；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s</td>
-</tr>
-<tr>
-<td>executeDeadlineSeconds / dispatchGrantWindowSeconds</td>
-<td>单次HTTP执行请求整体时限／PG分发授权窗口</td>
-<td>15s / 45s，connect5s，claim私网调用短时限；不是生成时限</td>
-</tr>
-<tr>
-<td>reconcileAfterSeconds / reconcileIntervalSeconds</td>
-<td>已授权但无进展的异常补偿</td>
-<td>900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败</td>
-</tr>
-<tr>
-<td>leaseSeconds / heartbeatSeconds</td>
-<td>Worker DB 处理租约，用于故障接管和核验</td>
-<td>240s / 30s 沿用V2.3；不当成模型任务生命周期</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>runtime 配置</th><th>范围／语义</th><th>推荐初始值（仅示例，非固定）</th></tr></thead><tbody><tr><td>maxActive</td><td>global、image_video、text 独立上限</td><td>global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准</td></tr><tr><td>workerMaxActive</td><td>每 Worker 进程当前保留的名额上限</td><td>1或2，按部署 配置；不是每个 Pod 内含多少 Python thread</td></tr><tr><td>maxStarts / windowSeconds</td><td>global 和各 source 的<strong>分发预占频率窗口</strong>，包括 BUSY/未授权撤销；防止风暴</td><td>2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取</td></tr><tr><td>busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds</td><td>类别运行配置，退避与异常告警及冷却</td><td>5 / 60 / 300 / 60；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s</td></tr><tr><td>executeDeadlineSeconds / dispatchGrantWindowSeconds</td><td>单次HTTP执行请求整体时限／PG分发授权窗口</td><td>15s / 45s，connect5s，claim私网调用短时限；不是生成时限</td></tr><tr><td>reconcileAfterSeconds / reconcileIntervalSeconds</td><td>已授权但无进展的异常补偿</td><td>900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败</td></tr><tr><td>leaseSeconds / heartbeatSeconds</td><td>Worker DB 处理租约，用于故障接管和核验</td><td>240s / 30s 沿用V2.3；不当成模型任务生命周期</td></tr></tbody></table>
 <p>全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text2CAD adapter 仍独立协商，其旧模式也消耗同一 global 名额及类别资源，不自动切换外部 API。</p>
-<h3 id="pg-9-domain">6.2 PG 设计：继续9张 domain 表，不新增分发表</h3>
+<h3 id="h1778">6.2 PG 设计：继续9张 domain 表，不新增分发表</h3>
 <p><strong>基线</strong>：V2.3 main API f6fc63e，<code>generation_jobs</code>（任务）、<code>job_execute_log</code>（每个实际生成 attempt 一行、用户安全重试新一行）、<code>job_runtime_config</code>（global、image_video、text 行），余六张沿用。现有 <code>job_execute_log</code> 的 id 是执行 requestId；浏览器 job/create request_id 不相同。一次 preaccept BUSY 重新分发仍为同一 execution log，避免被用户误认为一次新生成。原有 job/attempt unique、资源、角色、lease/fence、asset 的 CAS 保持。</p>
-<table>
-<thead>
-<tr>
-<th>表</th>
-<th>V2.4 变更建议（命名为数据库 snake_case）</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>generation_jobs</td>
-<td>不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。</td>
-</tr>
-<tr>
-<td>job_execute_log</td>
-<td>保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。</td>
-</tr>
-<tr>
-<td>job_runtime_config</td>
-<td>原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加，不因 BUSY/撤销清空；另可存 scope cooldown_until。各窗口有效容量建议限制 maxStarts≤1000 且设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。</td>
-</tr>
-</tbody>
-</table>
-<p><strong>准确计量与 rate：</strong> 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。</p>
-<p><strong>并发事务顺序</strong>（所有 dispatch、grant、BUSY、回调释放遵守相同锁顺序，避免死锁）：</p>
-<ol>
-<li>锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口与 cooldown 均满足，再选到期 queued（FOR UPDATE SKIP LOCKED），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=dispatching、窗口队列并提交。</li>
-<li>持久 sent_at 后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下核对 dispatch_id、deadline、execute_fingerprint、当前仍未释放。execution_id 为空才授予一次，内容一致且同 execution_id 的活动 claim 重放返回 grant；不同执行实例拒绝。</li>
-<li><strong>明确 BUSY</strong>：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段/lease 并设置 queued、due_at；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。</li>
-<li><strong>超时/ACK 丢失</strong>：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。</li>
-<li><strong>delivering / 终态回调</strong>：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。</li>
-<li>成功事件先提交真实终态、安排有界 verify 任务，再 ACK；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。</li>
-<li>失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。</li>
-</ol>
-<h3 id="workshop-worker-backend">6.3 Workshop Worker / Backend 异常处理</h3>
-<table>
-<thead>
-<tr>
-<th>情景</th>
-<th>正确行为</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>PG 没名额</td>
-<td>不调 execute；空闲短轮询（建议1秒带 jitter）或现有 DB 通知加速，释放后主动竞争</td>
-</tr>
-<tr>
-<td>模型明确 busy</td>
-<td>原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo</td>
-</tr>
-<tr>
-<td>持续 BUSY</td>
-<td>per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别出现持续全 busy 时可原子设置短 cooldown（初始60秒，由 runtime config 控制），成功授权复位冷却；仍保留排队，不自动判用户失败</td>
-</tr>
-<tr>
-<td>execute ACK 丢失，未授权</td>
-<td>先读 PG claim，授予窗口到期且同锁下证明无 grant→撤销旧 epoch、释放和重排；晚到旧 claim 拒绝</td>
-</tr>
-<tr>
-<td>execute ACK 丢失，已授权</td>
-<td>真实执行可能已经开始，保留名额，严禁重派</td>
-</tr>
-<tr>
-<td>Callback ACK 丢失</td>
-<td>模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产</td>
-</tr>
-<tr>
-<td>已授权长时间无回调</td>
-<td>仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。默认超过15min且无有效终态，随后每60s/有界抖动检查；有效终态走同一状态转移；不存在/错误/不匹配保持未知并告警</td>
-</tr>
-<tr>
-<td>Pod/Worker 重启或只读网络</td>
-<td>Worker lease 可接管 dispatch/verify/reconcile；<strong>不能</strong>以 Ready=false、租约超时或进程重启单独证明 GPU 停止。已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再走审计化的内部对账处理，禁止随意 SQL 置 failed 或释放</td>
-</tr>
-<tr>
-<td>MinIO 暂不可用</td>
-<td>不返回假成功，不展示半套文件。已实际释放可报告 delivering；如确定终止交付，权威 failed，恢复安全后清理</td>
-</tr>
-<tr>
-<td>PG 不可用</td>
-<td>不受理/不发 grant/不重复执行；模型本地已授权任务可完成，重送 callback/终态 marker。PG 恢复后再对账</td>
-</tr>
-<tr>
-<td>限额热调</td>
-<td>原子检查 global/source/Worker，在途 drain，不跨 scope 超发</td>
-</tr>
-</tbody>
-</table>
-<h3 id="image2cad">6.4 Image2CAD 同事实现清单</h3>
-<ul>
-<li>K8s Deployment replicas 由环境决定，不依赖固定4或 Worker 数；通过内部 Service 接收，普通负载均衡不是 GPU idle scheduler。每 Pod 一个生成执行器，本地<strong>原子非阻塞</strong> slot=1；Uvicorn 显式 workers=1（若多 API 进程，单推理执行器＋共享本地门闩，不允许各进程各1），不要用 readiness flapping 作为主要忙碌控制。</li>
-<li>生成和分割接口采用不同并发限制；生成 backend 不阻塞 event loop，健康/查询/分割仍可服务，前提是推理执行隔离。若共用 GPU/VRAM，实际并发与模型 thread safety 必须实测；资源不足限制分割或分离资源，不保证无条件 GPU 并行。部署 worker 进程与独立模型 executor 是不同概念。</li>
-<li>execute 校验 JSON 和实际允许的 key、占用本地槽，算 requestSha256、创建本地 executionId 调 claim；只有实际 grant ACK 后注册任务并启动一次 GPU compute。已 BUSY 或 claim 拒绝，不计算、释放本地槽。收到授权后短 ACK 返回 accepted；启动失败确认从未执行则权威失败回调。</li>
-<li>一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束时才释放本地 slot；如能分离上传阶段可发送 delivering。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。</li>
-<li>固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成，给活跃任务有界完成窗口；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。</li>
-<li>视频 session 层仍需保证跨 Pod 路由／共享，另按 A 组验收。原则：无 PG 访问，只 HTTP 与既有 MinIO。</li>
-</ul>
-<h3 id="v2.3">6.5 与 V2.3 代码对照（待实行）</h3>
-<table>
-<thead>
-<tr>
-<th>现有位置（API main f6fc63e）</th>
-<th>V2.4 工作</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>migrations/versions/0002_workshop_v23.py、v23 PG schemas</td>
-<td>新 Alembic revision（不改历史）；扩字段/约束/索引，旧 attempt 保持兼容，不新增第十张表</td>
-</tr>
-<tr>
-<td>src/workshop_api/v23_generation_worker.py 中 GenerationV23Worker.claim / tick / observe</td>
-<td>领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback &amp; overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数</td>
-</tr>
-<tr>
-<td>v23_generation.py: enqueue_attempt、_VIEW</td>
-<td>保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews</td>
-</tr>
-<tr>
-<td>v23_generation_routes.py / 私有 router</td>
-<td>新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图</td>
-</tr>
-<tr>
-<td>v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update</td>
-<td>配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调</td>
-</tr>
-<tr>
-<td>verify_manifest、finish、cleanup_input / failed delivery GC</td>
-<td>从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性</td>
-</tr>
-<tr>
-<td>Frontend</td>
-<td>公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造</td>
-</tr>
-<tr>
-<td>Render</td>
-<td>AI 生成不调用 Render；现有用户预览与上传/保存需要 iso 时扩展内部受保护预览渲染和 manifest，支持正交等角相机，旧 preview-six 继续兼容，逐步迁移共享预览组件。独立内部 Render API 变更另维护，不计入本14接口。</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>表</th><th>V2.4 变更建议（命名为数据库 snake_case）</th></tr></thead><tbody><tr><td>generation_jobs</td><td>不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。</td></tr><tr><td>job_execute_log</td><td>保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。SQL 继续使用已有 attempt state CHECK：submitting 对应逻辑 dispatching，running 记录 claim/granted 或 delivering 的 provider_state，成功回调后 verifying→succeeded，失败按既有 failed；不新建内部枚举列。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。</td></tr><tr><td>job_runtime_config</td><td>原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加 UTC epoch 微秒整数，不因 BUSY/撤销清空，按 (now-window,now] 计算；数据库时钟倒退时保留未来时间戳、保守限流直至窗口恢复；另存 scope cooldown_until（BUSY）和 rate_paused_until（窗口扩大/协议切换屏障，以 PG 时间持久化，进程重启不跳过）；image_video 行存 admission_open（新建/重试入口持久开关，已持有效 owner 的上传收尾不受影响；到期后重新认领上传视为新 admission）及 provider_protocol 保证当前协议。PG CHECK 及管理接口共同限制 maxStarts≤1000、busyBase≤busyMax≤60 秒、executeDeadline&lt;grantWindow、2×heartbeat&lt;lease、reconcile 间隔为正；各窗口设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。</td></tr></tbody></table>
+<p><strong>准确计量与 rate：</strong> 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。所有协议及来源必须统一该计量，包括暂留 V2.3 receipt 的 Text2CAD、切换前 Image2CAD；不得混用旧 COUNT(admitted_at) 和新窗口队列。旧版不理解新持久开关与窗口，因此首次引入滚动限流必须维护时段先停所有旧 API 新写入和旧 Worker 新 admission（已运行的旧任务先排空或仅允许不产生新 admission 的恢复）。扩展 migration 后按 PG 时间给 global/source 完整窗口设 rate_paused_until，或从经验证的旧历史重建；只有兼容二进制恢复写入和分发，禁止旧 COUNT 与新窗口同时发任务。协议回退仅在兼容二进制之间进行，产生 callback/rate 历史后禁止旧二进制回退。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，持久化 rate_paused_until，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。运行期间 timestamp append、cooldown、暂停截止时间等状态更新不得递增管理员乐观配置版本；仅管理员配置修改增加 revision。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。</p>
+<p><strong>并发事务顺序</strong>（所有 dispatch、grant、BUSY、回调释放及 runtime/update、retry、清理遵守相同锁顺序；不允许已经持 job/attempt 锁后再取 config 锁，避免死锁）：</p>
+<ol><li>锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口、rate_paused_until 与 cooldown 均满足，再选到期 queued（FOR UPDATE OF job SKIP LOCKED，随后锁当前 attempt），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=submitting（逻辑 dispatching）、窗口队列并提交。</li><li>持久 sent_at 和稳定 execute_fingerprint（在同一 dispatch 预占或发送前事务）后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下先核对 dispatch_id、execute_fingerprint、未释放。已持久授权且同 execution_id/完全相同 claim 的活动重放优先返回 grant，不受原 deadline 影响；从未授予的新 claim 才检查 sent_at 及 deadline。delivering/released/terminal 不返回 grant；不同执行实例拒绝。</li><li><strong>明确 BUSY</strong>：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段（admission_worker/admitted_at/released_at/sent_at/provider_state/lease/当前 dispatch 字段归空，符合 queued CHECK）并设置 queued、due_at；不保留 released_at 到 queued，不删除窗口记录；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。</li><li><strong>超时/ACK 丢失</strong>：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。</li><li><strong>delivering / 终态回调</strong>：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。</li><li>经可信来源且当前授权身份匹配、结构合法的终态事件先提交真实停止证据并一次释放（不把文件验收与计算释放混为一谈）、安排有界 verify 任务，再 ACK；不可信身份拒绝且不释放。严格 wire schema（字段、MIME 枚举、文件个数/声明体积上限、SHA 格式、相同项重复等）不合格返回业务422且不释放，按4.2.7处理；通过 wire schema 但分配的路径/角色不匹配、重复 key 不同元数据、实际对象 MIME/大小/hash/内容不匹配是语义核验失败，先持久真实停止证据并释放，再标记 DELIVERY_INVALID，禁止读取任何非分配对象，且不发布交付；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。</li><li>失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。终态交付不合格（即使 provider_state=succeeded）且无后续写入时可清理精确分配的 6 或 7 张视图及模型键，须终态/无引用/清理安全期满足；receipt_key 单独保留，不与输出一起删除。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。</li></ol>
+<h3 id="h1799">6.3 Workshop Worker / Backend 异常处理</h3>
+<table><thead><tr><th>情景</th><th>正确行为</th></tr></thead><tbody><tr><td>PG 没名额</td><td>不调 execute；空闲短轮询（建议1秒带 jitter）或现有 DB 通知加速，释放后主动竞争</td></tr><tr><td>模型明确 busy</td><td>原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo</td></tr><tr><td>持续 BUSY</td><td>per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；仍保留排队，不自动判用户失败</td></tr><tr><td>execute ACK 丢失，未授权</td><td>先读 PG claim，授予窗口到期且同锁下证明无 grant→独立于旧 Worker lease 原子撤销旧 epoch 并使 fence 失效、释放和重排；晚到旧 claim 拒绝</td></tr><tr><td>execute ACK 丢失，已授权</td><td>真实执行可能已经开始，保留名额，严禁重派</td></tr><tr><td>Callback ACK 丢失</td><td>模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产</td></tr><tr><td>已授权长时间无回调</td><td>仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。默认超过15min且无有效终态，随后每60s/有界抖动检查；有效终态走同一状态转移；不存在/错误/不匹配保持未知并告警</td></tr><tr><td>Pod/Worker 重启或只读网络</td><td>Worker lease 可接管 dispatch/verify/reconcile；<strong>不能</strong>以 Ready=false、租约超时或进程重启单独证明 GPU 停止。已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再由受限运维 CLI/runbook 调用同一状态转移函数，记录操作者、证据ID、attempt/execution、人工来源和结果至现有 callback_state／受限结构化审计日志；人工核对先读取精确 receipt_key，有效终态优先，事务内重新核对并保证重复操作无效，拒绝矛盾迟到回调；须独立证明原计算进程及最终写入均不再继续，禁止随意 SQL 置 failed 或释放</td></tr><tr><td>MinIO 暂不可用</td><td>不返回假成功，不展示半套文件。已实际释放可报告 delivering；如确定终止交付，权威 failed，恢复安全后清理</td></tr><tr><td>PG 不可用</td><td>不受理/不发 grant/不重复执行；模型本地已授权任务可完成，重送 callback/终态 marker。PG 恢复后再对账</td></tr><tr><td>限额热调</td><td>原子检查 global/source/Worker，在途 drain，不跨 scope 超发</td></tr></tbody></table>
+<h3 id="h1815">6.4 Image2CAD 同事实现清单</h3>
+<ul><li>K8s Deployment replicas 由环境决定，不依赖固定4或 Worker 数；通过内部 Service 接收，普通负载均衡不是 GPU idle scheduler。每 Pod 一个生成执行器，本地<strong>原子非阻塞</strong> slot=1；Uvicorn 显式 workers=1（若多 API 进程，单推理执行器＋共享本地门闩，不允许各进程各1），不要用 readiness flapping 作为主要忙碌控制。</li><li>生成和分割接口采用不同并发限制；生成 backend 不阻塞 event loop，健康/查询/分割仍可服务，前提是推理执行隔离。若共用 GPU/VRAM，实际并发与模型 thread safety 必须实测；资源不足限制分割或分离资源，不保证无条件 GPU 并行。部署 worker 进程与独立模型 executor 是不同概念。</li><li>execute 校验 JSON 和实际允许的 key、占用本地槽，算 requestSha256、创建本地 executionId 调 claim；只有实际 grant ACK 后注册任务并启动一次 GPU compute。已 BUSY 或 claim 拒绝，不计算、释放本地槽。收到授权后短 ACK 返回 accepted；启动失败确认从未执行则权威失败回调。</li><li>一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束且 GPU/所有占用生成配额的计算资源实际停止后才释放本地 slot；如能分离上传阶段可发送 delivering，并对上传 I/O 的并发、临时空间单独有界管理。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。</li><li>固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成并关闭就绪，但保持 callback 私网连通至 drain 结束；terminationGracePeriodSeconds 依据真实最差生成＋交付时间设置，强制终止后不虚报失败/释放；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。</li><li>视频 session 层仍需保证跨 Pod 路由／共享，另按 A 组验收。原则：无 PG 访问，只 HTTP 与既有 MinIO。</li></ul>
+<h3 id="h1824">6.5 生产可观测性与发布验收</h3>
+<table><thead><tr><th>指标</th><th>关注点</th></tr></thead><tbody><tr><td>PG 并发名额</td><td>global/source 活跃 unreleased，拆分预占未授权、已授权计算、unknown；已释放的 delivering/verifying 单列</td></tr><tr><td>排队与分发</td><td>队列深度、最老等待、admission/rate block、BUSY 比率及 cooldown、claim/revoke 次数</td></tr><tr><td>Callback 与异常对账</td><td>ACK 延迟和错误、精确重放/冲突、最老 unknown、receipt 缺失/损坏/权限错误</td></tr><tr><td>交付</td><td>verify backlog/时延、对象读回/hash/解码失败、API I/O P95、临时空间/上传体积</td></tr><tr><td>资源与数据库</td><td>PG 锁/连接池等待、CPU/memory、真实模型 Pod 生成 slot/GPU/VRAM，与实际 replica 数对照</td></tr></tbody></table>
+<p>仅 source/phase/outcome 等低基数指标标签，attempt/dispatch/execution ID 仅在受限结构化日志。unknown 超过 reconcileAfter（初始15min）、持续 BUSY 超过 busyAlert（初始5min）、多次 receipt 错误触发告警但不自动释放；不符合当时配置上限的新 admission/grant 为配额不变量破坏，立即告警、暂停新分发；管理员降低上限后既有在途数暂时高于新限额属于合法 drain，不误报为超发。上线前验证真实内网身份隔离、PG 故障、被杀 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK 丢失、跨协议混合窗口、运维重复对账及有效 receipt 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。</p>
+<h3 id="h1836">6.6 与 V2.3 代码对照（待实行）</h3>
+<table><thead><tr><th>现有位置（API main f6fc63e）</th><th>V2.4 工作</th></tr></thead><tbody><tr><td>migrations/versions/0002_workshop_v23.py、v23 PG schemas</td><td>新 Alembic revision（不改历史）；扩字段/约束/索引，旧 attempt 保持兼容，不新增第十张表</td></tr><tr><td>src/workshop_api/v23_generation_worker.py 中 GenerationV23Worker.claim / tick / observe</td><td>领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback &amp; overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数</td></tr><tr><td>v23_generation.py: enqueue_attempt、_VIEW</td><td>保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews</td></tr><tr><td>v23_generation_routes.py / 私有 router</td><td>新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图</td></tr><tr><td>v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update</td><td>配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调</td></tr><tr><td>verify_manifest、finish、cleanup_input / failed delivery GC</td><td>从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性</td></tr><tr><td>Frontend</td><td>公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造</td></tr><tr><td>Render</td><td>AI 生成不调用 Render；现有用户预览与上传/保存新增私有 <code>POST /api/v1/render/preview-views</code>：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。</td></tr></tbody></table>
 <p>V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。</p>
-<h2 id="v2.4-1">7. 迁移与联合验收（V2.4 冻结前）</h2>
-<h3 id="section-9">7.1 版本切换和历史资料</h3>
-<ul>
-<li>V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持，停新 V2.3 admission、排空所有未确认执行或保留专门旧兼容通道，旧 receipt 不存在时不得继续使用旧 Worker。</li>
-<li>Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。</li>
-<li>旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。</li>
-<li>发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。</li>
-</ul>
-<h3 id="section-10">7.2 必测矩阵</h3>
-<table>
-<thead>
-<tr>
-<th>#</th>
-<th>验收场景</th>
-<th>期望</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>01</td>
-<td>14 POST、A6/B1/C6/D1，无 GET</td>
-<td>A/B/D 私网/受控网关无浏览器 Token，C Bearer，D 不公开</td>
-</tr>
-<tr>
-<td>02</td>
-<td>跨队伪造、Admin、旧 attempt、伪造 callback</td>
-<td>业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务</td>
-</tr>
-<tr>
-<td>03</td>
-<td>图片点选/纠正、正点、尺寸、Mask/MIME/SHA</td>
-<td>保留 V2.3 校验</td>
-</tr>
-<tr>
-<td>04</td>
-<td>视频会话16帧、revision、PTS/VFR、batch、close/expire</td>
-<td>六个交互 API 全回归；多 Pod session 路由或共享，丢失明确410</td>
-</tr>
-<tr>
-<td>05</td>
-<td>上传不完整/owner fence/重复任务/输入过期</td>
-<td>0 attempt、真实解码、原有幂等/权限保持</td>
-</tr>
-<tr>
-<td>06</td>
-<td>1/4/8 Worker、不同 AI replicas、global/source/worker cap</td>
-<td>同一 PG 锁控制许可，不依赖固定 Pod；0暂停，缩容/调低 drain</td>
-</tr>
-<tr>
-<td>07</td>
-<td>同 requestId 被不同 Pod claim</td>
-<td>只有一个 executionId Granted；相同活跃 claim 重放、实际 GPU 只启动一次</td>
-</tr>
-<tr>
-<td>08</td>
-<td>claim ACK 丢失、execute ACK 丢失、callback 早于 ACK</td>
-<td>PG 真相优先，不重复执行/回退</td>
-</tr>
-<tr>
-<td>09</td>
-<td>grant 与撤销未授权 dispatch 竞争两种时序</td>
-<td>原子互斥：grant 先→保留许可；撤销先→迟到 claim 拒绝</td>
-</tr>
-<tr>
-<td>10</td>
-<td>BUSY 清晰/迟到/混合 HTTP503</td>
-<td>仅当前未授予明确 busy 重排，同 attempt、新 dispatchId、退避；未知不可直接释放</td>
-</tr>
-<tr>
-<td>11</td>
-<td>所有 Pod busy、持续5分钟、频率窗口及配置热调</td>
-<td>不无限快速循环，窗口不因重排清除，限流、cooldown、告警，无 user 假失败</td>
-</tr>
-<tr>
-<td>12</td>
-<td>Worker/POD 重启，已授权没回调、receipt缺失</td>
-<td>保留许可，异常对账/人工确证，无假释放</td>
-</tr>
-<tr>
-<td>13</td>
-<td>Callback重放/同事件不同内容/先 terminal 后 delivering</td>
-<td>一次且仅一次推进/释放；迟到无回归，矛盾 409 告警</td>
-</tr>
-<tr>
-<td>14</td>
-<td>GPU计算结束但上传慢，前端仍 running</td>
-<td>delivering 正确释放实际名额；尚未计算结束不得提前释放</td>
-</tr>
-<tr>
-<td>15</td>
-<td>terminal marker已写、Callback 丢失</td>
-<td>overdue GET 仅指定 receiptKey，验证身份/manifest，与 callback 同事务幂等</td>
-</tr>
-<tr>
-<td>16</td>
-<td>部分/重复键、错 bucket、错误 SHA/MIME、只有6或7个对象</td>
-<td>新 V2.4 image/video 正好8件，拒绝半套；receipt 本身非结果对象</td>
-</tr>
-<tr>
-<td>17</td>
-<td>非对称模型 6 正交＋等角、背景、方向、尺寸/MAE</td>
-<td>七真实PNG，iso 观察 +X+Y+Z，不对称模型实测；不得以 hash 不同假定方向</td>
-</tr>
-<tr>
-<td>18</td>
-<td>V2.3 历史六图、V2.4 七图、job/detail availableViews、job/preview iso</td>
-<td>老资产合法显示六张，七张新结果验证完成后可读；不存在视角明确404</td>
-</tr>
-<tr>
-<td>19</td>
-<td>MinIO/PG/HTTP失败、重复回执写入、资产保存/软删除</td>
-<td>不接受部分提交、回执匹配后幂等，用户决定 CAS 原规不变</td>
-</tr>
-<tr>
-<td>20</td>
-<td>7张预览布局与前端18语言、Blob滚轮切换、无模型下载</td>
-<td>旧前端路由回归，新版完整七视角，设备浏览</td>
-</tr>
-<tr>
-<td>21</td>
-<td>分割与生成共 GPU、健康检查、CPU阻塞、VRAM峰值</td>
-<td>一个 Pod 同时最多1生成；分割按资源预算，轻量接口不被主推理阻塞</td>
-</tr>
-<tr>
-<td>22</td>
-<td>实际可配置多 Pod 规模、网络中断、过载、长期运行</td>
-<td>按实际 CPU/GPU 配置和部署规模实测，不承诺四副本固定；无超发、丢单、无界忙循环；另测正式30min/4h</td>
-</tr>
-<tr>
-<td>23</td>
-<td>V2.3/V2.4 版本切换/旧 Text Adapter</td>
-<td>无混合误调 receipt、旧任务有效接管/排空、旧结果兼容</td>
-</tr>
-<tr>
-<td>24</td>
-<td>既有尺寸/关节/组装/选择参赛、Render保护、七图适配</td>
-<td>原功能与授权边界不退化，Render不为AI任务补造结果</td>
-</tr>
-</tbody>
-</table>
-<p>联合验收时输出：双方部署版本/commit、真实副本数量、每 Pod CPU/GPU/Memory/实际锁上限、PG runtime config 快照、事件/名额审计、实际 P95/错误码及失败恢复结果。不得在文档状态为“候选”时声称已实现或部署。</p>
-</main></body></html>
+<h2 id="h1851">7. 迁移与联合验收（V2.4 冻结前）</h2>
+<h3 id="h1853">7.1 版本切换和历史资料</h3>
+<ul><li>V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop 新增显式部署模式 <code>IMAGE_CAD_PROTOCOL=callback_v24</code>；未完成同事上游联调的现有部署默认 <code>receipt_v23</code>，旧 receipt adapter 仅用于旧协议，V2.4 内部路径仍按本文。共享 <code>job_runtime_config</code> image_video 行新增 provider_protocol，默认 receipt_v23；先通过共享 PG admission_open=false 原子关闭该来源新建/重试入口（已有上传仍可收尾；新建/重试检查与 INSERT/ON CONFLICT 或重新认领写入使用同一配置锁；允许已持久成功的完全相同请求重放，但拒绝新的上传 owner、过期 owner 重新认领或失败新 attempt；既有合法 owner 可完成入队），保持旧协议正数 maxActive 以排空已有 uploading、queued、in-flight、verify；若已暂停仍有队列则恢复旧协议排空，不改写现有分配。同锁事务确认所有非终态任务、活跃 attempt、上传 owner 与待核验任务均清零后设 maxActive=0、停止旧实例，再经既有 runtime/update 审核原子切换 provider_protocol；就绪检查确认部署 env 与 PG 相符并等待限流窗口屏障，最后恢复容量与 admission_open=true。不同模式不能在同一 source 领任务。旧 receipt 不存在时不得继续使用旧 Worker。</li><li>Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。PG migration downgrade/cutback 若仍有 callback 状态或需保留的限流历史必须拒绝破坏性回滚，保留扩展列；协议回退执行同一排空及窗口屏障。由于旧逻辑 admission 历史不能代表新 BUSY 重排窗口，协议切换初始按 global、source 各 rate 窗口等待旧记录排空或从可验证的持久历史重建；未证明无旧分发时保守不新增 admission。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。</li><li>旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。</li><li>发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。</li></ul>
+<h3 id="h1860">7.2 必测矩阵</h3>
+<table><thead><tr><th>#</th><th>验收场景</th><th>期望</th></tr></thead><tbody><tr><td>01</td><td>14 POST、A6/B1/C6/D1，无 GET</td><td>A/B/D 私网/受控网关无浏览器 Token，C Bearer，D 不公开</td></tr><tr><td>02</td><td>跨队伪造、Admin、旧 attempt、伪造 callback</td><td>业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务</td></tr><tr><td>03</td><td>图片点选/纠正、正点、尺寸、Mask/MIME/SHA</td><td>保留 V2.3 校验</td></tr><tr><td>04</td><td>视频会话16帧、revision、PTS/VFR、batch、close/expire</td><td>六个交互 API 全回归；多 Pod session 路由或共享，丢失明确410</td></tr><tr><td>05</td><td>上传不完整/owner fence/重复任务/输入过期</td><td>0 attempt、真实解码、原有幂等/权限保持</td></tr><tr><td>06</td><td>1/4/8 Worker、不同 AI replicas、global/source/worker cap</td><td>同一 PG 锁控制许可，不依赖固定 Pod；0暂停，缩容/调低 drain</td></tr><tr><td>07</td><td>同 requestId 被不同 Pod claim</td><td>只有一个 executionId Granted；相同活跃 claim 重放、实际 GPU 只启动一次</td></tr><tr><td>08</td><td>claim ACK 丢失、execute ACK 丢失、callback 早于 ACK</td><td>PG 真相优先，不重复执行/回退</td></tr><tr><td>09</td><td>grant 与撤销未授权 dispatch 竞争两种时序</td><td>原子互斥：grant 先→保留许可；撤销先→迟到 claim 拒绝</td></tr><tr><td>10</td><td>BUSY 清晰/迟到/混合 HTTP503</td><td>仅当前未授予明确 busy 重排，同 attempt、新 dispatchId、退避；未知不可直接释放</td></tr><tr><td>11</td><td>所有 Pod busy、持续5分钟、频率窗口及配置热调</td><td>不无限快速循环，窗口不因重排清除，限流、cooldown、告警，无 user 假失败</td></tr><tr><td>12</td><td>Worker/POD 重启，已授权没回调、receipt缺失</td><td>保留许可，异常对账/人工确证，无假释放</td></tr><tr><td>13</td><td>Callback重放/同事件不同内容/先 terminal 后 delivering</td><td>一次且仅一次推进/释放；迟到无回归，矛盾 409 告警</td></tr><tr><td>14</td><td>GPU计算结束但上传慢，前端仍 running</td><td>delivering 正确释放实际名额；尚未计算结束不得提前释放</td></tr><tr><td>15</td><td>terminal marker已写、Callback 丢失</td><td>overdue GET 仅指定 receiptKey，验证身份/manifest，与 callback 同事务幂等</td></tr><tr><td>16</td><td>部分/重复键、错 bucket、错误 SHA/MIME、只有6或7个对象</td><td>新 V2.4 image/video 正好8件，拒绝半套；receipt 本身非结果对象</td></tr><tr><td>17</td><td>非对称模型 6 正交＋等角、背景、方向、尺寸/MAE</td><td>七真实PNG，iso 观察 +X+Y+Z，不对称模型实测；不得以 hash 不同假定方向</td></tr><tr><td>18</td><td>V2.3 历史六图、V2.4 七图、job/detail availableViews、job/preview iso</td><td>老资产合法显示六张，七张新结果验证完成后可读；不存在视角明确404</td></tr><tr><td>19</td><td>MinIO/PG/HTTP失败、重复回执写入、资产保存/软删除</td><td>不接受部分提交、回执匹配后幂等，用户决定 CAS 原规不变</td></tr><tr><td>20</td><td>7张预览布局与前端18语言、Blob滚轮切换、无模型下载</td><td>旧前端路由回归，新版完整七视角，设备浏览</td></tr><tr><td>21</td><td>分割与生成共 GPU、健康检查、CPU阻塞、VRAM峰值</td><td>一个 Pod 同时最多1生成；分割按资源预算，轻量接口不被主推理阻塞</td></tr><tr><td>22</td><td>实际可配置多 Pod 规模、网络中断、过载、长期运行</td><td>按实际 CPU/GPU 配置和部署规模实测，不承诺四副本固定；无超发、丢单、无界忙循环；另测正式30min/4h</td></tr><tr><td>23</td><td>V2.3/V2.4 版本切换/旧 Text Adapter</td><td>无混合误调 receipt、旧任务有效接管/排空、旧结果兼容</td></tr><tr><td>24</td><td>既有尺寸/关节/组装/选择参赛、Render保护、七图适配</td><td>原功能与授权边界不退化，Render不为AI任务补造结果</td></tr></tbody></table>
+<p>联合验收时输出：双方部署版本/commit、真实副本数量、每 Pod CPU/GPU/Memory/实际锁上限、PG runtime config 快照、事件/名额审计、实际 P95/错误码及失败恢复结果。不得在文档状态为“候选”时声称已实现或部署。</p></main></body></html>
