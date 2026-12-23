@@ -377,7 +377,7 @@ Render Pods 按实际 CPU/GPU能力独立配置，无数据库连接，无固定
 | MinIO/PG失败 | 不发布或覆盖原 manifest，候选可恢复、只清理无引用且确定未提交对象 |
 
 ### 6.4 安全、观测与验收
-开放私网路由、token、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
+开放私网路由、token、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、明确区分 transport HTTP 与业务 code（HTTP200/code422/503不算成功）、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。记录opaque server trace关联、真实backend mismatch、integrity retry success/failure、frame stale/drop与队列延迟、pending save/lease age、candidate GC defer/error、source auth/revision conflict。告警依据实测baseline配置：持续busy/503、memory.peak接近limit/OOM/cgroup throttling、native stall、PG candidate/reconcile过龄、缓存超限/egress峰值；PG共享计数按source/global聚合，Render metrics按instance汇总；禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
 ### 6.4A 输入与模型安全边界（严格执行）
 - Multipart options 必须从实际有界字段 bytes 严格 UTF-8 解码；不使用 Starlette 的 latin-1 fallback 来接受非法UTF8，charset仅UTF-8。拒绝重复 Content-Type/Content-Encoding/Content-Length、重复或歧义 part headers/name、非法 boundary 或 body终止/trailing content；合法escaped pair/原生Unicode接受，孤立surrogate/非法UTF8→HTTP400，合法结构字段不满足限额→业务422。身份/总大小准入在解析前。
 - ZIP/7z: 不向宿主路径解包。归档 canonical relative path 唯一（目录也参与重复检测），拒绝NUL/control、绝对/drive/URL/backslash/穿越root、symlink/hardlink/特殊文件及嵌套归档；仍允许有效 archive内相对依赖含`../`但归一化后不能超根，包依赖必须唯一可解析。合法未引用 license/readme无需当作mesh加载。压缩展开以实际 bounded streaming read/CRC而非只信declared size；超实际总/单文件预算立即停止。7z 使用有界子进程及RLIMIT/Windows Job Object、现有6秒parent timeout、限制内存/CPU/临时空间；parent stdout增量读取、最多64MiB+1MiB协议开销，超量 kill+reap，不能 subprocess.run 无限缓冲后校验。最小继承env、无主资产凭据及网络、服务容器低权限只读，不能仅因子进程隔离自称完整沙箱。
@@ -390,6 +390,13 @@ Render：严格 per-action schema、格式/资源验证和输出契约、候选�
 ## 7. 迁移与联合验收
 ### 7.1 版本切换
 Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 Render Pod具备 preview-views 再 API+FE WORKSHOP_SEVEN_VIEWS=1；混合 service保留 flag0，不能伪造 iso。生产 LOCAL_DEMO off；完整性要求全调用方发送 headers后才强制1。所有用户历史6图/旧metadata仍可用，不回填假图；新资产实际7。旧无用户模型下载路径保持关闭。安全 path/response shape变化需要真实旧客户端兼容测试，不引入不可证实新协议字段。
+### 7.1A 混合版本部署及回滚
+- 发布需要 Render、Workshop API、FE 同一兼容契约版本组合，不以“先 Render 后 FE”掩盖 exact span/center、stats/strict JSON 及 exactDisplay 不兼容。现有preview-six/正常旧display与6/7资产读取兼容；涉及严格exact旧client auto span=0、旧renderer不提供exact stat、旧C不识别exactDisplay，则配置发布能力或明确短暂maintenance/drain后原子切换全套，而非开放混合写入。新旧前端CDN缓存/旧tab必须 reload stale version，保存不支持请提示升级，不隐式丢请求指纹。
+- `WORKSHOP_SEVEN_VIEWS=0` 保持到每个 Render replica 真实私网token访问 preview-views、实际512×360七PNG及旧六回归均通过，才启用flag1；回滚先停止新功能/flag0并drain写入，保持已存七图仍实际可读；对存在真实七图的资产暂拒绝新保存直到支持七图的renderer恢复，绝不能用旧六图覆盖并保留过时ISO。FE→API→Render回滚仅在兼容证据满足时执行，禁止破坏性降级PG 0005/0006（存在ISO或写操作/回调证据的守卫必须保留）。不能删除新格式来伪装兼容。
+- 单容器1 uvicorn worker+thread env，CPU明确配置 RENDER_DEVICE=cpu/LP_NUM_THREADS=1/VTK_SMP_MAX_THREADS=1；实际容器cpu/memory requests/limits与tmp emptyDir size/ephemeral storage、原生/代理缓存及I/O limiter一致。GPU部署必须检查实际VTK renderer/device，配置标签不等于GPU已用；请求GPU但实际fallback须fail readiness，故意CPU走独立配置。
+- startupProbe允许实测warmup+cold启动余量；GET /health仅私网readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall deadline（按每个native operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded grace后监督进程重启，禁止无限join/阻塞finalize；native thread本身不强杀。测试真实子进程故障、SIGTERM退出、新实例warmup恢复。
+- 当前 single WORKER_TOKEN 轮换使用协调维护窗口或经实测有界dual-token overlap再启用（未实现不声称有），不能因半数副本换密钥造成反复401。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
+
 ### 7.2 验收矩阵
 | 类 | 场景 |
 |---|---|
