@@ -99,8 +99,11 @@ def validate_render_data(op, payload, *, interaction_proxy=False, point_count=No
                 ):
                     raise invalid
         elif present:
-            # Exact operations must never silently use simplified geometry.
-            raise invalid
+            # Rollback/legacy clients accept an additive v2.4 zero-point exact
+            # marker set, but never a proxy, partial marker or pick/measure stats.
+            if op != "frame" or point_count not in (None, 0) or "distance" in payload:
+                raise invalid
+            _stats(payload, maximum=1_500_000, exact=True)
     return payload
 
 

@@ -112,3 +112,22 @@ def test_real_http_trickle_does_not_reset_overall_deadline():
         server.server_close()
         thread.join(timeout=2)
         assert done.wait(2)
+
+
+def test_rollback_exact_display_accepts_new_stats_but_never_proxy_or_pick_stats():
+    legacy = {"image": "iVBORw0KGgoAAAA"}
+    exact = legacy | {"approximate": False, "originalTriangles": 1_500_000,
+                      "renderedTriangles": 1_500_000}
+    assert validate_render_data("frame", legacy, point_count=0) == legacy
+    assert validate_render_data("frame", exact, point_count=0) == exact
+    for payload, point_count in (
+        (exact | {"originalTriangles": 1_500_001}, 0),
+        (exact | {"approximate": True}, 0),
+        (exact | {"originalTriangles": True}, 0),
+        (legacy | {"approximate": False}, 0),
+        (exact, 1), (exact | {"distance": 1.0}, 2),
+    ):
+        with pytest.raises(HTTPException):
+            validate_render_data("frame", payload, point_count=point_count)
+    with pytest.raises(HTTPException):
+        validate_render_data("preview-six", {"views": {}} | exact, point_count=0)
