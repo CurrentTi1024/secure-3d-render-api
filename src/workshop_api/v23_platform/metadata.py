@@ -410,7 +410,7 @@ async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lo
     return row
 
 
-def create_metadata_router(db, identity, storage=None):
+def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=False):
     router = APIRouter(prefix="/api/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     png_slots = CapacityLimiter(2)
@@ -429,6 +429,7 @@ def create_metadata_router(db, identity, storage=None):
                     "canSubmitRegistration": p.can_edit,
                 },
                 "libraryAdmin": p.is_admin,
+                "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
             }
         )
 

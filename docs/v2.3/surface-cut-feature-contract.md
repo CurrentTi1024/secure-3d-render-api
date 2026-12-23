@@ -1,0 +1,83 @@
+# Optional GLB surface-window editing (independent feature branch)
+
+**Disabled by default; do not enable in PROD yet.** The normal V2.3 API/PG documents remain the baseline contract. This is an additive feature-branch supplement for static GLB open-surface rectangular clipping only, not arbitrary solid Boolean subtraction, URDF editing, downloads, or a replacement for CAD. Enable API only with WORKSHOP_SURFACE_EDIT=1 and matching private Linux Render GLB_SURFACE_EDIT=1. Existing API convention is POST /api/v1/{feature}/{action}; no alternate route alias. Existing code/message/data response envelope, Axios business warnings, HTTP transport errors unchanged.
+
+## Browser contract
+
+Every request uses verified existing Authorization bearer, optional X-Workspace-Id (identity adapter resolves authoritative team), same-origin JSON POST. All responses have private,no-store and nosniff. Authentication is reverified after slow native/object IO. Admin status alone never confers write permission for another team's assets.
+
+- POST /api/v1/access/context: additive data.features.surfaceCut boolean (false unless feature and active own workspace write permission).
+- POST /api/v1/editor/surface-cut-capability: body {assetId: UUID, expectedRevision: integer}. data {enabled:false} on disabled or unsupported editable model/Render gate. Otherwise {enabled:true,boundsMinM:[x,y,z],boundsMaxM:[x,y,z]}; exact validated authored-model vertex bounds from private Render (metres, Y up). Never infer these from calibrated editor dimensions. Caller must preserve precision and select a valid 3D cutter; capability is preflight, not a guarantee all cuts succeed.
+- POST /api/v1/editor/surface-cut-preview: body {assetId,expectedRevision,cutterMinM:[x,y,z],cutterMaxM:[x,y,z],view:"front"|"back"|"left"|"right"|"top"|"bottom"|"iso"}. ISO is review-only, retaining the exact same cutter and deterministic digest. All numeric coordinates within ±20 m, box extent at least 0.1 mm per axis. data {previewId: UUID,assetId,revision,sourceFaces,resultFaces,view,sourcePreviewPng: base64 original same-camera 1000x700 PNG,previewPng: base64 derived same-camera 1000x700 PNG,expiresAt: UTC RFC3339,anchorCompensationM:[x,y,z]}. Both PNGs are mandatory; each <=3 MiB, combined <=3.5 MiB decoded, private JSON <=5 MiB; no source or derived GLB, URL, object key, private digest or worker token exposed.
+- POST /api/v1/editor/surface-cut-cancel: body {assetId,expectedRevision,previewId}; data {cancelled:true}. Idempotently deletes only own matching unconsumed receipt. Does not cancel an already claimed authoritative save.
+- POST /api/v1/editor/surface-cut-apply: body {assetId,expectedRevision,previewId,requestId: UUID}. data {id:assetId,revision:newRevision}. Explicit confirmation. The same requestId with exact same actor, asset and request fingerprint replays the committed revision even after receipt expiration. Different input with the same requestId, stale revision, expired/cancelled/superseded draft, duplicate in-progress save are 409 business errors; refresh the asset. Unsupported geometry/cut is 422, missing asset 404; 503 on Render capacity/availability, 502 on malformed private responses. A transport/lost response is ambiguous: refresh first, never silently issue another requestId. An exact prior committed request can be replayed while asset and membership remain available.
+
+Only current saved workspace-owned editable SINGLE GLB from AI/upload, unit scale, no joint presets/assembly dependencies/auxiliary files or published reference. Static limits from Render: source <=10k triangles, derivative <=100k, both <=32 MiB, texture <=4M pixels. The initial product subset rejects any nonzero anchor shift greater than 1e-8 m to avoid moving placement; cuts must preserve the model origin. Existing saved assembly pins reference immutable historical component bytes and are not changed, while current editable single asset advances revision. No new user-visible versions or geometry download. UI must disclose open-surface behavior and use preview → explicitly apply → reload current saved revision; do not offer hollow solid editing.
+
+## PG migration and authorization
+
+New additive Alembic head 0004_surface_cut_intents follows 0003_legacy_cutover_guard. The only new table is ephemeral, excluded from historical-business reconciliation counts (but required by exact schema readiness). It stores no PNG/GLB. One active receipt per actor/workspace, replacing earlier previews including other tabs; expires in 5 minutes under PG clock. Image worker maintenance deletes up to 64 expired receipts per tick using SKIP LOCKED; no object operations. Applying under source asset lock additionally consumes the receipt and claims existing asset_write_ops row in the same PG transaction; expired or concurrent cancellation never becomes an authorized write. Durable execution ledger, not the ephemeral receipt, handles commit replay/recovery.
+
+~~~mermaid
+erDiagram
+  TEAM_WORKSPACES ||--o{ ASSETS : owns
+  TEAM_WORKSPACES ||--o{ SURFACE_CUT_INTENTS : scopes
+  ASSETS ||--o{ SURFACE_CUT_INTENTS : "bound source revision"
+  ASSETS ||--o{ ASSET_WRITE_OPS : "atomic replacement ledger"
+  SURFACE_CUT_INTENTS {
+    uuid id PK
+    uuid workspace_id FK
+    uuid asset_id FK
+    text actor_nt
+    bigint source_revision
+    text source_sha
+    text derived_sha
+    jsonb recipe
+    int result_faces
+    timestamptz created_at
+    timestamptz expires_at
+  }
+~~~
+
+~~~mermaid
+sequenceDiagram
+  participant B as Browser (PNG only)
+  participant A as API (verified identity)
+  participant P as PostgreSQL
+  participant S as MinIO
+  participant R as Private Render
+  B->>A: capability / preview (asset + revision + cutter)
+  A->>P: verify workspace and saved editable asset
+  A->>S: verified current source bytes
+  A->>R: private capability / preview
+  R-->>A: exact bounds or PNG + derivative digest
+  A->>P: reverify identity and source revision, replace expiring intent
+  A-->>B: bounded PNG + opaque preview ID
+  B->>A: explicit apply (preview ID + request ID)
+  A->>P: lock asset, verify receipt, claim write op + consume intent
+  A->>S: read same source with SHA verification
+  A->>R: deterministic derive (server-held recipe + expected SHA)
+  R-->>A: private derivative bytes, verified headers/body digest
+  A->>R: exact six derived preview PNGs
+  A->>S: immutable candidate operation prefix, verify model+six PNGs
+  A->>P: fresh identity + source CAS + lease fence
+  Note over P: update same asset pointer/revision and durable done receipt atomically
+  A-->>B: new revision (no GLB)
+  Note over S,P: prior object retirement via existing GC only when unreachable
+~~~
+
+The API never locks PG during object or native HTTP IO. A per-process bounded two-request cut admission (one-second wait) prevents unbounded raw/PNG accumulation, and cancellation waits for the actual blocking private HTTP call before releasing admission, while native Render's one slot/child limits enforce further capacity. Commit candidates reuse the existing asset_write_ops lease/prefix and _write_set verification; final transaction updates same asset model, six PNG manifest, native dimensions and exact triangle stats. Terminal failures before a possible commit are fenced failed; existing GC retires only the operation prefix after grace. Ambiguous commit failures never delete the candidate; existing lease recovery/sweeper and durable replay determine outcome. No asset overwrite in place across a partial multi-object write. Old saved assembly dependency pins remain independently copied, verified immutable files.
+
+### Deployment and rollback (branch only)
+
+- Independently install Alembic 0004 migration using migration principal and backup; upgrade existing 0003 or fresh database. Exact head change means coordinate API/Workers, not a mixed-schema rolling deployment. Update reviewed legacy evidence migration head if real legacy data exists; ephemeral intent counts intentionally do not participate.
+- Explicit new least-privilege grants after migration using actual approved production DB roles (no guessing):
+  GRANT SELECT,INSERT,UPDATE,DELETE ON workshop.surface_cut_intents TO api_role;
+  GRANT SELECT,DELETE ON workshop.surface_cut_intents TO image_worker_role;
+  Existing API/worker table grants remain required for asset-write ledger and GC.
+- Disable preview/apply first, drain writes and/or confirm active asset_write_ops resolved before downgrade to 0003; dropping ephemeral table invalidates outstanding drafts only. Committed asset change/MinIO data remains, not undone by schema rollback. Keep source baseline release unchanged until feature-specific validation accepted.
+- Production needs actual AI Fab corpus, topology compatibility, target IAM/TLS/SSO and long/concurrent CPU/IO tests, browser verification, and explicit feature go/no-go. The Manifold solid-subtraction study is not exposed here.
+
+## Verification (local disposable only)
+
+Ruff check src/tests; 26 targeted contract tests; actual composed PG/MinIO/Render and full baseline release suite. See test_v23_composed_e2e.py with WORKSHOP_GLBCUT_E2E=1 and test_surface_cut_contract.py; actual loopback services required. Branch release runner includes the 26 transport/validation/cancellation tests; enable WORKSHOP_GLBCUT_E2E=1 against matching study Render for feature-specific real IO. Additional migration test validates 0003 -> 0004 -> 0003 -> 0004 preserving pre-existing workspace row. Uses synthetic box only, no company's data. Final 2026-12-23 actual results: 26/26 contract tests in 1.14s; 46/46 targeted real IO and PG schema tests in 41.71s; 55/55 baseline release gates in 100.88s. The final targeted suite asserts exact same derived digest for front versus ISO, different original/derived RGB pixels in ISO, concurrent same-request apply with one committed revision, stale/cancelled/peer/cross-team/expired/superseded intents, injected pre-commit 503 leaving original authoritative revision unchanged, expiry GC, old and new MinIO SHA, and immutable saved assembly pins. Actual final Chromium production build with separately provisioned synthetic fixture confirmed paired PNG review, no model downloads, 17 authenticated POST requests, 12 to 20 faces and revision 0 to 1. Both fixture runs cleaned up. See surface-cut-api-verification-20261223.json for exact run context.

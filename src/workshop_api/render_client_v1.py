@@ -124,6 +124,14 @@ class PostRenderClient:
         self._canonical = canonical
         self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
 
+    def surface_cut(self, action, raw, **options):
+        """The experimental editor uses a separate tightly checked private contract."""
+        if not self._canonical:
+            raise ValueError("Surface cutting requires the canonical private Render endpoint.")
+        from .v23_platform.surface_cut_transport import call_surface_cut
+
+        return call_surface_cut(self._client, self._origin, self._headers, action, raw, options)
+
     def call(self, action, files=None, **options):
         if action not in _ACTIONS:
             raise ValueError("Unknown Render action.")

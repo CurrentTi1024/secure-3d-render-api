@@ -47,3 +47,6 @@ Before cutover, verify PUBLIC cannot execute the counter, the runtime roles lack
 6. When target additions occur during normal operations, API/Worker readiness allows counts at or above approved target baseline. The old source counts must remain fixed; any count drift or target disappearance requires investigation and new explicit evidence. The pre-cutover CLI always checks exact counts.
 
 Downgrade can remove only a pristine V2.3 workshop schema with unmodified bootstrap configuration, restoring the historical phase-one Alembic stamp. Historical data and public.projects are never dropped by this bridge; older destructive downgrade remains refused. Earlier V2.3 RC-only disposable databases stamped 0002_workshop_v23 with no historical tables can forward-upgrade 0003 and are recognized as a legacy-phase-one-absent source, but a partial public phase-one schema is blocked; do not manually stamp incompatible databases.
+
+## Independent surface-cut feature supplement
+This branch additionally contains migration 0004_surface_cut_intents, beyond the 0003 baseline described above. Default disabled; do not deploy this study to production. See ../../docs/v2.3/surface-cut-feature-contract.md for explicit new table grants, coordinated migration/rollback, API contract, feature gate, and limitations.

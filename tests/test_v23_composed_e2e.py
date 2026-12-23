@@ -4,10 +4,13 @@ Official identity and generation provider are deliberately NOT real integrations
 This test creates unique disposable DB/bucket and refuses non-loopback destinations.
 """
 
+import base64
 import hashlib
+import io
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -15,7 +18,9 @@ from uuid import uuid4
 import httpx
 import psycopg
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
@@ -26,8 +31,10 @@ from workshop_api.v23_bootstrap import SyncClientResource
 from workshop_api.v23_generation import GenerationV23Service
 from workshop_api.v23_generation_routes import generation_v23_router
 from workshop_api.v23_platform.editor import create_editor_router
+from workshop_api.v23_platform.garbage import collect_expired_cut_intents
 from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
 from workshop_api.v23_platform.metadata import create_metadata_router
+from workshop_api.v23_platform.surface_cut import create_surface_cut_router
 from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +96,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                 conn.execute(
                     "INSERT INTO workshop.team_workspaces"
                     "(id,official_team_id,team_name,member_nt,roster_revision)"
-                    "VALUES(%s,'TEAM1','one',ARRAY['one'],1),"
+                    "VALUES(%s,'TEAM1','one',ARRAY['one','peer'],1),"
                     "(%s,'TEAM2','two',ARRAY['two'],1)",
                     (w1, w2),
                 )
@@ -108,6 +115,8 @@ def test_composed_import_calibrate_assembly_and_scope():
             async def verifier(token):
                 if token == "one-test-token":
                     return OfficialClaims("one", False, ("TEAM1",), "TEAM1")
+                if token == "peer-test-token":
+                    return OfficialClaims("peer", False, ("TEAM1",), "TEAM1")
                 if token == "two-test-token":
                     return OfficialClaims("two", False, ("TEAM2",), "TEAM2")
                 return None
@@ -115,14 +124,20 @@ def test_composed_import_calibrate_assembly_and_scope():
             identity = OfficialIdentityAdapter(db, verifier)
             # No actual text provider: do not accept new work when worker is unavailable.
             generation = GenerationV23Service(db, store, text_enabled=False)
+            cut_enabled = os.getenv("WORKSHOP_GLBCUT_E2E") == "1"
             app = create_v23_app(
                 db,
                 origin="http://127.0.0.1",
                 identity=identity,
                 routers=[
                     generation_v23_router(generation, identity_dependency(identity)),
-                    create_metadata_router(db, identity, store),
+                    create_metadata_router(
+                        db, identity, store, surface_cut_enabled=cut_enabled
+                    ),
                     create_editor_router(db, identity, store, renderer),
+                    create_surface_cut_router(
+                        db, identity, store, renderer, enabled=cut_enabled
+                    ),
                 ],
                 resources=(store, SyncClientResource(render_http)),
             )
@@ -228,6 +243,24 @@ def test_composed_import_calibrate_assembly_and_scope():
                     },
                 )
                 assert protected.status_code == 200 and protected.content.startswith(b"\x89PNG")
+                if cut_enabled:
+                    cut_real_io(
+                        client,
+                        dsn,
+                        bucket,
+                        s3admin,
+                        asset,
+                        save["revision"],
+                        assembly,
+                        db,
+                        renderer,
+                    )
+                else:
+                    assert post("access/context", {})["features"]["surfaceCut"] is False
+                    assert post(
+                        "editor/surface-cut-capability",
+                        {"assetId": asset, "expectedRevision": save["revision"]},
+                    ) == {"enabled": False}
                 tasks = post("job/list", {"page": 1, "pageSize": 9})
                 assert tasks["total"] == 0
                 unavailable = client.post(
@@ -250,3 +283,199 @@ def test_composed_import_calibrate_assembly_and_scope():
             admin.execute(
                 sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(dbname))
             )
+
+
+def cut_real_io(client, dsn, bucket, s3admin, asset, revision, assembly, db, renderer):
+    """Opt-in feature branch contract against the actual Render HTTP worker."""
+
+    def post(action, body, actor="one", code=0):
+        res = client.post(
+            "/api/v1/" + action,
+            json=body,
+            headers={"Authorization": "Bearer " + actor + "-test-token"},
+        )
+        assert res.status_code == 200, (action, res.status_code, res.text[:300])
+        envelope = res.json()
+        assert envelope["code"] == code, (action, envelope["code"], envelope["message"])
+        assert res.headers["cache-control"] == "private, no-store"
+        return envelope["data"]
+
+    target = {"assetId": asset, "expectedRevision": revision}
+    assert post("access/context", {})["features"]["surfaceCut"] is True
+    info = post("editor/surface-cut-capability", target)
+    assert info["enabled"], info
+    lo, hi = info["boundsMinM"], info["boundsMaxM"]
+    # Authored bounding box is authoritative; open a central window on +Z without changing outer extents.
+    box_min = [
+        (lo[0] + hi[0]) / 2 - (hi[0] - lo[0]) / 8,
+        (lo[1] + hi[1]) / 2 - (hi[1] - lo[1]) / 8,
+        hi[2] - (hi[2] - lo[2]) / 8,
+    ]
+    box_max = [
+        (lo[0] + hi[0]) / 2 + (hi[0] - lo[0]) / 8,
+        (lo[1] + hi[1]) / 2 + (hi[1] - lo[1]) / 8,
+        hi[2] + 0.005,
+    ]
+    cut = {**target, "cutterMinM": box_min, "cutterMaxM": box_max, "view": "front"}
+    post("editor/surface-cut-capability", target, "two", 404)
+    assert post(
+        "editor/surface-cut-capability",
+        {"assetId": assembly["id"], "expectedRevision": assembly["revision"]},
+    ) == {"enabled": False}
+    post("editor/surface-cut-preview", {**cut, "cutterMinM": [True, 0, 0]}, code=422)
+    post(
+        "editor/surface-cut-preview",
+        {**cut, "cutterMinM": [1, 1, 1], "cutterMaxM": [2, 2, 2]},
+        code=422,
+    )
+    first = post("editor/surface-cut-preview", cut)
+    assert set(first) == {
+        "previewId",
+        "assetId",
+        "revision",
+        "sourceFaces",
+        "resultFaces",
+        "view",
+        "previewPng",
+        "sourcePreviewPng",
+        "expiresAt",
+        "anchorCompensationM",
+    }
+    assert first["previewPng"].startswith("iVBOR")
+    cancel = {**target, "previewId": first["previewId"]}
+    post("editor/surface-cut-cancel", cancel, "peer")
+    attempt = {**cancel, "requestId": str(uuid4())}
+    post("editor/surface-cut-apply", attempt, "peer", 409)
+    post("editor/surface-cut-apply", attempt, "two", 404)
+    post("editor/surface-cut-cancel", cancel)
+    post("editor/surface-cut-cancel", cancel)
+    post("editor/surface-cut-apply", attempt, code=409)
+    expired = post("editor/surface-cut-preview", cut)
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            """UPDATE workshop.surface_cut_intents SET
+            created_at=clock_timestamp()-interval '10 minutes',
+            expires_at=clock_timestamp()-interval '6 minutes' WHERE id=%s""",
+            (expired["previewId"],),
+        )
+    post(
+        "editor/surface-cut-apply",
+        {**target, "previewId": expired["previewId"], "requestId": str(uuid4())},
+        code=409,
+    )
+    assert client.portal.call(collect_expired_cut_intents, db) == 1
+    rejected = post("editor/surface-cut-preview", cut)
+    failed = {**target, "previewId": rejected["previewId"], "requestId": str(uuid4())}
+    original_method = renderer.surface_cut
+
+    def failed_derive(action, raw, **opts):
+        if action == "surface-cut-derive":
+            raise HTTPException(503, "Synthetic pre-commit timeout.")
+        return original_method(action, raw, **opts)
+
+    renderer.surface_cut = failed_derive
+    try:
+        res = client.post(
+            "/api/v1/editor/surface-cut-apply",
+            json=failed,
+            headers={"Authorization": "Bearer one-test-token"},
+        )
+        assert res.status_code == 503
+    finally:
+        renderer.surface_cut = original_method
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT revision FROM workshop.assets WHERE id=%s", (asset,)
+        ).fetchone() == (revision,)
+        assert conn.execute(
+            "SELECT state FROM workshop.asset_write_ops WHERE asset_id=%s AND request_id=%s",
+            (asset, failed["requestId"]),
+        ).fetchone() == ("failed",)
+    post("editor/surface-cut-apply", failed, code=409)
+    superseded = post("editor/surface-cut-preview", cut)
+    with psycopg.connect(dsn) as conn:
+        front_digest = conn.execute(
+            "SELECT derived_sha FROM workshop.surface_cut_intents WHERE id=%s",
+            (superseded["previewId"],),
+        ).fetchone()[0]
+    final = post("editor/surface-cut-preview", {**cut, "view": "iso"})
+    assert final["view"] == "iso" and final["previewPng"] != superseded["previewPng"]
+    with Image.open(
+        io.BytesIO(base64.b64decode(final["sourcePreviewPng"], validate=True))
+    ) as before:
+        with Image.open(
+            io.BytesIO(base64.b64decode(final["previewPng"], validate=True))
+        ) as after:
+            diff = ImageChops.difference(before.convert("RGB"), after.convert("RGB"))
+            assert before.size == after.size == (1000, 700) and diff.getbbox() is not None
+    with psycopg.connect(dsn) as conn:
+        assert (
+            conn.execute(
+                "SELECT derived_sha FROM workshop.surface_cut_intents WHERE id=%s",
+                (final["previewId"],),
+            ).fetchone()[0]
+            == front_digest
+        )
+    post(
+        "editor/surface-cut-apply",
+        {**target, "previewId": superseded["previewId"], "requestId": str(uuid4())},
+        code=409,
+    )
+    request = {**target, "previewId": final["previewId"], "requestId": str(uuid4())}
+    with psycopg.connect(dsn) as conn:
+        old = conn.execute(
+            "SELECT model_key,file_manifest FROM workshop.assets WHERE id=%s", (asset,)
+        ).fetchone()
+        old_sha = old[1]["model"]["sha256"]
+
+    def concurrent_apply():
+        response = client.post(
+            "/api/v1/editor/surface-cut-apply",
+            json=request,
+            headers={"Authorization": "Bearer one-test-token"},
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_apply = pool.submit(concurrent_apply)
+        second_apply = pool.submit(concurrent_apply)
+        receipts = [first_apply.result(), second_apply.result()]
+    assert any(r["code"] == 0 for r in receipts) and all(
+        r["code"] in (0, 409) for r in receipts
+    ), receipts
+    applied = next(r["data"] for r in receipts if r["code"] == 0)
+    assert applied == {"id": asset, "revision": revision + 1}
+    assert post("editor/surface-cut-apply", request) == applied
+    post("editor/surface-cut-apply", {**request, "previewId": str(uuid4())}, code=409)
+    post("editor/surface-cut-apply", {**request, "requestId": str(uuid4())}, code=409)
+    with psycopg.connect(dsn) as conn:
+        new = conn.execute(
+            "SELECT model_key,file_manifest,revision FROM workshop.assets WHERE id=%s", (asset,)
+        ).fetchone()
+        assert (
+            new[2] == revision + 1 and new[0] != old[0] and new[1]["model"]["sha256"] != old_sha
+        )
+        assert conn.execute(
+            "SELECT state FROM workshop.asset_write_ops WHERE asset_id=%s AND request_id=%s",
+            (asset, request["requestId"]),
+        ).fetchone() == ("done",)
+        assert conn.execute(
+            "SELECT count(*) FROM workshop.surface_cut_intents WHERE asset_id=%s", (asset,)
+        ).fetchone() == (0,)
+    assert (
+        hashlib.sha256(s3admin.get_object(Bucket=bucket, Key=old[0])["Body"].read()).hexdigest()
+        == old_sha
+    )
+    assert (
+        hashlib.sha256(s3admin.get_object(Bucket=bucket, Key=new[0])["Body"].read()).hexdigest()
+        == new[1]["model"]["sha256"]
+    )
+    opened = post("editor/open", {"assetId": asset})
+    assert opened["asset"]["revision"] == revision + 1
+    after = post("editor/open", {"assetId": assembly["id"]})
+    assert all(i["assetRevision"] == revision for i in after["scene"]["instances"])
+    assert post("editor/frame", {"frameSeq": 5, "scene": after["scene"], "view": "front"})[
+        "imageBase64"
+    ].startswith("iVBOR")
+    post("editor/surface-cut-capability", target, code=409)

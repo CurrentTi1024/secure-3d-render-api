@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-23",
+  "scope": "independent feature branch, not production-enabled",
+  "baselineApiCommit": "a52dc6168957ab0f9468eceae947c720f0340ca6",
+  "renderStudyCommit": "441677b6e6773cf077829a6054d132f33237830f",
+  "fixture": {
+    "source": "synthetic trimesh rectangular box only",
+    "database": "local disposable PostgreSQL container (postgres:16, isolated temporary DB)",
+    "objects": "local disposable MinIO container (workshop-v2-minio:2025-10-15, unique temporary bucket)",
+    "render": "actual Linux Uvicorn CPU VTK container, 1 CPU, 2 GiB, read-only mounted study source",
+    "identity": "test-only synthetic verified roster; not official SSO",
+    "companyProductionData": false,
+    "cleanup": "all fixture containers stopped and removed; no matching wcutapi-* or wcutbrowser-* remained"
+  },
+  "verification": {
+    "ruffSrcTests": "passed",
+    "upstreamContractValidator": "passed (unchanged Image2CAD contract)",
+    "contractUnit": {"passed": 26, "seconds": 1.14},
+    "targetedRealAndSchema": {"passed": 46, "seconds": 41.71, "includesContractUnit": true},
+    "baselineReleaseSuite": {"passed": 55, "seconds": 100.88, "featureE2EEnabled": true,
+      "note": "The 26 unit tests were executed in the separate targeted invocation; branch release runner now includes them by default."},
+    "warning": "Existing Starlette TestClient/httpx deprecation warning; no failures or skips."
+  },
+  "verifiedCases": [
+    "fresh migration and 0003->0004->0003->0004 preservation of existing workspace",
+    "authenticated current-team capability with authored GLB model-space bounds",
+    "invalid/null/non-finite/oversized cut input and malformed private transport rejection",
+    "source and derivative same-camera ISO PNG, actual RGB pixel difference",
+    "camera-independent derivative SHA via front/ISO previews",
+    "mandatory individual and paired decoded PNG caps; no source/derived GLB returned to browser",
+    "peer and cross-workspace denial; cancellation no intent-existence oracle",
+    "expired and superseded receipt rejection, bounded expired receipt GC",
+    "injected pre-commit 503 marks operation failed and retains authoritative original",
+    "concurrent duplicate request; one committed revision, durable identical-request replay",
+    "changed request collision rejection, old and new actual MinIO object SHA verification",
+    "existing assembly retains original immutable component pins and renders after source overwrite",
+    "native call remains admitted during repeated caller cancellation"
+  ],
+  "browserFixture": {
+    "result": "actual Chromium production build against fresh loopback API/PG/MinIO/Render passed",
+    "authenticatedPosts": 17,
+    "browserErrors": 0,
+    "modelDownloads": 0,
+    "revisionBefore": 0,
+    "revisionAfter": 1,
+    "facesBefore": 12,
+    "facesAfter": 20,
+    "beforeAfterImageDiffer": true
+  },
+  "notVerified": [
+    "official website SSO, actual AI generated Fab corpus, corporate PG/MinIO IAM/TLS/K8s",
+    "native workload beyond 10k supported input triangles or arbitrary solid Boolean editing",
+    "full soak and multi-replica deployment failure testing for this feature"
+  ]
+}

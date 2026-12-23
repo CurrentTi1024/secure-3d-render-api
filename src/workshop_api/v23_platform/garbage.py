@@ -519,11 +519,31 @@ async def retire_one_creation(db, storage):
         await _finish_creation_gc(db, kind, row, record, done)
 
 
+async def collect_expired_cut_intents(db, *, limit=64):
+    """Bounded ephemeral receipt cleanup; never deletes model objects."""
+    if not 1 <= limit <= 256:
+        raise ValueError("Invalid intent cleanup batch.")
+    async with db.transaction() as session:
+        records = await session.execute(
+            text("""
+                WITH expired AS (
+                  SELECT id FROM workshop.surface_cut_intents
+                  WHERE expires_at<=clock_timestamp()
+                  ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
+                )
+                DELETE FROM workshop.surface_cut_intents i
+                USING expired WHERE i.id=expired.id RETURNING i.id
+            """),
+            {"limit": limit},
+        )
+        return len(records.all())
+
+
 async def collect_asset_garbage(db, storage, *, limit=1):
     """Best-effort bounded maintenance, one image-worker callback at a time."""
     if not 1 <= limit <= 8:
         raise ValueError("Invalid garbage collection batch.")
-    processed = 0
+    processed = await collect_expired_cut_intents(db)
     for _ in range(limit):
         expired = await expire_one_asset_write(db)
         retired = await retire_one_asset_set(db, storage)
