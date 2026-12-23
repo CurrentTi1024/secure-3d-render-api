@@ -378,6 +378,13 @@ Render Pods 按实际 CPU/GPU能力独立配置，无数据库连接，无固定
 
 ### 6.4 安全、观测与验收
 开放私网路由、token、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
+### 6.4A 输入与模型安全边界（严格执行）
+- Multipart options 必须从实际有界字段 bytes 严格 UTF-8 解码；不使用 Starlette 的 latin-1 fallback 来接受非法UTF8，charset仅UTF-8。拒绝重复 Content-Type/Content-Encoding/Content-Length、重复或歧义 part headers/name、非法 boundary 或 body终止/trailing content；合法escaped pair/原生Unicode接受，孤立surrogate/非法UTF8→HTTP400，合法结构字段不满足限额→业务422。身份/总大小准入在解析前。
+- ZIP/7z: 不向宿主路径解包。归档 canonical relative path 唯一（目录也参与重复检测），拒绝NUL/control、绝对/drive/URL/backslash/穿越root、symlink/hardlink/特殊文件及嵌套归档；仍允许有效 archive内相对依赖含`../`但归一化后不能超根，包依赖必须唯一可解析。合法未引用 license/readme无需当作mesh加载。压缩展开以实际 bounded streaming read/CRC而非只信declared size；超实际总/单文件预算立即停止。7z 使用有界子进程及RLIMIT/Windows Job Object、现有6秒parent timeout、限制内存/CPU/临时空间；parent stdout增量读取、最多64MiB+1MiB协议开销，超量 kill+reap，不能 subprocess.run 无限缓冲后校验。最小继承env、无主资产凭据及网络、服务容器低权限只读，不能仅因子进程隔离自称完整沙箱。
+- GLB 先验证 header/chunks、accessor/bufferView 范围/stride/count/indices、禁止外部资源及未经支持扩展；URDF和DAE XML明确禁止DTD/entity/external、验证embedded视觉资源；OBJ/PLY不向外网拉取mtllib/material/texture/URI，禁止XML嵌套外部visual引用；resolver所有依赖只从已审核归档/内部bytes，Render默认deny egress（仅可选专属derivative cache允许）。
+- Native parser cache实际存在进程内按内容digest的7z归档缓存（单条约65MiB）与mesh cache（64MiB/128 entries），计入容器内存预算；这些只在已授权调用完整上传、校验同一原始bytes后可复用，不能提供通过digest查询或持久跨队共享的接口，不储存workspace metadata/授权结果，不保证隐藏缓存时序。若企业需要strict tenant隔离，禁用或按可信scope分隔并重新测量。Proxy共享cache仍严格scope/HMAC/内容MAC，默认关闭。专属cache bucket使用TLS与最小IAM（精确prefix Get/Put，无主资产权限，不需广泛List/Delete）、密钥可轮换，跨scope/version/MAC损坏未命中安全回退。
+- URDF/模型导入错误只返回受控有界英文分类及必要经过净化的用户归档相对文件名/关节名，不泄露任意宿主路径、URI控件、凭证、栈、原始异常或跨队标识；日志只有低基数字段和trace id，不记录native异常含用户数据。正式gateway需实测私网R/H直连拒绝、C/R身份隔离、轮换和恶意模型边界，不能假称本机模拟已正式验收。
+
 ### 6.5 三仓修改范围（待十轮评审后）
 Render：严格 per-action schema、格式/资源验证和输出契约、候选成本/质量/降面阈值测试、pin native resource、真实七图保留。API：统一私网响应 schema/PNG与 exact数据验证、最新授权/CAS、错误/完整性重试、API docs与客户端一致。Frontend：Canvas/帧控制、选中/量测/尺寸/保存真实场景、Axios，18locale；必要时修复 stale frame或不正确像素转换；不重写整套 UI。所有改动需在两种协议/历史资料、当前双视口/演示、七图保持兼容。
 ## 7. 迁移与联合验收
