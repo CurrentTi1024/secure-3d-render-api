@@ -17,6 +17,8 @@
 
 第7轮：以5106736为输入，真实C/FE/save与PG锁审查发现跨editor epoch旧帧预览、量测同有效画布、超限时列表选择回退、source final CAS竞态、独立immutable assembly pins/GC、角色与published状态复验、C native不等比现有限制、每instance positional source metadata及verified alias dedup。MD 107e2e5c/7f8f37316c27ad816a0ceb29c8a84e803a97a7d2，schema11a2538659f691a95ad18d4dabee33a422deb3da。
 
-第8轮：7f8f373，部署、可观测性、真实上线边界审查中。
+第8轮：7f8f373，实际部署源码确认严格frame/旧客户端混合版本风险、/health与卡死监督、真实GPU fallback、旧六/七rollout/rollback、token轮换与业务code observability、真实容器资源/外部验收门槛。MD b8597e8d5f597a969cec92b51a0f0fae2bf875da。
+
+第9轮：b8597e8d，实际测试追踪矩阵及性能验收审查中。
 
 Runtime 尚未变更。
