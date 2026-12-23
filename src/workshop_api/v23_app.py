@@ -23,6 +23,8 @@ from sqlalchemy.exc import TimeoutError as DBTimeout
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
+from .v23_generation_input import validate_unicode_scalars
+
 _TRANSPORT = frozenset({400, 401, 405, 413, 415, 429, 500, 502, 503, 504})
 _SECURITY = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 _MULTIPART = {
@@ -73,6 +75,7 @@ def _strict_json(data):
         parse_constant=_invalid_constant,
         parse_float=_finite_float,
     )
+    validate_unicode_scalars(value)
     if type(value) is not dict:
         raise ValueError("Expected JSON object.")
     return value
@@ -261,7 +264,7 @@ class V23Boundary:
             _strict_json(body)
         except HTTPException as exc:
             return await reject(exc.status_code, _message(exc))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeError, json.JSONDecodeError):
             return await reject(400, "Malformed JSON request.")
         except (ValueError, RecursionError):
             return await reject(

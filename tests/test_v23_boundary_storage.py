@@ -68,6 +68,8 @@ def test_boundary_envelope_and_auth_before_body():
             "[]",
             "null",
             '{"x":',
+            r'{"x":"\ud800"}',
+            r'{"\udc00":1}',
         )
         for data in bad_json:
             result = client.post(
@@ -78,9 +80,15 @@ def test_boundary_envelope_and_auth_before_body():
                     "Content-Type": "application/json",
                 },
             )
-            expected = 400 if data == '{"x":' else 200
+            expected = 400 if data in ('{"x":', r'{"x":"\ud800"}', r'{"\udc00":1}') else 200
             assert result.status_code == expected
             assert result.json()["code"] == (400 if expected == 400 else 422)
+        unicode_result = client.post(
+            "/api/v1/test/echo",
+            content=r'{"x":"\ud83d\ude00"}',
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        assert unicode_result.json()["data"]["x"] == "\U0001f600"
         result = client.post("/api/v1/test/conflict", json={}, headers=headers)
         assert result.status_code == 200
         assert result.json() == {"code": 409, "message": "Conflicting revision.", "data": None}

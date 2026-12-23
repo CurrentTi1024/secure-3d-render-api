@@ -78,13 +78,31 @@ def _unique(pairs):
     return d
 
 
+def validate_unicode_scalars(value):
+    # JSON permits escaped surrogate sequences syntactically; Python keeps
+    # unpaired escapes as invalid Unicode code points. Validate every key/value
+    # before schema processing or UTF-8 hashing; escaped valid pairs are decoded.
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            current.encode("utf-8", errors="strict")
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
 def strict_json(raw):
     try:
-        return json.loads(
+        value = json.loads(
             raw.decode("utf-8"),
             object_pairs_hook=_unique,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
         )
+        validate_unicode_scalars(value)
+        return value
     except (ValueError, UnicodeError, RecursionError):
         raise bad("Invalid JSON metadata.") from None
 
