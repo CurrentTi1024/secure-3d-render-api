@@ -2484,15 +2484,15 @@
           },
           "span": {
             "type": "number",
-            "minimum": 0.000001,
-            "maximum": 10000000000
+            "minimum": 0.01,
+            "maximum": 10000000
           },
           "center": {
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": -10000000000,
-              "maximum": 10000000000
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "minItems": 3,
             "maxItems": 3
@@ -2581,7 +2581,8 @@
           "renderedTriangles": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 1000000
+            "maximum": 1500000,
+            "description": "Ordinary display <=1M; exactDisplay original geometry <=1.5M, approximate=false and rendered=original; request-aware validator enforces."
           }
         },
         "required": [
@@ -3119,7 +3120,7 @@
               {
                 "type": "number",
                 "minimum": 0.01,
-                "maximum": 1000000
+                "maximum": 10000000
               }
             ]
           },
@@ -3127,8 +3128,8 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": -100000,
-              "maximum": 100000
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "minItems": 3,
             "maxItems": 3
@@ -3163,6 +3164,11 @@
           },
           "interactive": {
             "type": "boolean"
+          },
+          "exactDisplay": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only 0-point frame. Original geometry exact display to enable precision selection after an approximate frame."
           }
         },
         "required": [
@@ -3220,6 +3226,25 @@
                 "spanMm": {
                   "type": "number",
                   "minimum": 0.01
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "exactDisplay"
+              ],
+              "properties": {
+                "exactDisplay": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "points": {
+                  "maxItems": 0
                 }
               }
             }
@@ -3788,7 +3813,8 @@
           "renderedTriangles": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 1000000
+            "maximum": 1500000,
+            "description": "Ordinary display <=1M; exactDisplay original geometry <=1.5M, approximate=false and rendered=original; request-aware validator enforces."
           },
           "imageBase64": {
             "type": "string",
@@ -3813,15 +3839,15 @@
           },
           "spanMm": {
             "type": "number",
-            "minimum": 0.000001,
-            "maximum": 10000000000
+            "minimum": 0.01,
+            "maximum": 10000000
           },
           "centerMm": {
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": -10000000000,
-              "maximum": 10000000000
+              "minimum": -10000000,
+              "maximum": 10000000
             },
             "minItems": 3,
             "maxItems": 3
