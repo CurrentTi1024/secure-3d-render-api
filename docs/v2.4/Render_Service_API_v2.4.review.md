@@ -7,6 +7,8 @@
 | 1 | a490d768b5bd98e305f105d5e85260f5bfe92f88 | 真实接口对比发现 request-aware frame/pick/measure 审验缺口、原生7z兼容、link/joint ID与alias区别、相机重放、旧六视图兼容、缓存身份、完整性错误分类、JSON Unicode有限数、draft revision配对及保存UUID约束。 | MD 0cf7598591856b9f23e7c8adbb510bcba38fd58c；OpenAPI add9bc3da070bf1ceb998d7b8d93d79304e4b72e。真实 Windows Python jsonschema 校验 12 POST+1 private health GET、31 schemas、31 examples、6 nested multipart、12 negatives均通过。 |
 | 2 | add9bc3da070bf1ceb998d7b8d93d79304e4b72e | 架构复核首轮问题已修正；补充逐通道成功 envelope、旧六视角空 points 兼容。 | 资深后端条件通过，补齐 legacy orbit/span/selected 输入条件、历史 pin SourceMeta允许空名称与实际单体类型、精确相机/边缘像素、raw part精确SHA。MD b7bf607f88eab804330c45c0f89ecf5665bcd77d；OpenAPI 3a756f92b6f4d0667aea37fb5384da5bbc021b06。 |
 
-第3轮：以3a756f92为输入，几何/坐标/精确交互审查中。
+第3轮：以3a756f92为输入，架构/资深后端共同确认需统一边界像素公式与DPR/letterbox、同显示相机和 exact frame、代理几何与真实表面差异、URDF缩放下的中性基/原生SI/挂接、base dimensions无重复缩放及输出相机可重放范围。修订 MD 080a75b/3bedec15，OpenAPI bfeb8b219a9053124775849d7d7517c3cac2594c；轮2真实 schema校验仍12POST+1GET、31 schemas/31 examples/6 nested/12 negatives PASS。
+
+第4轮：以bfeb8b2为输入，资源/并发/缓存/降面审查中。
 
 Runtime 尚未变更。
