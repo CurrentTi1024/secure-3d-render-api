@@ -9,7 +9,7 @@
 | 03 | Legacy projects 保留、不能靜默遺失 | Local pass：old nonempty 無部署對帳憑證時拒絕切換；BLOCKED：真目標盤點及 rollback。 |
 | 04 | 隊伍身份全域唯一、不加 event namespace | Local pass：team unique、scope 與 path。 |
 | 05 | 官方 roster revision、移除/停用 | Local pass：monotonic concurrent sync、同 revision 衝突；BLOCKED：官網實際同步介面。 |
-| 06 | Admin 不能自我賦權、跨隊唯讀 | Local pass：fresh 官方 claim 替身、admin audit 非權限源；BLOCKED：真 SSO。 |
+| 06 | Admin 不能自我賦權、顯式跨隊讀寫、不代報 | 前一版 Local pass：fresh 官方 claim 替身、admin audit 非權限源；新增跨隊寫入修正須通過本機完整 gate；BLOCKED：真 SSO。 |
 | 07 | 正式啟動不掛 legacy | Local pass：V2.3 factory、schema fail closed。 |
 | 08 | 第一方業務全 POST、無 URL ID | Local pass：25 條實際路由、contract path 集合一致。 |
 | 09 | code/message/data、HTTP 與 binary | Local pass：嚴格 JSON、body/framing/Origin、缺 token、無效 JSON。 |

@@ -426,7 +426,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "permissions": {
                     "canRead": p.can_read,
                     "canEdit": p.can_edit,
-                    "canSubmitRegistration": p.can_edit,
+                    "canSubmitRegistration": p.can_submit_registration,
                 },
                 "libraryAdmin": p.is_admin,
                 "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},

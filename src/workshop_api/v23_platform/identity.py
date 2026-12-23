@@ -31,6 +31,20 @@ class Principal:
     can_edit: bool
     own_team_ids: tuple[str, ...]
     workspaces: tuple[dict, ...]
+    explicit_workspace: bool = False
+
+    @property
+    def owns_active_team(self) -> bool:
+        return self.team_id is not None and self.team_id in self.own_team_ids
+
+    @property
+    def may_delegate_workspace(self) -> bool:
+        return self.is_admin is True and self.explicit_workspace and self.workspace_id is not None
+
+    @property
+    def can_submit_registration(self) -> bool:
+        # Registration is personal membership, not delegated workspace editing.
+        return self.can_read and self.can_edit and self.owns_active_team
 
 
 Verifier = Callable[[str], Awaitable[OfficialClaims | None]]
@@ -204,7 +218,7 @@ class OfficialIdentityAdapter:
                 "teamName": r["team_name"],
                 "role": {
                     "canRead": True,
-                    "canEdit": bool(r["owns"]),
+                    "canEdit": bool(r["owns"] or claims.is_admin),
                     "canSubmitRegistration": bool(r["owns"]),
                 },
             }
@@ -216,26 +230,47 @@ class OfficialIdentityAdapter:
             row["id"] if row else None,
             row["official_team_id"] if row else None,
             row is not None,
-            bool(row["owns"]) if row else False,
+            bool(row["owns"] or (claims.is_admin and selected is not None)) if row else False,
             own,
             options,
+            selected is not None,
         )
 
 
+async def has_current_admin_observation(session, nt: str, *, lock: bool = False) -> bool:
+    """Negative revocation guard only; a stored role does not authorize a token.
+
+    Call only after the official verifier granted Admin. A mutation locks an
+    active observation so concurrent observed revocation serializes with it.
+    """
+    sql = """
+        SELECT id FROM workshop.workspace_role_grants
+        WHERE nt=:nt AND role='admin' AND revoked_at IS NULL
+    """
+    return await session.scalar(text(sql + (" FOR SHARE" if lock else "")), {"nt": nt}) is not None
+
+
 async def recheck_workspace(session, p: Principal):
-    """Verify roster again inside a mutation's final transaction; no external IO under lock."""
+    """Recheck live roster and delegated authority inside the final transaction."""
     workspace = require_workspace(p, write=True)
-    found = await session.scalar(
-        text("""
-        SELECT id FROM workshop.team_workspaces
-        WHERE id=:workspace AND official_team_id=:team AND is_active AND :nt = ANY(member_nt)
-        FOR SHARE
-    """),
-        {"workspace": workspace, "team": p.team_id, "nt": p.nt},
+    current = (
+        (
+            await session.execute(
+                text("""
+                    SELECT member_nt FROM workshop.team_workspaces
+                    WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE
+                """),
+                {"workspace": workspace, "team": p.team_id},
+            )
+        ).mappings().one_or_none()
     )
-    if found is None:
+    if current is None:
         raise HTTPException(403, "Workspace membership has changed.")
-    return workspace
+    if p.owns_active_team and p.nt in current["member_nt"]:
+        return workspace
+    if p.may_delegate_workspace and await has_current_admin_observation(session, p.nt, lock=True):
+        return workspace
+    raise HTTPException(403, "Workspace authorization has changed.")
 
 
 async def fresh_identity(
@@ -246,7 +281,11 @@ async def fresh_identity(
     if verifier is None:
         raise HTTPException(503, "Official identity refresh is unavailable.")
     current = await verifier(request)
-    if current.nt != previous.nt or current.workspace_id != previous.workspace_id:
+    if (
+        current.nt != previous.nt
+        or current.workspace_id != previous.workspace_id
+        or current.team_id != previous.team_id
+    ):
         raise HTTPException(403, "Workspace authorization has changed.")
     if admin:
         require_admin(current)
