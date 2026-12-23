@@ -38,6 +38,7 @@ TESTS = (
     "tests/test_v23_native_archives_e2e.py",
     "tests/test_v23_dense_e2e.py",
     "tests/test_v23_display_contract.py",
+    "tests/test_render_request_integrity.py",
 )
 
 
