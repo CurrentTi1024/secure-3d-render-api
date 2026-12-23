@@ -1,0 +1,3824 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Robotic Workshop Remaining Platform API",
+    "version": "2.4.0",
+    "description": "Preliminary design candidate, 15 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately."
+  },
+  "servers": [
+    {
+      "url": "https://workshop.example.invalid"
+    }
+  ],
+  "paths": {
+    "/api/v1/access/context": {
+      "post": {
+        "operationId": "access_context",
+        "summary": "access/context",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AccessContext"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "actorNt": "NT001",
+                        "isAdmin": false,
+                        "workspaces": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "teamName": "Team A",
+                            "role": {
+                              "canRead": true,
+                              "canEdit": true,
+                              "canSubmitRegistration": true
+                            }
+                          }
+                        ],
+                        "activeWorkspaceId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "permissions": {
+                          "canRead": true,
+                          "canEdit": true,
+                          "canSubmitRegistration": true
+                        },
+                        "libraryAdmin": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/config/query": {
+      "post": {
+        "operationId": "config_query",
+        "summary": "config/query",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigQuery"
+              },
+              "example": {
+                "group": "vendor",
+                "keyword": "Universal",
+                "page": 1,
+                "pageSize": 9
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ConfigList"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "group": "vendor",
+                            "key": "ur",
+                            "displayName": "Universal Robots",
+                            "value": {
+                              "displayName": "Universal Robots"
+                            },
+                            "revision": 0,
+                            "active": true
+                          }
+                        ],
+                        "total": 1,
+                        "page": 1,
+                        "pageSize": 9
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/config/upsert": {
+      "post": {
+        "operationId": "config_upsert",
+        "summary": "config/upsert",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigUpsert"
+              },
+              "example": {
+                "group": "vendor",
+                "key": "ur",
+                "displayName": "Universal Robots",
+                "value": {},
+                "active": true,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ConfigItem"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "group": "vendor",
+                        "key": "ur",
+                        "displayName": "Universal Robots",
+                        "value": {
+                          "displayName": "Universal Robots"
+                        },
+                        "revision": 0,
+                        "active": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/config/delete": {
+      "post": {
+        "operationId": "config_delete",
+        "summary": "config/delete",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigDelete"
+              },
+              "example": {
+                "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "expectedRevision": 0,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ConfigDeleteResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 1,
+                        "active": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/query": {
+      "post": {
+        "operationId": "runtime_query",
+        "summary": "runtime/query",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RuntimeList"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [
+                          {
+                            "scope": "global",
+                            "revision": 7,
+                            "workerMaxActive": 1,
+                            "maxActive": 4,
+                            "maxStarts": 2,
+                            "windowSeconds": 60,
+                            "leaseSeconds": 240,
+                            "heartbeatSeconds": 30,
+                            "pollSeconds": 2,
+                            "busyBaseSeconds": 5,
+                            "busyMaxSeconds": 60,
+                            "busyAlertSeconds": 300,
+                            "busyCooldownSeconds": 60,
+                            "executeDeadlineSeconds": 15,
+                            "dispatchGrantWindowSeconds": 45,
+                            "reconcileAfterSeconds": 900,
+                            "reconcileIntervalSeconds": 60,
+                            "providerProtocol": "receipt_v23",
+                            "admissionOpen": true
+                          },
+                          {
+                            "scope": "image_video",
+                            "revision": 7,
+                            "workerMaxActive": 1,
+                            "maxActive": 4,
+                            "maxStarts": 2,
+                            "windowSeconds": 60,
+                            "leaseSeconds": 240,
+                            "heartbeatSeconds": 30,
+                            "pollSeconds": 2,
+                            "busyBaseSeconds": 5,
+                            "busyMaxSeconds": 60,
+                            "busyAlertSeconds": 300,
+                            "busyCooldownSeconds": 60,
+                            "executeDeadlineSeconds": 15,
+                            "dispatchGrantWindowSeconds": 45,
+                            "reconcileAfterSeconds": 900,
+                            "reconcileIntervalSeconds": 60,
+                            "providerProtocol": "receipt_v23",
+                            "admissionOpen": true
+                          },
+                          {
+                            "scope": "text",
+                            "revision": 7,
+                            "workerMaxActive": 1,
+                            "maxActive": 4,
+                            "maxStarts": 2,
+                            "windowSeconds": 60,
+                            "leaseSeconds": 240,
+                            "heartbeatSeconds": 30,
+                            "pollSeconds": 2,
+                            "busyBaseSeconds": 5,
+                            "busyMaxSeconds": 60,
+                            "busyAlertSeconds": 300,
+                            "busyCooldownSeconds": 60,
+                            "executeDeadlineSeconds": 15,
+                            "dispatchGrantWindowSeconds": 45,
+                            "reconcileAfterSeconds": 900,
+                            "reconcileIntervalSeconds": 60,
+                            "providerProtocol": "receipt_v23",
+                            "admissionOpen": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/update": {
+      "post": {
+        "operationId": "runtime_update",
+        "summary": "runtime/update",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeUpdate"
+              },
+              "example": {
+                "scope": "text",
+                "changes": {
+                  "maxActive": 3
+                },
+                "expectedRevision": 7,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RuntimeItem"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "scope": "text",
+                        "revision": 8,
+                        "workerMaxActive": 1,
+                        "maxActive": 3,
+                        "maxStarts": 2,
+                        "windowSeconds": 60,
+                        "leaseSeconds": 240,
+                        "heartbeatSeconds": 30,
+                        "pollSeconds": 2,
+                        "busyBaseSeconds": 5,
+                        "busyMaxSeconds": 60,
+                        "busyAlertSeconds": 300,
+                        "busyCooldownSeconds": 60,
+                        "executeDeadlineSeconds": 15,
+                        "dispatchGrantWindowSeconds": 45,
+                        "reconcileAfterSeconds": 900,
+                        "reconcileIntervalSeconds": 60,
+                        "providerProtocol": "receipt_v23",
+                        "admissionOpen": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/list": {
+      "post": {
+        "operationId": "asset_list",
+        "summary": "asset/list",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetList"
+              },
+              "example": {
+                "scope": "single",
+                "page": 1,
+                "pageSize": 9
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetListResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "revision": 3,
+                            "name": "SINGLE-Gripper",
+                            "kind": "single",
+                            "source": "upload",
+                            "format": "zip",
+                            "availableViews": [
+                              "front",
+                              "back",
+                              "left",
+                              "right",
+                              "top",
+                              "bottom",
+                              "iso"
+                            ],
+                            "calibrated": true,
+                            "locked": false,
+                            "editable": true,
+                            "createdAt": "2026-12-24T01:00:00Z",
+                            "updatedAt": "2026-12-24T01:10:00Z"
+                          }
+                        ],
+                        "total": 1,
+                        "page": 1,
+                        "pageSize": 9
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/detail": {
+      "post": {
+        "operationId": "asset_detail",
+        "summary": "asset/detail",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetAddress"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "source": "workspace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetDetail"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 3,
+                        "name": "SINGLE-Gripper",
+                        "kind": "single",
+                        "source": "upload",
+                        "format": "zip",
+                        "availableViews": [
+                          "front",
+                          "back",
+                          "left",
+                          "right",
+                          "top",
+                          "bottom",
+                          "iso"
+                        ],
+                        "calibrated": true,
+                        "locked": false,
+                        "editable": true,
+                        "createdAt": "2026-12-24T01:00:00Z",
+                        "updatedAt": "2026-12-24T01:10:00Z",
+                        "links": [
+                          "base",
+                          "jaw"
+                        ],
+                        "controls": [
+                          {
+                            "name": "jaw_joint",
+                            "type": "prismatic",
+                            "lower": 0,
+                            "upper": 0.03,
+                            "default": 0
+                          }
+                        ],
+                        "jointPreset": {}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/preview": {
+      "post": {
+        "operationId": "asset_preview",
+        "summary": "asset/preview",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preview"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "expectedRevision": 3,
+                "view": "iso",
+                "thumbnail": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PNG success / JSON business failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/import": {
+      "post": {
+        "operationId": "asset_import",
+        "summary": "asset/import",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetImport"
+              },
+              "example": {
+                "file": "@arm.zip",
+                "name": "Wafer Arm",
+                "kind": "single",
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780",
+                "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetMutationResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/rename": {
+      "post": {
+        "operationId": "asset_rename",
+        "summary": "asset/rename",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetRename"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "name": "Wafer Arm",
+                "expectedRevision": 3,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetMutationResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 4
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/asset/delete": {
+      "post": {
+        "operationId": "asset_delete",
+        "summary": "asset/delete",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetDelete"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "expectedRevision": 3,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetDeleteResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 4,
+                        "deleted": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/library/upload": {
+      "post": {
+        "operationId": "library_upload",
+        "summary": "library/upload",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryUpload"
+              },
+              "example": {
+                "file": "@arm.7z",
+                "name": "Robot",
+                "vendorId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "categoryId": "a32b0940-5acd-4f1e-8f28-0592129a8027",
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780",
+                "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LibraryUploadResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 0,
+                        "status": "unlisted",
+                        "ready": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/library/reference": {
+      "post": {
+        "operationId": "library_reference",
+        "summary": "library/reference",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryReference"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "referenceUrl": "https://vendor.example.invalid/model",
+                "expectedRevision": 3,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LibraryReferenceResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 4,
+                        "referenceUrl": "https://vendor.example.invalid/model"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/library/visibility": {
+      "post": {
+        "operationId": "library_visibility",
+        "summary": "library/visibility",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryVisibility"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "visible": true,
+                "expectedRevision": 3,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LibraryVisibilityResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 4,
+                        "ready": true,
+                        "visible": true,
+                        "status": "published"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/system/ready": {
+      "post": {
+        "operationId": "system_ready",
+        "summary": "system/ready",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ReadyResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "ready": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Private operational probe only; gateway must deny."
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "WorkshopBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Verified official website token; workspace header optional."
+      }
+    },
+    "schemas": {
+      "Empty": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "Permission": {
+        "type": "object",
+        "properties": {
+          "canRead": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canSubmitRegistration": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "canRead",
+          "canEdit",
+          "canSubmitRegistration"
+        ],
+        "additionalProperties": false
+      },
+      "WorkspaceOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "teamName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "$ref": "#/components/schemas/Permission"
+          }
+        },
+        "required": [
+          "id",
+          "teamName",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "AccessContext": {
+        "type": "object",
+        "properties": {
+          "actorNt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "isAdmin": {
+            "type": "boolean"
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOption"
+            }
+          },
+          "activeWorkspaceId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/Permission"
+          },
+          "libraryAdmin": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "actorNt",
+          "isAdmin",
+          "workspaces",
+          "activeWorkspaceId",
+          "permissions",
+          "libraryAdmin"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigQuery": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1
+          },
+          "pageSize": {
+            "enum": [
+              9,
+              18,
+              36
+            ],
+            "default": 9
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "includeInactive": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "ConfigItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "group": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "value": {
+            "type": "object",
+            "description": "Public groups safe projected values; private secrets forbidden."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "key",
+          "displayName",
+          "value",
+          "revision",
+          "active"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigItem"
+            },
+            "minItems": 0,
+            "maxItems": 36
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1
+          },
+          "pageSize": {
+            "enum": [
+              9,
+              18,
+              36
+            ],
+            "default": 9
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigUpsert": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "value": {
+            "type": "object"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          }
+        },
+        "required": [
+          "group",
+          "displayName",
+          "requestId"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "expectedRevision"
+              ],
+              "properties": {
+                "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "expectedRevision": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ConfigDelete": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigDeleteResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "active": {
+            "const": false
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "active"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeItem": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "enum": [
+              "global",
+              "image_video",
+              "text"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "workerMaxActive": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "maxActive": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "maxStarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "windowSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "leaseSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "heartbeatSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "pollSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "busyBaseSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "busyMaxSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "busyAlertSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "busyCooldownSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "executeDeadlineSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120
+          },
+          "dispatchGrantWindowSeconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 300
+          },
+          "reconcileAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "reconcileIntervalSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "providerProtocol": {
+            "enum": [
+              "receipt_v23",
+              "callback_v24"
+            ]
+          },
+          "admissionOpen": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope",
+          "revision",
+          "workerMaxActive",
+          "maxActive",
+          "maxStarts",
+          "windowSeconds",
+          "leaseSeconds",
+          "heartbeatSeconds",
+          "pollSeconds",
+          "busyBaseSeconds",
+          "busyMaxSeconds",
+          "busyAlertSeconds",
+          "busyCooldownSeconds",
+          "executeDeadlineSeconds",
+          "dispatchGrantWindowSeconds",
+          "reconcileAfterSeconds",
+          "reconcileIntervalSeconds",
+          "providerProtocol",
+          "admissionOpen"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeChanges": {
+        "type": "object",
+        "properties": {
+          "workerMaxActive": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "maxActive": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "maxStarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "windowSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "leaseSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "heartbeatSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "pollSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "busyBaseSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "busyMaxSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "busyAlertSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "busyCooldownSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "executeDeadlineSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120
+          },
+          "dispatchGrantWindowSeconds": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 300
+          },
+          "reconcileAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "reconcileIntervalSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "providerProtocol": {
+            "enum": [
+              "receipt_v23",
+              "callback_v24"
+            ]
+          },
+          "admissionOpen": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "minProperties": 1
+      },
+      "RuntimeUpdate": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "enum": [
+              "global",
+              "image_video",
+              "text"
+            ]
+          },
+          "changes": {
+            "$ref": "#/components/schemas/RuntimeChanges"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "scope",
+          "changes",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeItem"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "Option": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "displayName"
+        ],
+        "additionalProperties": false
+      },
+      "AssetSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "assembly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "library",
+              "ai",
+              "upload",
+              "assembly"
+            ]
+          },
+          "format": {
+            "enum": [
+              "glb",
+              "urdf",
+              "zip",
+              "7z",
+              "assembly"
+            ]
+          },
+          "availableViews": {
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "vendorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categoryName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "unlisted",
+              "published"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "kind",
+          "source",
+          "format",
+          "availableViews",
+          "calibrated",
+          "locked",
+          "editable",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "Control": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "type": {
+            "enum": [
+              "revolute",
+              "continuous",
+              "prismatic"
+            ]
+          },
+          "lower": {
+            "type": "number"
+          },
+          "upper": {
+            "type": "number"
+          },
+          "default": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "lower",
+          "upper",
+          "default"
+        ],
+        "additionalProperties": false
+      },
+      "AssetDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "assembly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "library",
+              "ai",
+              "upload",
+              "assembly"
+            ]
+          },
+          "format": {
+            "enum": [
+              "glb",
+              "urdf",
+              "zip",
+              "7z",
+              "assembly"
+            ]
+          },
+          "availableViews": {
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "vendorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categoryName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "unlisted",
+              "published"
+            ]
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "minItems": 0,
+            "maxItems": 512
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          },
+          "jointPreset": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "kind",
+          "source",
+          "format",
+          "availableViews",
+          "calibrated",
+          "locked",
+          "editable",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "AssetList": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1
+          },
+          "pageSize": {
+            "enum": [
+              9,
+              18,
+              36
+            ],
+            "default": 9
+          },
+          "scope": {
+            "enum": [
+              "single",
+              "assembly",
+              "library",
+              "published"
+            ]
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 128
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "excludeAssetId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "includeUnlisted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "not": {
+                    "const": "library"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "includeUnlisted": {
+                  "const": false
+                },
+                "categoryId": {
+                  "type": "null"
+                },
+                "vendorIds": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AssetListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetSummary"
+            },
+            "minItems": 0,
+            "maxItems": 36
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1
+          },
+          "pageSize": {
+            "enum": [
+              9,
+              18,
+              36
+            ],
+            "default": 9
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            }
+          },
+          "vendors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            }
+          },
+          "vendorFacets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            }
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "categories": [
+            "vendors",
+            "vendorFacets"
+          ],
+          "vendors": [
+            "categories",
+            "vendorFacets"
+          ],
+          "vendorFacets": [
+            "categories",
+            "vendors"
+          ]
+        }
+      },
+      "AssetAddress": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "library"
+            ]
+          },
+          "includeUnlisted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "assetId"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "includeUnlisted"
+              ],
+              "properties": {
+                "includeUnlisted": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "source"
+              ],
+              "properties": {
+                "source": {
+                  "const": "library"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "library"
+            ]
+          },
+          "includeUnlisted": {
+            "type": "boolean"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "view": {
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso"
+            ]
+          },
+          "thumbnail": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "assetId",
+          "expectedRevision",
+          "view"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "includeUnlisted"
+              ],
+              "properties": {
+                "includeUnlisted": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "source"
+              ],
+              "properties": {
+                "source": {
+                  "const": "library"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AssetRename": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "name",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "AssetDelete": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "AssetMutationResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "AssetDeleteResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "AssetImport": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Actual GLB/expanded URDF/ZIP/7z bytes <=32MiB; example @ denotes form file."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "assembly"
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "file",
+          "name",
+          "kind",
+          "requestId",
+          "mediaSha256"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryUpload": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Actual GLB/expanded URDF/ZIP/7z bytes <=32MiB; example @ denotes form file."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "vendorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "file",
+          "name",
+          "vendorId",
+          "categoryId",
+          "requestId",
+          "mediaSha256"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryUploadResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "const": "unlisted"
+          },
+          "ready": {
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "status",
+          "ready"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryReference": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "referenceUrl",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryReferenceResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "referenceUrl"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryVisibility": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "visible",
+          "requestId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryVisibilityResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "unlisted",
+              "published"
+            ]
+          },
+          "ready": {
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "visible",
+          "status",
+          "ready"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "visible": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "const": "published"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "status": {
+                  "const": "unlisted"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ReadyResult": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "const": true
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "additionalProperties": false
+      },
+      "BusinessError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "not": {
+              "const": 0
+            }
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "data": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
