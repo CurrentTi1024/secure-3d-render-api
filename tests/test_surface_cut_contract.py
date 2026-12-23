@@ -607,3 +607,158 @@ def test_real_vtk_golden_six_images_are_preserved():
     raw = {name: (root / f"{name}.png").read_bytes() for name in VIEWS}
     encoded = {name: base64.b64encode(data).decode() for name, data in raw.items()}
     assert decode_surface_views({"views": encoded}) == raw
+
+@pytest.mark.parametrize(
+    "token,selected,revocation,expected",
+    [
+        ("admin", "B", None, 200),
+        ("dual", "B", None, 200),
+        ("alice", None, None, 200),
+        ("admin", None, None, 403),
+        ("alice", "B", None, 403),
+        ("judge", "B", None, 403),
+        ("admin", "B", "preview", 403),
+        ("admin", "B", "apply", 403),
+    ],
+)
+def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, expected):
+    """Real ASGI routes + shared official adapter/recheck; SQL/objects/Render are doubles."""
+    from datetime import datetime, timezone
+
+    from test_v23_admin_policy import Result, RosterDB
+
+    from workshop_api.v23_app import create_v23_app
+    from workshop_api.v23_platform import surface_cut as cut
+    from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
+    from workshop_api.v23_platform.metadata import VIEWS
+
+    source, derived, opts, data = fixture()
+    asset = uuid4()
+    team = "A" if token == "alice" and selected is None else "B"
+    calls = []
+    intent = {}
+
+    class DB(RosterDB):
+        async def check_schema(self):
+            pass
+
+        async def dispose(self):
+            pass
+
+        async def execute(self, stmt, values):
+            sql = str(stmt)
+            calls.append((sql, dict(values)))
+            if "SELECT * FROM workshop.assets" in sql:
+                return Result([row] if values["workspace"] == workspace and values["id"] == asset else [])
+            if "SELECT * FROM workshop.asset_write_ops" in sql:
+                return Result([])
+            if "SELECT * FROM workshop.surface_cut_intents" in sql:
+                return Result([intent] if intent and
+                              all(values[k] == intent[k] for k in ("id", "a", "w", "nt", "rev"))
+                              else [])
+            if "INSERT INTO workshop.asset_write_ops" in sql:
+                assert values["nt"] == self.claims[token].nt
+                return Result([])
+            if "DELETE FROM workshop.surface_cut_intents" in sql:
+                intent.clear()
+                return Result([])
+            if "UPDATE workshop.assets" in sql or "UPDATE workshop.asset_write_ops" in sql:
+                return Result([])
+            return await super().execute(stmt, values)
+
+        async def scalar(self, stmt, values):
+            sql = str(stmt)
+            calls.append((sql, dict(values)))
+            if "SELECT EXISTS" in sql:
+                return False
+            if "INSERT INTO workshop.surface_cut_intents" in sql:
+                intent.update(values, source_sha=values["src"], derived_sha=values["dst"],
+                              recipe=json.loads(values["recipe"]), result_faces=values["faces"])
+                return datetime.now(timezone.utc)
+            if "UPDATE workshop.asset_write_ops" in sql or "SELECT id FROM workshop.asset_write_ops" in sql:
+                return uuid4()
+            return await super().scalar(stmt, values)
+
+    db = DB()
+    workspace = db.a if team == "A" else db.b
+    row = {
+        "id": asset, "kind": "single", "format": "glb", "source": "upload",
+        "editable": True, "published_ref": None, "assembly_dependencies": [],
+        "extra_files": [], "joint_preset": {}, "scale_xyz": [1, 1, 1],
+        "bucket": "test-bucket", "dimensions": {}, "revision": 0,
+        "model_key": f"robotic_workshop/3d_workbench/{team}/2026/12/23/assets/{asset}/model.glb",
+    }
+    row["file_manifest"] = {"model": {"key": row["model_key"], "sha256": opts["sourceSha256"]}}
+    writes = []
+    rendered = []
+
+    class Renderer:
+        def surface_cut(self, action, raw, **options):
+            assert raw == source
+            rendered.append(action)
+            if action == "surface-cut-preview":
+                if revocation == "preview":
+                    db.claims[token] = OfficialClaims("operator", False, ())
+                return data
+            assert action == "surface-cut-derive"
+            return derived
+
+        def call(self, action, files, **options):
+            assert action == "preview-six" and files["asset"] == derived
+            assert options["cacheScope"] == str(workspace)
+            return {
+                "views": {v: png("black", (512, 360)) for v in VIEWS},
+                "approximate": False, "originalTriangles": data["resultFaces"],
+                "renderedTriangles": data["resultFaces"], "dimensionsMm": [100, 100, 100],
+            }
+
+    async def get_source(*args, **kwargs):
+        return source
+
+    async def write_set(storage, bucket, prefix, fmt, payload, views, **kwargs):
+        assert payload == derived and set(views) == set(VIEWS)
+        assert f"/{team}/" in prefix and "/ops/" in prefix
+        writes.append(prefix)
+        if revocation == "apply":
+            # Slow IO succeeded, but authority is revoked before pointer commit.
+            db.claims[token] = OfficialClaims("operator", False, ())
+        return prefix + "/model.glb", {}, {}, []
+
+    monkeypatch.setattr(cut, "get_verified", get_source)
+    monkeypatch.setattr(cut, "_write_set", write_set)
+    adapter = OfficialIdentityAdapter(db, db.verify)
+    router = cut.create_surface_cut_router(
+        db, adapter, SimpleNamespace(bucket=row["bucket"]), Renderer(), enabled=True
+    )
+    app = create_v23_app(db, origin="http://127.0.0.1", identity=adapter, routers=[router])
+    headers = {"Authorization": "Bearer " + token}
+    if selected is not None:
+        headers["X-Workspace-Id"] = str(db.b)
+    body = {"assetId": str(asset), "expectedRevision": 0}
+    preview = {**body, **{k: opts[k] for k in ("view", "cutterMinM", "cutterMaxM")}}
+    with TestClient(app) as http:
+        result = http.post("/api/v1/editor/surface-cut-preview", json=preview, headers=headers)
+        if result.status_code == 200 and result.json()["code"] == 0:
+            assert result.json()["code"] == 0
+            assert intent["nt"] == db.claims[token].nt and intent["w"] == workspace
+            target = {**body, "previewId": result.json()["data"]["previewId"], "requestId": str(uuid4())}
+            result = http.post("/api/v1/editor/surface-cut-apply", json=target, headers=headers)
+    assert result.status_code == 200 and result.json()["code"] == (0 if expected == 200 else expected), (result.text, calls)
+    queries = [sql for sql, _ in calls]
+    if expected == 200:
+        assert result.json()["data"] == {"id": str(asset), "revision": 1}
+        assert len(writes) == 1
+        assert any("UPDATE workshop.assets" in sql for sql in queries)
+        assert any("SET state='done'" in sql for sql in queries)
+    else:
+        assert not any("UPDATE workshop.assets" in sql for sql in queries)
+        if revocation == "apply":
+            assert len(writes) == 1
+            assert any("SET state='failed'" in sql for sql in queries)
+        else:
+            assert not writes
+            assert not any("INSERT INTO workshop.surface_cut_intents" in sql for sql in queries)
+        if revocation is None:
+            assert not rendered
+    if revocation:
+        assert "operator" not in db.active_admins
