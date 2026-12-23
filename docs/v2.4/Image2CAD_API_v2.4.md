@@ -1,0 +1,1864 @@
+# Image2CAD 开发接口规范 · V2.4
+2026-12-24 ｜ HTTP API v1 ｜ 联合评审／开发候选（未切换正式服务）
+
+**结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。V2.3 原稿保留；本稿仅是 V2.4 设计与联调契约，现有 V2.3 main 不代表已实现 V2.4。
+
+## 0. V2.3 → V2.4 变更总览
+
+| 项目 | V2.3 已验证本机实现 | V2.4 变更 |
+|---|---|---|
+| 执行 | POST execute；PG Worker 主动查 provider receipt | execute 快速受理；先取得平台原子启动授权，模型后台推理 |
+| 状态 | POST reconstruction/receipt | 删除此接口；模型 POST job/callback（claim、可选 running、delivering、succeeded/failed） |
+| 跨 Pod | 模型侧需共享持久执行记录 | 不要求模型 PG；每个 Pod 本地限额，PG 原子 claim 确定唯一执行者 |
+| 计量 | 执行记录 admission、released、全域／类别／Worker 约束 | 保留逻辑配额；扩充同一执行日志的当前分发字段，PG 配置行保存限流窗口，明确区分预占、已授权、不确定、释放 |
+| BUSY | 上游不可用语义尚未区分 | 明确未受理才安全退回；同 requestId、新 dispatchId、退避，不无限循环 |
+| 恢复 | receipt 轮询、可选精确重放 | PG claim 与 fence 消除未授权迟到任务；已授权等待回调；异常才读指定 MinIO 终态标记 |
+| 存储 | 指定 GLB+6 PNG | GLB+7 PNG（六正交＋iso），追加一个私有 receipt.json（不展示给用户） |
+| 部署 | Workshop 三独立容器，历史默认 4 replicas | 三容器不新增；各 Deployment replicas、类别及全域并发由配置决定，4 只是举例 |
+| 其余 | 分割、视频会话、权限、模型审核、Render | 延续原接口与安全边界；任务中心预览枚举新增 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调 |
+
+**升级性质：** B、D 内部交互是 breaking change；不得让 V2.3 Worker 轮询已移除的 receipt。A 不变；C 调用路径不变，job/preview 的 view 新增 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。
+
+## 1. 模块职责与公共规范
+
+### 1.1 模块定位
+
+Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交 PNG＋一张等角 PNG 检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，关闭分割会话后仍能提交已确认的完整输入。Text2CAD 的**生成入口**独立定义，但任务查询、重试、审核为工作台的公共任务模块。本文七视角交付改动先明确适用于 V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约确认。
+
+| 模块 | 负责方 | 关键交付 |
+|---|---|---|
+| 交互分割 | Image2CAD Service（模型团队） | 图片 mask；视频会话、追踪、16 帧自动选择 |
+| 确认生成 | Workshop Backend | 队伍权限、完整输入验收、MinIO 暂存、PG Job/Attempt |
+| 执行重建 | Image Worker ＋ Image2CAD | 平台授予执行权、异步回调、八个指定对象和一个私有回执 |
+| 结果审核 | Workshop Backend | 七视角 PNG、保存或废弃、团队资产可见性 |
+
+**不新增独立服务、Redis 或消息队列。** Workshop Deployment 每个 Pod 仍可包含 Workshop API、Image/Video Worker、Text Worker 三个独立容器；各 Deployment 副本数由 Helm／K8s 环境配置，可扩缩容，不绑定 AI 副本。V2.4 保持 V2.3 九张 domain PG 表，不新增 dispatch 表；`generation_jobs` 仍是业务任务；`job_execute_log` 一行对应一次生成 attempt，增加当前分发 epoch/授权/回调信息及有界历史；`job_runtime_config` 增加持久限流时间窗口队列，BUSY 重排不丢失分发速率计数。使用 SQLAlchemy async + asyncpg、Alembic migration。Image2CAD、Text2CAD 和 Render 仍是外部服务；Render 不被生成 Worker 调用。Text2CAD 的生成契约独立签署，未确认前保留旧 adapter；公共配额仍由同一 PG 控制，不自动把已有 Text2CAD 切成新 provider 协议。
+
+### 1.2 HTTP、路径与调用通道
+
+**业务接口全部 POST，禁止 GET。** 路径沿用此份 V2.1 已约定的 `/api/v1/{module}/{function}`，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ `/api/v1`，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C 路径不变；C 仅增加 iso 预览枚举与可用视角元数据。不得混用 V2.3 provider receipt 与 V2.4 callback。
+
+| 通道 | 调用关系 | 认证与网络边界 |
+|---|---|---|
+| A（6 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | 暂不校验 Authorization；不转发工作台 Token |
+| B（1 个） | Image Worker → Image2CAD execute | 不要求浏览器 Authorization；仅内网精确路由，浏览器不可访问 |
+| C（6 个） | 浏览器 → 官网同源网关 → Workshop Backend | 必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍 |
+| D（1 个） | Image2CAD → Workshop 内部 job/callback | 同事配置固定 Workshop 私网 Origin；仅可信模型 workload 可访问，不使用浏览器 Token |
+
+开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。
+
+### 1.3 序列化／幂等／传输
+
+- JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400，格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
+- multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
+- 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
+- 文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。
+
+### 1.4 统一响应、HTTP 和前端 Axios
+
+除 job/preview 的成功 PNG 外，业务处理成功或失败一律 HTTP 200 application/json，只有 code、message、data 三个顶层字段。成功 code=0、message="Success"、data=规定对象；非零失败 code、英文 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将 HTTP 200 理解为生成成功。
+
+| 层级 | 值 | 含义/前端动作 |
+|---|---|---|
+| HTTP 非 200 | 400/401/404/405/413/415/429/500/502/503/504 | Axios error 原始 message 统一 error toast；401 走登录流程，429 退避 |
+| 业务 403/404 | 权限或不可见 | warning 后停止读取；敏感对象可统一 not found |
+| 业务 409 | 版本/状态/幂等冲突 | warning，刷新详情，不用新 requestId 自动重试 |
+| 业务 410 | 会话或原输入已过期 | 退出不可恢复阶段或重新选择素材 |
+| 业务 422 | 参数、输入、模型、Mask 无效 | 修正后发起合适的新操作 |
+| 业务 429/503 | 暂不可用 | 退避，幂等操作相同 requestId |
+
+Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP response.message，否则 Axios error.message；HTTP 200 JSON code != 0 → warning，展示后端英文 message，不二次翻译；code=0 → 解包 data。业务 403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview 请求 responseType=blob，若 Content-Type=application/json 先解 Blob 再走同一规则，不能把错误 JSON 当 PNG。成功 PNG 加 Cache-Control: private, no-store、nosniff；创建/替换 Blob URL 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出 requestId、jobId、状态、时延/大小及错误码，不输出 Token、模型、点集或原片。
+
+### 1.5 初始资源与超时预算
+
+以下是**拟定的可执行初始预算**，发布时与模型部署环境、Render 接收上限、网关实测共同确认；不是已测吞吐承诺。二进制字节上限按未压缩请求/响应计，避免 gzip 绕过。
+
+| 对象 | 初始上限/行为 |
+|---|---|
+| 图片 | JPEG/PNG，20 MiB；校正后宽、高各≤8192，总像素≤16,777,216 |
+| 视频 | MP4/WebM，200,000,000 bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
+| 单 Mask | 原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars |
+| 视频传播 | 16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分 |
+| 批量 Mask | 最多30帧且响应 JSON≤8 MiB；可提前截止，由 nextStart 推进 |
+| job/create multipart | 整体≤250,000,000 bytes；先验元数据、后流式接收 file，禁止堆积到 Python heap。初始 API 每 Pod 同时最多2个上传处理，拒绝排满时 HTTP429/503；实际容量测试后调参 |
+| 输出 GLB | 生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制 |
+| 七视角 PNG | 每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型 |
+| 视频 Session | 空闲 10 min 回收；传播进行时有界续期，设置绝对生命周期和最大活跃会话，不无限驻留 |
+| 分割/传播 | 初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确 connect/read/overall timeout、按真实体验调整 |
+| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认 15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
+| 用户轮询 | 任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI |
+
+### 1.6 上传缓冲、部署资源与发布前验收
+
+每请求原件/结构化 selection 与 HTTP multipart parser 的额外占用均必须计入限制。建议先做流式 spoolfile，文件部分只保留有限小缓冲（例如每流 1 MiB），大文件使用专用磁盘 emptyDir 而非内存；原件写入前先验证元数据与队伍，逐 chunk hash/计数后再解析，解码也有界。以 2 个上传/Pod、请求最大 250 MB 估计，最少原始缓冲约 500 MB；考虑解码临时文件、副本、清理重启释放及安全余量，初始专用临时空间 ≥1 GiB/Pod（现有 128 MiB /tmp 不足），最终以实测磁盘峰值重新配置；所有其他服务对解码缓存分别限制。必须独立限制 multipart field bytes/数量、头长度、并发与总临时字节。空间不足或达到并发上限时在创建 attempt 之前拒绝，不泄露上游异常；清理失败要监控。服务器实际支持的媒体容量取网关、API、模型与 Render 所有真实限额的最小可验值，不能只调一个上限。
+
+### 1.7 时间、坐标和输入完整性
+
+图片方向经 EXIF 校正；归一化 x/y 基于校正后有效像素矩形，原点左上，0≤x,y≤1，至少一个正点，完整点集。二值 mask 背景 0、目标 255，不含原图内容。实际 PNG 完整解码并验证像素值及尺寸，生成 mask 必须非空，预览追踪丢失允许全黑。
+
+视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按 revision 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频 Session。后台可验证文件对应性与数据结构，但在会话已经关闭且未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。
+
+**视频会话跨 Pod 独立验收：** A 的 upload/segment/propagate/masks/close 仍按 videoId、revision 工作。生成 Callback 不解决视频交互会话的路由；若会话驻留某个 Pod 内存，模型团队必须通过可验证的会话路由或共享会话存储保证 videoId 连续，不能依赖普通 K8s Service 随机分流。会话所在 Pod 已失效时返回明确 410 并重新上传，不静默伪造会话；图片接口无会话。保持 A API 既有请求字段不变。
+
+
+## 2. 完整状态与时序
+
+### 2.1 浏览器到生成：非同步 Callback
+
+```mermaid
+sequenceDiagram
+    participant F as Browser
+    participant P as Workshop API
+    participant DB as PostgreSQL
+    participant W as Image Worker
+    participant S as Image2CAD Pod A..N
+    participant M as MinIO
+    alt image
+        F->>S: POST image/segment
+        S-->>F: width height maskBase64
+    else video
+        F->>S: POST video/upload
+        F->>S: POST video/segment
+        F->>S: POST video/propagate
+        S-->>F: revision selected 16 or reason
+        F->>S: POST video/masks on demand
+        F->>S: POST video/close
+    end
+    F->>P: POST job/create (file + selection)
+    P->>M: verified source and selection
+    P->>DB: queued, attempt 1
+    P-->>F: JobResult queued
+    W->>DB: reserve within global/source/worker limits
+    W->>S: POST reconstruction/execute (requestId,dispatchId)
+    alt local generation slot unavailable
+        S-->>W: code0 state=busy (no claim/no work)
+        W->>DB: CAS close ungranted dispatch, backoff queued
+    else local slot available
+        S->>P: POST job/callback event=claim
+        P->>DB: atomic grant current dispatch to one executionId
+        P-->>S: committed grant ACK
+        S-->>W: accepted (quick, no wait for generation)
+        Note over S: start exactly once after grant; background GPU work
+        S->>M: read verified input, run reconstruction
+        opt actual GPU computation finished before delivery
+            S->>P: callback delivering
+            P->>DB: release logical AI permit exactly once
+        end
+        S->>M: write GLB + seven PNG to assigned keys
+        S->>M: final receipt.json conditional create
+        S->>P: callback succeeded (manifest) or failed
+        P->>DB: commit terminal event/release if still held
+        P-->>S: committed ACK
+        W->>M: verify eight original objects
+        W->>DB: pending_review only after all verified
+    end
+    F->>P: POST job/list/detail (read PG)
+    F->>P: POST job/preview
+    F->>P: POST job/decide
+```
+
+如果 Callback 丢失：
+
+```mermaid
+sequenceDiagram
+    participant S as Image2CAD
+    participant P as Workshop API
+    participant W as Worker reconciler
+    participant DB as PG
+    participant M as MinIO
+    S->>M: immutable terminal receipt.json
+    S-xP: callback lost or ACK lost
+    S->>P: retry same event and IDs with backoff
+    opt abnormal no terminal in PG after threshold
+        W->>DB: select due unresolved granted attempt
+        W->>M: GET exact assigned receiptKey (not ListBucket)
+        alt valid terminal receipt
+            W->>DB: same idempotent transition as callback
+            W->>M: verify seven outputs if succeeded
+        else missing/corrupt/unavailable
+            W->>DB: retain unresolved permit, backoff + alert
+        end
+    end
+```
+
+**重点：** Worker 的 HTTP 请求短时结束后可处理其他调度事务，逻辑 AI 名额仍由 PG 持有；没有 1:1 Worker／AI Pod 绑定。生成的执行所有权由 Workshop PG 授权，不由 K8s IP 或 Worker 内存决定。
+
+### 2.2 分发、权威状态及名额（不是用户审核状态）
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> dispatching: atomic reserve dispatchId
+    dispatching --> queued: BUSY or revoke ungranted epoch
+    dispatching --> granted: callback claim CAS
+    dispatching --> reconciling: ACK unknown
+    reconciling --> queued: atomic fence proves no grant
+    reconciling --> granted: grant already exists
+    granted --> running: start exactly once
+    granted --> failed: confirmed no start or stopped
+    running --> delivering: actual GPU released
+    running --> succeeded: compute and delivery done
+    running --> failed: authoritative stop
+    delivering --> succeeded
+    delivering --> failed
+    succeeded --> verifying
+    verifying --> pending_review: all 8 verified
+    verifying --> failed: confirmed invalid delivery
+    pending_review --> saved
+    pending_review --> discarded
+```
+
+| 内部状态 / 事件 | AI 占用 | 定义和处理 |
+|---|---|---|
+| queued | 否 | 未分发或**已证明**未授权的旧分发关闭，等待 due_at。 |
+| dispatching | 是（预占） | 当前 dispatchId 已保留，允许模型申请 claim；HTTP ACK 不代表生成完成。 |
+| claim/granted | 是 | Workshop PG 原子指定唯一 executionId，确定授权，不能由其他 Pod 重领。模型只有收到肯定授权且在原本地执行上下文中仍持有锁，才可提交实际推理。 |
+| running | 是 | 推理开始（running callback 可选；无可靠进度则不返回 progress）。 |
+| delivering | 否 | 模型团队证明该任务所有需 GPU/限制计算资源的计算确已结束，实际释放本地生成锁。文件上传尚可继续。若不能明确分离计算与交付，不发 delivering，等终态再释放。 |
+| succeeded/failed | 否 | 权威终态，不再计算或写入；succeeded 交付八个指定对象，failed 提供错误码且资源已经释放。已释放不重复释放。 |
+| reconciling / unknown | 视原许可而定 | 观测/内部对账，不是模型可主动宣告的终态。已经授权/不能确认的保留名额；没有授权时可在同一数据库锁下撤销旧 dispatchId 后释放。已确认 delivering 则不会重新占用。 |
+| verifying | 否 | 平台核验八件真实对象，待存储状态只在核验成功后出现。 |
+
+终态、delivering 不可逆；失联或 Worker lease 到期**不代表 GPU 已释放**。按当前 attempt、dispatchId、executionId、事件幂等及更新状态比较执行 CAS。收到 delivering/succeeded/failed 的有效 callback 即可按权威事件释放一次名额，不要求先收到 execute accepted 或 running。只有已授权且同一执行者能证明实际资源已释放的失败才可终态化；授权 Pod 突然死亡、没有任何终态证据时不自动释放、新建 attempt 或假定已失败。已确证的失败仍可由用户按既有 retry 创建新 attempt。运行中浏览器离开不取消生成。
+
+### 2.3 工作台业务 phase 与并发
+
+浏览器仍使用 V2.3 的八种公开 phase，不暴露 dispatchId、executionId、receiptKey 或内部诊断。初次上传失败 attemptNo=0 等既有语义不变：
+
+| 公开 phase | attemptNo | 映射 |
+|---|---:|---|
+| uploading / upload_failed | 0 | 原件上传与完整性校验 |
+| queued | ≥1 | 未开始分发；明确 BUSY 或已撤销未授权分发后的重排 |
+| running | ≥1 | 正在分发、已授权运行、未知对账、交付或平台核验 |
+| pending_review | ≥1 | 八件对象实际完整通过验证后 |
+| failed | ≥1 | 权威执行失败或已确认的交付失败；不能仅凭网络超时 |
+| saved / discarded | ≥1 | 用户审核决定，原有幂等及不可逆规则 |
+
+**准确定义：** AI 活跃名额 = `job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL`。包含 dispatching、granted、running、未确认是否受理/结束的对账，**不是 COUNT(status='running')**；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 `FOR UPDATE SKIP LOCKED` 领取到期 queued，写当前 attempt 的分发 epoch，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。
+
+### 2.4 MinIO 协议：模型团队只使用平台指定的完整键
+
+平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG 验证，实际键由平台分配，Model Service 不解析权限。input.bucket,mediaKey,selectionKey,mediaSha256,selectionSha256 明确给定；output.bucket,modelKey,views.front/back/left/right/top/bottom/iso 是八个完整、互不相同的结果 key；新增 `output.receiptKey` 为同一执行的独立私有终态回执键（在 jobs/{jobId}/attempts/{requestId}/receipt.json，和可能覆盖的资产目录分离），仍由平台完整指定，**不传 prefix、不让模型自行推导**。示例沿用 V2.1 目录形状（平台可在不改变接口字段的前提下调整）；一个 attempt 使用预先保留唯一 asset ID，重试新 attempt 新输出键，旧执行不能写新键。模型只读当次输入，输出采用 If-None-Match: * 条件创建；同键已有时必须读取实际对象并比较 SHA-256、长度、类型，完全相同才算幂等成功，否则停止并核对，绝不无条件覆盖。模型在同一已授权执行上下文内保存拟交付 manifest，部分写入可在 delivering 按原 manifest 补齐，不得无条件覆盖。成功的终态回执必须在八件已完成后以 If-None-Match:* 写在指定 receiptKey，再发成功 callback；已写的同内容重复可验 SHA 后视为幂等。失败在停止计算及所有写入后也写终态回执，再发失败 callback；若 MinIO 本身不可用，可在权威停止后直接发送 failed callback，并记录告警（若两者均失联则平台继续保留未释放名额）。终态不再写八个结果对象。Receipt JSON 大小≤64 KiB，内容等于终态 Callback 请求体（无外层 envelope），requestId/dispatchId/executionId/event/manifest 全核对；永不将回执展示为第九个结果文件。禁止从上游任意自报 bucket/key 发起读取，仅允许已分配的私有 bucket 和键。服务凭据由部署 Secret 配置，MinIO least privilege 仅授予模型服务所需私有路径读写权；任意用户输入不得直接获得对象权限，凭据不进 API 请求或日志。平台读回验证 size、SHA、MIME、GLB 2.0 真实结构/资源与引用合法性（不止魔数；仅允许内嵌 BIN/bufferView，禁止外部 URI、网络/本地文件加载，结构/顶点/纹理/解码资源限制按 Render 真实加载验收）、7 PNG 完整解码及约定坐标方向；仅对象存在/ETag/上游自报 succeeded 不足以验收。相同视角内容允许在对称模型中真实相同；**八个 key 必须不同**，不能按像素哈希是否不同来判断视角正确。方向约定必须双方用同一个不对称已知模型实测。以实际 Render GLB 世界坐标为准：+X 右、+Y 上、+Z 前（Front 相机位于 +Z 侧）。GLB 原生 Y-up 保持不变；URDF ROS Z-up 到 GLB 世界采用 (x,y,z) → (x,z,-y)，仅进行一次坐标变换，禁止不同组件重复翻转。相机位置为目标中心沿下表轴方向偏移，向目标中心看、正交投影、同一尺寸边界和 padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 camera-up 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB 发给浏览器。
+
+| view | 相机所在工作台轴 | 相机 up | 图像向右对应轴 |
+|---|---|---|---|
+| front | +Z | +Y | +X |
+| back | -Z | +Y | -X |
+| left | -X | +Y | +Z |
+| right | +X | +Y | -Z |
+| top | +Y | -Z | +X |
+| bottom | -Y | -Z | -X |
+| iso | +X,+Y,+Z 等角（方向向量 (1,1,1) 归一化） | +Y 在观察平面的投影（不平行 forward） | 按 forward × up，正交、同一目标中心和边界留白 |
+
+上传阶段临时私有数据用 requestId+digest+upload_fence 控制，未完整不得入队。Workshop 对 normalized name/sourceType/selection SHA 与媒体 SHA 计算服务端指纹；selectionSha256 是最终持久 UTF-8 JSON 的真实字节 SHA-256，不要求浏览器计算跨语言 canonical JSON；模型读取后验证字节值。浏览器声明媒体 SHA 不能替代服务器真实流式 SHA 计算。以随机 owner 和到期时间 + 单调 fence 认领上传，临时键按 jobs/{jobId}/input/{uploadFence}-{uploadOwner}/source.ext 和 selection.json 隔离；上传完成通过 PG compare-and-set 检查 owner/fence/指纹且事务提交 input、attempt=1 和 queued，失败清理仅删除该 owner 拥有且 PG 未引用的临时键。相同内容重传可复用已验证文件，但旧 owner 的提交永远无效。失败原输入默认保留权威终止后24小时，执行/unknown/收集中不得清理；核验成功后可回收原生成输入，不删除保存的模型或既有组装引用。不得通过挂起对象创建永久可见的模型版本。资产保存后的编辑覆盖与 AI 初次生成是不同操作：对同一逻辑 assetId 以及同一资产目录的 candidate/{opId}/ 中的候选整套文件（GLB 或 URDF/model、所有依赖、尺寸/关节预设、assembly 数据及七视图）先完整校验，再通过 PG 一次 compare-and-set 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。
+
+## 3. Image2CAD Service：7 个接口
+
+
+| 编号 | POST Endpoint | 通道 | 用途 |
+|---|---|---|---|
+| 3.2.1 | `/api/v1/image/segment` | A | 图片点选及修正 |
+| 3.2.2 | `/api/v1/video/upload` | A | 视频上传与初始化 |
+| 3.2.3 | `/api/v1/video/segment` | A | 视频关键帧点选及修正 |
+| 3.2.4 | `/api/v1/video/propagate` | A | 双向传播及自动选择16帧 |
+| 3.2.5 | `/api/v1/video/masks` | A | 按需读取预览 Mask 批次 |
+| 3.2.6 | `/api/v1/video/close` | A | 主动释放视频会话 |
+| 3.2.7 | `/api/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
+
+
+### 3.2.1 · POST `/api/v1/image/segment` · 图片点选及修正
+
+
+**通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制**
+
+每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `points` | Point[] | 是 | 项数≥1；项数≤64 |
+| `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+
+**请求示例**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "points": [
+    {
+      "x": 0.2,
+      "y": 0.2,
+      "positive": true
+    }
+  ],
+  "file": "@part.png"
+}
+```
+
+**成功 data：`ImageMask`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `maskBase64` | string | 是 | 标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "width": 2,
+    "height": 2,
+    "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 422,
+  "message": "At least one positive point is required.",
+  "data": null
+}
+```
+
+
+### 3.2.2 · POST `/api/v1/video/upload` · 视频上传与初始化
+
+
+**通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制**
+
+真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+
+**请求示例**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "file": "@clip.mp4"
+}
+```
+
+**成功 data：`VideoSession`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
+| `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `frameCount` | integer | 是 | 实际显示帧数；初始预算；≥1；≤18000 |
+| `framePtsUs` | integer[] | 是 | 项数≥1；项数≤18000 |
+| `durationUs` | integer | 是 | 初始最大显示时间 180 秒；≥1；≤180000000 |
+| `expiresAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
+| `frameRateMode` | constant / variable | 是 | 真实解码时间轴类型；不得依平均 FPS 推算帧 |
+| `averageFps` | number | 条件/可选 | 仅供显示的平均帧率，可省略；≥1e-06；≤240 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
+    "width": 2,
+    "height": 2,
+    "frameCount": 16,
+    "framePtsUs": [
+      0,
+      40000,
+      80000,
+      120000,
+      160000,
+      200000,
+      240000,
+      280000,
+      320000,
+      360000,
+      400000,
+      440000,
+      480000,
+      520000,
+      560000,
+      600000
+    ],
+    "durationUs": 640000,
+    "expiresAt": "2026-12-23T01:30:00Z",
+    "frameRateMode": "constant",
+    "averageFps": 25
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 422,
+  "message": "Unsupported video format.",
+  "data": null
+}
+```
+
+
+### 3.2.3 · POST `/api/v1/video/segment` · 视频关键帧点选及修正
+
+
+**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+
+首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
+| `expectedRevision` | integer | 是 | ≥0；≤2147483647 |
+| `frameIndex` | integer | 是 | 从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999 |
+| `points` | Point[] | 是 | 项数≥1；项数≤64 |
+| `objectId` | string | 条件/可选 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+
+**请求示例**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
+  "expectedRevision": 0,
+  "frameIndex": 0,
+  "points": [
+    {
+      "x": 0.2,
+      "y": 0.2,
+      "positive": true
+    }
+  ]
+}
+```
+
+**修正示例**
+
+```json
+{
+  "requestId": "e1d63076-5221-435e-8d44-883340712345",
+  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
+  "expectedRevision": 1,
+  "frameIndex": 0,
+  "points": [
+    {
+      "x": 0.2,
+      "y": 0.2,
+      "positive": true
+    }
+  ],
+  "objectId": "O1"
+}
+```
+
+**成功 data：`VideoHit`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `objectId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `mask` | FrameMask | 是 | 见业务规则 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "objectId": "O1",
+    "revision": 1,
+    "width": 2,
+    "height": 2,
+    "mask": {
+      "frameIndex": 0,
+      "ptsUs": 0,
+      "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+    }
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 409,
+  "message": "Mask revision changed.",
+  "data": null
+}
+```
+
+
+### 3.2.4 · POST `/api/v1/video/propagate` · 双向传播及自动选择16帧
+
+
+**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+
+单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `objectId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+
+**请求示例**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
+  "objectId": "O1",
+  "revision": 1
+}
+```
+
+**成功 data：`Propagation`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `frameCount` | integer | 是 | ≥1；≤18000 |
+| `validFrameCount` | integer | 是 | ≥0；≤18000 |
+| `canGenerate` | boolean | 是 | 见业务规则 |
+| `selected` | FrameMask[] | 是 | 项数≥0；项数≤16 |
+| `reasonCode` | INSUFFICIENT_VALID_FRAMES / TRACKING_LOST / INSUFFICIENT_VIEW_COVERAGE | 条件/可选 | 最后一项仅在模型团队具有可靠判定能力后启用 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "revision": 1,
+    "frameCount": 16,
+    "validFrameCount": 16,
+    "canGenerate": true,
+    "selected": [
+      {
+        "frameIndex": 0,
+        "ptsUs": 0,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 1,
+        "ptsUs": 40000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 2,
+        "ptsUs": 80000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 3,
+        "ptsUs": 120000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 4,
+        "ptsUs": 160000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 5,
+        "ptsUs": 200000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 6,
+        "ptsUs": 240000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 7,
+        "ptsUs": 280000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 8,
+        "ptsUs": 320000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 9,
+        "ptsUs": 360000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 10,
+        "ptsUs": 400000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 11,
+        "ptsUs": 440000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 12,
+        "ptsUs": 480000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 13,
+        "ptsUs": 520000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 14,
+        "ptsUs": 560000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 15,
+        "ptsUs": 600000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      }
+    ]
+  }
+}
+```
+
+**不可生成示例**
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "revision": 1,
+    "frameCount": 16,
+    "validFrameCount": 12,
+    "canGenerate": false,
+    "reasonCode": "INSUFFICIENT_VALID_FRAMES",
+    "selected": []
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 409,
+  "message": "Propagation already in progress.",
+  "data": null
+}
+```
+
+
+### 3.2.5 · POST `/api/v1/video/masks` · 按需读取预览 Mask 批次
+
+
+**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+
+请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `objectId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `start` | integer | 是 | ≥0；≤18000 |
+| `count` | integer | 是 | ≥1；≤30 |
+
+**请求示例**
+
+```json
+{
+  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
+  "objectId": "O1",
+  "revision": 1,
+  "start": 0,
+  "count": 2
+}
+```
+
+**成功 data：`MaskBatch`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `items` | FrameMask[] | 是 | 项数≥0；项数≤30 |
+| `nextStart` | integer | 条件/可选 | 从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "revision": 1,
+    "items": [
+      {
+        "frameIndex": 0,
+        "ptsUs": 0,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 1,
+        "ptsUs": 40000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      }
+    ],
+    "nextStart": 2
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 410,
+  "message": "Video session expired.",
+  "data": null
+}
+```
+
+
+### 3.2.6 · POST `/api/v1/video/close` · 主动释放视频会话
+
+
+**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+
+videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
+
+**请求示例**
+
+```json
+{
+  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A"
+}
+```
+
+**成功 data：`Ack`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `done` | true | 是 | 见业务规则 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "done": true
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 422,
+  "message": "Invalid video ID.",
+  "data": null
+}
+```
+
+
+
+### 3.2.7 · POST `/api/v1/reconstruction/execute` · 快速分发一次生成
+
+**通道 B | application/json | 仅 Workshop Worker 私网调用；不转发浏览器 Authorization。**
+
+1. Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。
+2. 模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。
+3. 有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。
+4. 大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。
+5. 回调 Origin 为部署固定配置，不允许请求注入任意 callback URL。V2.4 删除旧 POST reconstruction/receipt。
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| requestId | UUIDv4 | 是 | attempt ID，跨 preaccept 重分发不变 |
+| dispatchId | UUIDv4 | 是 | PG 当前分发唯一 ID；只有关闭旧未授予分发才换 |
+| sourceType | image / video | 是 | 保留 |
+| input | Input | 是 | 保留原件/选择的 bucket、两个完整 key、两个 SHA |
+| output | Output | 是 | 模型 key、七个视角 key（新增 iso）、receiptKey；全为平台分配私有键，互不重复 |
+
+**请求示例：**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "sourceType": "video",
+  "input": {
+    "bucket": "workshop-private",
+    "mediaKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/source.mp4",
+    "selectionKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/selection.json",
+    "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "selectionSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "output": {
+    "bucket": "workshop-private",
+    "modelKey": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/model.glb",
+    "views": {
+      "front": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png",
+      "back": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png",
+      "left": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png",
+      "right": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png",
+      "top": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png",
+      "bottom": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png",
+      "iso": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png"
+    },
+    "receiptKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/attempts/3f837f9a-de59-460d-a899-f66be787b366/receipt.json"
+  },
+  "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031"
+}
+```
+
+**成功 data：ExecuteResult**
+
+| 字段 | 类型 | 必填/条件 |
+|---|---|---|
+| requestId, dispatchId | UUIDv4 | 是，必须与本请求完全匹配 |
+| state | accepted / busy | 是；accepted=已取得唯一授权且本地任务已登记；busy=本请求未 claim、未计算、无后续执行 |
+| executionId | UUIDv4 | accepted 必填；busy 禁止 |
+| retryAfterSeconds | integer 1..60 | busy 必填；accepted 禁止 |
+
+**已受理（HTTP 200）**
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+    "state": "accepted"
+  }
+}
+```
+
+**确实忙碌（HTTP 200；成功获取分发决定，不是生成成功）**
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+    "state": "busy",
+    "retryAfterSeconds": 5
+  }
+}
+```
+
+**失败示例（HTTP 200；没有授权，不得开始）**
+
+```json
+{
+  "code": 409,
+  "message": "Dispatch is not granted.",
+  "data": null
+}
+```
+
+code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dispatchId 是否已有 grant。仅 schema 合法、IDs 匹配的 busy 且 PG 未授予 CAS 成立才释放。若授权已提交，迟到的 busy 或旧 ACK 不可改变状态。
+
+## 4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）
+
+
+| 编号 | POST Endpoint | 通道 | 用途 |
+|---|---|---|---|
+| 4.2.1 | `/api/v1/job/create` | C | 确认生成，完整输入后才入队 |
+| 4.2.2 | `/api/v1/job/list` | C | 公共任务中心分页筛选与状态统计 |
+| 4.2.3 | `/api/v1/job/detail` | C | 公共任务详情 |
+| 4.2.4 | `/api/v1/job/retry` | C | 原任务安全重试 |
+| 4.2.5 | `/api/v1/job/preview` | C | 读取指定执行版本的单张预览 |
+| 4.2.6 | `/api/v1/job/decide` | C | 保存或废弃指定执行 |
+| 4.2.7 | `/api/v1/job/callback` | D | 内部原子启动授权与执行事件；浏览器不可访问 |
+
+
+### 4.2.1 · POST `/api/v1/job/create` · 确认生成，完整输入后才入队
+
+
+**通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token**
+
+同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
+
+
+**请求字段**
+
+**ImageGenerateRequest**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `name` | string | 是 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
+| `sourceType` | image | 是 | 见业务规则 |
+| `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
+| `selection` | ImageSelection | 是 | 见业务规则 |
+| `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+**VideoGenerateRequest**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `name` | string | 是 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
+| `sourceType` | video | 是 | 见业务规则 |
+| `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
+| `selection` | VideoSelection | 是 | 见业务规则 |
+| `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+
+**请求示例**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "name": "LoadPort",
+  "sourceType": "image",
+  "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "selection": {
+    "width": 2,
+    "height": 2,
+    "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+  },
+  "file": "@part.png"
+}
+```
+
+**视频提交完整例（16 帧）**
+
+```json
+{
+  "requestId": "e1d63076-5221-435e-8d44-883340712345",
+  "name": "Wafer Gripper",
+  "sourceType": "video",
+  "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "selection": {
+    "objectId": "O1",
+    "revision": 1,
+    "width": 2,
+    "height": 2,
+    "frameCount": 16,
+    "masks": [
+      {
+        "frameIndex": 0,
+        "ptsUs": 0,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 1,
+        "ptsUs": 40000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 2,
+        "ptsUs": 80000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 3,
+        "ptsUs": 120000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 4,
+        "ptsUs": 160000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 5,
+        "ptsUs": 200000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 6,
+        "ptsUs": 240000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 7,
+        "ptsUs": 280000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 8,
+        "ptsUs": 320000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 9,
+        "ptsUs": 360000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 10,
+        "ptsUs": 400000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 11,
+        "ptsUs": 440000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 12,
+        "ptsUs": 480000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 13,
+        "ptsUs": 520000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 14,
+        "ptsUs": 560000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "frameIndex": 15,
+        "ptsUs": 600000,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      }
+    ]
+  },
+  "file": "@clip.mp4"
+}
+```
+
+```bash
+curl -X POST "$ORIGIN/api/v1/job/create" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F requestId=3f837f9a-de59-460d-a899-f66be787b366 -F name=LoadPort -F sourceType=image \
+  -F mediaSha256="$MEDIA_SHA256" \
+  -F 'selection=<selection.json;type=application/json' -F file=@part.png
+```
+
+**成功 data：`JobResult`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥0；≤2147483647 |
+| `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 是 | 见业务规则 |
+| `progress` | number | 条件/可选 | 仅真实可知的进度；未知省略；≥0；≤1 |
+| `errorCode` | string | 条件/可选 | 稳定英文机器错误码；长度≥1；长度≤64 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "jobId": "J001",
+    "attemptNo": 1,
+    "phase": "queued"
+  }
+}
+```
+
+**上传失败查询可见的 JobResult**（此时并未生成）
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "jobId": "J001",
+    "attemptNo": 0,
+    "phase": "upload_failed",
+    "errorCode": "UPLOAD_INTERRUPTED"
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 422,
+  "message": "Expected valid selection and matching media.",
+  "data": null
+}
+```
+
+
+### 4.2.2 · POST `/api/v1/job/list` · 公共任务中心分页筛选与状态统计
+
+
+**通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
+
+统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `page` | integer | 是 | ≥1；≤1000000 |
+| `pageSize` | 9 / 18 / 36 | 是 | 见业务规则 |
+| `keyword` | string | 条件/可选 | 按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128 |
+| `sourceType` | image / video / image_video / text | 条件/可选 | 筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型 |
+| `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 条件/可选 | 见业务规则 |
+
+**请求示例**
+
+```json
+{
+  "page": 1,
+  "pageSize": 9,
+  "keyword": "Gripper",
+  "sourceType": "video",
+  "phase": "running"
+}
+```
+
+**成功 data：`Jobs`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `total` | integer | 是 | ≥0；≤2147483647 |
+| `summary` | PhaseSummary | 是 | 见业务规则 |
+| `items` | JobSummary[] | 是 | 项数≥0；项数≤36 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "total": 2,
+    "summary": {
+      "uploading": 1,
+      "upload_failed": 1,
+      "queued": 3,
+      "running": 2,
+      "pending_review": 5,
+      "failed": 1,
+      "saved": 12,
+      "discarded": 3
+    },
+    "items": [
+      {
+        "jobId": "J001",
+        "name": "SINGLE-Wafer Gripper",
+        "sourceType": "video",
+        "phase": "running",
+        "attemptNo": 1,
+        "progress": 0.65,
+        "createdBy": "NT001",
+        "createdAt": "2026-12-23T01:20:00Z",
+        "updatedAt": "2026-12-23T01:25:00Z",
+        "canRetry": false
+      },
+      {
+        "jobId": "J000",
+        "name": "SINGLE-Robot Gripper",
+        "sourceType": "video",
+        "phase": "running",
+        "attemptNo": 1,
+        "progress": 0.65,
+        "createdBy": "NT001",
+        "createdAt": "2026-12-23T01:19:00Z",
+        "updatedAt": "2026-12-23T01:25:00Z",
+        "canRetry": false
+      }
+    ]
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 422,
+  "message": "Unsupported page size.",
+  "data": null
+}
+```
+
+
+### 4.2.3 · POST `/api/v1/job/detail` · 公共任务详情
+
+
+**通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
+
+读取最新执行与资产决定；不直接调用 AI、不启动任务。失败返回 code=0、phase=failed、errorCode/errorMessage；canRetry 由后台依当前权利、权威终态、输入有效且无活动 attempt 判断，列表与详情的提示来自同一 PG 状态和输入有效期快照，不对每行做外部 HEAD。真正 retry 时再次锁定验证输入存在/完整、上游终止和权限。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+
+**请求示例**
+
+```json
+{
+  "jobId": "J001"
+}
+```
+
+**成功 data：`JobDetail`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥0；≤2147483647 |
+| `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 是 | 见业务规则 |
+| `progress` | number | 条件/可选 | 仅真实可知的进度；未知省略；≥0；≤1 |
+| `errorCode` | string | 条件/可选 | 稳定英文机器错误码；长度≥1；长度≤64 |
+| `name` | string | 是 | 模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135 |
+| `sourceType` | image / video / text | 是 | 公共任务实际来源；Text2CAD 创建另有规范 |
+| `createdBy` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `createdAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
+| `updatedAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
+| `canRetry` | boolean | 是 | 后端给出的当前可重试操作权限与条件 |
+| `errorMessage` | string | 条件/可选 | 面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512 |
+| `inputExpiresAt` | string (date-time) | 条件/可选 | UTC RFC 3339，Z 结尾 |
+| `availableViews` | View[] | 是 | 当前授权且已验证的可读视角；无可读结果为空，历史六视角返回六项，新 V2.4 image/video 成功结果返回七项（front/back/left/right/top/bottom/iso） |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "jobId": "J001",
+    "name": "SINGLE-Wafer Gripper",
+    "sourceType": "video",
+    "phase": "failed",
+    "attemptNo": 2,
+    "createdBy": "NT001",
+    "createdAt": "2026-12-23T01:20:00Z",
+    "updatedAt": "2026-12-23T01:25:00Z",
+    "canRetry": true,
+    "availableViews": [],
+    "errorCode": "GENERATION_TIMEOUT",
+    "errorMessage": "Model generation timed out.",
+    "inputExpiresAt": "2026-12-24T01:25:00Z"
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 404,
+  "message": "Job not found.",
+  "data": null
+}
+```
+
+
+### 4.2.4 · POST `/api/v1/job/retry` · 原任务安全重试
+
+
+**通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
+
+只允许 canRetry 且 attemptNo 匹配的 confirmed failed，锁 job + active attempt，返回同 jobId、新 attemptNo 及新输出 asset/key；重复同 requestId 返回持久化的原执行号和原 acceptance（即使其后已开启更新的 attempt）；前端若收到小于已见 attemptNo 的响应必须忽略旧状态并刷新详情。上游未终止或 unknown 不自动开放重试。交付失败优先让 provider 在 delivering 内补交，不重新占用 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `expectedAttemptNo` | integer | 是 | ≥1；≤2147483647 |
+
+**请求示例**
+
+```json
+{
+  "jobId": "J001",
+  "requestId": "e1d63076-5221-435e-8d44-883340712345",
+  "expectedAttemptNo": 1
+}
+```
+
+**成功 data：`JobResult`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥0；≤2147483647 |
+| `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 是 | 见业务规则 |
+| `progress` | number | 条件/可选 | 仅真实可知的进度；未知省略；≥0；≤1 |
+| `errorCode` | string | 条件/可选 | 稳定英文机器错误码；长度≥1；长度≤64 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "jobId": "J001",
+    "attemptNo": 2,
+    "phase": "queued"
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 410,
+  "message": "Generation input expired.",
+  "data": null
+}
+```
+
+
+### 4.2.5 · POST `/api/v1/job/preview` · 读取指定执行版本的单张预览
+
+
+**通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
+
+仅当前 attempt、已验完整的 pending_review/saved、未软删除资产，由同队或授权管理员读取；读取开始时固定当前 PG manifest＋资产 revision 与 attempt，私有桶读取完成后，再次核对授权、同 revision/manifest、状态和未软删除，任一变化拒绝（HTTP 200 code=409 或不可见 404），前端刷新并重新请求。不得从旧 manifest 返回已替换字节。新 V2.4 image/video attempt 必须七视角齐全；V2.3 历史仅六视角的资产不伪造 iso，读取不存在的 iso 返回 code404 / Preview view not available.。读取授权线性化点为最终核验；不能承诺撤销已发出的 bytes。成功 HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON 业务错误。浏览器 POST Blob，Content-Type 分流，及时 revoke。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥1；≤2147483647 |
+| `view` | front / back / left / right / top / bottom / iso | 是 | 六个正交视角 + 一个等角视角 |
+
+**请求示例**
+
+```json
+{
+  "jobId": "J001",
+  "attemptNo": 2,
+  "view": "iso"
+}
+```
+
+**成功返回**：HTTP 200，Content-Type: image/png，Cache-Control: private, no-store，Body 为完整 PNG（无 JSON 包装）。
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 409,
+  "message": "Preview not ready or attempt changed.",
+  "data": null
+}
+```
+
+
+### 4.2.6 · POST `/api/v1/job/decide` · 保存或废弃指定执行
+
+
+**通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
+
+仅当前 pending_review；同一事务锁 job/asset，持久记录决定的 actor、requestId、规范化摘要和稳定响应；save 可传名称后缀，省略沿用任务名；系统统一 SINGLE-，不搬文件不造版本。discard 禁止 name，仅标记不可见。不允许并发 save/discard 双赢；同 requestId+同 payload 重放原决定快照（assetId、state、当时决定的名称），即使后续资产改名或软删；只有原决定的同 actor、同 workspace、同 requestId 且同 payload 可重放快照。决定已完成后不同 requestId 一律业务409（包括相同动作），UI 刷新；同 requestId 但 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。
+
+
+**请求字段**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥1；≤2147483647 |
+| `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
+| `action` | save / discard | 是 | 见业务规则 |
+| `name` | string | 条件/可选 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
+
+**请求示例**
+
+```json
+{
+  "jobId": "J001",
+  "attemptNo": 2,
+  "requestId": "e1d63076-5221-435e-8d44-883340712345",
+  "action": "save",
+  "name": "Wafer Gripper"
+}
+```
+
+**成功 data：`AssetDecision`**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `assetId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `state` | saved / discarded | 是 | 见业务规则 |
+| `name` | string | 是 | 模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135 |
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "assetId": "A001",
+    "state": "saved",
+    "name": "SINGLE-Wafer Gripper"
+  }
+}
+```
+
+**失败示例（HTTP 200）**
+
+```json
+{
+  "code": 409,
+  "message": "Asset already decided.",
+  "data": null
+}
+```
+
+
+### 4.2.7 · POST `/api/v1/job/callback` · 内部启动授权及执行结果回调
+
+**通道 D | application/json | 仅可信 Image2CAD workload 私网访问，不接收浏览器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
+
+| 字段 | 类型 | 必填/条件 | 说明 |
+|---|---|---|---|
+| requestId | UUIDv4 | 是 | 已有执行 attempt ID |
+| dispatchId | UUIDv4 | 是 | 当前分发 ID，旧分发不可 claim |
+| executionId | UUIDv4 | 是 | 模型端单个本地任务实例 ID，仅获得授权的实例可执行及回调 |
+| event | claim / running / delivering / succeeded / failed | 是 | claim 必须在计算前，其余限已授权实例 |
+| requestSha256 | 64位小写 SHA256 | claim 必填，其他禁止 | 模型从 execute 的 requestId、sourceType、input、output 四字段按 UTF8、递归 key 字典序、无额外空白计算；键/路径均 ASCII，无浮点字段。Workshop 使用原有 execute_fingerprint 核对，防止同 ID 不同输入输出；不属于授权 Token |
+| progress | number 0..1 | running 可选 | 真实进度单次快照；未知省略 |
+| files | Artifact[] | succeeded 必填 | 精确 8 个：1 GLB＋7 PNG；键集合与平台预分配完全相等 |
+| errorCode / errorMessage | string | failed 必填 | 稳定机器码＋简洁英文；已确认计算停止、资源释放和不会继续写入 |
+
+三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。
+
+#### A. claim：实际计算前的原子启动门闩
+
+**请求**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+  "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+  "event": "claim",
+  "requestSha256": "8fc75c1df2e6c2313b9de6d3422dcb7cd582b92b0242933b217fd3bc7b9cc3e5"
+}
+```
+
+Workshop PG 锁当前 attempt 及配额配置，确认它是未撤销的当前活跃分发、尚在 dispatch_deadline 内、字节摘要一致。若尚无授权者则原子保存 executionId/claimed_at；已授权给同一个仍活跃的 executionId 且内容相同，幂等返回。不同执行者、旧分发、已撤销/终态一律 409，不得启动。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。
+
+**成功（HTTP 200）：**
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+    "granted": true,
+    "state": "accepted"
+  }
+}
+```
+
+**拒绝（HTTP 200）：**
+
+```json
+{
+  "code": 409,
+  "message": "Dispatch is no longer eligible for execution.",
+  "data": null
+}
+```
+
+claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确保重放 ACK 不再次启动。进程销毁／重启后禁止复用旧 executionId。若已授权但无法启动，且能确认完全未开始／无后续写入，发送权威 failed；没有确证不能释放名额。
+
+#### B. 生成状态及终态
+
+| Event | 模型端触发条件 | Workshop PG 处理 |
+|---|---|---|
+| running | 原授权实例实际开始；可省略 | 更新权威状态，不重复占用 |
+| delivering | 所有需要 GPU／计算名额的阶段结束，本地锁实际释放；若生成视图仍需 GPU 不提前发送，可省略 | 释放逻辑名额一次；仍等待交付，前端保持 running |
+| succeeded | GLB+7 PNG 全齐、验证 manifest、条件写终态 receipt.json 后，无后续写入 | 持久终态、释放未释放名额；独立任务读回核验八个对象后才进入 pending_review |
+| failed | 已停止计算及写入、释放实际资源，并持久失败回执（MinIO 自身不可用见2.4） | 持久终态、英文错误、释放一次；条件满足才允许用户主动重试 |
+
+**计算结束／开始交付：**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+  "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+  "event": "delivering"
+}
+```
+
+**成功终态：** 下例所有大小及 SHA 合成，仅用于结构验证；私有 receipt.json 即同一终态请求体，不包 envelope、不列入 files。
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+  "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+  "event": "succeeded",
+  "files": [
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/model.glb",
+      "bytes": 520000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png",
+      "bytes": 8600,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png",
+      "bytes": 8600,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png",
+      "bytes": 8600,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png",
+      "bytes": 8600,
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png",
+      "bytes": 8600,
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png",
+      "bytes": 8600,
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "contentType": "image/png"
+    },
+    {
+      "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png",
+      "bytes": 9200,
+      "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "contentType": "image/png"
+    }
+  ]
+}
+```
+
+**确认失败：**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+  "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+  "event": "failed",
+  "errorCode": "GENERATION_FAILED",
+  "errorMessage": "Model generation did not complete."
+}
+```
+
+**成功事件 ACK：** PG 事件已提交，不代表模型输出已由平台核验。
+
+```json
+{
+  "code": 0,
+  "message": "Success",
+  "data": {
+    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+    "event": "succeeded",
+    "applied": true,
+    "state": "succeeded"
+  }
+}
+```
+
+
+非 claim 的成功 data 统一为 requestId/dispatchId/executionId/event/applied/state（state=accepted/running/delivering/succeeded/failed）。首次推进 applied=true；同授权实例的有效迟到 running/delivering 可 applied=false，不能倒退；精确重复返回原持久化 ACK。同事件但内容不同，互斥终态矛盾，旧 attempt 或不同 executionId 返回 409 并告警。claim 例外：关闭／终态不可重放成可启动授权。
+
+回调失败按 5/10/20/40/60 秒＋jitter 重送相同内容，保持有界并超时告警；终态回执已经持久后可停止直接回调重试，由平台异常对账读取。HTTP 非200／业务503 不代表已提交；如果 callback ACK 丢失，原事件安全重送。Workshop 只在 callback 请求事务处理状态及权利，不在事务中下载 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。
+
+## 5. 嵌套数据结构及验证边界
+
+字段表中 `条件/可选` 必须结合接口条件及 OpenAPI JSON Schema；例如修正必须 objectId，生成成功必须八件，失败任务须 errorCode，列表可重试信息由后端判断。下面列出公共嵌套类型。
+
+
+### Point
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `x` | number | 是 | ≥0；≤1 |
+| `y` | number | 是 | ≥0；≤1 |
+| `positive` | boolean | 是 | true 选中，false 排除 |
+
+### FrameMask
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `frameIndex` | integer | 是 | 从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999 |
+| `ptsUs` | integer | 是 | 相对首个显示帧 PTS，微秒（整数）；≥0；≤9007199254740991 |
+| `maskBase64` | string | 是 | 标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204 |
+
+### ImageSelection
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `maskBase64` | string | 是 | 标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204 |
+
+### VideoSelection
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `objectId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `revision` | integer | 是 | 分割修订号，成功修改递增；≥1；≤2147483647 |
+| `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
+| `frameCount` | integer | 是 | ≥16；≤18000 |
+| `masks` | FrameMask[] | 是 | 项数≥16；项数≤16 |
+
+### Input
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `bucket` | string | 是 | 部署配置的私有 bucket；长度≥3；长度≤63 |
+| `mediaKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `selectionKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
+| `selectionSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
+
+### Output
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `bucket` | string | 是 | 部署配置的私有 bucket；长度≥3；长度≤63 |
+| `modelKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `views` | OutputViews | 是 | 七个指定视角键，见业务规则 |
+| `receiptKey` | string | 是 | 独立私有终态回执完整对象键，非 URL，长度 1..1024，不与八个结果键相同 |
+
+### OutputViews
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `front` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `back` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `left` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `right` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `top` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `bottom` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `iso` | string | 是 | 平台指定的等角视角 PNG 完整对象键，非 URL；长度1..1024 |
+
+### Artifact
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `key` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `bytes` | integer | 是 | 实际文件长度；PNG 每张最多 8 MiB，GLB 本版协商默认 32 MiB；≥1；≤33554432 |
+| `sha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
+| `contentType` | model/gltf-binary / image/png | 是 | 见业务规则 |
+
+### JobSummary
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `jobId` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `attemptNo` | integer | 是 | ≥0；≤2147483647 |
+| `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 是 | 见业务规则 |
+| `progress` | number | 条件/可选 | 仅真实可知的进度；未知省略；≥0；≤1 |
+| `errorCode` | string | 条件/可选 | 稳定英文机器错误码；长度≥1；长度≤64 |
+| `name` | string | 是 | 模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135 |
+| `sourceType` | image / video / text | 是 | 公共任务实际来源；Text2CAD 创建另有规范 |
+| `createdBy` | string | 是 | 不透明 ID，区分大小写；长度≥1；长度≤128 |
+| `createdAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
+| `updatedAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
+| `canRetry` | boolean | 是 | 后端给出的当前可重试操作权限与条件 |
+
+### PhaseSummary
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `uploading` | integer | 是 | ≥0；≤2147483647 |
+| `upload_failed` | integer | 是 | ≥0；≤2147483647 |
+| `queued` | integer | 是 | ≥0；≤2147483647 |
+| `running` | integer | 是 | ≥0；≤2147483647 |
+| `pending_review` | integer | 是 | ≥0；≤2147483647 |
+| `failed` | integer | 是 | ≥0；≤2147483647 |
+| `saved` | integer | 是 | ≥0；≤2147483647 |
+| `discarded` | integer | 是 | ≥0；≤2147483647 |
+
+
+## 6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）
+
+### 6.1 部署与并发配置（不固定 Pod 数量）
+
+```mermaid
+flowchart LR
+    B[Browser] --> API[Workshop API replicas N]
+    API --> PG[(PG job/attempt/runtime_config)]
+    W[Image Worker replicas W] --> PG
+    T[Text Worker replicas T] --> PG
+    W -->|short execute POST| S[K8s Image2CAD Service]
+    S --> P1[AI Pod 1: generation slot 1]
+    S --> P2[AI Pod 2: generation slot 1]
+    S --> PN[AI Pod N: generation slot 1]
+    P1 & P2 & PN -->|private callback| API
+    P1 & P2 & PN --> M[(MinIO: inputs, 8 outputs, receipt)]
+    API --> M
+```
+
+K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.6的路由/共享验证。
+
+| runtime 配置 | 范围／语义 | 推荐初始值（仅示例，非固定） |
+|---|---|---|
+| maxActive | global、image_video、text 独立上限 | global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准 |
+| workerMaxActive | 每 Worker 进程当前保留的名额上限 | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
+| maxStarts / windowSeconds | global 和各 source 的**分发预占频率窗口**，包括 BUSY/未授权撤销；防止风暴 | 2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取 |
+| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds | 类别运行配置，退避与异常告警 | 5 / 60 / 300；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
+| executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 15s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
+| reconcileAfterSeconds / reconcileIntervalSeconds | 已授权但无进展的异常补偿 | 900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败 |
+| leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
+
+全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text2CAD adapter 仍独立协商，其旧模式也消耗同一 global 名额及类别资源，不自动切换外部 API。
+
+### 6.2 PG 设计：继续9张 domain 表，不新增分发表
+
+**基线**：V2.3 main API f6fc63e，`generation_jobs`（任务）、`job_execute_log`（每个实际生成 attempt 一行、用户安全重试新一行）、`job_runtime_config`（global、image_video、text 行），余六张沿用。现有 `job_execute_log` 的 id 是执行 requestId；浏览器 job/create request_id 不相同。一次 preaccept BUSY 重新分发仍为同一 execution log，避免被用户误认为一次新生成。原有 job/attempt unique、资源、角色、lease/fence、asset 的 CAS 保持。
+
+| 表 | V2.4 变更建议（命名为数据库 snake_case） |
+|---|---|
+| generation_jobs | 不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。 |
+| job_execute_log | 保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。 |
+| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加，不因 BUSY/撤销清空；另可存 scope cooldown_until。各窗口有效容量建议限制 maxStarts≤1000 且设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
+
+**准确计量与 rate：** 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。
+
+**并发事务顺序**（所有 dispatch、grant、BUSY、回调释放遵守相同锁顺序，避免死锁）：
+1. 锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口与 cooldown 均满足，再选到期 queued（FOR UPDATE SKIP LOCKED），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=dispatching、窗口队列并提交。
+2. 持久 sent_at 后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下核对 dispatch_id、deadline、execute_fingerprint、当前仍未释放。execution_id 为空才授予一次，内容一致且同 execution_id 的活动 claim 重放返回 grant；不同执行实例拒绝。
+3. **明确 BUSY**：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段/lease 并设置 queued、due_at；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。
+4. **超时/ACK 丢失**：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。
+5. **delivering / 终态回调**：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。
+6. 成功事件先提交真实终态、安排有界 verify 任务，再 ACK；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
+7. 失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。
+
+### 6.3 Workshop Worker / Backend 异常处理
+
+| 情景 | 正确行为 |
+|---|---|
+| PG 没名额 | 不调 execute；空闲短轮询（建议1秒带 jitter）或现有 DB 通知加速，释放后主动竞争 |
+| 模型明确 busy | 原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo |
+| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别出现持续全 busy 时可原子设置短 cooldown（初始60秒，由 runtime config 控制），成功授权复位冷却；仍保留排队，不自动判用户失败 |
+| execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→撤销旧 epoch、释放和重排；晚到旧 claim 拒绝 |
+| execute ACK 丢失，已授权 | 真实执行可能已经开始，保留名额，严禁重派 |
+| Callback ACK 丢失 | 模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产 |
+| 已授权长时间无回调 | 仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。默认超过15min且无有效终态，随后每60s/有界抖动检查；有效终态走同一状态转移；不存在/错误/不匹配保持未知并告警 |
+| Pod/Worker 重启或只读网络 | Worker lease 可接管 dispatch/verify/reconcile；**不能**以 Ready=false、租约超时或进程重启单独证明 GPU 停止。已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再走审计化的内部对账处理，禁止随意 SQL 置 failed 或释放 |
+| MinIO 暂不可用 | 不返回假成功，不展示半套文件。已实际释放可报告 delivering；如确定终止交付，权威 failed，恢复安全后清理 |
+| PG 不可用 | 不受理/不发 grant/不重复执行；模型本地已授权任务可完成，重送 callback/终态 marker。PG 恢复后再对账 |
+| 限额热调 | 原子检查 global/source/Worker，在途 drain，不跨 scope 超发 |
+
+### 6.4 Image2CAD 同事实现清单
+
+- K8s Deployment replicas 由环境决定，不依赖固定4或 Worker 数；通过内部 Service 接收，普通负载均衡不是 GPU idle scheduler。每 Pod 一个生成执行器，本地**原子非阻塞** slot=1；Uvicorn 显式 workers=1（若多 API 进程，单推理执行器＋共享本地门闩，不允许各进程各1），不要用 readiness flapping 作为主要忙碌控制。
+- 生成和分割接口采用不同并发限制；生成 backend 不阻塞 event loop，健康/查询/分割仍可服务，前提是推理执行隔离。若共用 GPU/VRAM，实际并发与模型 thread safety 必须实测；资源不足限制分割或分离资源，不保证无条件 GPU 并行。部署 worker 进程与独立模型 executor 是不同概念。
+- execute 校验 JSON 和实际允许的 key、占用本地槽，算 requestSha256、创建本地 executionId 调 claim；只有实际 grant ACK 后注册任务并启动一次 GPU compute。已 BUSY 或 claim 拒绝，不计算、释放本地槽。收到授权后短 ACK 返回 accepted；启动失败确认从未执行则权威失败回调。
+- 一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束时才释放本地 slot；如能分离上传阶段可发送 delivering。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。
+- 固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成，给活跃任务有界完成窗口；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。
+- 视频 session 层仍需保证跨 Pod 路由／共享，另按 A 组验收。原则：无 PG 访问，只 HTTP 与既有 MinIO。
+
+### 6.5 与 V2.3 代码对照（待实行）
+
+| 现有位置（API main f6fc63e） | V2.4 工作 |
+|---|---|
+| migrations/versions/0002_workshop_v23.py、v23 PG schemas | 新 Alembic revision（不改历史）；扩字段/约束/索引，旧 attempt 保持兼容，不新增第十张表 |
+| src/workshop_api/v23_generation_worker.py 中 GenerationV23Worker.claim / tick / observe | 领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback & overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数 |
+| v23_generation.py: enqueue_attempt、_VIEW | 保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews |
+| v23_generation_routes.py / 私有 router | 新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图 |
+| v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
+| verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
+| Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
+| Render | AI 生成不调用 Render；现有用户预览与上传/保存需要 iso 时扩展内部受保护预览渲染和 manifest，支持正交等角相机，旧 preview-six 继续兼容，逐步迁移共享预览组件。独立内部 Render API 变更另维护，不计入本14接口。 |
+
+V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。
+
+## 7. 迁移与联合验收（V2.4 冻结前）
+
+### 7.1 版本切换和历史资料
+
+- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持，停新 V2.3 admission、排空所有未确认执行或保留专门旧兼容通道，旧 receipt 不存在时不得继续使用旧 Worker。
+- Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。
+- 旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。
+- 发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。
+
+### 7.2 必测矩阵
+
+| # | 验收场景 | 期望 |
+|---|---|---|
+| 01 | 14 POST、A6/B1/C6/D1，无 GET | A/B/D 私网/受控网关无浏览器 Token，C Bearer，D 不公开 |
+| 02 | 跨队伪造、Admin、旧 attempt、伪造 callback | 业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务 |
+| 03 | 图片点选/纠正、正点、尺寸、Mask/MIME/SHA | 保留 V2.3 校验 |
+| 04 | 视频会话16帧、revision、PTS/VFR、batch、close/expire | 六个交互 API 全回归；多 Pod session 路由或共享，丢失明确410 |
+| 05 | 上传不完整/owner fence/重复任务/输入过期 | 0 attempt、真实解码、原有幂等/权限保持 |
+| 06 | 1/4/8 Worker、不同 AI replicas、global/source/worker cap | 同一 PG 锁控制许可，不依赖固定 Pod；0暂停，缩容/调低 drain |
+| 07 | 同 requestId 被不同 Pod claim | 只有一个 executionId Granted；相同活跃 claim 重放、实际 GPU 只启动一次 |
+| 08 | claim ACK 丢失、execute ACK 丢失、callback 早于 ACK | PG 真相优先，不重复执行/回退 |
+| 09 | grant 与撤销未授权 dispatch 竞争两种时序 | 原子互斥：grant 先→保留许可；撤销先→迟到 claim 拒绝 |
+| 10 | BUSY 清晰/迟到/混合 HTTP503 | 仅当前未授予明确 busy 重排，同 attempt、新 dispatchId、退避；未知不可直接释放 |
+| 11 | 所有 Pod busy、持续5分钟、频率窗口及配置热调 | 不无限快速循环，窗口不因重排清除，限流、cooldown、告警，无 user 假失败 |
+| 12 | Worker/POD 重启，已授权没回调、receipt缺失 | 保留许可，异常对账/人工确证，无假释放 |
+| 13 | Callback重放/同事件不同内容/先 terminal 后 delivering | 一次且仅一次推进/释放；迟到无回归，矛盾 409 告警 |
+| 14 | GPU计算结束但上传慢，前端仍 running | delivering 正确释放实际名额；尚未计算结束不得提前释放 |
+| 15 | terminal marker已写、Callback 丢失 | overdue GET 仅指定 receiptKey，验证身份/manifest，与 callback 同事务幂等 |
+| 16 | 部分/重复键、错 bucket、错误 SHA/MIME、只有6或7个对象 | 新 V2.4 image/video 正好8件，拒绝半套；receipt 本身非结果对象 |
+| 17 | 非对称模型 6 正交＋等角、背景、方向、尺寸/MAE | 七真实PNG，iso 观察 +X+Y+Z，不对称模型实测；不得以 hash 不同假定方向 |
+| 18 | V2.3 历史六图、V2.4 七图、job/detail availableViews、job/preview iso | 老资产合法显示六张，七张新结果验证完成后可读；不存在视角明确404 |
+| 19 | MinIO/PG/HTTP失败、重复回执写入、资产保存/软删除 | 不接受部分提交、回执匹配后幂等，用户决定 CAS 原规不变 |
+| 20 | 7张预览布局与前端18语言、Blob滚轮切换、无模型下载 | 旧前端路由回归，新版完整七视角，设备浏览 |
+| 21 | 分割与生成共 GPU、健康检查、CPU阻塞、VRAM峰值 | 一个 Pod 同时最多1生成；分割按资源预算，轻量接口不被主推理阻塞 |
+| 22 | 实际可配置多 Pod 规模、网络中断、过载、长期运行 | 按实际 CPU/GPU 配置和部署规模实测，不承诺四副本固定；无超发、丢单、无界忙循环；另测正式30min/4h |
+| 23 | V2.3/V2.4 版本切换/旧 Text Adapter | 无混合误调 receipt、旧任务有效接管/排空、旧结果兼容 |
+| 24 | 既有尺寸/关节/组装/选择参赛、Render保护、七图适配 | 原功能与授权边界不退化，Render不为AI任务补造结果 |
+
+联合验收时输出：双方部署版本/commit、真实副本数量、每 Pod CPU/GPU/Memory/实际锁上限、PG runtime config 快照、事件/名额审计、实际 P95/错误码及失败恢复结果。不得在文档状态为“候选”时声称已实现或部署。
+
