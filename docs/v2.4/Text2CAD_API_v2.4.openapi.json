@@ -1,0 +1,3284 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Robotic Workshop Text2CAD API",
+    "version": "2.4.0",
+    "description": "V2.4 Text2CAD design: 8 POST paths, shared Workshop PG and callback, Text-specific global concurrency, seven verified PNG, GLB or URDF ZIP. Provider does not impose one generation per Pod. Inactive until external integration gates."
+  },
+  "servers": [
+    {
+      "url": "https://workshop.example.invalid",
+      "description": "Origin placeholder; B and D use separately configured private origins"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Workshop Jobs"
+    },
+    {
+      "name": "Text2CAD",
+      "description": "Private text generation provider."
+    }
+  ],
+  "paths": {
+    "/api/v1/generation/execute": {
+      "post": {
+        "operationId": "text_generation_execute",
+        "tags": [
+          "Text2CAD"
+        ],
+        "summary": "异步生成文字描述模型",
+        "description": "Short private execute ACK; Text generation starts only after atomic Workshop claim. Explicit preclaim busy if provider cannot accept. Provider manages API key scheduler; no one-per-Pod constraint.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextExecuteRequest"
+              },
+              "example": {
+                "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                "sourceType": "text",
+                "input": {
+                  "prompt": "設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。",
+                  "options": {
+                    "format": "urdf"
+                  }
+                },
+                "output": {
+                  "bucket": "workshop-private",
+                  "modelKey": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/robot.zip",
+                  "views": {
+                    "front": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png",
+                    "back": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png",
+                    "left": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png",
+                    "right": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png",
+                    "top": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png",
+                    "bottom": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png",
+                    "iso": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png"
+                  },
+                  "receiptKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/attempts/3f837f9a-de59-460d-a899-f66be787b366/receipt.json"
+                },
+                "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/ExecuteResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "accepted": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                        "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                        "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                        "state": "accepted"
+                      }
+                    }
+                  },
+                  "busy": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                        "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                        "state": "busy",
+                        "retryAfterSeconds": 5
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 409,
+                      "message": "Dispatch is not granted.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "servers": [
+          {
+            "url": "https://text2cad.internal.example.invalid",
+            "description": "B private Text2CAD service origin"
+          }
+        ]
+      }
+    },
+    "/api/v1/job/text-create": {
+      "post": {
+        "operationId": "job_text_create",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "建立文字生成任务",
+        "description": "Verified workspace and actor, JSON prompt/name/options, atomic PG job+attempt+staging asset, no media upload. Stable request ID and idempotency.",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextCreateRequest"
+              },
+              "example": {
+                "requestId": "f1e565c5-6c45-4e7c-a88c-76794c8ac71d",
+                "name": "Wafer Parallel Gripper",
+                "prompt": "設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。",
+                "options": {
+                  "format": "urdf"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/JobResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "jobId": "J001",
+                        "attemptNo": 1,
+                        "phase": "queued"
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Enter a valid generation prompt.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/list": {
+      "post": {
+        "operationId": "job_list",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "公共任务中心分页筛选与状态统计",
+        "description": "统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasksRequest"
+              },
+              "example": {
+                "page": 1,
+                "pageSize": 9,
+                "keyword": "Gripper",
+                "sourceType": "text",
+                "phase": "running"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/Jobs"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "total": 2,
+                        "summary": {
+                          "uploading": 0,
+                          "upload_failed": 0,
+                          "queued": 3,
+                          "running": 2,
+                          "pending_review": 5,
+                          "failed": 1,
+                          "saved": 12,
+                          "discarded": 3
+                        },
+                        "items": [
+                          {
+                            "jobId": "J001",
+                            "name": "SINGLE-Wafer Gripper",
+                            "sourceType": "text",
+                            "phase": "running",
+                            "attemptNo": 1,
+                            "progress": 0.65,
+                            "createdBy": "NT001",
+                            "createdAt": "2026-12-23T01:20:00Z",
+                            "updatedAt": "2026-12-23T01:25:00Z",
+                            "canRetry": false,
+                            "availableViews": []
+                          },
+                          {
+                            "jobId": "J000",
+                            "name": "SINGLE-Robot Gripper",
+                            "sourceType": "text",
+                            "phase": "running",
+                            "attemptNo": 1,
+                            "progress": 0.65,
+                            "createdBy": "NT001",
+                            "createdAt": "2026-12-23T01:19:00Z",
+                            "updatedAt": "2026-12-23T01:25:00Z",
+                            "canRetry": false,
+                            "availableViews": []
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Unsupported page size.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/detail": {
+      "post": {
+        "operationId": "job_detail",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "公共任务详情",
+        "description": "读取最新执行与资产决定；不直接调用 AI、不启动任务。失败返回 code=0、phase=failed、errorCode/errorMessage；canRetry 由后台依当前权利、权威终态、输入有效且无活动 attempt 判断，列表与详情的提示来自同一 PG 状态和输入有效期快照，不对每行做外部 HEAD。真正 retry 时再次锁定验证输入存在/完整、上游终止和权限。",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetailRequest"
+              },
+              "example": {
+                "jobId": "J001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/JobDetail"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "jobId": "J001",
+                        "name": "SINGLE-Wafer Gripper",
+                        "sourceType": "text",
+                        "phase": "failed",
+                        "attemptNo": 2,
+                        "createdBy": "NT001",
+                        "createdAt": "2026-12-23T01:20:00Z",
+                        "updatedAt": "2026-12-23T01:25:00Z",
+                        "canRetry": true,
+                        "errorCode": "GENERATION_TIMEOUT",
+                        "errorMessage": "Model generation timed out.",
+                        "availableViews": []
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 404,
+                      "message": "Job not found.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/retry": {
+      "post": {
+        "operationId": "job_retry",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "原任务安全重试",
+        "description": "只允许 canRetry 且 attemptNo 匹配的 confirmed failed，锁 job + active attempt，返回同 jobId、新 attemptNo 及新输出 asset/key；重复同 requestId 返回持久化的原执行号和原 acceptance（即使其后已开启更新的 attempt）；前端若收到小于已见 attemptNo 的响应必须忽略旧状态并刷新详情。上游未终止或 unknown 不自动开放重试。交付失败优先让 provider 在 delivering 内补交，不重新占用 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryRequest"
+              },
+              "example": {
+                "jobId": "J001",
+                "requestId": "e1d63076-5221-435e-8d44-883340712345",
+                "expectedAttemptNo": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/JobResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "jobId": "J001",
+                        "attemptNo": 2,
+                        "phase": "queued"
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 410,
+                      "message": "Generation input expired.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/preview": {
+      "post": {
+        "operationId": "job_preview",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "读取指定执行版本的单张预览",
+        "description": "仅当前 attempt、已验完整的 pending_review/saved、未软删除资产，由同队或授权管理员读取；读取开始时固定当前 PG manifest＋资产 revision 与 attempt，私有桶读取完成后，再次核对授权、同 revision/manifest、状态和未软删除，任一变化拒绝（HTTP 200 code=409 或不可见 404），前端刷新并重新请求。不得从旧 manifest 返回已替换字节。读取授权线性化点为最终核验；不能承诺撤销已发出的 bytes。成功 HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON 业务错误。浏览器 POST Blob，Content-Type 分流，及时 revoke。",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              },
+              "example": {
+                "jobId": "J001",
+                "attemptNo": 2,
+                "view": "iso"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "example": {
+                  "code": 409,
+                  "message": "Preview not ready or attempt changed.",
+                  "data": null
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/decide": {
+      "post": {
+        "operationId": "job_decide",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "保存或废弃指定执行",
+        "description": "仅当前 pending_review；同一事务锁 job/asset，持久记录决定的 actor、requestId、规范化摘要和稳定响应；save 可传名称后缀，省略沿用任务名；系统统一 SINGLE-，不搬文件不造版本。discard 禁止 name，仅标记不可见。不允许并发 save/discard 双赢；同 requestId+同 payload 重放原决定快照（assetId、state、当时决定的名称），即使后续资产改名或软删；只有原决定的同 actor、同 workspace、同 requestId 且同 payload 可重放快照。决定已完成后不同 requestId 一律业务409（包括相同动作），UI 刷新；同 requestId 但 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRequest"
+              },
+              "example": {
+                "jobId": "J001",
+                "attemptNo": 2,
+                "requestId": "e1d63076-5221-435e-8d44-883340712345",
+                "action": "save",
+                "name": "Wafer Gripper"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/AssetDecision"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "assetId": "A001",
+                        "state": "saved",
+                        "name": "SINGLE-Wafer Gripper"
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 409,
+                      "message": "Asset already decided.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "401": {
+            "description": "Missing/invalid Workshop token; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "僅授權範圍選擇，不代表身份；未提供使用授權的預設隊伍",
+            "schema": {
+              "type": "string",
+              "description": "不透明 ID，区分大小写",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/job/callback": {
+      "post": {
+        "operationId": "job_callback",
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "summary": "Internal atomic execution claim and state callback",
+        "description": "Shared D endpoint. Accept only authenticated private provider identity matching PG source. Text model artifact is either GLB or URDF ZIP exactly as preallocated; seven PNGs required. Durable event replay, release on authoritative stop; semantic delivery validation independent.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallbackEvent"
+              },
+              "examples": {
+                "claim": {
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                    "event": "claim",
+                    "requestSha256": "a98b4a46f28778b726f5be21541458dd5d1ed9c44977df47e06b340a7bbcdfbd"
+                  }
+                },
+                "delivering": {
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                    "event": "delivering"
+                  }
+                },
+                "succeeded": {
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                    "event": "succeeded",
+                    "files": [
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/robot.zip",
+                        "bytes": 520000,
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "contentType": "application/zip"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png",
+                        "bytes": 8600,
+                        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png",
+                        "bytes": 8600,
+                        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png",
+                        "bytes": 8600,
+                        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png",
+                        "bytes": 8600,
+                        "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png",
+                        "bytes": 8600,
+                        "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png",
+                        "bytes": 8600,
+                        "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+                        "contentType": "image/png"
+                      },
+                      {
+                        "key": "robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png",
+                        "bytes": 9200,
+                        "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+                        "contentType": "image/png"
+                      }
+                    ]
+                  }
+                },
+                "failed": {
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                    "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                    "event": "failed",
+                    "errorCode": "GENERATION_FAILED",
+                    "errorMessage": "Model generation did not complete."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/CallbackAck"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "grant": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                        "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                        "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                        "granted": true,
+                        "state": "accepted"
+                      }
+                    }
+                  },
+                  "ack": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                        "dispatchId": "b721c2f1-c3aa-45ad-9f03-557f76c1f031",
+                        "executionId": "4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30",
+                        "event": "succeeded",
+                        "applied": true,
+                        "state": "succeeded"
+                      }
+                    }
+                  },
+                  "failure": {
+                    "value": {
+                      "code": 409,
+                      "message": "Dispatch is no longer eligible for execution.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "404": {
+            "description": "Unknown route; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "servers": [
+          {
+            "url": "https://workshop.internal.example.invalid",
+            "description": "D exclusive private callback service origin; never exposed to browser"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "WorkshopBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Only Workshop Backend C; do not forward to Image2CAD"
+      }
+    },
+    "schemas": {
+      "OutputViews": {
+        "type": "object",
+        "properties": {
+          "front": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "back": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "left": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "right": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "top": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "bottom": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "iso": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          }
+        },
+        "required": [
+          "front",
+          "back",
+          "left",
+          "right",
+          "top",
+          "bottom",
+          "iso"
+        ],
+        "additionalProperties": false
+      },
+      "Output": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "部署配置的私有 bucket",
+            "minLength": 3,
+            "maxLength": 63,
+            "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$"
+          },
+          "modelKey": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "views": {
+            "$ref": "#/components/schemas/OutputViews"
+          },
+          "receiptKey": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          }
+        },
+        "required": [
+          "bucket",
+          "modelKey",
+          "views",
+          "receiptKey"
+        ],
+        "additionalProperties": false
+      },
+      "Artifact": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "平台指定完整私有 S3 对象键，不是 URL",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 33554432,
+            "description": "Model GLB or URDF ZIP <=32 MiB, individual PNG <=8 MiB."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "实际内容 SHA-256 小写十六进制",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "model/gltf-binary",
+              "application/zip",
+              "image/png"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "bytes",
+          "sha256",
+          "contentType"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "contentType": {
+                  "const": "image/png"
+                }
+              },
+              "required": [
+                "contentType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "bytes": {
+                  "maximum": 8388608
+                }
+              }
+            }
+          }
+        ]
+      },
+      "TasksRequest": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "enum": [
+              9,
+              18,
+              36
+            ]
+          },
+          "keyword": {
+            "type": "string",
+            "description": "按模型名不区分大小写的字面子串匹配",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sourceType": {
+            "type": "string",
+            "description": "筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型",
+            "enum": [
+              "image",
+              "video",
+              "image_video",
+              "text"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "upload_failed",
+              "queued",
+              "running",
+              "pending_review",
+              "failed",
+              "saved",
+              "discarded"
+            ]
+          }
+        },
+        "required": [
+          "page",
+          "pageSize"
+        ],
+        "additionalProperties": false
+      },
+      "DetailRequest": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
+      "RetryRequest": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "expectedAttemptNo": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "jobId",
+          "requestId",
+          "expectedAttemptNo"
+        ],
+        "additionalProperties": false
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "view": {
+            "type": "string",
+            "description": "Six orthographic views plus isometric iso; only actual verified view can be read.",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso"
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "attemptNo",
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "DecideRequest": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "discard"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "attemptNo",
+          "requestId",
+          "action"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "discard"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "JobResult": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "upload_failed",
+              "queued",
+              "running",
+              "pending_review",
+              "failed",
+              "saved",
+              "discarded"
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "仅真实可知的进度；未知省略"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "稳定英文机器错误码",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "jobId",
+          "attemptNo",
+          "phase"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "properties": {
+                "attemptNo": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "attemptNo": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "failed",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "required": [
+                "errorCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "errorCode"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed",
+                    "queued",
+                    "pending_review",
+                    "saved",
+                    "discarded",
+                    "failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "progress"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "JobSummary": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "upload_failed",
+              "queued",
+              "running",
+              "pending_review",
+              "failed",
+              "saved",
+              "discarded"
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "仅真实可知的进度；未知省略"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "稳定英文机器错误码",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型显示名称，系统加 SINGLE- 前缀（生成单体）",
+            "minLength": 8,
+            "maxLength": 135,
+            "pattern": "^SINGLE-\\S(?:.*\\S)?$"
+          },
+          "sourceType": {
+            "type": "string",
+            "description": "公共任务实际来源；Text2CAD 创建另有规范",
+            "enum": [
+              "image",
+              "video",
+              "text"
+            ]
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "canRetry": {
+            "type": "boolean",
+            "description": "后端给出的当前可重试操作权限与条件"
+          },
+          "availableViews": {
+            "description": "Ordered actual authorized verified views; no fabricated or partial views.",
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "name",
+          "sourceType",
+          "phase",
+          "attemptNo",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "canRetry",
+          "availableViews"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "properties": {
+                "attemptNo": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "attemptNo": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "failed",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "required": [
+                "errorCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "errorCode"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed",
+                    "queued",
+                    "pending_review",
+                    "saved",
+                    "discarded",
+                    "failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "progress"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "canRetry": {
+                  "const": true
+                }
+              },
+              "required": [
+                "canRetry"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "const": "failed"
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "pending_review"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "availableViews": {
+                  "enum": [
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom"
+                    ],
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "iso"
+                    ]
+                  ]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "saved"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "availableViews": {
+                    "const": []
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "JobDetail": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "upload_failed",
+              "queued",
+              "running",
+              "pending_review",
+              "failed",
+              "saved",
+              "discarded"
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "仅真实可知的进度；未知省略"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "稳定英文机器错误码",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型显示名称，系统加 SINGLE- 前缀（生成单体）",
+            "minLength": 8,
+            "maxLength": 135,
+            "pattern": "^SINGLE-\\S(?:.*\\S)?$"
+          },
+          "sourceType": {
+            "type": "string",
+            "description": "公共任务实际来源；Text2CAD 创建另有规范",
+            "enum": [
+              "image",
+              "video",
+              "text"
+            ]
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "canRetry": {
+            "type": "boolean",
+            "description": "后端给出的当前可重试操作权限与条件"
+          },
+          "errorMessage": {
+            "type": "string",
+            "description": "面向用户的简洁英文文案，无堆栈、凭证",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "inputExpiresAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "availableViews": {
+            "description": "Ordered actual authorized verified views; no fabricated or partial views.",
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "name",
+          "sourceType",
+          "phase",
+          "attemptNo",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "canRetry",
+          "availableViews"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "properties": {
+                "attemptNo": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "attemptNo": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "failed",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "required": [
+                "errorCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "errorCode"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed",
+                    "queued",
+                    "pending_review",
+                    "saved",
+                    "discarded",
+                    "failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "progress"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "canRetry": {
+                  "const": true
+                }
+              },
+              "required": [
+                "canRetry"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "const": "failed"
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "canRetry": {
+                  "const": true
+                },
+                "sourceType": {
+                  "enum": [
+                    "image",
+                    "video"
+                  ]
+                }
+              },
+              "required": [
+                "canRetry",
+                "sourceType"
+              ]
+            },
+            "then": {
+              "required": [
+                "inputExpiresAt"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "failed",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "required": [
+                "errorMessage"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "errorMessage"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "pending_review"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "availableViews": {
+                  "enum": [
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom"
+                    ],
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "iso"
+                    ]
+                  ]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "saved"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "availableViews": {
+                    "const": []
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "inputExpiresAt"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "PhaseSummary": {
+        "type": "object",
+        "properties": {
+          "uploading": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "upload_failed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "pending_review": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "saved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "discarded": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "uploading",
+          "upload_failed",
+          "queued",
+          "running",
+          "pending_review",
+          "failed",
+          "saved",
+          "discarded"
+        ],
+        "additionalProperties": false
+      },
+      "Jobs": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PhaseSummary"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobSummary"
+            },
+            "minItems": 0,
+            "maxItems": 36
+          }
+        },
+        "required": [
+          "total",
+          "summary",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "AssetDecision": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "discarded"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "模型显示名称，系统加 SINGLE- 前缀（生成单体）",
+            "minLength": 8,
+            "maxLength": 135,
+            "pattern": "^SINGLE-\\S(?:.*\\S)?$"
+          }
+        },
+        "required": [
+          "assetId",
+          "state",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BusinessError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              403,
+              404,
+              409,
+              410,
+              422,
+              429,
+              503
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "面向用户的简洁英文文案，无堆栈、凭证",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "data": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "ExecuteResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "state": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "state": {
+                "const": "busy"
+              },
+              "retryAfterSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "state",
+              "retryAfterSeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CallbackEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "const": "claim"
+              },
+              "requestSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "minLength": 64,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event",
+              "requestSha256"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "const": "running"
+              },
+              "progress": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Optional single progress snapshot for the execution, no streaming progress updates."
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "const": "delivering"
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "const": "succeeded"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Artifact"
+                },
+                "minItems": 8,
+                "maxItems": 8,
+                "uniqueItems": true,
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "contentType": {
+                      "enum": [
+                        "model/gltf-binary",
+                        "application/zip"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "contentType"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event",
+              "files"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "const": "failed"
+              },
+              "errorCode": {
+                "type": "string",
+                "description": "稳定英文机器错误码",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+              },
+              "errorMessage": {
+                "type": "string",
+                "description": "面向用户的简洁英文文案，无堆栈、凭证",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event",
+              "errorCode",
+              "errorMessage"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CallbackAck": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "granted": {
+                "const": true
+              },
+              "state": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "granted",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "dispatchId": {
+                "type": "string",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "executionId": {
+                "type": "string",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "delivering",
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "applied": {
+                "type": "boolean"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "running",
+                  "delivering",
+                  "succeeded",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "requestId",
+              "dispatchId",
+              "executionId",
+              "event",
+              "applied",
+              "state"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "applied": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "running"
+                        },
+                        "state": {
+                          "const": "running"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "delivering"
+                        },
+                        "state": {
+                          "const": "delivering"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "succeeded"
+                        },
+                        "state": {
+                          "const": "succeeded"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "failed"
+                        },
+                        "state": {
+                          "const": "failed"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "else": {
+                  "properties": {
+                    "event": {
+                      "enum": [
+                        "running",
+                        "delivering"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "TextOptions": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "glb",
+              "urdf"
+            ],
+            "default": "glb"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TextInput": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
+            "pattern": "\\S"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TextOptions"
+          }
+        },
+        "required": [
+          "prompt",
+          "options"
+        ],
+        "additionalProperties": false
+      },
+      "TextExecuteRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "sourceType": {
+            "const": "text"
+          },
+          "input": {
+            "$ref": "#/components/schemas/TextInput"
+          },
+          "output": {
+            "$ref": "#/components/schemas/Output"
+          },
+          "dispatchId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "requestId",
+          "sourceType",
+          "input",
+          "output",
+          "dispatchId"
+        ],
+        "additionalProperties": false
+      },
+      "TextCreateRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
+            "pattern": "\\S"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TextOptions"
+          }
+        },
+        "required": [
+          "requestId",
+          "name",
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

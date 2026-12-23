@@ -1,9 +1,11 @@
 # Image2CAD 开发接口规范 · V2.4
-2026-12-24 ｜ HTTP API v1 ｜ 联合评审／开发候选（未切换正式服务）
+2026-12-24 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。V2.3 原稿保留；本稿仅是 V2.4 设计与联调契约，现有 V2.3 main 不代表已实现 V2.4。
 
 ## 0. V2.3 → V2.4 变更总览
+
+**设计原则：最小必要设计，生产级可靠性。** 优先复用现有架构与表结构；只引入对业务、并发一致性、安全或故障恢复有明确必要性的字段、接口及组件。每项新增复杂性必须有可验证的功能、边界和测试，不用省略异常处理来换取表面精简。
 
 | 项目 | V2.3 已验证本机实现 | V2.4 变更 |
 |---|---|---|
@@ -45,11 +47,11 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 | C（6 个） | 浏览器 → 官网同源网关 → Workshop Backend | 必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍 |
 | D（1 个） | Image2CAD → Workshop 内部 job/callback | 同事配置固定 Workshop 私网 Origin；仅可信模型 workload 可访问，不使用浏览器 Token |
 
-开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。
+开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。内部入口必须由可信 workload 身份区分来源（Image 与未来 Text），以 PG attempt 实际 sourceType 核验授权；可通过 mTLS/受控网关身份断言或独立的私网入口身份实现，不信任客户端自报来源。K8s NetworkPolicy 是 L3/L4，不能单独限制 HTTP URI 或在共享 listener 证明来源；D 使用受保护的内部 listener/ingress 或 mTLS 代理，NetworkPolicy 仅允许指定 namespace/workload label（受控 service account 对应）的请求到该代理，限制直接 Pod/Service 访问；代理剥离客户端伪造的身份和转发头后注入认证身份，应用只信真实可信代理。公共网关精确拒绝 D/B 路由，receipt_v23 的 attempt 拒绝 D。必须实测直接访问、伪造头/身份和跨来源 callback 拒绝。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。
 
 ### 1.3 序列化／幂等／传输
 
-- JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400，格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
+- JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（V2.3 实际 handler 仍返回业务422，V2.4 实现时须明确修正并测试），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
 - multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
 - 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
 - 文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。
@@ -234,11 +236,11 @@ stateDiagram-v2
 | failed | ≥1 | 权威执行失败或已确认的交付失败；不能仅凭网络超时 |
 | saved / discarded | ≥1 | 用户审核决定，原有幂等及不可逆规则 |
 
-**准确定义：** AI 活跃名额 = `job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL`。包含 dispatching、granted、running、未确认是否受理/结束的对账，**不是 COUNT(status='running')**；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 `FOR UPDATE SKIP LOCKED` 领取到期 queued，写当前 attempt 的分发 epoch，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。
+**准确定义：** AI 活跃名额 = `job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL`。包含 dispatching、granted、running、未确认是否受理/结束的对账，**不是 COUNT(status='running')**；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 `FOR UPDATE SKIP LOCKED` 领取到期 queued，写当前 attempt 的分发 epoch、稳定不可变 execute_fingerprint，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。
 
 ### 2.4 MinIO 协议：模型团队只使用平台指定的完整键
 
-平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG 验证，实际键由平台分配，Model Service 不解析权限。input.bucket,mediaKey,selectionKey,mediaSha256,selectionSha256 明确给定；output.bucket,modelKey,views.front/back/left/right/top/bottom/iso 是八个完整、互不相同的结果 key；新增 `output.receiptKey` 为同一执行的独立私有终态回执键（在 jobs/{jobId}/attempts/{requestId}/receipt.json，和可能覆盖的资产目录分离），仍由平台完整指定，**不传 prefix、不让模型自行推导**。示例沿用 V2.1 目录形状（平台可在不改变接口字段的前提下调整）；一个 attempt 使用预先保留唯一 asset ID，重试新 attempt 新输出键，旧执行不能写新键。模型只读当次输入，输出采用 If-None-Match: * 条件创建；同键已有时必须读取实际对象并比较 SHA-256、长度、类型，完全相同才算幂等成功，否则停止并核对，绝不无条件覆盖。模型在同一已授权执行上下文内保存拟交付 manifest，部分写入可在 delivering 按原 manifest 补齐，不得无条件覆盖。成功的终态回执必须在八件已完成后以 If-None-Match:* 写在指定 receiptKey，再发成功 callback；已写的同内容重复可验 SHA 后视为幂等。失败在停止计算及所有写入后也写终态回执，再发失败 callback；若 MinIO 本身不可用，可在权威停止后直接发送 failed callback，并记录告警（若两者均失联则平台继续保留未释放名额）。终态不再写八个结果对象。Receipt JSON 大小≤64 KiB，内容等于终态 Callback 请求体（无外层 envelope），requestId/dispatchId/executionId/event/manifest 全核对；永不将回执展示为第九个结果文件。禁止从上游任意自报 bucket/key 发起读取，仅允许已分配的私有 bucket 和键。服务凭据由部署 Secret 配置，MinIO least privilege 仅授予模型服务所需私有路径读写权；任意用户输入不得直接获得对象权限，凭据不进 API 请求或日志。平台读回验证 size、SHA、MIME、GLB 2.0 真实结构/资源与引用合法性（不止魔数；仅允许内嵌 BIN/bufferView，禁止外部 URI、网络/本地文件加载，结构/顶点/纹理/解码资源限制按 Render 真实加载验收）、7 PNG 完整解码及约定坐标方向；仅对象存在/ETag/上游自报 succeeded 不足以验收。相同视角内容允许在对称模型中真实相同；**八个 key 必须不同**，不能按像素哈希是否不同来判断视角正确。方向约定必须双方用同一个不对称已知模型实测。以实际 Render GLB 世界坐标为准：+X 右、+Y 上、+Z 前（Front 相机位于 +Z 侧）。GLB 原生 Y-up 保持不变；URDF ROS Z-up 到 GLB 世界采用 (x,y,z) → (x,z,-y)，仅进行一次坐标变换，禁止不同组件重复翻转。相机位置为目标中心沿下表轴方向偏移，向目标中心看、正交投影、同一尺寸边界和 padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 camera-up 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB 发给浏览器。
+平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG 验证，实际键由平台分配，Model Service 不解析权限。input.bucket,mediaKey,selectionKey,mediaSha256,selectionSha256 明确给定；output.bucket,modelKey,views.front/back/left/right/top/bottom/iso 是八个完整、互不相同的结果 key；新增 `output.receiptKey` 为同一执行的独立私有终态回执键（在 jobs/{jobId}/attempts/{requestId}/receipt.json，和可能覆盖的资产目录分离），仍由平台完整指定，**不传 prefix、不让模型自行推导**。示例沿用 V2.1 目录形状（平台可在不改变接口字段的前提下调整）；一个 attempt 使用预先保留唯一 asset ID，重试新 attempt 新输出键，旧执行不能写新键。模型只读当次输入，输出采用 If-None-Match: * 条件创建；同键已有时必须读取实际对象并比较 SHA-256、长度、类型，完全相同才算幂等成功，否则停止并核对，绝不无条件覆盖。模型在同一已授权执行上下文内保存拟交付 manifest，部分写入可在 delivering 按原 manifest 补齐，不得无条件覆盖。成功的终态回执必须在八件已完成后以 If-None-Match:* 写在指定 receiptKey，再发成功 callback；已写的同内容重复可验 SHA 后视为幂等。失败在停止计算及所有写入后也写终态回执，再发失败 callback；若 MinIO 本身不可用，可在权威停止后直接发送 failed callback，并记录告警（若两者均失联则平台继续保留未释放名额）。终态不再写八个结果对象。Receipt JSON 大小≤64 KiB，内容等于终态 Callback 请求体（无外层 envelope），requestId/dispatchId/executionId/event/manifest 全核对；永不将回执展示为第九个结果文件。禁止从上游任意自报 bucket/key 发起读取，仅允许已分配的私有 bucket 和键。服务凭据由部署 Secret 配置，MinIO least privilege 分离模型 input-read/output-create 与 API 管理权限；不需要则禁止模型 List/Delete，禁止写编辑候选和非 AI 保存路径，支持时 IAM 强制条件写。静态 workload 凭据可能覆盖多个 attempt，不能靠 key 字符串独立实现逐 attempt 授权；模型是可信 workload，严格按分配键校验并经平台读取验证；任意用户输入不得直接获得对象权限，凭据不进 API 请求或日志。平台读回验证 size、SHA、MIME、GLB 2.0 真实结构/资源与引用合法性（不止魔数；仅允许内嵌 BIN/bufferView，禁止外部 URI、网络/本地文件加载，结构/顶点/纹理/解码资源限制按 Render 真实加载验收）、7 PNG 完整解码及约定坐标方向；仅对象存在/ETag/上游自报 succeeded 不足以验收。相同视角内容允许在对称模型中真实相同；**八个 key 必须不同**，不能按像素哈希是否不同来判断视角正确。方向约定必须双方用同一个不对称已知模型实测。以实际 Render GLB 世界坐标为准：+X 右、+Y 上、+Z 前（Front 相机位于 +Z 侧）。GLB 原生 Y-up 保持不变；URDF ROS Z-up 到 GLB 世界采用 (x,y,z) → (x,z,-y)，仅进行一次坐标变换，禁止不同组件重复翻转。相机位置为目标中心沿下表轴方向偏移，向目标中心看、正交投影、同一尺寸边界和 padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 camera-up 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB 发给浏览器。
 
 | view | 相机所在工作台轴 | 相机 up | 图像向右对应轴 |
 |---|---|---|---|
@@ -798,7 +800,7 @@ videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统
 
 1. Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。
 2. 模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。
-3. 有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。
+3. 有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。accepted 回覆本身不授予执行权：若 PG 没有匹配的 executionId，记录协议异常，保留预占至安全撤销检查。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。
 4. 大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。
 5. 回调 Origin 为部署固定配置，不允许请求注入任意 callback URL。V2.4 删除旧 POST reconstruction/receipt。
 
@@ -1178,7 +1180,8 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
         "createdBy": "NT001",
         "createdAt": "2026-12-23T01:20:00Z",
         "updatedAt": "2026-12-23T01:25:00Z",
-        "canRetry": false
+        "canRetry": false,
+        "availableViews": []
       },
       {
         "jobId": "J000",
@@ -1190,7 +1193,8 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
         "createdBy": "NT001",
         "createdAt": "2026-12-23T01:19:00Z",
         "updatedAt": "2026-12-23T01:25:00Z",
-        "canRetry": false
+        "canRetry": false,
+        "availableViews": []
       }
     ]
   }
@@ -1247,7 +1251,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 | `canRetry` | boolean | 是 | 后端给出的当前可重试操作权限与条件 |
 | `errorMessage` | string | 条件/可选 | 面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512 |
 | `inputExpiresAt` | string (date-time) | 条件/可选 | UTC RFC 3339，Z 结尾 |
-| `availableViews` | View[] | 是 | 当前授权且已验证的可读视角；无可读结果为空，历史六视角返回六项，新 V2.4 image/video 成功结果返回七项（front/back/left/right/top/bottom/iso） |
+| `availableViews` | View[] | 是 | 当前授权且已验证的可读视角；非 pending_review/saved 一律为空；saved 后资产软删除也为空；可读历史资产固定六项，新 V2.4 image/video 固定七项（front/back/left/right/top/bottom/iso），不能返回部分视角。JobSummary 与 JobDetail 均必填，列表仅使用 PG 中已核验的 manifest，不对每行访问 MinIO |
 
 ```json
 {
@@ -1452,11 +1456,20 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 | executionId | UUIDv4 | 是 | 模型端单个本地任务实例 ID，仅获得授权的实例可执行及回调 |
 | event | claim / running / delivering / succeeded / failed | 是 | claim 必须在计算前，其余限已授权实例 |
 | requestSha256 | 64位小写 SHA256 | claim 必填，其他禁止 | 模型从 execute 的 requestId、sourceType、input、output 四字段按 UTF8、递归 key 字典序、无额外空白计算；键/路径均 ASCII，无浮点字段。Workshop 使用原有 execute_fingerprint 核对，防止同 ID 不同输入输出；不属于授权 Token |
-| progress | number 0..1 | running 可选 | 真实进度单次快照；未知省略 |
+| progress | number 0..1 | running 可选 | 真实进度单次快照；未知省略；每执行仅允许一次可选 running 事件，不提供流式进度更新 |
 | files | Artifact[] | succeeded 必填 | 精确 8 个：1 GLB＋7 PNG；键集合与平台预分配完全相等 |
 | errorCode / errorMessage | string | failed 必填 | 稳定机器码＋简洁英文；已确认计算停止、资源释放和不会继续写入 |
 
-三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。
+三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。下表的 R、D、E 为示意；它们不映射 Pod IP。执行者 UUID 由模型端临时创建，不需要模型 PG。若有运维需要，可记录 Kubernetes Pod 名称/UID 作为诊断信息，但不成为防重授权依据。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。
+
+| 阶段 | requestId（job_execute_log.id） | 当前 dispatchId | executionId | 结论 |
+|---|---|---|---|---|
+| 初次分发到 A | R1 | D1 | NULL | 预占名额，尚未授权 |
+| A 明确 BUSY 或原子证实未授权后撤销 | R1 | D2（下次领取时） | NULL | D1 失效，不创建第二行 execution log |
+| B claim 成功 | R1 | D2 | E1 | 唯一获得开始权 |
+| B terminal callback | R1 | D2 | E1 | 核对三者，终态一次性释放 |
+
+如果 D1 已 claim 则不能换 D2，必须等原 D1 的权威终态；如果 D1 从未 claim，则先在 PG 原子撤销再发 D2，迟到 D1 无权开始计算。不存在合规旧 D1 计算完成但平台同时派发 D2 的情形。仅用 requestId 无法在超时后安全区分撤销 epoch；只允许断线后人工对账的设计才可省去这两项识别。
 
 #### A. claim：实际计算前的原子启动门闩
 
@@ -1472,7 +1485,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 }
 ```
 
-Workshop PG 锁当前 attempt 及配额配置，确认它是未撤销的当前活跃分发、尚在 dispatch_deadline 内、字节摘要一致。若尚无授权者则原子保存 executionId/claimed_at；已授权给同一个仍活跃的 executionId 且内容相同，幂等返回。不同执行者、旧分发、已撤销/终态一律 409，不得启动。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。
+Workshop PG 锁当前 attempt 及配额配置，先核对 attempt、dispatchId、不可变摘要及未释放状态。若已持久授权给同一仍存活 executionId 且 claim 内容完全相同，幂等返回原 grant ACK（即使原 dispatch_deadline 已过），这不是新授权。若尚无授权者，必须有已提交 sent_at 且数据库时钟未超过 dispatch_deadline，才原子保存 executionId/claim 摘要/claimed_at。不同执行实例、不同内容、旧 epoch、已撤销、delivering（已释放）或终态全部 409，不可计算。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。
 
 **成功（HTTP 200）：**
 
@@ -1614,9 +1627,9 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 ```
 
 
-非 claim 的成功 data 统一为 requestId/dispatchId/executionId/event/applied/state（state=accepted/running/delivering/succeeded/failed）。首次推进 applied=true；同授权实例的有效迟到 running/delivering 可 applied=false，不能倒退；精确重复返回原持久化 ACK。同事件但内容不同，互斥终态矛盾，旧 attempt 或不同 executionId 返回 409 并告警。claim 例外：关闭／终态不可重放成可启动授权。
+非 claim 的成功 data 统一为 requestId/dispatchId/executionId/event/applied/state（state=accepted/running/delivering/succeeded/failed）。首次推进 applied=true 且 state 与 event 相同；applied=false 仅允许同授权实例迟到的 running/delivering。每次执行至多一个 running 快照，完全相同内容重放；files 按 key 规范排序后计算摘要，重复 key 即便不同 SHA 也不合法。同授权实例的有效迟到 running/delivering 可 applied=false，不能倒退；精确重复返回原持久化 ACK。同事件但内容不同，互斥终态矛盾，旧 attempt 或不同 executionId 返回 409 并告警。claim 例外：关闭／终态不可重放成可启动授权。
 
-回调失败按 5/10/20/40/60 秒＋jitter 重送相同内容，保持有界并超时告警；终态回执已经持久后可停止直接回调重试，由平台异常对账读取。HTTP 非200／业务503 不代表已提交；如果 callback ACK 丢失，原事件安全重送。Workshop 只在 callback 请求事务处理状态及权利，不在事务中下载 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。
+传输失败、HTTP 429/5xx 或业务503/429 按 5/10/20/40/60 秒＋jitter 重送相同内容；告警后仍有界退避。终态回执已经持久后可停止直接回调重试，由平台异常对账读取；若回执未能持久化，原存活实例必须持续重试终态事件并告警（不得因时间到期丢弃唯一停止证据）。409 stale/互斥冲突停止并告警，403 未授权停止并告警，422 格式错误仅修正可安全修正的原操作且绝不新建 executionId；若物理计算/写入确定停止、没有已提交终态或矛盾 receipt，可改发真实 failed/DELIVERY_INVALID，否则进入人工对账；其他永久错误人工核对。若 callback ACK 丢失，原事件安全重送。Workshop 只在 callback 请求事务处理状态及权利，不在事务中下载 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。
 
 ## 5. 嵌套数据结构及验证边界
 
@@ -1713,6 +1726,7 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 | `createdAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
 | `updatedAt` | string (date-time) | 是 | UTC RFC 3339，Z 结尾 |
 | `canRetry` | boolean | 是 | 后端给出的当前可重试操作权限与条件 |
+| `availableViews` | View[] | 是 | 与 JobDetail 相同：固定顺序、仅已核验的 6/7 视图或不可读时空数组 |
 
 ### PhaseSummary
 
@@ -1754,7 +1768,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | maxActive | global、image_video、text 独立上限 | global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准 |
 | workerMaxActive | 每 Worker 进程当前保留的名额上限 | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
 | maxStarts / windowSeconds | global 和各 source 的**分发预占频率窗口**，包括 BUSY/未授权撤销；防止风暴 | 2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取 |
-| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds | 类别运行配置，退避与异常告警 | 5 / 60 / 300；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
+| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | 类别运行配置，退避与异常告警及冷却 | 5 / 60 / 300 / 60；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
 | executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 15s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
 | reconcileAfterSeconds / reconcileIntervalSeconds | 已授权但无进展的异常补偿 | 900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败 |
 | leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
@@ -1768,19 +1782,19 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | 表 | V2.4 变更建议（命名为数据库 snake_case） |
 |---|---|
 | generation_jobs | 不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。 |
-| job_execute_log | 保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。 |
-| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加，不因 BUSY/撤销清空；另可存 scope cooldown_until。各窗口有效容量建议限制 maxStarts≤1000 且设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
+| job_execute_log | 保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。SQL 继续使用已有 attempt state CHECK：submitting 对应逻辑 dispatching，running 记录 claim/granted 或 delivering 的 provider_state，成功回调后 verifying→succeeded，失败按既有 failed；不新建内部枚举列。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。 |
+| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加 UTC epoch 微秒整数，不因 BUSY/撤销清空，按 (now-window,now] 计算；数据库时钟倒退时保留未来时间戳、保守限流直至窗口恢复；另存 scope cooldown_until（BUSY）和 rate_paused_until（窗口扩大/协议切换屏障，以 PG 时间持久化，进程重启不跳过）；image_video 行存 admission_open（新建/重试入口持久开关，已持有效 owner 的上传收尾不受影响；到期后重新认领上传视为新 admission）及 provider_protocol 保证当前协议。PG CHECK 及管理接口共同限制 maxStarts≤1000、busyBase≤busyMax≤60 秒、executeDeadline<grantWindow、2×heartbeat<lease、reconcile 间隔为正；各窗口设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
 
-**准确计量与 rate：** 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。
+**准确计量与 rate：** 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。所有协议及来源必须统一该计量，包括暂留 V2.3 receipt 的 Text2CAD、切换前 Image2CAD；不得混用旧 COUNT(admitted_at) 和新窗口队列。旧版不理解新持久开关与窗口，因此首次引入滚动限流必须维护时段先停所有旧 API 新写入和旧 Worker 新 admission（已运行的旧任务先排空或仅允许不产生新 admission 的恢复）。扩展 migration 后按 PG 时间给 global/source 完整窗口设 rate_paused_until，或从经验证的旧历史重建；只有兼容二进制恢复写入和分发，禁止旧 COUNT 与新窗口同时发任务。协议回退仅在兼容二进制之间进行，产生 callback/rate 历史后禁止旧二进制回退。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，持久化 rate_paused_until，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。运行期间 timestamp append、cooldown、暂停截止时间等状态更新不得递增管理员乐观配置版本；仅管理员配置修改增加 revision。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。
 
-**并发事务顺序**（所有 dispatch、grant、BUSY、回调释放遵守相同锁顺序，避免死锁）：
-1. 锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口与 cooldown 均满足，再选到期 queued（FOR UPDATE SKIP LOCKED），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=dispatching、窗口队列并提交。
-2. 持久 sent_at 后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下核对 dispatch_id、deadline、execute_fingerprint、当前仍未释放。execution_id 为空才授予一次，内容一致且同 execution_id 的活动 claim 重放返回 grant；不同执行实例拒绝。
-3. **明确 BUSY**：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段/lease 并设置 queued、due_at；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。
+**并发事务顺序**（所有 dispatch、grant、BUSY、回调释放及 runtime/update、retry、清理遵守相同锁顺序；不允许已经持 job/attempt 锁后再取 config 锁，避免死锁）：
+1. 锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口、rate_paused_until 与 cooldown 均满足，再选到期 queued（FOR UPDATE OF job SKIP LOCKED，随后锁当前 attempt），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=submitting（逻辑 dispatching）、窗口队列并提交。
+2. 持久 sent_at 和稳定 execute_fingerprint（在同一 dispatch 预占或发送前事务）后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下先核对 dispatch_id、execute_fingerprint、未释放。已持久授权且同 execution_id/完全相同 claim 的活动重放优先返回 grant，不受原 deadline 影响；从未授予的新 claim 才检查 sent_at 及 deadline。delivering/released/terminal 不返回 grant；不同执行实例拒绝。
+3. **明确 BUSY**：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段（admission_worker/admitted_at/released_at/sent_at/provider_state/lease/当前 dispatch 字段归空，符合 queued CHECK）并设置 queued、due_at；不保留 released_at 到 queued，不删除窗口记录；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。
 4. **超时/ACK 丢失**：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。
 5. **delivering / 终态回调**：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。
-6. 成功事件先提交真实终态、安排有界 verify 任务，再 ACK；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
-7. 失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。
+6. 经可信来源且当前授权身份匹配、结构合法的终态事件先提交真实停止证据并一次释放（不把文件验收与计算释放混为一谈）、安排有界 verify 任务，再 ACK；不可信身份拒绝且不释放。严格 wire schema（字段、MIME 枚举、文件个数/声明体积上限、SHA 格式、相同项重复等）不合格返回业务422且不释放，按4.2.7处理；通过 wire schema 但分配的路径/角色不匹配、重复 key 不同元数据、实际对象 MIME/大小/hash/内容不匹配是语义核验失败，先持久真实停止证据并释放，再标记 DELIVERY_INVALID，禁止读取任何非分配对象，且不发布交付；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
+7. 失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。终态交付不合格（即使 provider_state=succeeded）且无后续写入时可清理精确分配的 6 或 7 张视图及模型键，须终态/无引用/清理安全期满足；receipt_key 单独保留，不与输出一起删除。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。
 
 ### 6.3 Workshop Worker / Backend 异常处理
 
@@ -1788,12 +1802,12 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 |---|---|
 | PG 没名额 | 不调 execute；空闲短轮询（建议1秒带 jitter）或现有 DB 通知加速，释放后主动竞争 |
 | 模型明确 busy | 原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo |
-| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别出现持续全 busy 时可原子设置短 cooldown（初始60秒，由 runtime config 控制），成功授权复位冷却；仍保留排队，不自动判用户失败 |
-| execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→撤销旧 epoch、释放和重排；晚到旧 claim 拒绝 |
+| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；仍保留排队，不自动判用户失败 |
+| execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→独立于旧 Worker lease 原子撤销旧 epoch 并使 fence 失效、释放和重排；晚到旧 claim 拒绝 |
 | execute ACK 丢失，已授权 | 真实执行可能已经开始，保留名额，严禁重派 |
 | Callback ACK 丢失 | 模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产 |
 | 已授权长时间无回调 | 仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。默认超过15min且无有效终态，随后每60s/有界抖动检查；有效终态走同一状态转移；不存在/错误/不匹配保持未知并告警 |
-| Pod/Worker 重启或只读网络 | Worker lease 可接管 dispatch/verify/reconcile；**不能**以 Ready=false、租约超时或进程重启单独证明 GPU 停止。已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再走审计化的内部对账处理，禁止随意 SQL 置 failed 或释放 |
+| Pod/Worker 重启或只读网络 | Worker lease 可接管 dispatch/verify/reconcile；**不能**以 Ready=false、租约超时或进程重启单独证明 GPU 停止。已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再由受限运维 CLI/runbook 调用同一状态转移函数，记录操作者、证据ID、attempt/execution、人工来源和结果至现有 callback_state／受限结构化审计日志；人工核对先读取精确 receipt_key，有效终态优先，事务内重新核对并保证重复操作无效，拒绝矛盾迟到回调；须独立证明原计算进程及最终写入均不再继续，禁止随意 SQL 置 failed 或释放 |
 | MinIO 暂不可用 | 不返回假成功，不展示半套文件。已实际释放可报告 delivering；如确定终止交付，权威 failed，恢复安全后清理 |
 | PG 不可用 | 不受理/不发 grant/不重复执行；模型本地已授权任务可完成，重送 callback/终态 marker。PG 恢复后再对账 |
 | 限额热调 | 原子检查 global/source/Worker，在途 drain，不跨 scope 超发 |
@@ -1803,11 +1817,23 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 - K8s Deployment replicas 由环境决定，不依赖固定4或 Worker 数；通过内部 Service 接收，普通负载均衡不是 GPU idle scheduler。每 Pod 一个生成执行器，本地**原子非阻塞** slot=1；Uvicorn 显式 workers=1（若多 API 进程，单推理执行器＋共享本地门闩，不允许各进程各1），不要用 readiness flapping 作为主要忙碌控制。
 - 生成和分割接口采用不同并发限制；生成 backend 不阻塞 event loop，健康/查询/分割仍可服务，前提是推理执行隔离。若共用 GPU/VRAM，实际并发与模型 thread safety 必须实测；资源不足限制分割或分离资源，不保证无条件 GPU 并行。部署 worker 进程与独立模型 executor 是不同概念。
 - execute 校验 JSON 和实际允许的 key、占用本地槽，算 requestSha256、创建本地 executionId 调 claim；只有实际 grant ACK 后注册任务并启动一次 GPU compute。已 BUSY 或 claim 拒绝，不计算、释放本地槽。收到授权后短 ACK 返回 accepted；启动失败确认从未执行则权威失败回调。
-- 一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束时才释放本地 slot；如能分离上传阶段可发送 delivering。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。
-- 固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成，给活跃任务有界完成窗口；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。
+- 一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束且 GPU/所有占用生成配额的计算资源实际停止后才释放本地 slot；如能分离上传阶段可发送 delivering，并对上传 I/O 的并发、临时空间单独有界管理。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。
+- 固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成并关闭就绪，但保持 callback 私网连通至 drain 结束；terminationGracePeriodSeconds 依据真实最差生成＋交付时间设置，强制终止后不虚报失败/释放；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。
 - 视频 session 层仍需保证跨 Pod 路由／共享，另按 A 组验收。原则：无 PG 访问，只 HTTP 与既有 MinIO。
 
-### 6.5 与 V2.3 代码对照（待实行）
+### 6.5 生产可观测性与发布验收
+
+| 指标 | 关注点 |
+|---|---|
+| PG 并发名额 | global/source 活跃 unreleased，拆分预占未授权、已授权计算、unknown；已释放的 delivering/verifying 单列 |
+| 排队与分发 | 队列深度、最老等待、admission/rate block、BUSY 比率及 cooldown、claim/revoke 次数 |
+| Callback 与异常对账 | ACK 延迟和错误、精确重放/冲突、最老 unknown、receipt 缺失/损坏/权限错误 |
+| 交付 | verify backlog/时延、对象读回/hash/解码失败、API I/O P95、临时空间/上传体积 |
+| 资源与数据库 | PG 锁/连接池等待、CPU/memory、真实模型 Pod 生成 slot/GPU/VRAM，与实际 replica 数对照 |
+
+仅 source/phase/outcome 等低基数指标标签，attempt/dispatch/execution ID 仅在受限结构化日志。unknown 超过 reconcileAfter（初始15min）、持续 BUSY 超过 busyAlert（初始5min）、多次 receipt 错误触发告警但不自动释放；不符合当时配置上限的新 admission/grant 为配额不变量破坏，立即告警、暂停新分发；管理员降低上限后既有在途数暂时高于新限额属于合法 drain，不误报为超发。上线前验证真实内网身份隔离、PG 故障、被杀 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK 丢失、跨协议混合窗口、运维重复对账及有效 receipt 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。
+
+### 6.6 与 V2.3 代码对照（待实行）
 
 | 现有位置（API main f6fc63e） | V2.4 工作 |
 |---|---|
@@ -1818,7 +1844,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
-| Render | AI 生成不调用 Render；现有用户预览与上传/保存需要 iso 时扩展内部受保护预览渲染和 manifest，支持正交等角相机，旧 preview-six 继续兼容，逐步迁移共享预览组件。独立内部 Render API 变更另维护，不计入本14接口。 |
+| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/v1/render/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
 
 V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。
 
@@ -1826,8 +1852,8 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 ### 7.1 版本切换和历史资料
 
-- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持，停新 V2.3 admission、排空所有未确认执行或保留专门旧兼容通道，旧 receipt 不存在时不得继续使用旧 Worker。
-- Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。
+- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop 新增显式部署模式 `IMAGE_CAD_PROTOCOL=callback_v24`；未完成同事上游联调的现有部署默认 `receipt_v23`，旧 receipt adapter 仅用于旧协议，V2.4 内部路径仍按本文。共享 `job_runtime_config` image_video 行新增 provider_protocol，默认 receipt_v23；先通过共享 PG admission_open=false 原子关闭该来源新建/重试入口（已有上传仍可收尾；新建/重试检查与 INSERT/ON CONFLICT 或重新认领写入使用同一配置锁；允许已持久成功的完全相同请求重放，但拒绝新的上传 owner、过期 owner 重新认领或失败新 attempt；既有合法 owner 可完成入队），保持旧协议正数 maxActive 以排空已有 uploading、queued、in-flight、verify；若已暂停仍有队列则恢复旧协议排空，不改写现有分配。同锁事务确认所有非终态任务、活跃 attempt、上传 owner 与待核验任务均清零后设 maxActive=0、停止旧实例，再经既有 runtime/update 审核原子切换 provider_protocol；就绪检查确认部署 env 与 PG 相符并等待限流窗口屏障，最后恢复容量与 admission_open=true。不同模式不能在同一 source 领任务。旧 receipt 不存在时不得继续使用旧 Worker。
+- Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。PG migration downgrade/cutback 若仍有 callback 状态或需保留的限流历史必须拒绝破坏性回滚，保留扩展列；协议回退执行同一排空及窗口屏障。由于旧逻辑 admission 历史不能代表新 BUSY 重排窗口，协议切换初始按 global、source 各 rate 窗口等待旧记录排空或从可验证的持久历史重建；未证明无旧分发时保守不新增 admission。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。
 - 旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。
 - 发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。
 

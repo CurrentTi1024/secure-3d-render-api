@@ -1368,7 +1368,8 @@
                             "createdBy": "NT001",
                             "createdAt": "2026-12-23T01:20:00Z",
                             "updatedAt": "2026-12-23T01:25:00Z",
-                            "canRetry": false
+                            "canRetry": false,
+                            "availableViews": []
                           },
                           {
                             "jobId": "J000",
@@ -1380,7 +1381,8 @@
                             "createdBy": "NT001",
                             "createdAt": "2026-12-23T01:19:00Z",
                             "updatedAt": "2026-12-23T01:25:00Z",
-                            "canRetry": false
+                            "canRetry": false,
+                            "availableViews": []
                           }
                         ]
                       }
@@ -3794,6 +3796,29 @@
           "canRetry": {
             "type": "boolean",
             "description": "后端给出的当前可重试操作权限与条件"
+          },
+          "availableViews": {
+            "description": "Ordered actual authorized verified views; no fabricated or partial views.",
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
           }
         },
         "required": [
@@ -3805,7 +3830,8 @@
           "createdBy",
           "createdAt",
           "updatedAt",
-          "canRetry"
+          "canRetry",
+          "availableViews"
         ],
         "additionalProperties": false,
         "allOf": [
@@ -3921,6 +3947,80 @@
                 "phase"
               ]
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "pending_review"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "availableViews": {
+                  "enum": [
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom"
+                    ],
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "iso"
+                    ]
+                  ]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "saved"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "availableViews": {
+                    "const": []
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -4017,10 +4117,18 @@
             "pattern": "Z$"
           },
           "availableViews": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
+            "description": "Ordered actual authorized verified views; no fabricated or partial views.",
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
                 "front",
                 "back",
                 "left",
@@ -4029,11 +4137,7 @@
                 "bottom",
                 "iso"
               ]
-            },
-            "uniqueItems": true,
-            "minItems": 0,
-            "maxItems": 7,
-            "description": "Actual authorized verified views, legacy six, new V2.4 image/video seven, unavailable empty."
+            ]
           }
         },
         "required": [
@@ -4214,6 +4318,85 @@
                       "errorMessage"
                     ]
                   }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "pending_review"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "availableViews": {
+                  "enum": [
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom"
+                    ],
+                    [
+                      "front",
+                      "back",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "iso"
+                    ]
+                  ]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "saved"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "availableViews": {
+                    "const": []
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "inputExpiresAt"
                 ]
               }
             }
@@ -4443,19 +4626,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4483,19 +4666,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4505,7 +4688,8 @@
               "progress": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "Optional single progress snapshot for the execution, no streaming progress updates."
               }
             },
             "required": [
@@ -4521,19 +4705,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4554,19 +4738,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4610,19 +4794,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4770,19 +4954,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4807,19 +4991,19 @@
             "properties": {
               "requestId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Persistent generation attempt UUID (job_execute_log.id), unchanged during redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "dispatchId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Current admission epoch UUID; changes on safe ungranted redispatch.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
               "executionId": {
                 "type": "string",
-                "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+                "description": "Provider local execution UUID, unique per instance, immutable after claim.",
                 "format": "uuid",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
               },
@@ -4854,7 +5038,72 @@
               "applied",
               "state"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "applied": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "running"
+                        },
+                        "state": {
+                          "const": "running"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "delivering"
+                        },
+                        "state": {
+                          "const": "delivering"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "succeeded"
+                        },
+                        "state": {
+                          "const": "succeeded"
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "event": {
+                          "const": "failed"
+                        },
+                        "state": {
+                          "const": "failed"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "else": {
+                  "properties": {
+                    "event": {
+                      "enum": [
+                        "running",
+                        "delivering"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
           }
         ]
       }
