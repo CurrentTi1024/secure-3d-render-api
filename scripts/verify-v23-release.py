@@ -99,6 +99,8 @@ def run(env):
                 if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"
                 else ()
             )
+            if env.get("WORKSHOP_GLBCUT_E2E") == "1":
+                tests += ("tests/test_surface_cut_admin_audit_real.py",)
             result = subprocess.run(
                 [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *tests],
                 cwd=ROOT,
