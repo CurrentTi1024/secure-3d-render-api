@@ -33,7 +33,7 @@ JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非�
 成功 `{"code":0,"message":"Success","data":{...}}`；失败业务HTTP200 code!=0 英文 message,data:null；Axios response interceptor HTTP error→error，HTTP200非0→warning。真正HTTP400/401/413/415/429/500/502/503/504处置transport；业务403/404/409/410/422/503按现有api边界。仅 `asset/preview` 成功原始 image/png，Cache-Control private,no-store/nosniff，错误JSON，前端按Content-Type分流。生成 `job/preview` 已在第一/二文档。严禁raw GLB/URDF、MinIO list/presigned模型 URL、真实存储secret给浏览器。所有输出含授权metadata，无数据库/对象存储错误栈。
 
 ### 1.5 资源与边界
-导入有效文件 GLB、扩展URDF（单文件无依赖时）、ZIP、完整未加密7z，各≤32MiB，检查真实文件magic、URDF包依赖/解包预算和实际 mesh/纹理；文件名及扩展不作为格式权威。前端上传实际bytes SHA256，API再算原bytes、总body/spool/在途local slot有界。每次最多一 file part，重复/未知字段拒绝，Content-Length/Multipart语法严谨。照片视频和 Text 已独立定义。业务运行配置不限组织固定4 Pods，实际 source/global caps见两生成文档；管理员调整不得释放未明确停止的授权执行。
+导入有效文件 GLB、扩展URDF（单文件无依赖时）、ZIP、完整未加密7z，各≤32MiB，检查真实文件magic、URDF包依赖/解包预算和实际 mesh/纹理；文件名及扩展不作为格式权威。前端上传实际bytes SHA256，API再算原bytes、总body/spool/在途local slot有界。每次恰好一 file part和声明的各单值字段；拒绝重复/未知字段、重复part/Content-Disposition/Content-Type、非法UTF-8/控制符和boundary/trailing data。采用实际底层严格解析而非FastAPI最后值覆盖；authenticated upload具单调总receive deadline、声明总长度和实际累计上限，取消/超时时真实spool/输入permission清理；不让慢请求占住无限资源。测试两个上传routes duplicate SHA/name/file、slow body与disconnect，保留Image/Video既有独立规范。照片视频和 Text 已独立定义。业务运行配置不限组织固定4 Pods，实际 source/global caps见两生成文档；管理员调整不得释放未明确停止的授权执行。
 ### 1.6 身份与部署验收
 官方claims timeout等不能复用过期权限。实际 adapter 默认验证5s/排队1s/max_inflight32，任务真实结束才释放，禁止伪造Admin。正式网关TLS、SSO配置、验证多队/离队、Admin role revoke及并发取消、真实team roster同步、MinIO IAM均为外部验收；不声称本机mock就是公司上游。运行开关默认receipt_v23，迁移需各source drain；适用Render七图/严格版开关按第三份文档，不静默切换旧部署。
 
@@ -179,7 +179,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 | source | workspace/library | 否，默认workspace |
 | includeUnlisted | bool | 否，默认false；Admin显式library专用（待审查） |
 
-成功 AssetDetail=AssetSummary加适用dimensionsMm、baseDimensionsMm（仅可验证时）、links[]、controls[]、jointPreset{}。对Library从实际authorized metadata JSON（私有，≤256KiB、字节SHA）读取安全标量，按rig信息验证后返回，不传文件路径/raw。真实历史无部分维度/关节允许省略而不是假数值。可用views数组只能根据已验证manifest存在6/7，空/error时不得伪造图。用户当前授权与revision在对象读取完成之后再fresh复查。
+成功 AssetDetail=AssetSummary加适用dimensionsMm、baseDimensionsMm（仅可验证时）、links[]、controls[]、jointPreset{}。对Library从实际authorized metadata JSON（私有，≤256KiB、字节SHA）读取安全标量，按rig信息验证后返回，不传文件路径/raw。真实历史无部分维度/关节允许省略而不是假数值。可用views数组只能根据已验证完整manifest为6/7或[]；部分分配/已提交manifest异常在list fail-closed为空（不虚构完整集），detail/preview明确502；缺失未分配iso仍404且不访问MinIO。无效存在的metadata不是“缺省”：真实dimensions有限正向量、rig.link/control名称/唯一性、default/limit及jointPreset已知控制范围、stats一致，异常502；真正不存在字段才省略，禁止透传任意private嵌套结构。用户当前授权与revision在对象读取完成之后再fresh复查。
 请求 `{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}`。失败404not found/deleted/不可见、403workspace scope/非法unlisted、409revision变更、502坏metadata或存储完整性；普通用户不能通过状态码区分其他队伍的存在性。若显式Admin `includeUnlisted=true` 必须 source=library、同交易当前admin observation仍有效；普通用户true→403，默认false维持现有目录。detail/preview长I/O完成后fresh同actor+当前admin role或workspace roster读权限锁复验。
 
 ### 3.9 POST `/api/v1/asset/preview` — 受保护单张PNG
@@ -230,7 +230,7 @@ C、multipart/form-data，准确file part长度/实际sha。字段：
 ### 3.14 POST `/api/v1/library/reference`
 Admin，`{assetId,referenceUrl:string|null,expectedRevision,requestId}`；允许修改已验证unlisted或published库模型外部介绍URL，null清空。HTTP/HTTPS绝对URI，无user:password、control/backslash、非法port，最大2048。后端不发fetch/HEAD，外链UI以安全新tab隔离（显示真实domain、rel noopener/noreferrer），防止javascript/data及任意本地路径。事务锁revision及当前合法Admin，结果 `{id,revision,referenceUrl}`。
 ### 3.15 POST `/api/v1/library/visibility`
-Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿件并确认后 publish visible=true：API实际校验所有manifest（原model及6/7预览）与extras存储字节/类型/hash，当前启用vendor/category，真实ready；重新验证Admin、同资产manifest/extra/format及revision、vendorId/categoryId未变、实际启用且仍Admin当前观察锁后事务更新；unlist=false仅更改可见状态，不删除底层模型和已保存组装自己的pin；普通用户新查询/新加入拒绝。
+Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿件并确认后 publish visible=true：API实际校验所有manifest（原model及6/7预览精确集合和分配键）与extras存储字节/类型/hash，当前启用vendor/category，真实ready；重新验证Admin、同资产manifest/extra/format及revision、vendorId/categoryId未变、实际启用且仍Admin当前观察锁后事务更新；unlist=false仅更改可见状态，不删除底层模型和已保存组装自己的pin；普通用户新查询/新加入拒绝。
 成功
 ```json
 {"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":1,"visible":true,"status":"published","ready":true}}
@@ -238,7 +238,7 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 任何真实PNG/源bytes/关节metadata无效失败502/422；不发“成功发布”而未完整。重复mutation按稳定receipt和权限，不二次发布。
 
 ### H · POST `/api/v1/system/ready` — 仅内部运维探针
-请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
+请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。实际公司网关只允许可信probe工作负载，不能用通配/public route绕过认证。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
 
 ## 4. 嵌套类型、参数及实际边界
 ### 4.1 Common
@@ -291,7 +291,7 @@ RuntimeItem = scope + revision + 上表非null完整字段；global mode字段�
 config group/key及display名称约束以PG advisory lock+唯一索引；普通用户不能读任意public group内管理员误填的秘密，采用字段白名单而不是浏览器隐藏。runtime更新只对合法组合、同事务global→targetscope，共享window并发限制；保持Text源切换独立、Image来源保留已有计数，不能为恢复未知任务强制释放名额。数据库现有9表与receipt字段足够，不引入不必要队列/分布式锁；具体历史idempotency仅最近mutation或持久创建/保存receipt，现有实现不是无限期所有变更重放。明确测试多Pod重复同key、同scope跨role、CAS conflict、lost ACK。
 
 ### 5.3 导入/发布/软删除
-输入sha真实验证后按合规slug/UUID选择private key，候选创建owner/lease/fence，实际 Render/MinIO结果全部写完并校验，source metadata/图可读且仍授权才PG ready/saved。取消/异常不得删除已提交对象；候选明确失败/到期且无live ref后GC。Robot Library先 unlisted，再admin查看并publish，禁用taxonomy影响新绑定但历史合法依赖保留；完整素材真正ready及可读才允许publish。普通目录不返回unlisted，Admin显式draft筛选，不允许浏览器直链模型本体。软删除逻辑隐藏但MinIO/DB保留，已有已保存组装pin不受破坏；物理清理只按既有合法候选/生命周期策略，非用户软删副作用。
+输入sha真实验证后按合规slug/UUID选择private key，候选创建owner/lease/fence，实际 Render/MinIO结果全部写完并校验，source metadata/图可读且仍授权才PG ready/saved。取消/异常不得删除已提交对象；候选明确失败/到期且无live ref后GC。Robot Library先 unlisted，再admin查看并publish，禁用taxonomy影响新绑定但历史合法依赖保留；完整素材真正ready及可读才允许publish：校验model descriptor与model_key、精确6/7视角角色/key、符合格式的actual MIME、实际完整PNG（新七512×360 RGBA单帧，历史6兼容安全尺寸）、metadata JSON真实rig/dimensions/control及允许extra roles；仅验存在或hash不够。普通目录不返回unlisted，Admin显式draft筛选，不允许浏览器直链模型本体。软删除逻辑隐藏但MinIO/DB保留，已有已保存组装pin不受破坏；物理清理只按既有合法候选/生命周期策略，非用户软删副作用。
 
 ### 5.4 发布/监控
 同源TLS/网关白名单，正式SSO、Admin权限、PG roster、私有MinIO IAM及Render真实资源是上线实际验收。运行API提供内部readiness不作外部公开健康。每个业务endpoint记录低基数route/code/outcome、延迟、PG lock/connection wait、上传/MinIO/Render失败、generation source active/backlog/unknown、config mutation/audit、目录权限/拒绝、GC/lease；不记录token、原始模型/用户prompt/秘密key。告警由实际baseline配置，认真实证据后再切换callback/strict Render flags；失败不假成功。业务错误返回英文标准message，UI本地18语言只翻译静态文案，不翻译backend英文错误。
