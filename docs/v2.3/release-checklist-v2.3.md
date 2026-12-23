@@ -58,3 +58,4 @@
 ## 2026-12-23 08:28 UTC+8 — main 程式基線與正式部署分離
 
 使用者最新決定先將本機驗收的 V2.3 候選版推送至三倉 main，再優化剩餘待辦。第 32 項「main merge」在此僅指**程式基線**發布，已取得使用者同意；前述以正式環境放行才可 merge 的限制由此最新決定取代。**這不授權部署公司 PROD**：SSO/roster、兩個真實 AI producer、企業 PG/MinIO/IAM/TLS/K8s、legacy cutover、真實冷暖長穩負載、正式網站與報名的 production gates 全部保持未放行。GLB 編修研究分支不在本次 main。現有實測 API54、Render125、Frontend38（另 build/Chromium）；Render 4×1 CPU/2GiB 暖共享 cache 1RPS 60/60，不能外推冷啟動或正式 SLA。後續項目以 Render `docs/v23-todo-status.md` 為準。
+2026-12-23 追加：新增 `.github/workflows/api-v23.yml`，使用固定 Render commit e36ba6b706dad32d69c56487202c18bcaed19942、既有 pinned MinIO build、PG16 image digest 及 disposable loopback、隨機測試憑證執行 `scripts/verify-v23-release.py`；不觸及公司環境。Ruff、本機既有 54/54、YAML/Bash 靜態驗證已有證據，GitHub 首次實跑結果需另行確認，不作 PROD 放行聲明。
