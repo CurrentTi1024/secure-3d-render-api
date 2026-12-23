@@ -35,5 +35,7 @@
 ## 4. 其余 Workshop API
 - [x] 盘点所有业务路由并排除前三文档，涵盖工作台/组别/权限、我的模型、导入、保存覆盖、软删除、Robot Library、common config、参赛选择、工作台统计、运维、共享 binary。
 - [x] 独立完整契约/时序图/OpenAPI，严格审查安全、事务、幂等、版本覆盖、分页、国际化、浏览器路径、运营。
-- [ ] 审查后代码与 migration，整合自动化测试和真实场景、性能验证、文档 ERD/状态机/七服务架构图一致。
+- [x] 审查后代码与 migration，整合自动化测试和真实场景、性能验证、文档 ERD/状态机/七服务架构图一致。
 - [ ] 全仓最终集成，CI 与本机 E2E 证据、无未解决阻断级问题、无任何密钥/敏感数据泄露；推送三个仓库 main，复核远端 SHA。未完成外部联调的生产模式默认关闭。
+
+**Stage4真实本机验收记录（2026-12-24）**：候选API e05758fad19b067c2725cf86b5a868a53030ac78（0007、新增metadata/上传保护、编辑器实时scope与测试fixture修正），Render 1255c56a2345984a050f7ba7539eedf015aa86db。实际独立Docker PostgreSQL、MinIO、CPU VTK 联合验收38/38：Stage4 3项/10.03s；Stage1–3综合回归6项/37.18s；PG schema、migration与generation 29项/30.84s。覆盖两份API/DB实例交错的权限观察、撤销和再次授权、旧Principal拒绝、目录草稿/配置字段隔离、真实损坏ISO和缺少role拒绝、畸形multipart、源模型依赖、两生成回调与数据库并发。前端605a6034144f3ea18ce8f811986e11621b3bab1d：49单元、TypeScript/Vite、实际Chromium UI及18语言通过。四份OpenAPI验证器一次连续通过。此前旧合成fixture缺少admin_grant_id，测试修复后全套重测通过，生产授权未放宽。真实官网、客户机器/正式GPU服务、部署环境压测仍为G6。代码尚未推送main；CI与真实浏览器组合验证继续。

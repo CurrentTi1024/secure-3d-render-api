@@ -310,3 +310,7 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 | G6 deployment | 真官网SSO/roster/registration实际contract、MinIO/IAM、gateway私网隔离、真provider、目标CPU/GPU/压力与故障，外部未测不把本机合成评价当成通过 |
 
 必须记录三仓 exact SHA、实际命令、真实测试count/skip、环境/资源、错误修正。最终三仓 main push只在与上一阶段证据集成通过、无已知阻断级缺陷时进行；如正式 provider/官网上游未能参与，则候选可在默认关闭新协议的条件下交付源代码并明确外部上线事项，不能越界代部署公司正式生产。
+
+## 8. 实现与本机验收
+
+**Stage4真实本机验收记录（2026-12-24）**：候选API e05758fad19b067c2725cf86b5a868a53030ac78（0007、新增metadata/上传保护、编辑器实时scope与测试fixture修正），Render 1255c56a2345984a050f7ba7539eedf015aa86db。实际独立Docker PostgreSQL、MinIO、CPU VTK 联合验收38/38：Stage4 3项/10.03s；Stage1–3综合回归6项/37.18s；PG schema、migration与generation 29项/30.84s。覆盖两份API/DB实例交错的权限观察、撤销和再次授权、旧Principal拒绝、目录草稿/配置字段隔离、真实损坏ISO和缺少role拒绝、畸形multipart、源模型依赖、两生成回调与数据库并发。前端605a6034144f3ea18ce8f811986e11621b3bab1d：49单元、TypeScript/Vite、实际Chromium UI及18语言通过。四份OpenAPI验证器一次连续通过。此前旧合成fixture缺少admin_grant_id，测试修复后全套重测通过，生产授权未放宽。真实官网、客户机器/正式GPU服务、部署环境压测仍为G6。代码尚未推送main；CI与真实浏览器组合验证继续。
