@@ -664,7 +664,7 @@ def test_text_callback_real_io():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "Cannot downgrade while Text callback evidence or gate exists"
+                    and "Cannot downgrade while official role observation watermark evidence exists"
                     in (downgrade.stdout + downgrade.stderr)
                 ), downgrade.stdout + downgrade.stderr
             finally:

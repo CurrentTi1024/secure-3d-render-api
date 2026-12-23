@@ -703,7 +703,7 @@ def test_v24_real_callback_http_and_storage():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "cannot downgrade while iso preview manifests exist"
+                    and "cannot downgrade while official role observation watermark evidence exists"
                     in (downgrade.stdout + downgrade.stderr).lower()
                 ), downgrade.stdout + downgrade.stderr
             finally:

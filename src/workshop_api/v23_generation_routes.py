@@ -75,6 +75,7 @@ def generation_v23_router(
             principal.is_admin,
             principal.explicit_workspace,
             principal.owns_active_team,
+            principal.admin_grant_id,
         )
 
     async def refresh(request, write=False):

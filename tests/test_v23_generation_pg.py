@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from PIL import Image
+from sqlalchemy import text
 
 from workshop_api.db import V23Database
 from workshop_api.v23_generation import GenerationV23Service, ObjectData, Scope, row, run
@@ -318,8 +319,8 @@ def test_real_pg_http_generation_lifecycle():
                 from workshop_api.v23_roster_sync import audit_official_admin_observation
 
                 async with db.transaction() as c:
-                    await audit_official_admin_observation(c, "NT-admin", True)
-                admin = Scope(s.workspace_id, "NT-admin", s.team_id, True, True, True, False)
+                    _, grant_id = await audit_official_admin_observation(c, "NT-admin", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
+                admin = Scope(s.workspace_id, "NT-admin", s.team_id, True, True, True, False, grant_id)
                 with pytest.raises(HTTPException) as deny:
                     await service.preview(admin, jid, 1, "front", reauthorize=revoked)
                 assert deny.value.status_code == 403

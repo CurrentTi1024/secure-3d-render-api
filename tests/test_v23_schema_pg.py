@@ -566,18 +566,18 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
                     )
                 ).one()
                 assert tuple(row) == ("Three", ["Carol"], 3, True)
-                await audit_official_admin_observation(c, "Alice", True)
+                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
             async with db.transaction() as c:
-                await audit_official_admin_observation(c, "Alice", True)
+                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
                 count = await c.scalar(
                     text("""
                     SELECT count(*) FROM workshop.workspace_role_grants WHERE nt='Alice'
                 """)
                 )
                 assert count == 1
-                await audit_official_admin_observation(c, "Alice", False)
+                await audit_official_admin_observation(c, "Alice", False, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
             async with db.transaction() as c:
-                await audit_official_admin_observation(c, "Alice", True)
+                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
                 result = (
                     await c.execute(
                         text("""

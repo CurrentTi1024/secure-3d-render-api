@@ -401,6 +401,21 @@ def test_v23_static_glb_delivery_aligns_with_measured_display_source_budget():
         _glb(mesh(900), max_triangles=1_500_000, max_accessor_count=4_500_000)
 
 
+class _IdentityClockDB:
+    """Test-only DB clock boundary for verifier failures before role resolution."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield self
+
+    async def scalar(self, stmt):
+        from datetime import datetime, timezone
+
+        assert str(stmt) == "SELECT clock_timestamp()"
+        return datetime.now(timezone.utc)
+
+
 def test_official_identity_deadline_and_cancellation_resistant_slot():
     import asyncio
 
@@ -426,7 +441,7 @@ def test_official_identity_deadline_and_cancellation_resistant_slot():
             return None
 
         adapter = OfficialIdentityAdapter(
-            None, verifier, verify_timeout=0.02, queue_timeout=0.02, max_inflight=1
+            _IdentityClockDB(), verifier, verify_timeout=0.02, queue_timeout=0.02, max_inflight=1
         )
 
         def request():
@@ -464,7 +479,7 @@ def test_official_identity_network_failure_is_sanitized():
 
     request = Request({"type": "http", "headers": [(b"authorization", b"Bearer synthetic")]})
     with pytest.raises(HTTPException) as failure:
-        asyncio.run(OfficialIdentityAdapter(None, broken).resolve(request))
+        asyncio.run(OfficialIdentityAdapter(_IdentityClockDB(), broken).resolve(request))
     assert failure.value.status_code == 503
     assert "private upstream" not in failure.value.detail
 

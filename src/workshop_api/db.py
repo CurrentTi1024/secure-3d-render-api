@@ -11,7 +11,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
-V23_REVISION = "0006_text_callback_scope"
+V23_REVISION = "0007_v24_role_watermark"
 V23_SCHEMA_TABLES = frozenset(
     {
         "team_workspaces",
@@ -230,6 +230,13 @@ class V23Database(AsyncDatabase):
             )
             if names != V23_SCHEMA_TABLES:
                 raise RuntimeError("Workshop v2.3 PostgreSQL business tables are incomplete.")
+            if not await session.scalar(
+                text("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+                    WHERE table_schema='workshop' AND table_name='workspace_role_grants'
+                    AND column_name='observed_at' AND data_type='timestamp with time zone'
+                    AND is_nullable='NO')""")
+            ):
+                raise RuntimeError("Workshop role observation watermark is unavailable.")
             scopes = set(
                 (
                     await session.scalars(

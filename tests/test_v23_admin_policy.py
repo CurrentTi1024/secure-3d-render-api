@@ -1,7 +1,9 @@
 """Isolated contract checks; the PG/MinIO gate also exercises durable writes."""
+
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -36,14 +38,35 @@ class Result:
 
 class RosterDB:
     """Faithful in-memory SQL boundary double, not a PostgreSQL concurrency test."""
+
     def __init__(self):
         self.a, self.b, self.disabled = uuid4(), uuid4(), uuid4()
         self.teams = [
-            dict(id=self.a, official_team_id="A", team_name="A", member_nt=["alice", "dual"], is_active=True),
-            dict(id=self.b, official_team_id="B", team_name="B", member_nt=["bob"], is_active=True),
-            dict(id=self.disabled, official_team_id="D", team_name="D", member_nt=["off"], is_active=False),
+            dict(
+                id=self.a,
+                official_team_id="A",
+                team_name="A",
+                member_nt=["alice", "dual"],
+                is_active=True,
+            ),
+            dict(
+                id=self.b,
+                official_team_id="B",
+                team_name="B",
+                member_nt=["bob"],
+                is_active=True,
+            ),
+            dict(
+                id=self.disabled,
+                official_team_id="D",
+                team_name="D",
+                member_nt=["off"],
+                is_active=False,
+            ),
         ]
         self.active_admins = set()
+        self.observations = {}
+        self.tick = datetime.now(timezone.utc)
         self.locked = []
         self.claims = {
             "alice": OfficialClaims("alice", False, ("A",), "A"),
@@ -60,34 +83,66 @@ class RosterDB:
     async def transaction(self):
         yield self
 
-    async def scalar(self, stmt, values):
+    async def scalar(self, stmt, values=None):
         sql = str(stmt)
+        if "SELECT clock_timestamp()" in sql:
+            self.tick += timedelta(microseconds=1)
+            return self.tick
         assert "workspace_role_grants" in sql, sql
+        if "INSERT INTO" in sql:
+            ident = uuid4()
+            self.active_admins.add(values["nt"])
+            self.observations[values["nt"]] = dict(
+                id=ident, revoked_at=None, observed_at=values["observed"]
+            )
+            return ident
         if "FOR SHARE" in sql:
             self.locked.append(("role", values["nt"]))
-        return values["nt"] if values["nt"] in self.active_admins else None
+        if values["nt"] not in self.active_admins:
+            return None
+        ident = self.observations[values["nt"]]["id"]
+        return ident if values.get("grant", ident) == ident else None
 
-    async def execute(self, stmt, values):
+    async def execute(self, stmt, values=None):
         sql = str(stmt)
         if "pg_advisory_xact_lock" in sql:
             return Result([])
+        if "SELECT id,revoked_at,observed_at" in sql:
+            row = self.observations.get(values["nt"])
+            return Result([row] if row else [])
         if "INSERT INTO workshop.workspace_role_grants" in sql:
-            self.active_admins.add(values["nt"])
+            assert "deny-observation" in sql
+            self.observations[values["nt"]] = dict(
+                id=uuid4(), revoked_at=values["observed"], observed_at=values["observed"]
+            )
             return Result([])
         if "UPDATE workshop.workspace_role_grants" in sql:
-            self.active_admins.discard(values["nt"])
+            nt, row = next(
+                (nt, row) for nt, row in self.observations.items() if row["id"] == values["id"]
+            )
+            row["observed_at"] = values["observed"]
+            if "revoked_at=clock_timestamp()" in sql:
+                row["revoked_at"] = values["observed"]
+                self.active_admins.discard(nt)
             return Result([])
         if "FROM workshop.team_workspaces" in sql:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = values["nt"] in team["member_nt"] and team["official_team_id"] in values["teams"]
+                    owns = (
+                        values["nt"] in team["member_nt"]
+                        and team["official_team_id"] in values["teams"]
+                    )
                     if team["is_active"] and (owns or values["admin"]):
                         result.append({**team, "owns": owns})
                 return Result(result)
             selected = [t for t in self.teams if t["id"] == values["workspace"]]
             if "official_team_id=:team AND is_active" in sql:
-                selected = [t for t in selected if t["official_team_id"] == values["team"] and t["is_active"]]
+                selected = [
+                    t
+                    for t in selected
+                    if t["official_team_id"] == values["team"] and t["is_active"]
+                ]
             if "FOR SHARE" in sql:
                 self.locked.append(("workspace", values["workspace"]))
             return Result(selected)
@@ -108,7 +163,10 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
         adapter = OfficialIdentityAdapter(db, db.verify)
         app = FastAPI()
         app.include_router(create_metadata_router(db, adapter))
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+
             async def context(token, target=None):
                 headers = {"Authorization": f"Bearer {token}"}
                 if target:
@@ -118,17 +176,28 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             unset = (await context("admin")).json()["data"]
             assert unset["activeWorkspaceId"] is None
             assert unset["actorNt"] == "operator" and unset["libraryAdmin"]
-            assert unset["permissions"] == dict(canRead=False, canEdit=False, canSubmitRegistration=False)
-            assert all(x["role"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False) for x in unset["workspaces"])
+            assert unset["permissions"] == dict(
+                canRead=False, canEdit=False, canSubmitRegistration=False
+            )
+            assert all(
+                x["role"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
+                for x in unset["workspaces"]
+            )
             assert len(unset["workspaces"]) == 2
             target = (await context("admin", db.b)).json()["data"]
             assert target["actorNt"] == "operator" and target["activeWorkspaceId"] == str(db.b)
-            assert target["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
+            assert target["permissions"] == dict(
+                canRead=True, canEdit=True, canSubmitRegistration=False
+            )
             own = (await context("dual")).json()["data"]
             assert own["activeWorkspaceId"] == str(db.a)
-            assert own["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=True)
+            assert own["permissions"] == dict(
+                canRead=True, canEdit=True, canSubmitRegistration=True
+            )
             foreign = (await context("dual", db.b)).json()["data"]
-            assert foreign["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
+            assert foreign["permissions"] == dict(
+                canRead=True, canEdit=True, canSubmitRegistration=False
+            )
             assert (await context("alice", db.b)).status_code == 403
             assert (await context("admin", db.disabled)).status_code == 403
             assert (await context("admin", uuid4())).status_code == 403
@@ -140,9 +209,14 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             assert (await context("admin", db.b)).json()["code"] == 0
             assert db.active_admins == {"operator", "dual"}
             with pytest.raises(HTTPException, match="403"):
-                await adapter.resolve(request("alice", db.b, [(b"x-workshop-library-admin", b"1")]))
+                await adapter.resolve(
+                    request("alice", db.b, [(b"x-workshop-library-admin", b"1")])
+                )
             with pytest.raises(HTTPException, match="403"):
-                await adapter.resolve(request("admin", db.b, [(b"x-workspace-id", str(db.a).encode())]))
+                await adapter.resolve(
+                    request("admin", db.b, [(b"x-workspace-id", str(db.a).encode())])
+                )
+
     asyncio.run(scenario())
 
 
@@ -178,6 +252,7 @@ def test_mutation_rechecks_active_roster_role_and_explicit_scope():
         fresh = await adapter.resolve(request("dual", db.a))
         assert fresh.can_edit and not fresh.can_submit_registration
         assert await recheck_workspace(db, fresh) == db.a
+
     asyncio.run(scenario())
 
 
@@ -197,6 +272,7 @@ def test_fresh_after_io_rejects_revoked_role_and_removed_target():
         db.teams[1]["is_active"] = False
         with pytest.raises(HTTPException, match="403"):
             await fresh_identity(adapter, req, p, write=True)
+
     asyncio.run(scenario())
 
 
@@ -206,11 +282,24 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         adapter = OfficialIdentityAdapter(db, db.verify)
         svc = GenerationV23Service(db, None)
         p = await adapter.resolve(request("admin", db.b))
-        s = Scope(p.workspace_id, p.nt, p.team_id, p.can_edit, p.is_admin, p.explicit_workspace, p.owns_active_team)
+        s = Scope(
+            p.workspace_id,
+            p.nt,
+            p.team_id,
+            p.can_edit,
+            p.is_admin,
+            p.explicit_workspace,
+            p.owns_active_team,
+            p.admin_grant_id,
+        )
         assert s.actor == "operator" and s.team_id == "B"
         await svc.check_scope(db, s, write=True)
         await svc.check_scope(db, s)
-        for bad in (replace(s, explicit_workspace=False), replace(s, is_admin=False), replace(s, can_edit=False)):
+        for bad in (
+            replace(s, explicit_workspace=False),
+            replace(s, is_admin=False),
+            replace(s, can_edit=False),
+        ):
             with pytest.raises(HTTPException, match="403"):
                 await svc.check_scope(db, bad, write=True)
         db.active_admins.clear()
@@ -224,4 +313,5 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         db.teams[0]["member_nt"].remove("alice")
         with pytest.raises(HTTPException, match="403"):
             await svc.check_scope(db, member, write=True)
+
     asyncio.run(scenario())

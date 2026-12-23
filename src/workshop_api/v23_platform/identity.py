@@ -32,6 +32,7 @@ class Principal:
     own_team_ids: tuple[str, ...]
     workspaces: tuple[dict, ...]
     explicit_workspace: bool = False
+    admin_grant_id: UUID | None = None
 
     @property
     def owns_active_team(self) -> bool:
@@ -39,7 +40,9 @@ class Principal:
 
     @property
     def may_delegate_workspace(self) -> bool:
-        return self.is_admin is True and self.explicit_workspace and self.workspace_id is not None
+        return (
+            self.is_admin is True and self.explicit_workspace and self.workspace_id is not None
+        )
 
     @property
     def can_submit_registration(self) -> bool:
@@ -68,10 +71,17 @@ class OfficialIdentityAdapter:
     """Inject a verified website token resolver; never infer identity from the token itself."""
 
     def __init__(
-        self, db, verifier: Verifier | None, *, verify_timeout=5.0,
-        queue_timeout=1.0, max_inflight=32,
+        self,
+        db,
+        verifier: Verifier | None,
+        *,
+        verify_timeout=5.0,
+        queue_timeout=1.0,
+        max_inflight=32,
     ):
-        if not (0 < verify_timeout <= 30 and 0 < queue_timeout <= 5 and 1 <= max_inflight <= 128):
+        if not (
+            0 < verify_timeout <= 30 and 0 < queue_timeout <= 5 and 1 <= max_inflight <= 128
+        ):
             raise ValueError("Invalid official identity verification limits.")
         self.db = db
         self.verifier = verifier
@@ -91,7 +101,11 @@ class OfficialIdentityAdapter:
             raise HTTPException(503, "Official identity verification is busy.") from None
 
         async def invoke():
-            return await self.verifier(token)
+            # Use the same database clock across replicas before external
+            # verification. Do not hold a database transaction across network IO.
+            async with self.db.transaction() as session:
+                started_at = await session.scalar(text("SELECT clock_timestamp()"))
+            return await self.verifier(token), started_at
 
         try:
             task = asyncio.create_task(invoke())
@@ -112,7 +126,9 @@ class OfficialIdentityAdapter:
             done, _ = await asyncio.wait((task,), timeout=self._verify_timeout)
             if not done:
                 task.cancel()
-                raise HTTPException(503, "Official identity service is temporarily unavailable.")
+                raise HTTPException(
+                    503, "Official identity service is temporarily unavailable."
+                )
             return task.result()
         except asyncio.CancelledError:
             task.cancel()
@@ -135,12 +151,24 @@ class OfficialIdentityAdapter:
         if not header.startswith("Bearer ") or len(header) > 8192:
             raise HTTPException(401, "Verified identity is required.")
         token = header[7:]
-        if not token or not token.isascii() or any(c.isspace() or ord(c) < 32 for c in token):
+        if not token or not token.isascii() or any(not 33 <= ord(c) <= 126 for c in token):
             raise HTTPException(401, "Verified identity is required.")
+        selectors = request.headers.getlist("x-workspace-id")
+        if len(selectors) > 1:
+            raise HTTPException(403, "Workspace selection is invalid.")
+        selected = None
+        if selectors:
+            try:
+                selected = UUID(selectors[0])
+                if selected.int == 0 or str(selected) != selectors[0]:
+                    raise ValueError
+            except (ValueError, AttributeError):
+                raise HTTPException(403, "Workspace selection is invalid.") from None
+
         if self.verifier is None:
             raise HTTPException(503, "Official identity service is not configured.")
         try:
-            claims = await self._verified_claims(token)
+            claims, observed_at = await self._verified_claims(token)
         except HTTPException:
             raise
         except (OSError, TimeoutError, httpx.HTTPError):
@@ -167,18 +195,11 @@ class OfficialIdentityAdapter:
             )
         ):
             raise HTTPException(401, "Verified identity is required.")
-        selectors = request.headers.getlist("x-workspace-id")
-        if len(selectors) > 1:
-            raise HTTPException(403, "Workspace selection is invalid.")
-        selected = None
-        if selectors:
-            try:
-                selected = UUID(selectors[0])
-            except (ValueError, AttributeError):
-                raise HTTPException(403, "Workspace selection is invalid.") from None
 
         async with self.db.transaction() as session:
-            await audit_official_admin_observation(session, claims.nt, claims.is_admin)
+            effective_admin, admin_grant_id = await audit_official_admin_observation(
+                session, claims.nt, claims.is_admin, observed_at=observed_at
+            )
             rows = (
                 (
                     await session.execute(
@@ -193,7 +214,7 @@ class OfficialIdentityAdapter:
                         {
                             "nt": claims.nt,
                             "teams": list(claims.team_ids),
-                            "admin": claims.is_admin,
+                            "admin": effective_admin,
                         },
                     )
                 )
@@ -218,7 +239,7 @@ class OfficialIdentityAdapter:
                 "teamName": r["team_name"],
                 "role": {
                     "canRead": True,
-                    "canEdit": bool(r["owns"] or claims.is_admin),
+                    "canEdit": bool(r["owns"] or effective_admin),
                     "canSubmitRegistration": bool(r["owns"]),
                 },
             }
@@ -226,49 +247,69 @@ class OfficialIdentityAdapter:
         )
         return Principal(
             claims.nt,
-            claims.is_admin,
+            effective_admin,
             row["id"] if row else None,
             row["official_team_id"] if row else None,
             row is not None,
-            bool(row["owns"] or (claims.is_admin and selected is not None)) if row else False,
+            bool(row["owns"] or (effective_admin and selected is not None)) if row else False,
             own,
             options,
             selected is not None,
+            admin_grant_id,
         )
 
 
-async def has_current_admin_observation(session, nt: str, *, lock: bool = False) -> bool:
-    """Negative revocation guard only; a stored role does not authorize a token.
+async def has_current_admin_observation(
+    session, nt: str, *, lock: bool = False, grant_id: UUID | None = None
+) -> bool:
+    """Negative guard only; current official role is asserted by the Principal."""
+    sql = """SELECT id FROM workshop.workspace_role_grants
+        WHERE nt=:nt AND role='admin' AND revoked_at IS NULL"""
+    params = {"nt": nt}
+    if grant_id is not None:
+        sql += " AND id=:grant"
+        params["grant"] = grant_id
+    return await session.scalar(text(sql + (" FOR SHARE" if lock else "")), params) is not None
 
-    Call only after the official verifier granted Admin. A mutation locks an
-    active observation so concurrent observed revocation serializes with it.
-    """
-    sql = """
-        SELECT id FROM workshop.workspace_role_grants
-        WHERE nt=:nt AND role='admin' AND revoked_at IS NULL
-    """
-    return await session.scalar(text(sql + (" FOR SHARE" if lock else "")), {"nt": nt}) is not None
+
+async def recheck_admin(session, p: Principal):
+    """Check the same actual grant after authorization, before resource locks."""
+    require_admin(p)
+    if p.admin_grant_id is None or not await has_current_admin_observation(
+        session, p.nt, lock=True, grant_id=p.admin_grant_id
+    ):
+        raise HTTPException(403, "Administrator authorization has changed.")
+    return p
 
 
-async def recheck_workspace(session, p: Principal):
-    """Recheck live roster and delegated authority inside the final transaction."""
-    workspace = require_workspace(p, write=True)
+async def recheck_workspace(session, p: Principal, *, write=True):
+    """Recheck live roster and delegated authority inside the operation transaction."""
+    workspace = require_workspace(p, write=write)
+    # Acquire role lock before roster if delegation might be needed. Own-team
+    # membership remains independent even if a former admin grant was revoked.
+    delegated = (
+        p.may_delegate_workspace
+        and p.admin_grant_id is not None
+        and await has_current_admin_observation(
+            session, p.nt, lock=True, grant_id=p.admin_grant_id
+        )
+    )
     current = (
         (
             await session.execute(
-                text("""
-                    SELECT member_nt FROM workshop.team_workspaces
-                    WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE
-                """),
+                text("""SELECT member_nt FROM workshop.team_workspaces
+                    WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE"""),
                 {"workspace": workspace, "team": p.team_id},
             )
-        ).mappings().one_or_none()
+        )
+        .mappings()
+        .one_or_none()
     )
     if current is None:
         raise HTTPException(403, "Workspace membership has changed.")
     if p.owns_active_team and p.nt in current["member_nt"]:
         return workspace
-    if p.may_delegate_workspace and await has_current_admin_observation(session, p.nt, lock=True):
+    if delegated:
         return workspace
     raise HTTPException(403, "Workspace authorization has changed.")
 
@@ -289,6 +330,10 @@ async def fresh_identity(
         raise HTTPException(403, "Workspace authorization has changed.")
     if admin:
         require_admin(current)
+    if (admin or (previous.may_delegate_workspace and not previous.owns_active_team)) and (
+        current.admin_grant_id is None or current.admin_grant_id != previous.admin_grant_id
+    ):
+        raise HTTPException(403, "Administrator authorization has changed.")
     if write:
         require_workspace(current, write=True)
     return current

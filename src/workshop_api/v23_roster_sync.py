@@ -128,50 +128,83 @@ async def sync_verified_roster(db, snapshot: RosterSnapshot) -> RosterResult:
         return RosterResult(current["id"], snapshot.revision, "updated")
 
 
-async def audit_official_admin_observation(session, nt: str, is_admin: bool):
-    """Record observed official role changes, never grant independent authority.
+async def audit_official_admin_observation(session, nt: str, is_admin: bool, *, observed_at):
+    """Return effective Admin and its active grant ID, never independent authority.
 
-    Requests authorize from the fresh official claim; the stored audit cannot
-    elevate an otherwise unauthorized browser.
+    observed_at is the database clock at the start of external verification.
+    Serializing results by actor makes later observations authoritative even
+    if earlier network calls finish later. Historic grant/revoke timestamps
+    remain actual transition times; the watermark is independent.
     """
-    if not _nt(nt) or type(is_admin) is not bool:
+    if not _nt(nt) or type(is_admin) is not bool or observed_at is None:
         raise ValueError("Invalid authoritative role observation.")
-    active = await session.scalar(
-        text("""
-        SELECT id FROM workshop.workspace_role_grants
-        WHERE nt=:nt AND role='admin' AND revoked_at IS NULL
-    """),
-        {"nt": nt},
-    )
-    if bool(active) == is_admin:
-        return
     await session.execute(
-        text("""
-        SELECT pg_advisory_xact_lock(hashtextextended('workshop-role:' || :nt, 0))
-    """),
+        text("SELECT pg_advisory_xact_lock(hashtextextended('workshop-role:' || :nt, 0))"),
         {"nt": nt},
     )
-    if is_admin:
-        await session.execute(
-            text("""
-            INSERT INTO workshop.workspace_role_grants(nt,role,granted_by)
-            SELECT :nt,'admin','official-identity-adapter'
-            WHERE NOT EXISTS (
-              SELECT 1 FROM workshop.workspace_role_grants
-              WHERE nt=:nt AND role='admin' AND revoked_at IS NULL
+    latest = (
+        (
+            await session.execute(
+                text("""SELECT id,revoked_at,observed_at FROM workshop.workspace_role_grants
+                WHERE nt=:nt AND role='admin'
+                ORDER BY observed_at DESC,id DESC LIMIT 1 FOR UPDATE"""),
+                {"nt": nt},
             )
-        """),
-            {"nt": nt},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if latest is not None and observed_at <= latest["observed_at"]:
+        return False, None
+    active = await session.scalar(
+        text("""SELECT id FROM workshop.workspace_role_grants
+            WHERE nt=:nt AND role='admin' AND revoked_at IS NULL FOR UPDATE"""),
+        {"nt": nt},
+    )
+    values = {"nt": nt, "observed": observed_at}
+    if is_admin:
+        if active is None:
+            active = await session.scalar(
+                text("""INSERT INTO workshop.workspace_role_grants
+                    (nt,role,granted_by,observed_at)
+                    VALUES (:nt,'admin','official-identity-adapter',:observed)
+                    RETURNING id"""),
+                values,
+            )
+        else:
+            await session.execute(
+                text(
+                    "UPDATE workshop.workspace_role_grants SET observed_at=:observed WHERE id=:id"
+                ),
+                {**values, "id": active},
+            )
+        return True, active
+    if active is not None:
+        await session.execute(
+            text("""UPDATE workshop.workspace_role_grants
+                SET revoked_by='official-identity-adapter',revoked_at=clock_timestamp(),
+                    observed_at=:observed WHERE id=:id"""),
+            {**values, "id": active},
+        )
+    elif latest is not None:
+        await session.execute(
+            text(
+                "UPDATE workshop.workspace_role_grants SET observed_at=:observed WHERE id=:id"
+            ),
+            {**values, "id": latest["id"]},
         )
     else:
+        # A never-admin identity still needs one bounded negative watermark.
+        # This explicit, already-revoked observation is NOT an actual grant.
         await session.execute(
-            text("""
-            UPDATE workshop.workspace_role_grants
-            SET revoked_by='official-identity-adapter',revoked_at=clock_timestamp()
-            WHERE nt=:nt AND role='admin' AND revoked_at IS NULL
-        """),
-            {"nt": nt},
+            text("""WITH t AS (SELECT clock_timestamp() AS now)
+                INSERT INTO workshop.workspace_role_grants
+                (nt,role,granted_by,granted_at,revoked_by,revoked_at,observed_at)
+                SELECT :nt,'admin','official-identity-deny-observation',t.now,
+                    'official-identity-deny-observation',t.now,:observed FROM t"""),
+            values,
         )
+    return False, None
 
 
 async def run_sync():

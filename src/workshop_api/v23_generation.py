@@ -59,6 +59,7 @@ class Scope:
     is_admin: bool = False
     explicit_workspace: bool = False
     member_verified: bool = False
+    admin_grant_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,12 @@ async def verified_same(old, reauthorize, *, write=False):
         or current.actor != old.actor
         or current.team_id != old.team_id
         or (write and not current.can_edit)
+        or (
+            old.is_admin
+            and old.explicit_workspace
+            and not old.member_verified
+            and old.admin_grant_id != current.admin_grant_id
+        )
     ):
         raise err(403, "Workspace authorization changed.")
     return current
@@ -212,12 +219,20 @@ class GenerationV23Service:
             raise err(503, "Generation is temporarily paused.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
-        # Recheck PG membership/read-admin even after external identity was verified.
+        # Same lock order as the platform: role observation then live roster
+        # then generation/resource locks. An old grant cannot borrow a regrant.
+        delegated = (
+            scope.is_admin is True
+            and scope.explicit_workspace
+            and scope.admin_grant_id is not None
+            and await has_current_admin_observation(
+                conn, scope.actor, lock=True, grant_id=scope.admin_grant_id
+            )
+        )
         r = await row(
             conn,
             """SELECT official_team_id,member_nt,is_active
-            FROM workshop.team_workspaces WHERE id=:workspace"""
-            + (" FOR SHARE" if write else ""),
+            FROM workshop.team_workspaces WHERE id=:workspace FOR SHARE""",
             workspace=scope.workspace_id,
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
@@ -226,11 +241,7 @@ class GenerationV23Service:
             raise err(403, "Workspace access is not permitted.")
         if scope.member_verified and scope.actor in r["member_nt"]:
             return
-        if (
-            scope.is_admin is True
-            and scope.explicit_workspace
-            and await has_current_admin_observation(conn, scope.actor, lock=write)
-        ):
+        if delegated:
             return
         raise err(403, "Workspace access is not permitted.")
 
@@ -238,9 +249,9 @@ class GenerationV23Service:
         owner = uuid4()
         job = uuid4()
         async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
             cfg = await self.lock_source_protocol(c)
             self.check_source_protocol(cfg)
-            await self.check_scope(c, scope, write=True)
             await run(
                 c,
                 """INSERT INTO workshop.generation_jobs
@@ -323,6 +334,7 @@ class GenerationV23Service:
             raise err(503, "Video decoding is temporarily unavailable.")
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
             self.check_source_protocol(await self.lock_source_protocol(c))
             r = await row(
                 c,
@@ -365,8 +377,8 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
-            self.check_source_protocol(await self.lock_source_protocol(c))
             await self.check_scope(c, scope, write=True)
+            self.check_source_protocol(await self.lock_source_protocol(c))
             result = await run(
                 c,
                 """UPDATE workshop.generation_jobs SET input_state='ready',input_payload=CAST(:payload AS jsonb),
@@ -477,9 +489,9 @@ class GenerationV23Service:
         fingerprint = digest({"name": suffix, "sourceType": "text", **payload})
         jid = uuid4()
         async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
             cfg = await self.lock_source_protocol(c, "text")
             self.check_source_protocol(cfg, "text")
-            await self.check_scope(c, scope, write=True)
             r = await row(
                 c,
                 """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
@@ -544,7 +556,7 @@ class GenerationV23Service:
             params["source"] = source_type
         async with self.db.transaction() as c:
             # Snapshot across aggregate + result page (repeatable read must be first statement).
-            await run(c, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            await run(c, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             await self.check_scope(c, scope)
             base = _VIEW + where
             counts = await rows(
@@ -600,8 +612,8 @@ class GenerationV23Service:
             source_scope = (
                 "text" if candidate and candidate["source_type"] == "text" else "image_video"
             )
-            protocol = await self.lock_source_protocol(c, source_scope)
             await self.check_scope(c, scope, write=True)
+            protocol = await self.lock_source_protocol(c, source_scope)
             replay = await self.retry_snapshot(c, scope, rid, jid, fingerprint)
             if replay:
                 return replay
@@ -649,8 +661,8 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
-            protocol = await self.lock_source_protocol(c, source_scope)
             await self.check_scope(c, scope, write=True)
+            protocol = await self.lock_source_protocol(c, source_scope)
             # Scope-wide request lock serializes different jobs using same retry ID.
             await run(
                 c,
