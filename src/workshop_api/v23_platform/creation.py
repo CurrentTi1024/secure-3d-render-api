@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
-from .identity import recheck_workspace, require_admin
+from .identity import recheck_admin, recheck_workspace
 from .metadata import assert_name_available, failure, jsonstr, lock_names
 
 LEASE = timedelta(minutes=15)
@@ -140,7 +140,7 @@ async def claim_creation(
             workspace = await recheck_workspace(s, p)
             await lock_names(s, workspace)
         else:
-            require_admin(p)
+            await recheck_admin(s, p)
         # Same deterministic row ID across attempts; lock even before INSERT.
         await s.execute(
             text(

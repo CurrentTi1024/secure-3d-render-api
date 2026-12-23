@@ -24,6 +24,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
 from .v23_generation_input import validate_unicode_scalars
+from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
+from .v24_upload_boundary import boundary_from_type, spool_and_forward
 
 _TRANSPORT = frozenset({400, 401, 405, 413, 415, 429, 500, 502, 503, 504})
 _SECURITY = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
@@ -226,6 +228,14 @@ class V23Boundary:
         if length is not None and length > limit:
             return await reject(413, "Request body is too large.")
 
+        upload_boundary = None
+        if path in STRICT_UPLOADS:
+            upload_boundary = boundary_from_type(types[0])
+            if upload_boundary is None:
+                return await reject(415, "Invalid multipart Content-Type or boundary.")
+            if headers.getlist("transfer-encoding") not in ([], ["chunked"]):
+                return await reject(400, "Invalid transfer encoding.")
+
         count = 0
 
         async def limited_receive():
@@ -236,7 +246,9 @@ class V23Boundary:
                 if count > limit:
                     state["v23_body_limited"] = 413
                     raise HTTPException(413, "Request body is too large.")
-                if not event.get("more_body", False) and length is not None and count != length:
+                if length is not None and (
+                    count > length or (not event.get("more_body", False) and count != length)
+                ):
                     state["v23_body_limited"] = 400
                     raise HTTPException(400, "Invalid content length.")
             return event
@@ -248,6 +260,17 @@ class V23Boundary:
             except TimeoutError:
                 return await reject(429, "Upload capacity is busy.", extra={"Retry-After": "2"})
             try:
+                if upload_boundary is not None:
+                    try:
+                        return await spool_and_forward(
+                            path=path,
+                            boundary=upload_boundary,
+                            receive=limited_receive,
+                            reject=reject,
+                            forward=lambda replay: self.app(scope, replay, protected_send),
+                        )
+                    except HTTPException as exc:
+                        return await reject(exc.status_code, _message(exc))
                 return await self.app(scope, limited_receive, protected_send)
             finally:
                 self.spool_slots.release()

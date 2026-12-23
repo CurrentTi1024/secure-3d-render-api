@@ -38,6 +38,7 @@ from .creation import (
 from .identity import (
     Principal,
     fresh_identity,
+    recheck_admin,
     recheck_workspace,
     require_admin,
     require_workspace,
@@ -458,6 +459,7 @@ def create_editor_router(
                     desc.update(display_stats(validated_meta))
             p = await fresh_identity(identity, request, p, admin=True)
             async with db.transaction() as s:
+                await recheck_admin(s, p)
                 await assert_creation(s, claim)
                 await _stock_options(s, vendorId, categoryId)
                 await s.execute(
