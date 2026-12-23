@@ -239,7 +239,7 @@ class GenerationV23Worker:
                 """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
              WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
              AND e.state IN ('submitting','running','reconciling','verifying')
-             AND (e.due_at<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
+             AND e.due_at<=clock_timestamp()
              AND (e.receipt_key IS NOT NULL)=:callback
              AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
              ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
@@ -250,8 +250,11 @@ class GenerationV23Worker:
                 recovered = await run(
                     c,
                     """UPDATE workshop.job_execute_log SET lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),
-                 fence=fence+1,updated_at=clock_timestamp() WHERE id=:id AND finished_at IS NULL
-                 AND ((due_at<=clock_timestamp() AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
+                 fence=fence+1,updated_at=clock_timestamp(),
+                 due_at=CASE WHEN :callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()
+                   THEN clock_timestamp()+interval '5 seconds' ELSE due_at END
+                 WHERE id=:id AND finished_at IS NULL AND due_at<=clock_timestamp()
+                 AND ((lease_until IS NULL OR lease_until<=clock_timestamp())
                   OR (:callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()))""",
                     worker=self.worker_id,
                     lease=cfg["lease_seconds"],
