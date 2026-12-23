@@ -1793,7 +1793,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 3. **明确 BUSY**：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段（admission_worker/admitted_at/released_at/sent_at/provider_state/lease/当前 dispatch 字段归空，符合 queued CHECK）并设置 queued、due_at；不保留 released_at 到 queued，不删除窗口记录；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。
 4. **超时/ACK 丢失**：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。
 5. **delivering / 终态回调**：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。
-6. 经可信来源且当前授权身份匹配、结构合法的终态事件先提交真实停止证据并一次释放（不把文件验收与计算释放混为一谈）、安排有界 verify 任务，再 ACK；非法结构或不可信身份拒绝且不释放。结构合法但路径、MIME、大小、hash、内容或重复 key 不符的 manifest 进入 DELIVERY_INVALID，禁止读取不在已分配键中的对象，且该交付不得发布；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
+6. 经可信来源且当前授权身份匹配、结构合法的终态事件先提交真实停止证据并一次释放（不把文件验收与计算释放混为一谈）、安排有界 verify 任务，再 ACK；不可信身份拒绝且不释放。严格 wire schema（字段、MIME 枚举、文件个数/声明体积上限、SHA 格式、相同项重复等）不合格返回业务422且不释放，按4.2.7处理；通过 wire schema 但分配的路径/角色不匹配、重复 key 不同元数据、实际对象 MIME/大小/hash/内容不匹配是语义核验失败，先持久真实停止证据并释放，再标记 DELIVERY_INVALID，禁止读取任何非分配对象，且不发布交付；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
 7. 失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。终态交付不合格（即使 provider_state=succeeded）且无后续写入时可清理精确分配的 6 或 7 张视图及模型键，须终态/无引用/清理安全期满足；receipt_key 单独保留，不与输出一起删除。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。
 
 ### 6.3 Workshop Worker / Backend 异常处理
@@ -1831,7 +1831,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | 交付 | verify backlog/时延、对象读回/hash/解码失败、API I/O P95、临时空间/上传体积 |
 | 资源与数据库 | PG 锁/连接池等待、CPU/memory、真实模型 Pod 生成 slot/GPU/VRAM，与实际 replica 数对照 |
 
-仅 source/phase/outcome 等低基数指标标签，attempt/dispatch/execution ID 仅在受限结构化日志。unknown 超过 reconcileAfter（初始15min）、持续 BUSY 超过 busyAlert（初始5min）、多次 receipt 错误触发告警但不自动释放；配额不变量破坏立即告警、暂停新分发。上线前验证真实内网身份隔离、PG 故障、被杀 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK 丢失、跨协议混合窗口、运维重复对账及有效 receipt 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。
+仅 source/phase/outcome 等低基数指标标签，attempt/dispatch/execution ID 仅在受限结构化日志。unknown 超过 reconcileAfter（初始15min）、持续 BUSY 超过 busyAlert（初始5min）、多次 receipt 错误触发告警但不自动释放；不符合当时配置上限的新 admission/grant 为配额不变量破坏，立即告警、暂停新分发；管理员降低上限后既有在途数暂时高于新限额属于合法 drain，不误报为超发。上线前验证真实内网身份隔离、PG 故障、被杀 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK 丢失、跨协议混合窗口、运维重复对账及有效 receipt 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。
 
 ### 6.6 与 V2.3 代码对照（待实行）
 
