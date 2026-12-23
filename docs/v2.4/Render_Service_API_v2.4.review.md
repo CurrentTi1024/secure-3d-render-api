@@ -15,6 +15,8 @@
 
 第6轮：以b41b4fa为输入；因实际slot.run与body timeout混同、hash offload取消、精确503完整性信号、整体deadline和stack retry、保存CAS后重放顺序发现可修正边界。MD 5106736ca822ffce44b0100347b0a6f582e7ed85；扩充 verifier 8c437c0989a31ee4219a191bf23fc13f89af91c1（真实Windows成功：12POST+1GET，31 schemas，31 examples，6 nested multipart，23 negatives，5 extra positives）。
 
-第7轮：以5106736为输入，实际用户交互及持久化审查中。
+第7轮：以5106736为输入，真实C/FE/save与PG锁审查发现跨editor epoch旧帧预览、量测同有效画布、超限时列表选择回退、source final CAS竞态、独立immutable assembly pins/GC、角色与published状态复验、C native不等比现有限制、每instance positional source metadata及verified alias dedup。MD 107e2e5c/7f8f37316c27ad816a0ceb29c8a84e803a97a7d2，schema11a2538659f691a95ad18d4dabee33a422deb3da。
+
+第8轮：7f8f373，部署、可观测性、真实上线边界审查中。
 
 Runtime 尚未变更。
