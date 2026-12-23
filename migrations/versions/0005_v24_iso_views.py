@@ -20,13 +20,20 @@ def upgrade():
 
 def downgrade():
     # Never rewrite or lose real ISO assets during downgrade. Check while
-    # preventing concurrent writes to either asset table.
+    # preventing concurrent writes to the asset tables and operation ledger.
+    # A candidate prefix may already contain ISO bytes before its target manifest
+    # becomes durable. Conservatively require all writes and failed-prefix GC
+    # to finish, even if the previous committed manifest had only six views.
     op.execute(
-        "LOCK TABLE workshop.assets, workshop.robot_library_assets IN ACCESS EXCLUSIVE MODE"
+        "LOCK TABLE workshop.assets, workshop.robot_library_assets, "
+        "workshop.asset_write_ops IN ACCESS EXCLUSIVE MODE"
     )
     op.execute("""DO $$ BEGIN
         IF EXISTS(SELECT 1 FROM workshop.assets WHERE preview_keys ? 'iso')
-        OR EXISTS(SELECT 1 FROM workshop.robot_library_assets WHERE preview_keys ? 'iso') THEN
+        OR EXISTS(SELECT 1 FROM workshop.robot_library_assets WHERE preview_keys ? 'iso')
+        OR EXISTS(SELECT 1 FROM workshop.asset_write_ops
+                  WHERE previous_manifest ? 'iso' OR target_manifest ? 'iso'
+                     OR finished_at IS NULL OR (state='failed' AND gc_done_at IS NULL)) THEN
             RAISE EXCEPTION 'Cannot downgrade while ISO preview manifests exist';
         END IF;
     END $$""")
