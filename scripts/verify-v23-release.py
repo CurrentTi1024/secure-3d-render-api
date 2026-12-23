@@ -121,6 +121,7 @@ def run(env, *, v24=False):
                 WORKSHOP_PLATFORM_TEST_S3_SECRET=env["WORKSHOP_V23_TEST_S3_PASSWORD"],
                 PYTHONDONTWRITEBYTECODE="1",
                 PYTHONIOENCODING="utf-8",
+                PYTHONUTF8="1",
             )
             tests = (
                 TESTS

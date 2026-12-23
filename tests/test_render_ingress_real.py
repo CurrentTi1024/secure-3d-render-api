@@ -31,6 +31,7 @@ def test_required_ingress_real_two_assets_and_negative_assertions():
         "rigs": [],
         "view": "front",
         "cacheScope": str(uuid4()),
+        "interactionProxy": True,
     }
     sha = hashlib.sha256(first).hexdigest()
     sz = str(len(first))
