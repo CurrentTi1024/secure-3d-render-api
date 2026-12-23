@@ -5,18 +5,20 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, WouldBlock, to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from pydantic import Field, StrictBool, StrictInt
+from pydantic import Field, StrictBool, StrictFloat, StrictInt
 from sqlalchemy import text
 
 from workshop_api.preview_views import PREVIEW_VIEWS
-from workshop_api.render_client_v1 import RenderPickMiss
+from workshop_api.render_client_v1 import RenderPickMiss, render_deadline
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import (
     InvalidRobotUpload,
@@ -104,7 +106,14 @@ def _keys(prefix, fmt, view_names=VIEWS):
     return prefix + "/" + suffix, {v: prefix + "/previews/" + v + ".png" for v in view_names}
 
 
+def _check_render_deadline():
+    deadline = render_deadline.get()
+    if deadline is not None and monotonic() >= deadline:
+        failure(503, "The rendering operation timed out.")
+
+
 async def _put(storage, bucket, key, data, mime):
+    _check_render_deadline()
     if storage is None:
         failure(503, "Object storage is not configured.")
     sha = hashlib.sha256(data).hexdigest()
@@ -115,6 +124,7 @@ async def _put(storage, bucket, key, data, mime):
         failure(409, "An immutable object has conflicting content.")
     except (OSError, TimeoutError, FileNotFoundError):
         failure(503, "Object storage is temporarily unavailable.")
+    _check_render_deadline()
     if not isinstance(checked, str) or not checked or etag != checked:
         failure(502, "Stored object could not be verified.")
     return {"key": key, "bytes": len(data), "sha256": sha, "contentType": mime, "etag": checked}
@@ -217,12 +227,12 @@ class Instance(Body):
     assetId: UUID
     assetRevision: StrictInt = Field(ge=0, le=2**53 - 1)
     name: str = Field(default="", max_length=137)
-    positionMm: tuple[float, float, float] = (0, 0, 0)
-    rotationDeg: tuple[float, float, float] = (0, 0, 0)
-    dimensionsMm: tuple[float, float, float] | None = None
-    joints: dict[str, float] = Field(default_factory=dict, max_length=256)
-    parentId: str | None = None
-    linkId: str | None = None
+    positionMm: tuple[StrictFloat, StrictFloat, StrictFloat] = (0, 0, 0)
+    rotationDeg: tuple[StrictFloat, StrictFloat, StrictFloat] = (0, 0, 0)
+    dimensionsMm: tuple[StrictFloat, StrictFloat, StrictFloat] | None = None
+    joints: dict[str, StrictFloat] = Field(default_factory=dict, max_length=256)
+    parentId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$|^$")
+    linkId: str | None = Field(default=None, max_length=64)
     pin: Pin | None = None
 
 
@@ -237,13 +247,14 @@ class Frame(Body):
     frameSeq: StrictInt = Field(ge=0, le=2**53 - 1)
     scene: Scene
     view: Literal["iso", "front", "back", "left", "right", "top", "bottom", "orbit"] = "iso"
-    azimuth: float = Field(default=0, ge=-360, le=360)
-    elevation: float = Field(default=0, ge=-89.99, le=89.99)
-    spanMm: float = Field(default=0, ge=0, le=1_000_000)
-    centerMm: tuple[float, float, float] = (0, 0, 0)
-    selected: str | None = None
-    points: list[tuple[float, float]] = Field(default_factory=list, max_length=2)
+    azimuth: StrictFloat = Field(default=0, ge=-360, le=360)
+    elevation: StrictFloat = Field(default=0, ge=-89.99, le=89.99)
+    spanMm: StrictFloat = Field(default=0, ge=0, le=10_000_000)
+    centerMm: tuple[StrictFloat, StrictFloat, StrictFloat] = (0, 0, 0)
+    selected: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    points: list[tuple[StrictFloat, StrictFloat]] = Field(default_factory=list, max_length=2)
     interactive: StrictBool = False
+    exactDisplay: StrictBool = False
 
 
 class Save(Body):
@@ -270,18 +281,90 @@ def _scene_check(scene):
                 failure(422, "Assembly attachments contain a cycle.")
             seen.add(current.parentId)
             current = byid[current.parentId]
+        if (n.linkId and any(ord(c) < 32 or ord(c) == 127 for c in n.linkId)) or any(
+            not key
+            or len(key) > 64
+            or any(ord(c) < 32 or ord(c) == 127 for c in key)
+            or abs(value) > 1_000_000
+            for key, value in n.joints.items()
+        ):
+            failure(422, "Invalid native link or joint values.")
         if any(abs(v) > 100000 for v in n.positionMm + n.rotationDeg):
             failure(422, "Scene transform is out of range.")
         if n.dimensionsMm and any(not 0.01 <= v <= 100000 for v in n.dimensionsMm):
             failure(422, "Dimensions are out of range.")
 
 
-def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
+def _check_frame_input(body):
+    if (body.draftId is None) != (body.draftRevision is None):
+        failure(422, "Draft ID and revision must be supplied together.")
+    if any(not 0 <= x <= 1 for point in body.points for x in point):
+        failure(422, "Invalid pick coordinates.")
+    if any(abs(x) > 10_000_000 for x in body.centerMm) or (0 < body.spanMm < 0.01):
+        failure(422, "Invalid camera center or span.")
+    if body.points and (
+        body.exactDisplay or body.spanMm == 0 or "centerMm" not in body.model_fields_set
+    ):
+        failure(422, "Precision selection requires the current rendered camera.")
+    if body.selected and body.selected not in {n.id for n in body.scene.instances}:
+        failure(422, "Selected model is not in the scene.")
+
+
+def create_editor_router(
+    db, identity, storage, renderer, *, seven_views=False, strict_render=None
+):
     preview_names = PREVIEW_VIEWS if seven_views else VIEWS
     preview_action = "preview-views" if seven_views else "preview-six"
     router = APIRouter(prefix="/api/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     capacity = CapacityLimiter(2)
+    # Bound source downloads/metadata/render calls together, not just the final
+    # private HTTP call. Dependencies hold the slot for the entire route.
+    render_io_slots = CapacityLimiter(2)
+    strict_wire = (
+        bool(getattr(renderer, "strict", False)) if strict_render is None else strict_render
+    )
+
+    def deadline_setting(name, default):
+        value = float(os.getenv(name, str(default)))
+        if not math.isfinite(value) or not 1 <= value <= 300:
+            raise RuntimeError(f"{name} must be between 1 and 300 seconds")
+        return value
+
+    frame_budget = deadline_setting("WORKSHOP_RENDER_FRAME_DEADLINE_SECONDS", 60)
+    save_budget = deadline_setting("WORKSHOP_RENDER_SAVE_DEADLINE_SECONDS", 90)
+
+    async def acquire_render_io(request: Request, _principal: Principal = Depends(reader)):
+        # Save/import use a bounded longer budget than interactive frame/open.
+        deadline = monotonic() + (
+            save_budget
+            if request.url.path.endswith(("/save", "/import", "/upload"))
+            else frame_budget
+        )
+        token = render_deadline.set(deadline)
+        acquired = False
+        try:
+            try:
+                render_io_slots.acquire_nowait()
+            except WouldBlock:
+                raise HTTPException(
+                    503,
+                    "Rendering service busy. Try again later.",
+                    headers={"Retry-After": "1"},
+                )
+            acquired = True
+            yield
+        finally:
+            if acquired:
+                render_io_slots.release()
+            render_deadline.reset(token)
+
+    async def load_verified(*args, **kwargs):
+        _check_render_deadline()
+        data = await get_verified(*args, **kwargs)
+        _check_render_deadline()
+        return data
+
     validator = (
         RenderRobotUploadValidator(renderer, display_proxy=True, seven_views=seven_views)
         if renderer is not None
@@ -289,11 +372,14 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
     )
 
     async def render(action, files, **opts):
+        _check_render_deadline()
         if renderer is None:
             failure(503, "Rendering service is not configured.")
-        return await to_thread.run_sync(
+        result = await to_thread.run_sync(
             lambda: renderer.call(action, files, **opts), limiter=capacity
         )
+        _check_render_deadline()
+        return result
 
     async def validate_upload(data, cache_scope=None):
         if validator is None:
@@ -303,7 +389,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
         except InvalidRobotUpload as e:
             failure(422, str(e))
 
-    @router.post("/library/upload")
+    @router.post("/library/upload", dependencies=[Depends(acquire_render_io)])
     async def library_upload(
         request: Request,
         file: UploadFile = File(),
@@ -389,7 +475,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             await retire_on_failure(db, claim)
             raise
 
-    @router.post("/asset/import")
+    @router.post("/asset/import", dependencies=[Depends(acquire_render_io)])
     async def team_import(
         request: Request,
         file: UploadFile = File(),
@@ -535,7 +621,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             if extra:
                 try:
                     m = json.loads(
-                        await get_verified(
+                        await load_verified(
                             storage,
                             row["bucket"],
                             extra,
@@ -571,7 +657,9 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                 interactionProxy=True,
                 cacheScope=str(workspace),
             )
-            validate_render_data("preview-six", display, interaction_proxy=True)
+            validate_render_data(
+                "preview-six", display, interaction_proxy=True, strict=strict_wire
+            )
             meta = {
                 "dimensionsMm": display["dimensionsMm"],
                 "baseDimensionsMm": display["dimensionsMm"],
@@ -598,7 +686,9 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             )
             if not dep:
                 failure(404, "Pinned model not found.")
-            raw = await get_verified(storage, a["bucket"], dep)
+            raw = await load_verified(
+                storage, a["bucket"], dep, content_type=MIME[dep["format"]]
+            )
             return (
                 raw,
                 dep["format"],
@@ -606,6 +696,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                 dep["jointPreset"],
                 dep["scale"],
                 dep["source"] == "library",
+                ("workspace", a["id"], a["revision"], dep),
             )
         async with db.transaction() as s:
             try:
@@ -621,18 +712,31 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             failure(409, "The source model has changed. Refresh the model.")
         if row["format"] == "assembly_json":
             failure(422, "Open the assembly and add its component models.")
-        raw = await get_verified(
+        raw = await load_verified(
             storage,
             row["bucket"],
             row["file_manifest"]["model"],
             content_type=MIME[row["format"]],
         )
         meta, preset, scale = await source_meta(row, library, raw, require_workspace(p))
-        return raw, row["format"], meta, preset, scale, library
+        return (
+            raw,
+            row["format"],
+            meta,
+            preset,
+            scale,
+            library,
+            (
+                "library" if library else "workspace",
+                row["id"],
+                row["revision"],
+                row["file_manifest"]["model"],
+            ),
+        )
 
     async def resolve(p, scene):
         _scene_check(scene)
-        payloads, rigs, nodes, records = {}, [], [], {}
+        payloads, rigs, nodes, records, snapshots, wire_aliases = {}, [], [], {}, {}, {}
         for n in scene.instances:
             cache = (
                 str(n.assetId),
@@ -642,7 +746,23 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             )
             alias = "src_" + hashlib.sha256(jsonstr(cache).encode()).hexdigest()[:24]
             if alias not in records:
-                raw, fmt, meta, preset, base_scale, library = await source(p, n)
+                raw, fmt, meta, preset, base_scale, library, snapshot = await source(p, n)
+                snapshots[alias] = snapshot
+                # Authorization and verification occurred independently above.
+                # Wire aliases may share equal bytes, but logical metadata stays separate.
+                digest = hashlib.sha256(fmt.encode("ascii") + b"\x00")
+                digest.update(raw)
+                wire = "src_" + digest.hexdigest()[:60]
+                if wire in payloads and payloads[wire] != raw:
+                    failure(502, "A verified model identity is ambiguous.")
+                if wire not in payloads:
+                    payloads[wire] = raw
+                    if fmt != "glb":
+                        rigs.append(wire)
+                    if sum(map(len, payloads.values())) > 64 * 1024**2:
+                        failure(413, "The scene exceeds 64 MiB.")
+                wire_aliases[alias] = wire
+                raw = payloads[wire]
                 records[alias] = {
                     "raw": raw,
                     "format": fmt,
@@ -654,18 +774,21 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                     "assetRevision": n.assetRevision,
                     "instanceIds": [],
                 }
-                payloads[alias] = raw
-                if fmt != "glb":
-                    rigs.append(alias)
-                if sum(map(len, payloads.values())) > 64 * 1024**2:
-                    failure(413, "The scene exceeds 64 MiB.")
             record = records[alias]
             record["instanceIds"].append(n.id)
             meta = record["metadata"]
             scale = record["scale"][:]
             if n.dimensionsMm:
                 dims = meta["dimensionsMm"]
-                base = meta["baseDimensionsMm"]
+                base = meta.get("baseDimensionsMm")
+                if (
+                    not isinstance(base, list)
+                    or len(base) != 3
+                    or not all(
+                        type(v) in (int, float) and math.isfinite(v) and v > 0 for v in base
+                    )
+                ):
+                    failure(422, "Model calibration baseline is unavailable.")
                 if record["source"] == "library" and any(
                     abs(x - y) > 1e-4 for x, y in zip(n.dimensionsMm, dims)
                 ):
@@ -689,7 +812,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             nodes.append(
                 {
                     "id": n.id,
-                    "asset": alias,
+                    "asset": wire_aliases[alias],
                     "position": list(n.positionMm),
                     "rotation": list(n.rotationDeg),
                     "scale": scale,
@@ -698,16 +821,29 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                     "linkId": n.linkId or "",
                 }
             )
-        return payloads, {"nodes": nodes, "rigs": rigs}, records
+        by_instance = {
+            inst: record for record in records.values() for inst in record["instanceIds"]
+        }
+        for n in scene.instances:
+            if n.parentId and n.linkId not in (
+                (by_instance[n.parentId]["metadata"].get("rig") or {}).get("links", [])
+            ):
+                failure(422, "Invalid scene attachment link.")
+        instance_sources = {
+            instance_id: snapshots[alias]
+            for alias, rec in records.items()
+            for instance_id in rec["instanceIds"]
+        }
+        return payloads, {"nodes": nodes, "rigs": rigs}, records, instance_sources
 
-    @router.post("/editor/open")
+    @router.post("/editor/open", dependencies=[Depends(acquire_render_io)])
     async def editor_open(body: AssetAddress, request: Request, p: Principal = Depends(reader)):
         if body.source != "workspace":
             failure(403, "Select a library model from the catalog.")
         row = await read_scene_row(p, body.assetId)
         meta = _metadata(row, detail=True)
         if row["format"] == "assembly_json":
-            raw = await get_verified(
+            raw = await load_verified(
                 storage,
                 row["bucket"],
                 row["file_manifest"]["model"],
@@ -743,6 +879,11 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                         "source": "library" if dep["source"] == "library" else "upload",
                         "format": dep["format"],
                         "dimensionsMm": md["dimensionsMm"],
+                        **(
+                            {"baseDimensionsMm": md["baseDimensionsMm"]}
+                            if "baseDimensionsMm" in md
+                            else {}
+                        ),
                         "calibrated": md.get("calibrated", False),
                         "locked": dep["source"] == "library",
                         "editable": False,
@@ -753,7 +894,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                     }
                 )
         else:
-            raw = await get_verified(
+            raw = await load_verified(
                 storage,
                 row["bucket"],
                 row["file_manifest"]["model"],
@@ -763,6 +904,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             rig = md.get("rig") or {}
             meta.update(
                 dimensionsMm=md["dimensionsMm"],
+                baseDimensionsMm=md["baseDimensionsMm"],
                 links=rig.get("links", []),
                 controls=rig.get("controls", []),
                 jointPreset=preset,
@@ -793,42 +935,63 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             }
         )
 
-    async def check_scene_access(p, scene):
-        """Cheap current authorization/revision check after native or object IO."""
-        async with db.transaction() as s:
-            for n in scene.instances:
-                if n.pin:
-                    row = await asset_row(s, p, n.pin.assemblyId, "workspace")
-                    if row["format"] != "assembly_json" or not any(
-                        n.pin.instanceId in d.get("instanceIds", [])
-                        and d.get("assetId") == str(n.assetId)
-                        and d.get("assetRevision") == n.assetRevision
-                        for d in row["assembly_dependencies"]
-                    ):
-                        failure(409, "A pinned source has changed.")
-                else:
-                    try:
-                        row = await asset_row(s, p, n.assetId, "workspace")
-                    except HTTPException as e:
-                        if e.status_code != 404:
-                            raise
-                        row = await asset_row(s, p, n.assetId, "library")
-                    if row["revision"] != n.assetRevision:
-                        failure(409, "A source model has changed.")
+    async def check_scene_access(session, p, scene, snapshots):
+        """Recheck exact resolved identities; no object or remote identity I/O."""
+        for n in scene.instances:
+            scope, ident, revision, expected = snapshots[n.id]
+            try:
+                row = await asset_row(session, p, ident, scope)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    failure(409, "A source model is no longer available.")
+                raise
+            if row["revision"] != revision:
+                failure(409, "A source model has changed.")
+            if n.pin:
+                if (
+                    row["format"] != "assembly_json"
+                    or expected not in row["assembly_dependencies"]
+                ):
+                    failure(409, "A pinned source has changed.")
+            elif row["file_manifest"].get("model") != expected:
+                failure(409, "A source model has changed.")
 
-    @router.post("/editor/frame")
+    async def lock_scene_sources(s, p, snapshots, target):
+        # Target and workspace sources share one globally ordered lock sequence.
+        # Separate library rows are acquired only after all team asset row locks.
+        workspace = require_workspace(p, write=True)
+        team_ids = sorted(
+            {
+                target,
+                *(ident for scope, ident, _, _ in snapshots.values() if scope == "workspace"),
+            }
+        )
+        await s.execute(
+            text("""SELECT id FROM workshop.assets
+            WHERE workspace_id=:w AND id=ANY(CAST(:ids AS uuid[]))
+            ORDER BY id FOR UPDATE"""),
+            {"w": workspace, "ids": team_ids},
+        )
+        library_ids = sorted(
+            {ident for scope, ident, _, _ in snapshots.values() if scope == "library"}
+        )
+        if library_ids:
+            await s.execute(
+                text("""SELECT id FROM workshop.robot_library_assets
+                WHERE id=ANY(CAST(:ids AS uuid[])) ORDER BY id FOR UPDATE"""),
+                {"ids": library_ids},
+            )
+
+    @router.post("/editor/frame", dependencies=[Depends(acquire_render_io)])
     async def editor_frame(body: Frame, request: Request, p: Principal = Depends(reader)):
         require_workspace(p)
+        _check_frame_input(body)
         if body.draftId:
             row = await read_scene_row(p, body.draftId)
             if row["revision"] != body.draftRevision:
                 failure(409, "The draft has changed. Refresh before editing.")
-        if any(not 0 <= x <= 1 for point in body.points for x in point):
-            failure(422, "Invalid pick coordinates.")
-        if any(abs(x) > 100000 for x in body.centerMm):
-            failure(422, "Invalid camera center.")
-        files, opts, records = await resolve(p, body.scene)
-        if body.points:
+        files, opts, records, snapshots = await resolve(p, body.scene)
+        if body.points or body.exactDisplay:
             # Known original counts permit a cheap explicit rejection instead
             # of loading an oversized mesh into the exact picker. Unknown old
             # counts still go through the authoritative Render validation.
@@ -859,19 +1022,42 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                 points=body.points,
                 **(
                     {"interactionProxy": True, "cacheScope": str(require_workspace(p))}
-                    if not body.points
+                    if not body.points and not body.exactDisplay
                     else {}
                 ),
             )
-            if not body.points:
-                validate_render_data("frame", result, interaction_proxy=True)
+            validate_render_data(
+                "frame",
+                result,
+                interaction_proxy=not body.points and not body.exactDisplay,
+                point_count=len(body.points),
+                strict=strict_wire or body.exactDisplay,
+                options={**opts, "selected": body.selected or "", "view": body.view},
+            )
+            if len(body.points) == 1:
+                hit = result.get("selected")
+                record = next((r for r in records.values() if hit in r["instanceIds"]), None)
+                link = result.get("linkId")
+                if record is None or (
+                    link is not None
+                    and link not in ((record["metadata"].get("rig") or {}).get("links", []))
+                ):
+                    failure(502, "The rendering service returned an invalid selected model.")
+            elif len(body.points) == 2 and set(result) != {"distance"}:
+                failure(502, "The rendering service returned an invalid measurement.")
+            elif (
+                not body.points
+                and (strict_wire or body.exactDisplay)
+                and result.get("selected") != (body.selected or "")
+            ):
+                failure(502, "The rendering service returned an invalid selected model.")
         except RenderPickMiss:
             if len(body.points) != 1:
                 raise
             result = {}
         except HTTPException as exc:
             if (
-                body.points
+                (body.points or body.exactDisplay)
                 and exc.status_code == 422
                 and exc.detail in ("Scene triangle budget exceeded", "Triangle budget exceeded")
             ):
@@ -885,7 +1071,8 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             latest = await read_scene_row(p, body.draftId)
             if latest["revision"] != body.draftRevision:
                 failure(409, "The draft has changed.")
-        await check_scene_access(p, body.scene)
+        async with db.transaction() as s:
+            await check_scene_access(s, p, body.scene, snapshots)
         if len(body.points) == 1:
             hit = result.get("selected")
             link = result.get("linkId")
@@ -928,7 +1115,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
         result = await render(
             preview_action, files, **opts, interactionProxy=True, cacheScope=str(workspace)
         )
-        validate_render_data(preview_action, result, interaction_proxy=True)
+        validate_render_data(preview_action, result, interaction_proxy=True, strict=strict_wire)
         return result
 
     async def optional_derived(files, opts):
@@ -951,7 +1138,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             raise
 
     async def prepare_save(p, body):
-        files, opts, records = await resolve(p, body.scene)
+        files, opts, records, snapshots = await resolve(p, body.scene)
         if body.kind == "single":
             n = body.scene.instances[0]
             if (
@@ -1023,7 +1210,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                     extra = [("derived_glb", "render.glb", derived, MIME["glb"])]
                 views = _views(display, preview_names)
                 meta.update(display_stats(display))
-            return raw, fmt, views, extra, [], meta, scale, joints
+            return raw, fmt, views, extra, [], meta, scale, joints, snapshots
 
         # The authority is the assembly JSON plus immutable native/full-resolution
         # dependency pins. A merged GLB is optional; it must never contain display
@@ -1045,9 +1232,19 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
             "calibrated": all(r["metadata"].get("calibrated") for r in records.values()),
             **display_stats(display),
         }
-        return raw, "assembly_json", views, extras, list(records.values()), meta, [1, 1, 1], {}
+        return (
+            raw,
+            "assembly_json",
+            views,
+            extras,
+            list(records.values()),
+            meta,
+            [1, 1, 1],
+            {},
+            snapshots,
+        )
 
-    @router.post("/editor/save")
+    @router.post("/editor/save", dependencies=[Depends(acquire_render_io)])
     async def editor_save(body: Save, request: Request, p: Principal = Depends(reader)):
         workspace = require_workspace(p, write=True)
         if body.kind == "single" and body.id is None:
@@ -1067,6 +1264,16 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
         existing = body.id is not None
         claim = None
         if not existing:
+            # Historical creation replays may use older UUID formats, but never create new ones.
+            if body.requestId.version != 4:
+                async with db.transaction() as s:
+                    if not await s.scalar(
+                        text(
+                            "SELECT EXISTS(SELECT 1 FROM workshop.assets WHERE id=:id AND workspace_id=:w)"
+                        ),
+                        {"id": ident, "w": workspace},
+                    ):
+                        failure(422, "A new save requires a UUIDv4 request ID.")
             name = "ASSEMBLY-" + normalized_name(body.name)
             claim, replay = await claim_creation(
                 db,
@@ -1081,6 +1288,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                 asset_kind="assembly",
                 source="assembly",
                 view_names=preview_names,
+                require_editable_replay=True,
             )
             if replay is not None:
                 return success(replay)
@@ -1133,6 +1341,13 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                             failure(409, "This save is already in progress.")
                     if row["revision"] != body.expectedRevision:
                         failure(409, "The model has changed. Refresh before saving.")
+                    if not seven_views and "iso" in row["preview_keys"]:
+                        failure(
+                            409,
+                            "Seven-view rendering is temporarily unavailable. Try again later.",
+                        )
+                    if body.requestId.version != 4:
+                        failure(422, "A new save requires a UUIDv4 request ID.")
                     name = (
                         row["name"]
                         if body.name is None
@@ -1182,6 +1397,7 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                         )
 
         async def guard():
+            _check_render_deadline()
             if not existing:
                 await heartbeat_creation(db, claim)
                 return
@@ -1196,7 +1412,17 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
 
         try:
             await guard()
-            raw, fmt, views, extras, records, meta, scale, joints = await prepare_save(p, body)
+            (
+                raw,
+                fmt,
+                views,
+                extras,
+                records,
+                meta,
+                scale,
+                joints,
+                snapshots,
+            ) = await prepare_save(p, body)
             deps = []
             for i, rec in enumerate(records):
                 await guard()
@@ -1220,10 +1446,12 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                 view_names=preview_names,
             )
             p = await fresh_identity(identity, request, p, write=True)
-            await check_scene_access(p, body.scene)
             async with db.transaction() as s:
                 await recheck_workspace(s, p)
                 await lock_names(s, workspace)
+                await lock_scene_sources(s, p, snapshots, ident)
+                _check_render_deadline()
+                await check_scene_access(s, p, body.scene, snapshots)
                 row = (
                     (
                         await s.execute(
@@ -1237,8 +1465,19 @@ def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
                     .one()
                 )
                 if existing:
-                    if row["revision"] != body.expectedRevision or row["deleted_at"]:
+                    if (
+                        row["revision"] != body.expectedRevision
+                        or row["deleted_at"]
+                        or row["state"] != "saved"
+                    ):
                         failure(409, "The model has changed.")
+                    if not row["editable"] or row["kind"] != body.kind or row["published_ref"]:
+                        failure(403, "This model cannot be edited.")
+                    if not seven_views and "iso" in row["preview_keys"]:
+                        failure(
+                            409,
+                            "Seven-view rendering is temporarily unavailable. Try again later.",
+                        )
                     op = (
                         (
                             await s.execute(

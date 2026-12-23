@@ -1,0 +1,74 @@
+"""Stage3 public editor request validation; no native or database needed."""
+
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from workshop_api.v23_platform.editor import Frame, _check_frame_input, _scene_check
+
+
+def frame(**changes):
+    return Frame.model_validate(
+        {
+            "frameSeq": 1,
+            "scene": {
+                "instances": [{"id": "asset", "assetId": str(uuid4()), "assetRevision": 0}]
+            },
+            **changes,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"draftId": str(uuid4())},
+        {"draftRevision": 0},
+        {"points": [[0.5, 0.5]]},
+        {"points": [[0.5, 0.5]], "spanMm": 1},
+        {"points": [[1.1, 0.2]], "spanMm": 1, "centerMm": [0, 0, 0]},
+        {"points": [[0.5, 0.5]], "spanMm": 1, "centerMm": [0, 0, 0], "exactDisplay": True},
+        {"selected": "other"},
+        {"spanMm": 0.001},
+        {"centerMm": [10_000_001, 0, 0]},
+    ],
+)
+def test_reject_invalid_camera_or_selection(changes):
+    with pytest.raises(HTTPException) as exc:
+        _check_frame_input(frame(**changes))
+    assert exc.value.status_code == 422
+
+
+def test_replay_camera_bound_and_display_mode():
+    _check_frame_input(frame(exactDisplay=True))
+    _check_frame_input(
+        frame(
+            points=[[0, 0], [1, 1]],
+            spanMm=10_000_000,
+            centerMm=[10_000_000, -10_000_000, 0],
+            draftId=str(uuid4()),
+            draftRevision=0,
+            selected="asset",
+        )
+    )
+
+
+def test_float_coercion_rejected():
+    for body in [{"spanMm": "1"}, {"spanMm": True}, {"points": [[True, 1]]}]:
+        with pytest.raises(ValidationError):
+            frame(**body)
+
+
+def test_invalid_scene_cycle_or_native_names():
+    scene = frame().scene
+    scene.instances[0].parentId = "asset"
+    scene.instances[0].linkId = "tip"
+    with pytest.raises(HTTPException):
+        _scene_check(scene)
+    scene.instances[0].parentId = None
+    scene.instances[0].linkId = None
+    scene.instances[0].joints = {"bad\nname": 0}
+    with pytest.raises(HTTPException):
+        _scene_check(scene)

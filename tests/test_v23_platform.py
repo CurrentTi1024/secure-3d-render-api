@@ -256,6 +256,8 @@ def test_v23_platform_disposable():
                         "frameSeq": 1,
                         "scene": sc,
                         "view": "front",
+                        "spanMm": 240,
+                        "centerMm": [0, 0, 0],
                         "points": [[0.1, 0.2], [0.5, 0.6]],
                     },
                 )

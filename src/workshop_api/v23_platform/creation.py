@@ -130,6 +130,7 @@ async def claim_creation(
     category_id=None,
     reference_url=None,
     view_names=("front", "back", "left", "right", "top", "bottom"),
+    require_editable_replay=False,
 ):
     """Return (Creation, None) or (None, immutable prior creation receipt)."""
     table, state = TABLE[kind], STATE[kind]
@@ -171,6 +172,11 @@ async def claim_creation(
             ):
                 failure(409, "This request ID is already used for another operation.")
             if row[state] == READY[kind]:
+                if require_editable_replay and kind == "team":
+                    if row["deleted_at"]:
+                        failure(404, "Model not found.")
+                    if not row["editable"] or row["published_ref"] or row["kind"] != asset_kind:
+                        failure(403, "This model cannot be edited.")
                 receipt = {"id": str(ident), "revision": 0}
                 if kind == "stock":
                     receipt.update(status="unlisted", ready=True)

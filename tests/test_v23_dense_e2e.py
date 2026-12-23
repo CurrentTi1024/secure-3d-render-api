@@ -244,7 +244,16 @@ def test_dense_import_calibrate_save_reopen_scope():
                     precise = client.post(
                         "/api/v1/editor/frame",
                         headers=one,
-                        json={"frameSeq": 2, "scene": scene, "view": "front", "points": points},
+                        json={
+                            "frameSeq": 2,
+                            "scene": scene,
+                            "view": frame["view"],
+                            "azimuth": frame["azimuth"],
+                            "elevation": frame["elevation"],
+                            "spanMm": frame["spanMm"],
+                            "centerMm": frame["centerMm"],
+                            "points": points,
+                        },
                     )
                     assert precise.status_code == 200 and precise.json()["code"] == 422, (
                         precise.text[:300]
@@ -307,9 +316,20 @@ def test_dense_import_calibrate_save_reopen_scope():
                 # An exact point on an isolated source <=1M is accepted; a miss
                 # returns hit=null rather than a false proxy-space pick.
                 subset = {"schemaVersion": 1, "instances": [reopened["scene"]["instances"][1]]}
+                subset_frame = post(
+                    "editor/frame", {"frameSeq": 4, "scene": subset, "view": "front"}
+                )
+                assert not subset_frame["approximate"]
                 pick = post(
                     "editor/frame",
-                    {"frameSeq": 4, "scene": subset, "view": "front", "points": [[0.5, 0.5]]},
+                    {
+                        "frameSeq": 5,
+                        "scene": subset,
+                        "view": subset_frame["view"],
+                        "spanMm": subset_frame["spanMm"],
+                        "centerMm": subset_frame["centerMm"],
+                        "points": [[0.5, 0.5]],
+                    },
                 )
                 assert "hit" in pick and "approximate" not in pick
                 reopened["scene"]["instances"][1]["positionMm"] = [1700, 0, 0]
