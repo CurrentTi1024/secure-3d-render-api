@@ -9,6 +9,8 @@
 
 第3轮：以3a756f92为输入，架构/资深后端共同确认需统一边界像素公式与DPR/letterbox、同显示相机和 exact frame、代理几何与真实表面差异、URDF缩放下的中性基/原生SI/挂接、base dimensions无重复缩放及输出相机可重放范围。修订 MD 080a75b/3bedec15，OpenAPI bfeb8b219a9053124775849d7d7517c3cac2594c；轮2真实 schema校验仍12POST+1GET、31 schemas/31 examples/6 nested/12 negatives PASS。
 
-第4轮：以bfeb8b2为输入，资源/并发/缓存/降面审查中。
+第4轮：以bfeb8b2为输入；架构+资深后端发现inflight预占非native并行、响应缓冲释放早、MinIO下载前无独立I/O gate、native stall需安全drain/restart、aggregate顶点/visual/多pose内存、缓存实际上限/HMAC/TTL及抗锯齿4×成本。MD修订4f12a1679ce8225d45bb1aba41dde03cbd02626f。轮3 schema校验通过（真实Windows运行，31 schemas/31 examples/6 nested/12 negatives）。
+
+第5轮：4f12a167，归档/parser/来源与缓存/模型泄露安全审查中。
 
 Runtime 尚未变更。
