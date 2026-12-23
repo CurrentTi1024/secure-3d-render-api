@@ -79,11 +79,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/InspectResult"
@@ -151,7 +147,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -290,7 +286,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -377,11 +373,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/RigInfo"
@@ -457,7 +449,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -581,7 +573,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -684,11 +676,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/RenderFrameResult"
@@ -752,7 +740,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -855,11 +843,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/PreviewSix"
@@ -914,7 +898,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1017,11 +1001,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/PreviewSeven"
@@ -1076,7 +1056,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1216,7 +1196,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1342,7 +1322,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1418,11 +1398,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "Success"
                         },
                         "data": {
                           "$ref": "#/components/schemas/EditorOpenResult"
@@ -1477,7 +1453,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1565,11 +1541,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "Success"
                         },
                         "data": {
                           "$ref": "#/components/schemas/EditorFrameResult"
@@ -1648,7 +1620,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1734,11 +1706,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "Success"
                         },
                         "data": {
                           "$ref": "#/components/schemas/EditorSaveResult"
@@ -1803,7 +1771,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1848,11 +1816,7 @@
                           "const": 0
                         },
                         "message": {
-                          "type": "string",
-                          "enum": [
-                            "OK",
-                            "Success"
-                          ]
+                          "const": "OK"
                         },
                         "data": {
                           "$ref": "#/components/schemas/HealthResult"
@@ -1910,7 +1874,7 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "422": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
           },
           "429": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -3556,14 +3520,11 @@
           },
           "name": {
             "type": "string",
-            "minLength": 1,
+            "minLength": 0,
             "maxLength": 137
           },
           "kind": {
-            "enum": [
-              "single",
-              "assembly"
-            ]
+            "const": "single"
           },
           "source": {
             "enum": [
@@ -3578,7 +3539,6 @@
               "glb",
               "urdf",
               "zip",
-              "assembly",
               "7z"
             ]
           },
@@ -4149,7 +4109,22 @@
               {
                 "const": ""
               }
-            ]
+            ],
+            "description": "Legacy ignored value must still be empty or reference an actual node in nodes."
+          },
+          "points": {
+            "type": "array",
+            "maxItems": 0,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
           }
         },
         "required": [
@@ -4172,6 +4147,42 @@
                   "const": true
                 }
               }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "view"
+              ],
+              "properties": {
+                "view": {
+                  "const": "orbit"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "azimuth",
+                "elevation"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "span"
+              ],
+              "properties": {
+                "span": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "center"
+              ]
             }
           }
         ]
