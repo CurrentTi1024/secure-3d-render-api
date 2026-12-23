@@ -141,7 +141,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | input | TextInput | 是 | 已规范的 prompt、options |
 | output | Output | 是 | bucket、modelKey、7 views、receiptKey，完整键均不同 |
 
-**请求示例（URDF）** 
+**请求示例（URDF）**
 ```json
 {
   "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
@@ -245,7 +245,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | prompt | string | 是 | trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位 |
 | options | TextOptions | 否 | 仅允许 format=glb/urdf；缺省往 GLB；旧 options 为空可兼容，format 必须为字符串枚举，数组/对象等类型直接业务422 |
 
-**请求示例** 
+**请求示例**
 ```json
 {
   "requestId": "f1e565c5-6c45-4e7c-a88c-76794c8ac71d",
@@ -945,4 +945,3 @@ flowchart LR
 | 用户 UI 保存/废弃，真实六七兼容，滚轮、失败重试 | 指定最新 attempt/实际可读视角，原任务不新增记录 |
 | migration drain 和回滚，旧 text adapter | 默认 legacy，生产功能开关、切换原子、混合版本不超发 |
 | 真 key/provider staging、容量+故障/强杀+外部安全验收 | 生成算法与资源实测、真实出图；未测不可宣称 PROD |
-
