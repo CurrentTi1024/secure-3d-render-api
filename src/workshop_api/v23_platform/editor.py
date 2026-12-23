@@ -660,13 +660,22 @@ def create_editor_router(
             validate_render_data(
                 "preview-six", display, interaction_proxy=True, strict=strict_wire
             )
+            base = display["dimensionsMm"]
             meta = {
-                "dimensionsMm": display["dimensionsMm"],
-                "baseDimensionsMm": display["dimensionsMm"],
+                "dimensionsMm": meta.get(
+                    "dimensionsMm", [v * ratio for v, ratio in zip(base, scale, strict=True)]
+                ),
+                "baseDimensionsMm": base,
                 "rig": rig,
-                "calibrated": library,
+                "calibrated": meta.get("calibrated", library),
                 **display_stats(display),
             }
+        if row["format"] != "glb":
+            # Older generated rows may carry dimensions but lack rig metadata.
+            # Recover controls from verified native source, never infer them.
+            if not isinstance(meta.get("rig"), dict):
+                meta = {**meta, "rig": await render("rig", {"file": raw})}
+            validate_render_data("rig", meta["rig"], strict=strict_wire)
         return meta, preset, scale
 
     async def source(p, n):
@@ -1038,9 +1047,13 @@ def create_editor_router(
                 hit = result.get("selected")
                 record = next((r for r in records.values() if hit in r["instanceIds"]), None)
                 link = result.get("linkId")
-                if record is None or (
-                    link is not None
-                    and link not in ((record["metadata"].get("rig") or {}).get("links", []))
+                if (
+                    record is None
+                    or (record["format"] != "glb" and link is None)
+                    or (
+                        link is not None
+                        and link not in ((record["metadata"].get("rig") or {}).get("links", []))
+                    )
                 ):
                     failure(502, "The rendering service returned an invalid selected model.")
             elif len(body.points) == 2 and set(result) != {"distance"}:
