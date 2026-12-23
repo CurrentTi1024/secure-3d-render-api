@@ -515,6 +515,7 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
             assert action == "preview-six"
             assert files["asset"] == derived
             assert options["interactionProxy"]
+            assert options["allow_integrity_retry"] is False
             views = {name: png("black", (512, 360)) for name in VIEWS}
             hidden = _png_polyglot((512, 360), "text")
             views["bottom"] = base64.b64encode(hidden).decode()
@@ -709,6 +710,7 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
         def call(self, action, files, **options):
             assert action == "preview-six" and files["asset"] == derived
             assert options["cacheScope"] == str(workspace)
+            assert options["allow_integrity_retry"] is False
             return {
                 "views": {v: png("black", (512, 360)) for v in VIEWS},
                 "approximate": False, "originalTriangles": data["resultFaces"],

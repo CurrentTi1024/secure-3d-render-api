@@ -487,6 +487,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     lambda: renderer.call(
                         "preview-six",
                         {"asset": derivative},
+                        allow_integrity_retry=False,
                         nodes=[
                             {
                                 "id": "asset",
