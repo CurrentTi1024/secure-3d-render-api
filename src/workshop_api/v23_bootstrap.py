@@ -21,7 +21,7 @@ import httpx
 from .db import V23_WORKER_PROFILE, V23Database
 from .render_client_v1 import PostRenderClient
 from .v23_app import create_v23_app, identity_dependency
-from .v23_generation import GenerationV23Service
+from .v23_generation import GenerationV23Service, row
 from .v23_generation_input import FFprobeDecoder
 from .v23_generation_routes import generation_v23_router
 from .v23_generation_worker import GenerationV23Worker, Image2CADProvider
@@ -31,7 +31,6 @@ from .v23_preflight import assert_legacy_cutover
 from .v23_storage import V23ObjectStore
 from .v24_callback import CallbackNetwork, create_callback_router
 from .v24_generation_worker import GenerationV24Worker, Image2CADCallbackProvider
-from .v23_generation import row
 
 
 def required(name):
@@ -89,16 +88,19 @@ class SyncClientResource:
 
 
 def image_protocol():
-    protocol=os.getenv("IMAGE_CAD_PROTOCOL","receipt_v23").strip()
-    if protocol not in {"receipt_v23","callback_v24"}:
+    protocol = os.getenv("IMAGE_CAD_PROTOCOL", "receipt_v23").strip()
+    if protocol not in {"receipt_v23", "callback_v24"}:
         raise RuntimeError("Invalid IMAGE_CAD_PROTOCOL.")
     return protocol
 
 
 async def assert_image_protocol(db):
     async with db.transaction() as c:
-        cfg=await row(c,"SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'")
-        if not cfg or cfg["provider_protocol"]!=image_protocol():
+        cfg = await row(
+            c,
+            "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'",
+        )
+        if not cfg or cfg["provider_protocol"] != image_protocol():
             raise RuntimeError("Image/video generation protocol configuration mismatch.")
 
 
@@ -117,7 +119,12 @@ def make_generation(db, objects):
         if not callable(getattr(importlib.import_module(module), attribute)):
             raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
     return GenerationV23Service(
-        db, objects, video_decoder=decoder, spool_dir=spool_dir, text_enabled=bool(text_factory), callback_enabled=image_protocol()=="callback_v24"
+        db,
+        objects,
+        video_decoder=decoder,
+        spool_dir=spool_dir,
+        text_enabled=bool(text_factory),
+        callback_enabled=image_protocol() == "callback_v24",
     )
 
 
@@ -146,12 +153,22 @@ def create_app():
         canonical=True,
     )
     generation = make_generation(db, objects)
-    callback_enabled=image_protocol()=="callback_v24"
-    callback_network=CallbackNetwork(required("WORKSHOP_CALLBACK_TRUSTED_CIDRS")) if callback_enabled else None
+    callback_enabled = image_protocol() == "callback_v24"
+    callback_network = (
+        CallbackNetwork(required("WORKSHOP_CALLBACK_TRUSTED_CIDRS"))
+        if callback_enabled
+        else None
+    )
     routers = [
         generation_v23_router(generation, identity_dependency(identity)),
         create_metadata_router(db, identity, objects),
-        create_editor_router(db, identity, objects, renderer, seven_views=callback_enabled),
+        create_editor_router(
+            db,
+            identity,
+            objects,
+            renderer,
+            seven_views=os.getenv("WORKSHOP_SEVEN_VIEWS", "1") == "1",
+        ),
     ]
 
     if callback_enabled:
@@ -171,7 +188,8 @@ def create_app():
         identity=identity,
         routers=routers,
         resources=(objects, SyncClientResource(render_http)),
-        readiness_checker=readiness, callback_network=callback_network,
+        readiness_checker=readiness,
+        callback_network=callback_network,
     )
 
 
@@ -188,12 +206,14 @@ async def run_worker(scope):
             report_path=os.getenv("WORKSHOP_LEGACY_CUTOVER_REPORT"),
         )
         generation = make_generation(db, objects)
-        worker_type=GenerationV23Worker
+        worker_type = GenerationV23Worker
         if scope == "image_video":
             # Must be enabled only after upstream proves durable duration-bounded exact replay.
             if generation.callback_enabled:
-                worker_type=GenerationV24Worker
-            provider_type=Image2CADCallbackProvider if generation.callback_enabled else Image2CADProvider
+                worker_type = GenerationV24Worker
+            provider_type = (
+                Image2CADCallbackProvider if generation.callback_enabled else Image2CADProvider
+            )
             provider = provider_type(
                 required("IMAGE_CAD_URL"),
                 durable_exact_replay=os.getenv("IMAGE_CAD_DURABLE_REPLAY") == "1",

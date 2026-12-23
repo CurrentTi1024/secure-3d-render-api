@@ -78,8 +78,9 @@ def test_boundary_envelope_and_auth_before_body():
                     "Content-Type": "application/json",
                 },
             )
-            assert result.status_code == 200
-            assert result.json()["code"] == 422
+            expected = 400 if data == '{"x":' else 200
+            assert result.status_code == expected
+            assert result.json()["code"] == (400 if expected == 400 else 422)
         result = client.post("/api/v1/test/conflict", json={}, headers=headers)
         assert result.status_code == 200
         assert result.json() == {"code": 409, "message": "Conflicting revision.", "data": None}
@@ -421,7 +422,9 @@ def test_official_identity_deadline_and_cancellation_resistant_slot():
         )
 
         def request():
-            return Request({"type": "http", "headers": [(b"authorization", b"Bearer synthetic")]})
+            return Request(
+                {"type": "http", "headers": [(b"authorization", b"Bearer synthetic")]}
+            )
 
         first = asyncio.create_task(adapter.resolve(request()))
         await started.wait()
@@ -491,11 +494,18 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
     application = create_v23_app(
         Database(), origin="http://127.0.0.1", identity=Identity(), routers=[router]
     )
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"), TestClient(application) as client:
+    with (
+        caplog.at_level(logging.INFO, logger="uvicorn.error"),
+        TestClient(application) as client,
+    ):
         headers = {"Authorization": "Bearer secret"}
         failed = client.post("/api/v1/test/fail", json={}, headers=headers)
         assert failed.status_code == 500
-        assert failed.json() == {"code": 500, "message": "The service could not complete the request.", "data": None}
+        assert failed.json() == {
+            "code": 500,
+            "message": "The service could not complete the request.",
+            "data": None,
+        }
         assert re.fullmatch(r"[0-9a-f]{32}", failed.headers["X-Request-Id"])
         rejected = client.post("/api/v1/test/business", json={}, headers=headers)
         assert rejected.status_code == 200 and rejected.json()["code"] == 422
@@ -504,4 +514,8 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
     assert "route=/api/v1/test/business http_status=200 business_code=422" in logged
     assert "route=unmatched" in logged and "duration_ms=" in logged
-    assert "private diagnostic" not in logged and "secret-unknown" not in logged and "Bearer" not in logged
+    assert (
+        "private diagnostic" not in logged
+        and "secret-unknown" not in logged
+        and "Bearer" not in logged
+    )

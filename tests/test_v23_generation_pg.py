@@ -397,6 +397,7 @@ def test_real_pg_http_generation_lifecycle():
 
 def test_real_pg_admin_generation_delegation():
     """Real PG + in-memory storage + synthetic provider; no external authority."""
+
     async def scenario():
         from uuid import UUID
 
@@ -426,12 +427,19 @@ def test_real_pg_admin_generation_delegation():
         image = GenerationV23Worker(svc, provider, scope="image_video")
         text_worker = GenerationV23Worker(svc, provider, scope="text")
         try:
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                async def call(path, payload=None, *, token="admin", target=teams[0], code=200, files=None):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+
+                async def call(
+                    path, payload=None, *, token="admin", target=teams[0], code=200, files=None
+                ):
                     headers = {"Authorization": f"Bearer {token}"}
                     if target is not None:
                         headers["X-Workspace-Id"] = str(target)
-                    resp = await client.post("/api/v1/job/" + path, json=payload, files=files, headers=headers)
+                    resp = await client.post(
+                        "/api/v1/job/" + path, json=payload, files=files, headers=headers
+                    )
                     assert resp.status_code == code, (path, resp.text)
                     return resp
 
@@ -456,9 +464,18 @@ def test_real_pg_admin_generation_delegation():
                 raw = png((2, 2), "RGB")
                 mask = base64.b64encode(png((2, 2), "L")).decode()
                 files = [
-                    ("requestId", (None, str(uuid4()))), ("name", (None, "AdminImage")),
-                    ("sourceType", (None, "image")), ("mediaSha256", (None, hashlib.sha256(raw).hexdigest())),
-                    ("selection", (None, json.dumps({"width": 2, "height": 2, "maskBase64": mask}), "application/json")),
+                    ("requestId", (None, str(uuid4()))),
+                    ("name", (None, "AdminImage")),
+                    ("sourceType", (None, "image")),
+                    ("mediaSha256", (None, hashlib.sha256(raw).hexdigest())),
+                    (
+                        "selection",
+                        (
+                            None,
+                            json.dumps({"width": 2, "height": 2, "maskBase64": mask}),
+                            "application/json",
+                        ),
+                    ),
                     ("file", ("source.png", raw, "image/png")),
                 ]
                 created_img = (await call("create", files=files)).json()["data"]
@@ -468,28 +485,58 @@ def test_real_pg_admin_generation_delegation():
                 await due_now(db, ijid)
                 assert await image.tick()
                 assert (await attempt(db, ijid))["state"] == "succeeded"
-                assert (await call("preview", {"jobId": str(ijid), "attemptNo": 1, "view": "front"})).headers["content-type"] == "image/png"
-                decision = {"jobId": str(ijid), "attemptNo": 1, "requestId": str(uuid4()), "action": "save"}
+                assert (
+                    await call("preview", {"jobId": str(ijid), "attemptNo": 1, "view": "front"})
+                ).headers["content-type"] == "image/png"
+                decision = {
+                    "jobId": str(ijid),
+                    "attemptNo": 1,
+                    "requestId": str(uuid4()),
+                    "action": "save",
+                }
                 saved = (await call("decide", decision)).json()["data"]
                 assert saved["state"] == "saved"
                 async with db.transaction() as c:
-                    j = await row(c, "SELECT workspace_id,created_by FROM workshop.generation_jobs WHERE id=:id", id=ijid)
+                    j = await row(
+                        c,
+                        "SELECT workspace_id,created_by FROM workshop.generation_jobs WHERE id=:id",
+                        id=ijid,
+                    )
                     assert j == {"workspace_id": teams[0], "created_by": actor}
-                    asset = await row(c, "SELECT workspace_id,created_by,decided_by,model_key FROM workshop.assets WHERE id=CAST(:id AS uuid)", id=saved["assetId"])
-                    assert asset["workspace_id"] == teams[0] and asset["created_by"] == asset["decided_by"] == actor
-                    assert asset["model_key"].startswith(f"robotic_workshop/3d_workbench/{owner.team_id}/")
-                    retry_actor = await row(c, "SELECT requested_by FROM workshop.job_execute_log WHERE job_id=:id AND attempt_no=2", id=tjid)
+                    asset = await row(
+                        c,
+                        "SELECT workspace_id,created_by,decided_by,model_key FROM workshop.assets WHERE id=CAST(:id AS uuid)",
+                        id=saved["assetId"],
+                    )
+                    assert (
+                        asset["workspace_id"] == teams[0]
+                        and asset["created_by"] == asset["decided_by"] == actor
+                    )
+                    assert asset["model_key"].startswith(
+                        f"robotic_workshop/3d_workbench/{owner.team_id}/"
+                    )
+                    retry_actor = await row(
+                        c,
+                        "SELECT requested_by FROM workshop.job_execute_log WHERE job_id=:id AND attempt_no=2",
+                        id=tjid,
+                    )
                     assert retry_actor["requested_by"] == actor
                 claims["admin"] = OfficialClaims(actor, False, ())
                 await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
                 claims["admin"] = OfficialClaims(actor, True, ())
                 async with db.transaction() as c:
-                    await run(c, "UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id", id=teams[0])
+                    await run(
+                        c,
+                        "UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id",
+                        id=teams[0],
+                    )
                 await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
         finally:
             await cleanup(db, teams)
             async with db.transaction() as c:
-                await run(c, "DELETE FROM workshop.workspace_role_grants WHERE nt=:nt", nt=actor)
+                await run(
+                    c, "DELETE FROM workshop.workspace_role_grants WHERE nt=:nt", nt=actor
+                )
             await db.dispose()
 
     asyncio.run(scenario())
@@ -900,7 +947,9 @@ def test_four_replicas_75_team_admission_and_source_limits():
                     teams=teams,
                 )
             async with db.transaction() as c:
-                await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb")
+                await run(
+                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                )
             second = await burst()
             assert len(second) == 2 and await counts() == 4
             assert len({c.id for _, c in first + second}) == 4
@@ -940,7 +989,9 @@ def test_four_replicas_75_team_admission_and_source_limits():
                     teams=teams,
                 )
             async with db.transaction() as c:
-                await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb")
+                await run(
+                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                )
             third = await burst()
             assert len(third) == 1 and await counts() == 4
         finally:
@@ -994,9 +1045,12 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                     id=first.id,
                 )
             async with db.transaction() as c:
-                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
                   (extract(epoch FROM (clock_timestamp()-interval '80 seconds'))*1000000)::bigint)
-                  WHERE scope IN ('global','text')""")
+                  WHERE scope IN ('global','text')""",
+                )
             # Outside the global window, but still a released start in text's 120s window.
             assert await worker.claim() is None
             async with db.transaction() as c:
@@ -1009,9 +1063,12 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                     id=first.id,
                 )
             async with db.transaction() as c:
-                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
                   (extract(epoch FROM (clock_timestamp()-interval '130 seconds'))*1000000)::bigint)
-                  WHERE scope IN ('global','text')""")
+                  WHERE scope IN ('global','text')""",
+                )
             second = await worker.claim()
             assert second is not None and second.id != first.id
             async with db.transaction() as c:
@@ -1025,7 +1082,10 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                 )
                 await run(c, "UPDATE workshop.job_runtime_config SET max_active=1")
             async with db.transaction() as c:
-                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb""")
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb""",
+                )
             # The old, still unresolved permit must count even outside both windows.
             assert await worker.claim() is None
             assert await worker.mark_sent(second, worker.payload(second))
@@ -1045,6 +1105,83 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             await cleanup(db, [team])
             async with db.transaction() as c:
                 await run(c, "UPDATE workshop.job_runtime_config SET window_seconds=60")
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_v24_closed_admission_and_mixed_callback_text_rate():
+    from workshop_api.v23_generation_input import validate_metadata
+    from workshop_api.v24_generation_worker import GenerationV24Worker
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        team = uuid4()
+        store = MemoryStore()
+        service = GenerationV23Service(db, store, text_enabled=True, callback_enabled=True)
+        legacy = GenerationV23Service(db, store, text_enabled=True)
+        raw = png((2, 2), "RGB")
+        mask = base64.b64encode(png((2, 2), "L")).decode()
+
+        def metadata():
+            return validate_metadata(
+                {
+                    "requestId": str(uuid4()).encode(),
+                    "name": b"Drain test",
+                    "sourceType": b"image",
+                    "mediaSha256": hashlib.sha256(raw).hexdigest().encode(),
+                    "selection": json.dumps(
+                        {"width": 2, "height": 2, "maskBase64": mask}
+                    ).encode(),
+                }
+            )
+
+        try:
+            scope = await seed(db, team, "V24_DRAIN")
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24' WHERE scope='image_video'",
+                )
+            meta = metadata()
+            reservation = await service.reserve_upload(scope, meta)
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET admission_open=false WHERE scope='image_video'",
+                )
+            with pytest.raises(HTTPException) as err:
+                await service.reserve_upload(scope, metadata())
+            assert err.value.status_code == 503
+            with pytest.raises(HTTPException):
+                await legacy.reserve_upload(scope, meta)
+            duplicate = await service.reserve_upload(scope, meta)
+            assert duplicate.job_id == reservation.job_id and duplicate.owner is None
+            await service.finish_upload(scope, reservation, meta, io.BytesIO(raw), len(raw))
+            await service.create_text(scope, uuid4(), "Text drain", "Prompt", {})
+            async with db.transaction() as c:
+                await run(c, "UPDATE workshop.job_runtime_config SET max_starts=1")
+            visual = GenerationV24Worker(service, FakeProvider(store), scope="image_video")
+            text_worker = GenerationV23Worker(service, FakeProvider(store), scope="text")
+            old = GenerationV23Worker(legacy, FakeProvider(store), scope="image_video")
+            assert await old.claim() is None
+            claim = await visual.claim()
+            assert claim is not None
+            await visual.defer_or_revoke(claim, 1)
+            assert await text_worker.claim() is None  # BUSY still counts globally
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb WHERE scope='global'",
+                )
+            assert await text_worker.claim() is not None
+        finally:
+            await cleanup(db, [team])
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope='image_video'",
+                )
             await db.dispose()
 
     asyncio.run(scenario())

@@ -112,7 +112,11 @@ class V23Boundary:
             # Do not log exception messages, request data, tokens, names or query strings.
             if status is not None:
                 raise  # A streaming response cannot be replaced after headers.
-            _LOG.error("workshop_api unexpected_failure request_id=%s type=%s", request_id, type(exc).__name__)
+            _LOG.error(
+                "workshop_api unexpected_failure request_id=%s type=%s",
+                request_id,
+                type(exc).__name__,
+            )
             state["v23_business_code"] = 500
             await failure(500, "The service could not complete the request.", status=500)(
                 scope, receive, observed_send
@@ -120,7 +124,9 @@ class V23Boundary:
         finally:
             _LOG.info(
                 "workshop_api request_id=%s route=%s http_status=%s business_code=%s duration_ms=%.1f",
-                request_id, route, status or 0,
+                request_id,
+                route,
+                status or 0,
                 state.get("v23_business_code", 0 if status == 200 else (status or 0)),
                 (perf_counter() - start) * 1000,
             )
@@ -153,7 +159,11 @@ class V23Boundary:
         internal_probe = path == "/api/v1/system/ready"
         private_callback = path == "/api/v1/job/callback"
         if private_callback:
-            if path not in self.routes or self.callback_network is None or not self.callback_network.allows(scope, headers):
+            if (
+                path not in self.routes
+                or self.callback_network is None
+                or not self.callback_network.allows(scope, headers)
+            ):
                 return await reject(403, "Private callback access required.")
             state["v24_callback_trusted"] = True
         elif not internal_probe:
@@ -281,7 +291,14 @@ def identity_dependency(identity):
 
 
 def create_v23_app(
-    db, *, origin, identity, routers: Sequence[APIRouter], resources=(), readiness_checker=None, callback_network=None
+    db,
+    *,
+    origin,
+    identity,
+    routers: Sequence[APIRouter],
+    resources=(),
+    readiness_checker=None,
+    callback_network=None,
 ) -> FastAPI:
     """Build from injected identity, database and storage. Refuse mismatched DB at startup."""
     url = urlsplit(origin)
@@ -313,7 +330,13 @@ def create_v23_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     registered = {route.path for router in routers for route in router.routes}
     registered.add("/api/v1/system/ready")
-    app.add_middleware(V23Boundary, origin=origin, identity=identity, routes=registered, callback_network=callback_network)
+    app.add_middleware(
+        V23Boundary,
+        origin=origin,
+        identity=identity,
+        routes=registered,
+        callback_network=callback_network,
+    )
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, _exc):

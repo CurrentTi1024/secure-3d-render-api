@@ -219,10 +219,20 @@ class GenerationV23Worker:
             )
             if not global_cfg or not cfg:
                 raise RuntimeError("Generation runtime config missing.")
-            protocol = cfg["provider_protocol"] if self.scope == "image_video" else (
-                await row(c, "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'")
-            )["provider_protocol"]
-            if self.scope == "image_video" and (protocol == "callback_v24") != self.callback_protocol:
+            protocol = (
+                cfg["provider_protocol"]
+                if self.scope == "image_video"
+                else (
+                    await row(
+                        c,
+                        "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'",
+                    )
+                )["provider_protocol"]
+            )
+            if (
+                self.scope == "image_video"
+                and (protocol == "callback_v24") != self.callback_protocol
+            ):
                 return None
             selected = await row(
                 c,
@@ -233,7 +243,8 @@ class GenerationV23Worker:
              AND (e.receipt_key IS NOT NULL)=:callback
              AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
              ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
-                scope=self.scope, callback=self.callback_protocol,
+                scope=self.scope,
+                callback=self.callback_protocol,
             )
             if selected:
                 recovered = await run(
@@ -243,7 +254,8 @@ class GenerationV23Worker:
                  AND ((due_at<=clock_timestamp() AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
                   OR (:callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()))""",
                     worker=self.worker_id,
-                    lease=cfg["lease_seconds"], callback=self.callback_protocol,
+                    lease=cfg["lease_seconds"],
+                    callback=self.callback_protocol,
                     id=selected["id"],
                 )
                 if recovered.rowcount != 1:
@@ -251,19 +263,24 @@ class GenerationV23Worker:
             else:
                 # Shared active permits and rolling starts across both provider protocols.
                 counts = await row(
-                    c, """SELECT count(*) active,
+                    c,
+                    """SELECT count(*) active,
                     count(*) FILTER(WHERE admission_worker=:worker) worker_active,
                     count(*) FILTER(WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active
                     FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
                     WHERE admitted_at IS NOT NULL AND released_at IS NULL""",
-                    worker=self.worker_id, scope=self.scope)
+                    worker=self.worker_id,
+                    scope=self.scope,
+                )
                 if (
                     counts["active"] >= global_cfg["max_active"]
                     or counts["scoped_active"] >= cfg["max_active"]
-                    or counts["worker_active"] >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
+                    or counts["worker_active"]
+                    >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
                 ):
                     return None
                 from .v24_generation_worker import admission_window
+
                 now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
                 windows = [admission_window(v, now) for v in (global_cfg, cfg)]
                 if any(v is None for v in windows):
@@ -275,13 +292,18 @@ class GenerationV23Worker:
                  AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
                  AND (e.receipt_key IS NOT NULL)=:callback
                  ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
-                    scope=self.scope, callback=self.callback_protocol,
+                    scope=self.scope,
+                    callback=self.callback_protocol,
                 )
                 if not selected:
                     return None
                 for runtime, window in zip((global_cfg, cfg), windows):
-                    await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
-                              window=jsonstr(window), scope=runtime["scope"])
+                    await run(
+                        c,
+                        "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
+                        window=jsonstr(window),
+                        scope=runtime["scope"],
+                    )
                 await run(
                     c,
                     """UPDATE workshop.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),
@@ -289,8 +311,10 @@ class GenerationV23Worker:
                   dispatch_id=:dispatch, dispatch_deadline=CASE WHEN :callback THEN clock_timestamp()+make_interval(secs=>:grant) ELSE NULL END
                   WHERE id=:id AND state='queued'""",
                     worker=self.worker_id,
-                    lease=cfg["lease_seconds"], callback=self.callback_protocol,
-                    dispatch=uuid4() if self.callback_protocol else None, grant=cfg["dispatch_grant_window_seconds"],
+                    lease=cfg["lease_seconds"],
+                    callback=self.callback_protocol,
+                    dispatch=uuid4() if self.callback_protocol else None,
+                    grant=cfg["dispatch_grant_window_seconds"],
                     id=selected["id"],
                 )
             r = await row(
@@ -300,7 +324,9 @@ class GenerationV23Worker:
              JOIN workshop.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
                 id=selected["id"],
             )
-            return Claim(r, cfg["lease_seconds"], cfg["heartbeat_seconds"], cfg["poll_seconds"], cfg)
+            return Claim(
+                r, cfg["lease_seconds"], cfg["heartbeat_seconds"], cfg["poll_seconds"], cfg
+            )
 
     def payload(self, claim):
         c = claim.values
@@ -514,7 +540,11 @@ class GenerationV23Worker:
     async def verify_manifest(self, claim, receipt):
         expected = {"model": claim.values["model_key"], **claim.values["preview_keys"]}
         files = receipt.get("files")
-        if not isinstance(files, list) or len(files) != len(expected) or len(set(expected.values())) != len(expected):
+        if (
+            not isinstance(files, list)
+            or len(files) != len(expected)
+            or len(set(expected.values())) != len(expected)
+        ):
             raise InvalidDelivery("Delivery must match all allocated files.")
         indexed = {}
         for item in files:
@@ -562,7 +592,11 @@ class GenerationV23Worker:
                 else:
                     await asyncio.to_thread(_urdf_package, stored.data, 32 * 1024**2)
             else:
-                await asyncio.to_thread(check_preview, stored.data)
+                await asyncio.to_thread(
+                    check_preview,
+                    stored.data,
+                    require_visible=bool(claim.values.get("receipt_key")),
+                )
             manifest[role] = {**item, "etag": stored.etag}
         return manifest
 
@@ -660,6 +694,10 @@ class GenerationV23Worker:
         if self.scope == "image_video":
             await self.service.collect_orphan_garbage()
             await self.service.collect_failed_delivery_garbage()
+            await self.service.collect_terminal_receipt_garbage()
+            from .v24_metrics import log_queue_snapshot
+
+            await log_queue_snapshot(self.db)
         if self.maintenance is not None:
             await self.maintenance()
 
@@ -698,7 +736,7 @@ class GenerationV23Worker:
                 await asyncio.gather(pending, return_exceptions=True)
 
 
-def check_preview(data):
+def check_preview(data, *, require_visible=False):
     try:
         with Image.open(io.BytesIO(data)) as im:
             if (
@@ -711,5 +749,11 @@ def check_preview(data):
             im.verify()
         with Image.open(io.BytesIO(data)) as im:
             im.load()
-    except (ValueError, OSError, Image.DecompressionBombError):
+            if (
+                require_visible
+                and im.mode == "RGBA"
+                and im.getchannel("A").getextrema()[1] == 0
+            ):
+                raise ValueError()
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
         raise InvalidDelivery("Invalid preview image.") from None

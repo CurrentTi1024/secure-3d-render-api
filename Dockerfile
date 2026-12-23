@@ -13,4 +13,4 @@ COPY migrations /app/migrations
 COPY alembic.ini /app/alembic.ini
 USER 10001:10001
 EXPOSE 8000
-CMD ["python","-m","uvicorn","workshop_api.v23_bootstrap:create_app","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","40","--no-access-log"]
+CMD ["python","-m","uvicorn","workshop_api.v23_bootstrap:create_app","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","40","--no-access-log","--no-proxy-headers"]

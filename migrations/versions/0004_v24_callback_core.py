@@ -1,4 +1,5 @@
 """V2.4 callback fencing and bounded admission accounting, no new business table."""
+
 from alembic import op
 
 revision = "0004_v24_callback_core"
@@ -7,16 +8,32 @@ branch_labels = None
 depends_on = None
 
 ATTEMPT_COLUMNS = (
-    "dispatch_id", "dispatch_deadline", "execution_id", "claimed_at",
-    "dispatch_retry_count", "busy_since", "last_busy_at", "callback_state",
-    "receipt_key", "dispatch_history",
+    "dispatch_id",
+    "dispatch_deadline",
+    "execution_id",
+    "claimed_at",
+    "dispatch_retry_count",
+    "busy_since",
+    "last_busy_at",
+    "callback_state",
+    "receipt_key",
+    "dispatch_history",
 )
 
 CONFIG_COLUMNS = (
-    "provider_protocol", "busy_base_seconds", "busy_max_seconds", "busy_alert_seconds",
-    "busy_cooldown_seconds", "execute_deadline_seconds", "dispatch_grant_window_seconds",
-    "reconcile_after_seconds", "reconcile_interval_seconds", "admission_timestamps",
-    "cooldown_until", "rate_paused_until", "admission_open",
+    "provider_protocol",
+    "busy_base_seconds",
+    "busy_max_seconds",
+    "busy_alert_seconds",
+    "busy_cooldown_seconds",
+    "execute_deadline_seconds",
+    "dispatch_grant_window_seconds",
+    "reconcile_after_seconds",
+    "reconcile_interval_seconds",
+    "admission_timestamps",
+    "cooldown_until",
+    "rate_paused_until",
+    "admission_open",
 )
 
 
@@ -88,7 +105,9 @@ def upgrade():
         busy_base_seconds<=busy_max_seconds AND execute_deadline_seconds<dispatch_grant_window_seconds
       );
     """)
-    op.execute("UPDATE workshop.job_runtime_config SET rate_paused_until=clock_timestamp()+make_interval(secs=>window_seconds)")
+    op.execute(
+        "UPDATE workshop.job_runtime_config SET rate_paused_until=clock_timestamp()+make_interval(secs=>window_seconds)"
+    )
 
 
 def downgrade():
@@ -119,4 +138,3 @@ def downgrade():
     op.execute("ALTER TABLE workshop.job_runtime_config DROP CONSTRAINT v24_max_starts_bound")
     for name in CONFIG_COLUMNS:
         op.execute(f"ALTER TABLE workshop.job_runtime_config DROP COLUMN {name}")
-

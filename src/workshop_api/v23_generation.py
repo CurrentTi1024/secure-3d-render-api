@@ -200,7 +200,7 @@ class GenerationV23Service:
 
     def check_visual_protocol(self, cfg, *, new=False):
         expected = "callback_v24" if self.callback_enabled else "receipt_v23"
-        if cfg['provider_protocol'] != expected:
+        if cfg["provider_protocol"] != expected:
             raise err(503, "Image/video generation protocol is changing.")
         if new and not cfg["admission_open"]:
             raise err(503, "Image/video generation is temporarily paused.")
@@ -248,7 +248,8 @@ class GenerationV23Service:
                 fingerprint=meta.fingerprint,
                 source=meta.source_type,
                 name="SINGLE-" + meta.name,
-                owner=owner, admission_open=cfg['admission_open'],
+                owner=owner,
+                admission_open=cfg["admission_open"],
             )
             r = await row(
                 c,
@@ -1010,4 +1011,46 @@ class GenerationV23Service:
                 pass
             except (ValueError, OSError):
                 return False
+        return True
+
+    async def collect_terminal_receipt_garbage(self, *, grace_seconds=30 * 86400):
+        """Terminal receipts are kept independently of artifact deletion; never touch unresolved rows."""
+        if grace_seconds < 30 * 86400:
+            raise ValueError("Terminal receipt retention cannot be less than 30 days.")
+        cursor = getattr(self, "_receipt_gc_cursor", None)
+        async with self.db.transaction() as c:
+            candidate = await row(
+                c,
+                """SELECT e.id,e.job_id,e.receipt_key,a.bucket FROM workshop.job_execute_log e
+               JOIN workshop.assets a ON a.attempt_id=e.id
+               WHERE e.receipt_key IS NOT NULL AND e.finished_at IS NOT NULL AND e.released_at IS NOT NULL
+               AND e.provider_state IN ('succeeded','failed') AND NOT (e.callback_state ? 'receiptGcAt') AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
+               AND (CAST(:cursor AS uuid) IS NULL OR e.id>:cursor)
+               ORDER BY e.id LIMIT 1""",
+                grace=grace_seconds,
+                cursor=cursor,
+            )
+        if candidate is None:
+            self._receipt_gc_cursor = None
+            return False
+        self._receipt_gc_cursor = candidate["id"]
+        if not candidate["receipt_key"].endswith(
+            f"/jobs/{candidate['job_id']}/attempts/{candidate['id']}/receipt.json"
+        ):
+            return False
+        try:
+            await self.storage.delete(candidate["bucket"], candidate["receipt_key"])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            return False
+        async with self.db.transaction() as c:
+            await run(
+                c,
+                """UPDATE workshop.job_execute_log SET callback_state=callback_state ||
+                jsonb_build_object('receiptGcAt',clock_timestamp()) WHERE id=:id AND receipt_key=:key
+                AND finished_at IS NOT NULL AND released_at IS NOT NULL AND NOT(callback_state ? 'receiptGcAt')""",
+                id=candidate["id"],
+                key=candidate["receipt_key"],
+            )
         return True

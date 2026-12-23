@@ -721,25 +721,45 @@ def create_metadata_router(db, identity, storage=None):
             values = {**_runtime_item(row), **changes, "revision": row["revision"] + 1}
             if 2 * values["heartbeatSeconds"] >= values["leaseSeconds"]:
                 failure(422, "Heartbeat interval must be less than half the lease duration.")
-            if values["busyBaseSeconds"] > values["busyMaxSeconds"] or values["executeDeadlineSeconds"] >= values["dispatchGrantWindowSeconds"]:
+            if (
+                values["busyBaseSeconds"] > values["busyMaxSeconds"]
+                or values["executeDeadlineSeconds"] >= values["dispatchGrantWindowSeconds"]
+            ):
                 failure(422, "Invalid retry or dispatch deadline settings.")
-            if body.scope != "image_video" and {"providerProtocol", "admissionOpen"} & changes.keys():
+            if (
+                body.scope != "image_video"
+                and {"providerProtocol", "admissionOpen"} & changes.keys()
+            ):
                 failure(422, "Provider protocol and admission gate apply only to image/video.")
             switching = values["providerProtocol"] != row["provider_protocol"]
             if switching:
-                if row["max_active"] or values["maxActive"] or row["admission_open"] or values["admissionOpen"]:
-                    failure(409, "Close image/video admission and drain all jobs before protocol change.")
-                unfinished = await s.scalar(text("""SELECT EXISTS (SELECT 1 FROM workshop.generation_jobs j
+                if (
+                    row["max_active"]
+                    or values["maxActive"]
+                    or row["admission_open"]
+                    or values["admissionOpen"]
+                ):
+                    failure(
+                        409,
+                        "Close image/video admission and drain all jobs before protocol change.",
+                    )
+                unfinished = await s.scalar(
+                    text("""SELECT EXISTS (SELECT 1 FROM workshop.generation_jobs j
                   WHERE j.source_type IN ('image','video') AND (j.input_state='uploading' OR EXISTS(
-                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""))
+                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))""")
+                )
                 if unfinished:
                     failure(409, "Image/video jobs or uploads are still active.")
-                await s.execute(text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
-                    rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))"""))
+                await s.execute(
+                    text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                    rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))""")
+                )
             if values["windowSeconds"] > row["window_seconds"]:
-                await s.execute(text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                await s.execute(
+                    text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
                   rate_paused_until,clock_timestamp()+make_interval(secs=>:window)) WHERE scope=:scope"""),
-                  {"window":values["windowSeconds"],"scope":body.scope})
+                    {"window": values["windowSeconds"], "scope": body.scope},
+                )
             pairs = ", ".join(f"{RUNTIME_FIELDS[k]}=:{k}" for k in changes)
             await s.execute(
                 text(
