@@ -46,6 +46,10 @@ def test_required_ingress_real_two_assets_and_negative_assertions():
             assert r.status_code == status and r.json()["code"] == code
             if status == 503:
                 assert r.headers["Retry-After"] == "1" and r.json()["data"] is None
+                if os.getenv("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1":
+                    assert r.headers.get_list("X-Render-Reject-Reason") == ["asset-integrity"]
+            else:
+                assert "X-Render-Reject-Reason" not in r.headers
 
         def part(headers):
             return {"a": ("part.glb", first, "model/gltf-binary", headers)}

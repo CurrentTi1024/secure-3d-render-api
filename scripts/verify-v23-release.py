@@ -44,6 +44,10 @@ TESTS = (
 
 
 def run(env):
+    if env.get("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1" and env.get(
+        "WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST"
+    ) != "1":
+        raise RuntimeError("Retry fault injection requires the real integrity test gate.")
     missing = [name for name in NEEDED if not env.get(name)]
     if missing:
         raise RuntimeError("Missing test configuration: " + ", ".join(missing))

@@ -5,10 +5,12 @@ This test creates unique disposable DB/bucket and refuses non-loopback destinati
 """
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -97,7 +99,12 @@ def test_composed_import_calibrate_assembly_and_scope():
             created_bucket = True
             db = V23Database(dsn, allow_local_plaintext=True)
             store = V23ObjectStore.configure(**s3config, bucket=bucket)
-            render_http = httpx.Client(timeout=45, trust_env=False)
+            retry_fault = None
+            if os.getenv("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1":
+                from render_retry_faults import RetryWireFault
+
+                retry_fault = RetryWireFault()
+            render_http = httpx.Client(timeout=45, trust_env=False, transport=retry_fault)
             renderer = PostRenderClient(
                 render_http,
                 origin=render_url,
@@ -187,6 +194,97 @@ def test_composed_import_calibrate_assembly_and_scope():
                 assert len(scene["instances"]) == 1
                 frame = post("editor/frame", {"frameSeq": 1, "scene": scene, "view": "front"})
                 assert frame["frameSeq"] == 1 and frame["imageBase64"].startswith("iVBOR")
+
+                if retry_fault is not None:
+                    # Actual ASGI -> API client -> HTTP loopback Render, with only a
+                    # synthetic box mutated in transport after manifest construction.
+                    def send_fault(mode, seq, *, short=False):
+                        retry_fault.arm(mode, raw)
+                        prior_timeout = render_http.timeout
+                        if short:
+                            render_http.timeout = httpx.Timeout(1.0)
+                        started = monotonic()
+                        try:
+                            result = client.post(
+                                "/api/v1/editor/frame", headers=one,
+                                json={"frameSeq": seq, "scene": scene, "view": "front"},
+                            )
+                        finally:
+                            elapsed = monotonic() - started
+                            render_http.timeout = prior_timeout
+                            records = retry_fault.stop()
+                        assert "X-Render-Reject-Reason" not in result.headers
+                        assert "asset-integrity" not in result.text
+                        assert hashlib.sha256(raw).hexdigest() not in result.text
+                        assert "glTF" not in result.text
+                        return result, records, elapsed
+
+                    def evidence(records, elapsed):
+                        return {
+                            "httpStatuses": [r["status"] for r in records],
+                            "markerPresent": [r["marker"] == "asset-integrity" for r in records],
+                            "bodyMutated": [r["mutated"] for r in records],
+                            "requestCount": len(records),
+                            "elapsedSeconds": round(elapsed, 4),
+                            "retryDelaySeconds": (
+                                round(records[1]["start"] - records[0]["start"], 4)
+                                if len(records) == 2 else None
+                            ),
+                            "readTimeoutSeconds": [r["timeout"]["read"] for r in records],
+                        }
+
+                    recovered, records, elapsed = send_fault("once", 2)
+                    assert recovered.status_code == 200 and recovered.json()["code"] == 0
+                    assert recovered.json()["data"]["imageBase64"].startswith("iVBOR")
+                    assert [(r["status"], r["marker"], r["mutated"]) for r in records] == [
+                        (503, "asset-integrity", True), (200, None, False),
+                    ]
+                    assert records[0]["retry_after"] == "1"
+                    assert records[0]["boundary"] != records[1]["boundary"]
+                    assert records[1]["start"] - records[0]["start"] >= .95
+                    assert records[1]["timeout"]["read"] < records[0]["timeout"]["read"]
+                    assert records[1]["timeout"]["write"] < records[0]["timeout"]["write"]
+                    assert elapsed < 45  # Small local fixture, not general SLA.
+
+                    measurements = {"recovered": evidence(records, elapsed)}
+                    failed, records, elapsed = send_fault("persistent", 3)
+                    assert failed.status_code == 503 and failed.json()["code"] == 503
+                    assert failed.headers.get("Retry-After") == "1"
+                    assert [(r["status"], r["marker"]) for r in records] == [
+                        (503, "asset-integrity"), (503, "asset-integrity"),
+                    ]
+
+                    measurements["persistent"] = evidence(records, elapsed)
+                    busy, records, elapsed = send_fault("busy", 4)
+                    assert busy.status_code == 503 and busy.json()["code"] == 503
+                    assert len(records) == 1 and records[0]["marker"] is None
+
+                    measurements["syntheticGenericBusy"] = evidence(records, elapsed)
+                    short, records, elapsed = send_fault("persistent", 5, short=True)
+                    assert short.status_code == 503 and short.json()["code"] == 503
+                    assert len(records) == 1 and records[0]["marker"] == "asset-integrity"
+                    assert elapsed < 5  # No extra 1-second retry admitted with 1s read/write budget.
+
+                    measurements["shortBudget"] = evidence(records, elapsed)
+                    # The public frame path cannot persist the corrupted bytes.
+                    with psycopg.connect(dsn) as conn:
+                        saved_revision, key, digest = conn.execute(
+                            "SELECT revision,model_key,file_manifest->'model'->>'sha256' "
+                            "FROM workshop.assets WHERE id=%s", (asset,),
+                        ).fetchone()
+                    assert saved_revision == revision
+                    assert digest == hashlib.sha256(raw).hexdigest()
+                    saved = s3admin.get_object(Bucket=bucket, Key=key)
+                    try:
+                        assert saved["Body"].read() == raw
+                    finally:
+                        saved["Body"].close()
+                    measurements["storedBytesAndRevisionUnchanged"] = True
+                    measurements["publicPrivateMarkerAbsent"] = True
+                    report = os.getenv("WORKSHOP_V23_RENDER_RETRY_EVIDENCE_FILE")
+                    if report:
+                        Path(report).write_text(json.dumps(measurements, indent=2), encoding="utf-8")
+
                 scene["instances"][0]["dimensionsMm"] = [200, 100, 80]
                 save = post(
                     "editor/save",
