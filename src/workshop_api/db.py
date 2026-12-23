@@ -11,7 +11,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
-V23_REVISION = "0005_v24_iso_views"
+V23_REVISION = "0006_text_callback_scope"
 V23_SCHEMA_TABLES = frozenset(
     {
         "team_workspaces",

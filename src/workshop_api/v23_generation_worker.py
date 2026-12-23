@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
+from zipfile import is_zipfile
 
 import httpx
 from fastapi import HTTPException
@@ -48,6 +49,8 @@ class ProviderUnavailable(OSError):
 
 class Image2CADProvider:
     """Private origin, no browser Authorization; Text2CAD is a separate injected provider."""
+
+    module = "reconstruction"
 
     def __init__(
         self,
@@ -92,7 +95,7 @@ class Image2CADProvider:
             async with asyncio.timeout(self.deadline_seconds):
                 request = self.client.build_request(
                     "POST",
-                    self.origin + "/api/v1/reconstruction/" + path,
+                    self.origin + "/api/v1/" + self.module + "/" + path,
                     json=payload,
                     headers={"Accept-Encoding": "identity"},
                 )
@@ -219,20 +222,8 @@ class GenerationV23Worker:
             )
             if not global_cfg or not cfg:
                 raise RuntimeError("Generation runtime config missing.")
-            protocol = (
-                cfg["provider_protocol"]
-                if self.scope == "image_video"
-                else (
-                    await row(
-                        c,
-                        "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'",
-                    )
-                )["provider_protocol"]
-            )
-            if (
-                self.scope == "image_video"
-                and (protocol == "callback_v24") != self.callback_protocol
-            ):
+            protocol = cfg["provider_protocol"]
+            if (protocol == "callback_v24") != self.callback_protocol:
                 return None
             selected = await row(
                 c,
@@ -278,8 +269,11 @@ class GenerationV23Worker:
                 if (
                     counts["active"] >= global_cfg["max_active"]
                     or counts["scoped_active"] >= cfg["max_active"]
-                    or counts["worker_active"]
-                    >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
+                    or (
+                        not (self.callback_protocol and self.scope == "text")
+                        and counts["worker_active"]
+                        >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
+                    )
                 ):
                     return None
                 from .v24_generation_worker import admission_window
@@ -593,7 +587,15 @@ class GenerationV23Worker:
                         _glb, stored.data, max_triangles=1_500_000, max_accessor_count=4_500_000
                     )
                 else:
-                    await asyncio.to_thread(_urdf_package, stored.data, 32 * 1024**2)
+                    if claim.values.get("receipt_key") and not is_zipfile(
+                        io.BytesIO(stored.data)
+                    ):
+                        raise InvalidDelivery("Generated URDF delivery is not a ZIP archive.")
+                    validated = await asyncio.to_thread(
+                        _urdf_package, stored.data, 32 * 1024**2
+                    )
+                    if claim.values.get("receipt_key") and validated != stored.data:
+                        raise InvalidDelivery("Generated ZIP bytes cannot be rewritten.")
             else:
                 await asyncio.to_thread(
                     check_preview,

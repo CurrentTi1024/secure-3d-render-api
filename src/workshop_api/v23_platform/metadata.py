@@ -727,10 +727,13 @@ def create_metadata_router(db, identity, storage=None):
             ):
                 failure(422, "Invalid retry or dispatch deadline settings.")
             if (
-                body.scope != "image_video"
+                body.scope == "global"
                 and {"providerProtocol", "admissionOpen"} & changes.keys()
             ):
-                failure(422, "Provider protocol and admission gate apply only to image/video.")
+                failure(
+                    422,
+                    "Provider protocol and admission gate apply only to generation sources.",
+                )
             switching = values["providerProtocol"] != row["provider_protocol"]
             if switching:
                 if (
@@ -741,19 +744,24 @@ def create_metadata_router(db, identity, storage=None):
                 ):
                     failure(
                         409,
-                        "Close image/video admission and drain all jobs before protocol change.",
+                        "Close source admission and drain all jobs before protocol change.",
                     )
                 unfinished = await s.scalar(
                     text("""SELECT EXISTS (SELECT 1 FROM workshop.generation_jobs j
-                  WHERE j.source_type IN ('image','video') AND (j.input_state='uploading' OR EXISTS(
-                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))""")
+                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
+                  AND (j.input_state='uploading' OR EXISTS(
+                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""),
+                    {"scope": body.scope},
                 )
                 if unfinished:
-                    failure(409, "Image/video jobs or uploads are still active.")
-                await s.execute(
-                    text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                    failure(409, "Generation source jobs or uploads are still active.")
+                # Shared ledger already counts both protocols. Text cutover preserves
+                # complete history and cannot pause Image; retain historical Image barrier.
+                if body.scope == "image_video":
+                    await s.execute(
+                        text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
                     rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))""")
-                )
+                    )
             if values["windowSeconds"] > row["window_seconds"]:
                 await s.execute(
                     text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(

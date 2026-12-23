@@ -30,7 +30,11 @@ from .v23_platform.metadata import create_metadata_router
 from .v23_preflight import assert_legacy_cutover
 from .v23_storage import V23ObjectStore
 from .v24_callback import CallbackNetwork, create_callback_router
-from .v24_generation_worker import GenerationV24Worker, Image2CADCallbackProvider
+from .v24_generation_worker import (
+    GenerationV24Worker,
+    Image2CADCallbackProvider,
+    Text2CADCallbackProvider,
+)
 
 
 def required(name):
@@ -94,14 +98,27 @@ def image_protocol():
     return protocol
 
 
-async def assert_image_protocol(db):
+def text_protocol():
+    protocol = os.getenv("TEXT_CAD_PROTOCOL", "receipt_v23").strip()
+    if protocol not in {"receipt_v23", "callback_v24"}:
+        raise RuntimeError("Invalid TEXT_CAD_PROTOCOL.")
+    return protocol
+
+
+async def assert_source_protocol(db, scope):
+    expected = text_protocol() if scope == "text" else image_protocol()
     async with db.transaction() as c:
         cfg = await row(
             c,
-            "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'",
+            "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope=:scope",
+            scope=scope,
         )
-        if not cfg or cfg["provider_protocol"] != image_protocol():
-            raise RuntimeError("Image/video generation protocol configuration mismatch.")
+        if not cfg or cfg["provider_protocol"] != expected:
+            raise RuntimeError(f"Generation protocol configuration mismatch: {scope}.")
+
+
+async def assert_image_protocol(db):
+    await assert_source_protocol(db, "image_video")
 
 
 def make_generation(db, objects):
@@ -112,7 +129,7 @@ def make_generation(db, objects):
     spool_dir = os.getenv("WORKSHOP_SPOOL_DIR") or None
     decoder = FFprobeDecoder(executable, spool_dir=spool_dir)
     text_factory = os.getenv("WORKSHOP_TEXT_PROVIDER_FACTORY", "").strip()
-    if text_factory:
+    if text_factory and text_protocol() == "receipt_v23":
         if text_factory.count(":") != 1:
             raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
         module, attribute = text_factory.split(":")
@@ -123,7 +140,8 @@ def make_generation(db, objects):
         objects,
         video_decoder=decoder,
         spool_dir=spool_dir,
-        text_enabled=bool(text_factory),
+        text_enabled=bool(text_factory) or text_protocol() == "callback_v24",
+        text_callback_enabled=text_protocol() == "callback_v24",
         callback_enabled=image_protocol() == "callback_v24",
     )
 
@@ -153,9 +171,24 @@ def create_app():
         canonical=True,
     )
     generation = make_generation(db, objects)
-    callback_enabled = image_protocol() == "callback_v24"
+    image_enabled = image_protocol() == "callback_v24"
+    text_enabled = text_protocol() == "callback_v24"
+    if text_enabled:
+        required("TEXT_CAD_URL")
+    image_peers = (
+        (
+            os.getenv("IMAGE_CAD_CALLBACK_TRUSTED_CIDRS", "").strip()
+            or os.getenv("WORKSHOP_CALLBACK_TRUSTED_CIDRS", "").strip()
+        )
+        if image_enabled
+        else ""
+    )
+    text_peers = required("TEXT_CAD_CALLBACK_TRUSTED_CIDRS") if text_enabled else ""
+    if image_enabled and not image_peers:
+        raise RuntimeError("Missing IMAGE_CAD_CALLBACK_TRUSTED_CIDRS.")
+    callback_enabled = image_enabled or text_enabled
     callback_network = (
-        CallbackNetwork(required("WORKSHOP_CALLBACK_TRUSTED_CIDRS"))
+        CallbackNetwork(image_cidrs=image_peers, text_cidrs=text_peers)
         if callback_enabled
         else None
     )
@@ -176,6 +209,7 @@ def create_app():
 
     async def readiness():
         await assert_image_protocol(db)
+        await assert_source_protocol(db, "text")
         await assert_legacy_cutover(
             db,
             os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"),
@@ -199,7 +233,7 @@ async def run_worker(scope):
     provider = None
     try:
         await db.check_schema()
-        await assert_image_protocol(db)
+        await assert_source_protocol(db, scope)
         await assert_legacy_cutover(
             db,
             os.getenv("WORKSHOP_LEGACY_CUTOVER_EVIDENCE"),
@@ -220,7 +254,13 @@ async def run_worker(scope):
                 allow_loopback=local_test(),
             )
         elif scope == "text":
-            provider = load_factory("WORKSHOP_TEXT_PROVIDER_FACTORY")
+            if generation.text_callback_enabled:
+                worker_type = GenerationV24Worker
+                provider = Text2CADCallbackProvider(
+                    required("TEXT_CAD_URL"), allow_loopback=local_test()
+                )
+            else:
+                provider = load_factory("WORKSHOP_TEXT_PROVIDER_FACTORY")
         else:
             raise RuntimeError("Invalid worker scope.")
 

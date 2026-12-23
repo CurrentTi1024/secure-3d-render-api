@@ -141,7 +141,7 @@ def make_summary(r, detail=False):
     if detail:
         if phase in {"failed", "upload_failed"}:
             data["errorMessage"] = r["error_message"]
-        if r["input_expires_at"] is not None:
+        if r["source_type"] != "text" and r["input_expires_at"] is not None:
             data["inputExpiresAt"] = ts(r["input_expires_at"])
     return data
 
@@ -174,6 +174,7 @@ class GenerationV23Service:
         spool_dir=None,
         text_enabled=False,
         callback_enabled=False,
+        text_callback_enabled=False,
     ):
         self.db, self.storage, self.video_decoder, self.spool_dir = (
             db,
@@ -184,26 +185,31 @@ class GenerationV23Service:
         self.upload_slots = asyncio.Semaphore(2)
         self.text_enabled = text_enabled
         self.callback_enabled = callback_enabled
+        self.text_callback_enabled = text_callback_enabled
 
-    async def lock_visual_protocol(self, c):
+    async def lock_source_protocol(self, c, source_scope="image_video"):
         """Serialize new reservations with protocol cutover; lock global before scope."""
         await row(
             c, "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
         )
         cfg = await row(
             c,
-            "SELECT provider_protocol,admission_open FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE",
+            "SELECT provider_protocol,admission_open FROM workshop.job_runtime_config WHERE scope=:source FOR UPDATE",
+            source=source_scope,
         )
         if cfg is None:
             raise err(503, "Generation configuration is not available.")
         return cfg
 
-    def check_visual_protocol(self, cfg, *, new=False):
-        expected = "callback_v24" if self.callback_enabled else "receipt_v23"
+    def check_source_protocol(self, cfg, source_scope="image_video", *, new=False):
+        enabled = (
+            self.text_callback_enabled if source_scope == "text" else self.callback_enabled
+        )
+        expected = "callback_v24" if enabled else "receipt_v23"
         if cfg["provider_protocol"] != expected:
-            raise err(503, "Image/video generation protocol is changing.")
+            raise err(503, "Generation protocol is changing.")
         if new and not cfg["admission_open"]:
-            raise err(503, "Image/video generation is temporarily paused.")
+            raise err(503, "Generation is temporarily paused.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
         # Recheck PG membership/read-admin even after external identity was verified.
@@ -232,8 +238,8 @@ class GenerationV23Service:
         owner = uuid4()
         job = uuid4()
         async with self.db.transaction() as c:
-            cfg = await self.lock_visual_protocol(c)
-            self.check_visual_protocol(cfg)
+            cfg = await self.lock_source_protocol(c)
+            self.check_source_protocol(cfg)
             await self.check_scope(c, scope, write=True)
             await run(
                 c,
@@ -260,7 +266,7 @@ class GenerationV23Service:
                 request=meta.request_id,
             )
             if r is None:
-                raise err(503, "Image/video generation is temporarily paused.")
+                raise err(503, "Generation is temporarily paused.")
             if r["request_fingerprint"] != meta.fingerprint:
                 raise err(409, "Request ID is already associated with different input.")
             jid = r["id"]
@@ -269,7 +275,7 @@ class GenerationV23Service:
             if r["input_state"] == "uploading" and r["lease_valid"]:
                 return Reservation(jid, None, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] in {"uploading", "upload_failed"}:
-                self.check_visual_protocol(cfg, new=True)
+                self.check_source_protocol(cfg, new=True)
                 rr = await row(
                     c,
                     """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
@@ -317,7 +323,7 @@ class GenerationV23Service:
             raise err(503, "Video decoding is temporarily unavailable.")
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
-            self.check_visual_protocol(await self.lock_visual_protocol(c))
+            self.check_source_protocol(await self.lock_source_protocol(c))
             r = await row(
                 c,
                 """SELECT created_at FROM workshop.generation_jobs WHERE id=:id AND upload_owner=:owner
@@ -359,7 +365,7 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
-            self.check_visual_protocol(await self.lock_visual_protocol(c))
+            self.check_source_protocol(await self.lock_source_protocol(c))
             await self.check_scope(c, scope, write=True)
             result = await run(
                 c,
@@ -397,7 +403,11 @@ class GenerationV23Service:
         job = await row(
             c, "SELECT source_type FROM workshop.generation_jobs WHERE id=:id", id=jid
         )
-        callback = self.callback_enabled and job["source_type"] in {"image", "video"}
+        callback = (
+            self.text_callback_enabled
+            if job["source_type"] == "text"
+            else self.callback_enabled
+        )
         receipt_key = (
             f"{prefix(scope.team_id, created)}/jobs/{jid}/attempts/{eid}/receipt.json"
             if callback
@@ -458,6 +468,7 @@ class GenerationV23Service:
         if (
             not isinstance(options, dict)
             or set(options) - {"format"}
+            or not isinstance(options.get("format", "glb"), str)
             or options.get("format", "glb") not in {"glb", "urdf"}
         ):
             raise err(422, "Invalid generation options.")
@@ -466,11 +477,13 @@ class GenerationV23Service:
         fingerprint = digest({"name": suffix, "sourceType": "text", **payload})
         jid = uuid4()
         async with self.db.transaction() as c:
+            cfg = await self.lock_source_protocol(c, "text")
+            self.check_source_protocol(cfg, "text")
             await self.check_scope(c, scope, write=True)
             r = await row(
                 c,
                 """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
-            source_type,name,input_payload,input_state) VALUES(:id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready')
+            source_type,name,input_payload,input_state) SELECT :id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready' WHERE :admission_open
             ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING RETURNING id,created_at""",
                 id=jid,
                 w=scope.workspace_id,
@@ -479,6 +492,7 @@ class GenerationV23Service:
                 fingerprint=fingerprint,
                 name="SINGLE-" + suffix,
                 payload=jsonstr(payload),
+                admission_open=cfg["admission_open"],
             )
             if r:
                 return await self.enqueue_attempt(
@@ -500,6 +514,8 @@ class GenerationV23Service:
                 actor=scope.actor,
                 rid=request_id,
             )
+            if exists is None:
+                raise err(503, "Generation is temporarily paused.")
             if exists["request_fingerprint"] != fingerprint:
                 raise err(409, "Request ID is already associated with different input.")
             e = await row(
@@ -575,7 +591,16 @@ class GenerationV23Service:
         fingerprint = digest({"jobId": str(jid), "expectedAttemptNo": expected})
         # Check exact replay before external work.
         async with self.db.transaction() as c:
-            protocol = await self.lock_visual_protocol(c)
+            candidate = await row(
+                c,
+                "SELECT source_type FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w",
+                id=jid,
+                w=scope.workspace_id,
+            )
+            source_scope = (
+                "text" if candidate and candidate["source_type"] == "text" else "image_video"
+            )
+            protocol = await self.lock_source_protocol(c, source_scope)
             await self.check_scope(c, scope, write=True)
             replay = await self.retry_snapshot(c, scope, rid, jid, fingerprint)
             if replay:
@@ -590,8 +615,9 @@ class GenerationV23Service:
                 raise err(404, "Job not found.")
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
-            if job["source_type"] != "text":
-                self.check_visual_protocol(protocol, new=True)
+            if ("text" if job["source_type"] == "text" else "image_video") != source_scope:
+                raise err(409, "Generation source changed.")
+            self.check_source_protocol(protocol, source_scope, new=True)
             current = await self.get_view(c, scope, jid)
             if current["attempt_no"] != expected or current["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")
@@ -623,7 +649,7 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
-            protocol = await self.lock_visual_protocol(c)
+            protocol = await self.lock_source_protocol(c, source_scope)
             await self.check_scope(c, scope, write=True)
             # Scope-wide request lock serializes different jobs using same retry ID.
             await run(
@@ -642,8 +668,9 @@ class GenerationV23Service:
             )
             if latest is None:
                 raise err(404, "Job not found.")
-            if latest["source_type"] != "text":
-                self.check_visual_protocol(protocol, new=True)
+            if ("text" if latest["source_type"] == "text" else "image_video") != source_scope:
+                raise err(409, "Generation source changed.")
+            self.check_source_protocol(protocol, source_scope, new=True)
             v = await self.get_view(c, scope, jid)
             if v["attempt_no"] != expected or v["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")

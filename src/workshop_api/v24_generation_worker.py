@@ -1,4 +1,4 @@
-"""Callback transport and fenced recovery for Image/Video generation."""
+"""Callback transport and fenced recovery shared by Image/Video and Text generation."""
 
 import asyncio
 import logging
@@ -38,11 +38,18 @@ class Image2CADCallbackProvider(Image2CADProvider):
         raise ProviderUnavailable("Callback protocol has no provider receipt endpoint.")
 
 
+class Text2CADCallbackProvider(Image2CADCallbackProvider):
+    module = "generation"
+
+    async def execute(self, payload, source_type):
+        if source_type != "text":
+            raise ProviderUnavailable("Incorrect provider scope.")
+        return await self._post("execute", payload)
+
+
 class GenerationV24Worker(GenerationV23Worker):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if self.scope != "image_video":
-            raise ValueError("Callback worker only supports visual generation.")
         self.callback_protocol = True
 
     def payload(self, claim):
@@ -77,7 +84,8 @@ class GenerationV24Worker(GenerationV23Worker):
             )
             cfg = await row(
                 c,
-                "SELECT * FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE",
+                "SELECT * FROM workshop.job_runtime_config WHERE scope=:scope FOR UPDATE",
+                scope=self.scope,
             )
             await row(
                 c,
@@ -132,9 +140,11 @@ class GenerationV24Worker(GenerationV23Worker):
                 )
                 recent_grant = await row(
                     c,
-                    """SELECT id FROM workshop.job_execute_log WHERE receipt_key IS NOT NULL
+                    """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                  WHERE e.receipt_key IS NOT NULL AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                   AND claimed_at>clock_timestamp()-make_interval(secs=>:window) LIMIT 1""",
                     window=cfg["busy_alert_seconds"],
+                    scope=self.scope,
                 )
                 LOG.info(
                     "generation_dispatch_revoked outcome=%s",
@@ -142,15 +152,16 @@ class GenerationV24Worker(GenerationV23Worker):
                 )
                 persisted_busy = await row(
                     c,
-                    """SELECT count(DISTINCT job_id) AS n FROM workshop.job_execute_log
-                   WHERE receipt_key IS NOT NULL AND state='queued' AND last_busy_at>clock_timestamp()-make_interval(secs=>:window)""",
+                    """SELECT count(DISTINCT e.job_id) AS n FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                   WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope AND receipt_key IS NOT NULL AND state='queued' AND last_busy_at>clock_timestamp()-make_interval(secs=>:window)""",
                     window=cfg["busy_alert_seconds"],
+                    scope=self.scope,
                 )
                 if (
                     busy is not None
                     and (now - since).total_seconds() >= cfg["busy_alert_seconds"]
                 ):
-                    LOG.warning("Visual generation provider persistently busy.")
+                    LOG.warning("Generation provider persistently busy scope=%s", self.scope)
                 if (
                     busy is not None
                     and not recent_grant
@@ -160,8 +171,9 @@ class GenerationV24Worker(GenerationV23Worker):
                     await run(
                         c,
                         """UPDATE workshop.job_runtime_config SET cooldown_until=clock_timestamp()+
-                    make_interval(secs=>:seconds) WHERE scope='image_video'""",
+                    make_interval(secs=>:seconds) WHERE scope=:scope""",
                         seconds=cfg["busy_cooldown_seconds"],
+                        scope=self.scope,
                     )
             else:
                 if current["execution_id"] is None and busy is None:
@@ -224,7 +236,7 @@ class GenerationV24Worker(GenerationV23Worker):
                     if not stored.etag or stored.content_type != "application/json":
                         raise ValueError("Invalid receipt metadata.")
                     data = strict_json(stored.data)
-                    if validate_event(data) not in TERMINAL:
+                    if validate_event(data, source_scope=self.scope) not in TERMINAL:
                         raise ValueError("Nonterminal receipt.")
                     if any(
                         data[key] != str(claim.values[field])
@@ -235,9 +247,9 @@ class GenerationV24Worker(GenerationV23Worker):
                         )
                     ):
                         raise ValueError("Invalid receipt identity.")
-                    await apply_callback(self.db, data)
+                    await apply_callback(self.db, data, source_scope=self.scope)
                 except (FileNotFoundError, ValueError, HTTPException, OSError):
-                    LOG.warning("generation_receipt_unresolved source=image_video")
+                    LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
             elif claim.values["sent_at"] is None:
                 payload = self.payload(claim)

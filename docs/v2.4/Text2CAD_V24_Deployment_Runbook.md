@@ -1,0 +1,21 @@
+# Text2CAD V2.4 deployment (separate source; shared PG authority)
+
+Use the same nine Workshop PG domain tables as Image2CAD V2.4. The Stage2 Alembic migration 0006_text_callback_scope expands two existing source constraints only; no extra scheduler, table or external queue.
+
+## Upgrade and activation
+
+- Deploy compatible binary and schema before source activation. Stop all old Stage1 Text API writers/worker admission before switching Text mode; old binaries cannot enforce the new Text gate. Shared PG rolling windows established by Stage1 stay intact, including Image and Text starts. No clearing global history to speed deployment.
+- Roll out compatible API and Worker binary; keep TEXT_CAD_PROTOCOL=receipt_v23, the default. Existing WORKSHOP_TEXT_PROVIDER_FACTORY supplies the old adapter. Legacy Text behavior and six-view assets remain compatible.
+- After actual colleague Text2CAD service/format/security/API-key scheduling tests pass, configure TEXT_CAD_URL to its fixed approved HTTPS origin. Set TEXT_CAD_CALLBACK_TRUSTED_CIDRS to the dedicated protected Text workload or source-specific trusted proxy. Configure Image peer separately via IMAGE_CAD_CALLBACK_TRUSTED_CIDRS (legacy alias WORKSHOP_CALLBACK_TRUSTED_CIDRS); ranges must not overlap. Use the dedicated private callback listener boundary in Image2CAD_V24_Deployment_Runbook.md, never public wildcard routes. App rejects forwarded/identity spoofing and source mismatches. ASGI callback authorization uses only the directly trusted peer and source-specific wire schema; deployment must enforce isolation.
+- Close text admissionOpen=false via runtime/update, retain existing positive maxActive to drain queued/in-flight/verify under old protocol, then set maxActive=0 and stop old Text handlers. Same transaction guard checks no unfinished jobs and closed gate before providerProtocol switch. Deploy TEXT_CAD_PROTOCOL=callback_v24 with matching PG configuration, then restore positive aggregate Text/global capacity and admissionOpen=true. Full existing rolling history is preserved; pure protocol switch does not pause Image. If window history cannot be proven, keep source or global rate barrier as appropriate. Do not relax cap/delay because new pods appeared.
+- Callback Text worker only admits under the shared global and Text source active quotas and rolling start windows; no business per-worker or per-Text-Pod count. The worker's short outbound HTTP dispatch remains bounded and does not hold a connection until task completion. API-key RPM/TPM and actual compute capacity are provider responsibilities; provider may have multiple simultaneous jobs per Pod but must coordinate shared key budgets.
+- Protocol cutback uses the same drain/close/zero checks in the compatible binary. Never downgrade 0006 when Text callback evidence or nondefault gate/protocol exists. Existing Image callback continues unchanged.
+
+## Verification and recovery
+
+Text generates GLB or actual standard URDF ZIP and seven valid PNG previews, with terminal receipt stored separately in MinIO; Workbench accepts no raw XML advertised as ZIP and never rewrites verified bytes. Text source and Image source callbacks are distinct wire schemas: only Text supports application/zip, and even Text must match the PG allocated model type. A structurally invalid callback cannot release a permit; a confirmed terminal but semantic artifact mismatch releases the compute permit and becomes DELIVERY_INVALID. No output reaches review until the independent exact-key integrity/format/decode checks pass.
+
+Persist every accepted prompt/options in PG and retain for authorized retry; no media expiry applies to Text. Source callback retries use exact event identity; unknown granted jobs retain quota. On prolonged callback loss, the Text worker reads only the assigned receipt. Authorized operations recovery (verified stop of compute AND all writes, receipt first):
+python -m workshop_api.v24_reconcile --source-scope text --request-id <attempt-uuid> --dispatch-id <dispatch-uuid> --execution-id <execution-uuid> --operator <verified-id> --evidence-id <incident-reference> --confirmed-compute-and-writes-stopped
+
+Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existing Image shutdown, monitoring, protected preview deployment order, and external production security gates remain applicable.
