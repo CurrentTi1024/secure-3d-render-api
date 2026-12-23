@@ -47,13 +47,13 @@ Worker execute 不可变 SHA256：将 requestId、sourceType、input、output �
 | 浏览器/execute JSON | ≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后） |
 | execute ACK/callback/receipt JSON | ≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时 |
 | 模型 | 32 MiB GLB 或 URDF ZIP；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收 |
-| 视图 | 每张完整 PNG≤8 MiB，六正交+等角七张；不同 key 必须，内容可因对称相同 |
+| 视图 | 每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同 |
 | Text 并发 | text.maxActive 依据 API key 的实测并行生成能力，初值2仅联调建议；不以 Pod/worker 复制数推导 |
 | 分发 | maxStarts/windowSeconds 初值2/60s（非固定轮询间隔），所有来源用同一 PG 计量 |
 | 异常对账 | 默认900s无终态后每60s加 jitter 只读已分配的 receiptKey；继续保留未确认 permit |
 
 ### 1.6 部署资源与发布门槛
-API-key 限额和租户/API 调度由 Text2CAD Service 实现并负责。Workshop 的配置限制正在执行的 Text job 总量，不强制同一 Text Pod 只能生成一笔，也不要求 Worker 和 Pod 一一对应。一个 Text job 可能触发多个 LLM HTTP/Tool 请求，不能把 Workshop job 并发数当成 API-key 实际 RPM/TPM；同事需在 provider 内实现 key 并发、速率、退避及预算，提交实测能力和上游 429/超时处理证据。Workshop 不共享/存储 API 密钥。所有用户任务不是无限制系统命令；生成脚本在隔离低权限沙箱执行，禁止网络/主机访问，限制 CPU、内存、磁盘和超时；模型与 ZIP 进行实际结构检查。禁止在模型文件内保留外部资源地址、路径逃逸或生成脚本。未完成同事端正式多副本联测和权限边界前保持 legacy。
+API-key 限额和租户/API 调度由 Text2CAD Service 实现并负责。Workshop 的配置限制正在执行的 Text job 总量，不强制同一 Text Pod 只能生成一笔，也不要求 Worker 和 Pod 一一对应。一个 Text job 可能触发多个 LLM HTTP/Tool 请求，不能把 Workshop job 并发数当成 API-key 实际 RPM/TPM；同事需在 provider 内实现 key 并发、速率、退避及预算，提交实测能力和上游 429/超时处理证据。多个 Pod 共用同一 API key 时须使用 provider 已有共享额度控制，或严格划分互斥 key/预算以确保全域 RPM/TPM；不允许每 Pod 独立假设享有全部额度。此为 provider 职责，不要求 Workshop 新建表。Workshop 不共享/存储 API 密钥。所有用户任务不是无限制系统命令；生成脚本在隔离低权限沙箱执行，禁止网络/主机访问，限制 CPU、内存、磁盘和超时；模型与 ZIP 进行实际结构检查。禁止在模型文件内保留外部资源地址、路径逃逸或生成脚本。未完成同事端正式多副本联测和权限边界前保持 legacy。
 
 ### 1.7 坐标及实际模型验收
 与 Image2CAD V2.4 一致：GLB Y-up 世界 +X右 +Y上 +Z前。URDF ROS Z-up 到 GLB 世界 (x,y,z)→(x,z,-y) 一次变换。六正交 front +Z/back -Z/left -X/right +X/top +Y/bottom -Y，top/bottom up -Z；iso 正交相机沿正 (+X,+Y,+Z)，同中心/尺寸边界/padding。URDF ZIP 默认姿态按合法中性姿态及 mimic 关系求正向运动学，七图必须对应同一默认姿势与真实模型，而非六图复制或 LLM 生成示意图。双方使用实际不对称手臂/夹爪验证视角、尺寸和关节；服务端不提供假几何。
@@ -121,7 +121,7 @@ SQL attempt state retains submitting/running/reconciling/verifying/succeeded/fai
 ### 2.4 存储协议
 Text 无媒体输入对象；PG input_payload 为 `{prompt,options}`，实际输出路径由平台明确分配，私有 bucket 下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为 model.glb，URDF 为 robot.zip，7 个 views.*.png 与 attempt 专属 receiptKey 一共9个互不相同的 key。所有结果写入前验证权限、身份和当前执行上下文。条件创建 If-None-Match:*；同键已有必须 hash/bytes/MIME 完全相同，禁止覆盖冲突；模型服务无 Delete/List/非 AI 路径权限（部署支持时）。先写完整八文件，再写 ≤64 KiB 最终 receipt.json（等于终态 callback 无 envelope），随后 callback。失败时必须确认 computation 和 future writes 全部停止；若 MinIO 挂掉可直接发送权威 failed；两处都挂保留 permit，异常告警。平台只访问给定键，不自报 URL 或路径；校验真实字节/格式/解码/可引用资源，成功才显示。失败/废弃清理仅已确定停止、无引用且过安全期的分配对象，receipt独立保留≥30天。用户编辑保存仍按同 logical assetId 原子替换整套 manifest，不建立用户可见历史版本。
 
-URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；可含实际引用的 STL/DAE/GLB/OBJ 等平台支持的静态视觉/碰撞 mesh 和纹理；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。采用当前平台实际验证器的文件数/大小/解压预算、mesh 范围、关节约束；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
+URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（不是仅 XML 声明 MIME=application/zip；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
 
 ## 3. Text2CAD Service：1 个接口
 
@@ -937,7 +937,7 @@ flowchart LR
 | Image legacy/callback 与 Text legacy/callback 混合 | 所有来源在同 PG global rate 窗口计数，source各独立，无双重执行 |
 | provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim | 权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环 |
 | 已授权 LLM 429、工具失败、worker/provider 崩溃、强杀 | 非真实停止不得释放；receipt fallback 或审计恢复 |
-| 中文/日文/英文 prompt，换行/tab，32000边界，非法输入/重复 JSON | 两端 checksum一致、精确幂等、无代码执行/日志泄露 |
+| 中文/日文/英文 prompt，emoji（合法 Unicode astral）、组合附标、CR/LF/tab，32000边界，非法输入/重复 JSON | 两端 checksum一致、精确幂等、无代码执行/日志泄露 |
 | GLB、URDF ZIP、有 mimic joint/GLB visual/STL collision、多关节 | 平台实际完整模型验证＋七图片、关节编辑与尺寸；错误 ZIP 和安全边界明确拒绝 |
 | ZIP错格式、缺 mesh/多 URDF根/路径穿越/超限、bad SHA/重复key | 没有不完整资产、非法键不读取，真实停止许可只释放一次 |
 | callback source spoof、浏览器直接访问、旧 attempt/跨队、其他来源 | 明确拒绝，不泄露模型/IP，不改变 PG state |
