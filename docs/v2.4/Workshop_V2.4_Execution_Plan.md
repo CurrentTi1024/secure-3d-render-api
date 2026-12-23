@@ -6,16 +6,18 @@
 - [x] 保留 V2.3，提供完整 V2.4 MD、离线 HTML、OpenAPI。
 - [x] 架构与资深后端五轮实质联合审查，逐项修订；见 review.md。
 - [x] OpenAPI 14 POST / 40 schemas / 46 examples / 10 negative cases，摘要与对象键验证通过。
-- [ ] API：九表扩展 migration、共享 PG 配额/窗口、源/工作负载身份、dispatch/claim/callback、幂等、恢复、fail-closed、真实七视角、历史兼容。
-- [ ] Render：新私网七视角 route，保留既有六视角；Windows 与 Linux 实测，再与整个平台验证。
-- [ ] Frontend：共享预览组件、视角实际可用性、滚轮/历史资产、18语言、示范一致性。
-- [ ] 真 PG/MinIO 与合成上游 HTTP 端到端：并发、BUSY、丢 ACK、重复/迟到/恶意回调、上传/重试/发布/GC、冷却及切换、验证失败不超发。
+- [x] API：九表扩展 migration、共享 PG 配额/窗口、源/工作负载身份、dispatch/claim/callback、幂等、恢复、fail-closed、真实七视角、历史兼容。
+- [x] Render：新私网七视角 route，保留既有六视角；Windows 与 Linux 实测，再与整个平台验证。
+- [x] Frontend：共享预览组件、视角实际可用性、滚轮/历史资产、18语言、示范一致性。
+- [x] 真 PG/MinIO 与合成上游 HTTP 端到端：并发、BUSY、丢 ACK、重复/迟到/恶意回调、上传/重试/发布/GC、冷却及切换、验证失败不超发。
 - [ ] 实际同事端、生产私网权限、真实多 GPU Pod、性能与灾难恢复属于外部上线门槛；不将本机 mock 当成实测同事服务。
 
+**Stage1 实际验收证据（本机隔离分支，未合并 main）**：API runtime c9e02a3ff86cf21872e1a8c87ca377031545248b、测试 13b9c9f93506cb6f1c8b91469a85bf9d0a381e5e；实测 PostgreSQL 42通过/1跳过、API单元与接口26通过/2跳过（最终集成另测），真实 HTTP+PG+MinIO callback故障注入1通过/6.54s，真实 PG+MinIO+Linux VTK模型导入/七视角/组装/迁移与完整性4通过/14.67s（无跳过）；Render 69ffd6e375e745470cd1785ab9f8bb3ec987621d，Windows 158/158，Linux Docker 1CPU/2GiB 158/158；FE f83d23dc3ceae3b76afbba9a55d0351fdcea2a54，43 units/4组浏览器测试、18 locales和live demo验证。所有测试专用容器已清理；真实 AI 同事服务、正式网关与生产配置尚未联调，callback 仍默认关闭。
+
 ## 2. Text2CAD
-- [ ] 盘点现有 text-create、worker adapter、PG/MinIO、GLB/URDF ZIP 格式与限制。
-- [ ] 独立完整 MD/HTML/OpenAPI，与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
-- [ ] 仅 Text source 的全域生成请求上限（API key 容量可配置），不加入每 Pod 单任务限制；占用到真实计算请求停止，异步 callback；实际来源认证、明确 busy/限流与异常恢复。
+- [x] 盘点现有 text-create、worker adapter、PG/MinIO、GLB/URDF ZIP 格式与限制。
+- [ ] 独立完整 MD/HTML/OpenAPI（MD/JSON候选已完成，HTML待冻结），与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
+- [x] 仅 Text source 的全域生成请求上限（API key 容量可配置），不加入每 Pod 单任务限制；占用到真实计算请求停止，异步 callback；实际来源认证、明确 busy/限流与异常恢复。
 - [ ] 联合审查 Image+Text 共享 PG/MinIO/API；是否需要迁移或字段变更须给出必要性，禁止无意义新表。
 - [ ] 审查通过才改三个仓库；运行单元、实际 PG/MinIO、模拟上游多并发、异构 GLB/URDF ZIP、Unicode prompt、旧资产兼容、浏览器验收。
 
