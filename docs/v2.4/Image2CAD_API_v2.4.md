@@ -1,9 +1,11 @@
 # Image2CAD 开发接口规范 · V2.4
-2026-12-24 ｜ HTTP API v1 ｜ 联合评审／开发候选（未切换正式服务）
+2026-12-24 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。V2.3 原稿保留；本稿仅是 V2.4 设计与联调契约，现有 V2.3 main 不代表已实现 V2.4。
 
 ## 0. V2.3 → V2.4 变更总览
+
+**设计原则：最小必要设计，生产级可靠性。** 优先复用现有架构与表结构；只引入对业务、并发一致性、安全或故障恢复有明确必要性的字段、接口及组件。每项新增复杂性必须有可验证的功能、边界和测试，不用省略异常处理来换取表面精简。
 
 | 项目 | V2.3 已验证本机实现 | V2.4 变更 |
 |---|---|---|
@@ -1456,7 +1458,16 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 | files | Artifact[] | succeeded 必填 | 精确 8 个：1 GLB＋7 PNG；键集合与平台预分配完全相等 |
 | errorCode / errorMessage | string | failed 必填 | 稳定机器码＋简洁英文；已确认计算停止、资源释放和不会继续写入 |
 
-三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。
+三个 ID 加 event 类型已经足够标识幂等事件，不额外添加 eventId 或 dispatchSeq。下表的 R、D、E 为示意；它们不映射 Pod IP。执行者 UUID 由模型端临时创建，不需要模型 PG。若有运维需要，可记录 Kubernetes Pod 名称/UID 作为诊断信息，但不成为防重授权依据。每种权威事件最多一次，终态 succeeded/failed 二选一；重复发送必须具有完全相同的规范字段，回调去重使用 PG 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。
+
+| 阶段 | requestId（job_execute_log.id） | 当前 dispatchId | executionId | 结论 |
+|---|---|---|---|---|
+| 初次分发到 A | R1 | D1 | NULL | 预占名额，尚未授权 |
+| A 明确 BUSY 或原子证实未授权后撤销 | R1 | D2（下次领取时） | NULL | D1 失效，不创建第二行 execution log |
+| B claim 成功 | R1 | D2 | E1 | 唯一获得开始权 |
+| B terminal callback | R1 | D2 | E1 | 核对三者，终态一次性释放 |
+
+如果 D1 已 claim 则不能换 D2，必须等原 D1 的权威终态；如果 D1 从未 claim，则先在 PG 原子撤销再发 D2，迟到 D1 无权开始计算。不存在合规旧 D1 计算完成但平台同时派发 D2 的情形。仅用 requestId 无法在超时后安全区分撤销 epoch；只允许断线后人工对账的设计才可省去这两项识别。
 
 #### A. claim：实际计算前的原子启动门闩
 
@@ -1769,7 +1780,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 |---|---|
 | generation_jobs | 不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。 |
 | job_execute_log | 保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。 |
-| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加，不因 BUSY/撤销清空；另可存 scope cooldown_until。各窗口有效容量建议限制 maxStarts≤1000 且设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
+| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加，不因 BUSY/撤销清空；另可存 scope cooldown_until；image_video 行存 provider_protocol 保证当前协议。各窗口有效容量建议限制 maxStarts≤1000 且设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
 
 **准确计量与 rate：** 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。
 
@@ -1818,7 +1829,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
-| Render | AI 生成不调用 Render；现有用户预览与上传/保存需要 iso 时扩展内部受保护预览渲染和 manifest，支持正交等角相机，旧 preview-six 继续兼容，逐步迁移共享预览组件。独立内部 Render API 变更另维护，不计入本14接口。 |
+| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/v1/render/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB单张限额及输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
 
 V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。
 
@@ -1826,7 +1837,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 ### 7.1 版本切换和历史资料
 
-- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持，停新 V2.3 admission、排空所有未确认执行或保留专门旧兼容通道，旧 receipt 不存在时不得继续使用旧 Worker。
+- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop 新增显式部署模式 `IMAGE_CAD_PROTOCOL=callback_v24`；未完成同事上游联调的现有部署默认 `receipt_v23`，旧 receipt adapter 仅用于旧协议，V2.4 内部路径仍按本文。共享 `job_runtime_config` image_video 行新增 provider_protocol，默认 receipt_v23；管理员仅在该类别 maxActive=0、未结束 attempt 和上传/待生成任务已清零、旧实例全部停止后，经既有 runtime/update 审核切换 protocol 并确保部署 env 与 PG 完全相符。不同模式不能在同一 source 领任务。停新 V2.3 admission、排空所有未确认执行或保留专门旧兼容通道，旧 receipt 不存在时不得继续使用旧 Worker。
 - Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。
 - 旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。
 - 发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。
