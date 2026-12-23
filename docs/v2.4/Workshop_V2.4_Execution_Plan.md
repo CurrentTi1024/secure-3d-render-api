@@ -16,14 +16,16 @@
 
 ## 2. Text2CAD
 - [x] 盘点现有 text-create、worker adapter、PG/MinIO、GLB/URDF ZIP 格式与限制。
-- [ ] 独立完整 MD/HTML/OpenAPI（MD/JSON候选已完成，HTML待冻结），与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
+- [x] 独立完整 MD/HTML/OpenAPI，与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
 - [x] 仅 Text source 的全域生成请求上限（API key 容量可配置），不加入每 Pod 单任务限制；占用到真实计算请求停止，异步 callback；实际来源认证、明确 busy/限流与异常恢复。
-- [ ] 联合审查 Image+Text 共享 PG/MinIO/API；是否需要迁移或字段变更须给出必要性，禁止无意义新表。
-- [ ] 审查通过才改三个仓库；运行单元、实际 PG/MinIO、模拟上游多并发、异构 GLB/URDF ZIP、Unicode prompt、旧资产兼容、浏览器验收。
+- [x] 联合审查 Image+Text 共享 PG/MinIO/API；是否需要迁移或字段变更须给出必要性，禁止无意义新表。
+- [x] 审查通过才改三个仓库；运行单元、实际 PG/MinIO、模拟上游多并发、异构 GLB/URDF ZIP、Unicode prompt、旧资产兼容、浏览器验收。
+
+**Stage2实际验收证据（本机隔离分支，不合并 main）**：API runtime `91f0ab04afe36e793b4cd2bafca02c85b0576698`，最终测试 `19db7f26717d3003a463e9fe1760abba73fa5d60`；真实PG回归44通过，API focused31通过/2 opt-in skip（修复前），Unicode wire回归21通过/1 opt-in skip；最终真实双来源HTTP+PG+MinIO 2通过/10.84s，覆盖两Text同时授权同worker（per-worker cap0仍允许）、shared global/source caps/rate、BUSY/429/revoke、跨来源、GLB/真实URDF ZIP及7图、schema与语义错误分离、Unicode、独立gate/rollback/migration；FE `6631e405eff514e0c32f9ae6a10b94c7e7aa9a2b` 46单元+类型/构建、18真实浏览器locale、Text实际浏览器模拟后端流程、Image及6/7、demo回归均通过；Render沿用Stage1真实GLB/URDF+7已验收，无不必要代码变更。隔离容器已清理。正式AI实际生成服务/正式身份与key容量仍外部验收，默认旧协议，禁止假报PROD。
 
 ## 3. Render Service
-- [ ] 完整实际路由及调用方盘点、独立契约 MD/HTML/OpenAPI；模型载入、几何、姿态/关节、尺寸、量测、组装、预览/编辑帧、安全响应、面数/资源/超载、错误与回退。
-- [ ] 真实架构流程与数据 schemas、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
+- [x] 完整实际路由及调用方盘点、独立契约 MD/HTML/OpenAPI；模型载入、几何、姿态/关节、尺寸、量测、组装、预览/编辑帧、安全响应、面数/资源/超载、错误与回退。
+- [ ] 真实架构流程与数据 schemas（MD/OpenAPI draft已完成，31例/6 multipart/12反例通过）、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
 - [ ] 十轮不同侧重点实质审查（契约、几何、性能、资源/负载、缓存、资产安全、网络完整性、用户交互、部署故障、最终集成）；逐项记录修订。
 - [ ] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
 - [ ] 保留 GLB 裁切/挖孔独立实验分支，未经批准不混入主线；明确降面预算与实测依据。
