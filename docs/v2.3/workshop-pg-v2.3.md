@@ -117,7 +117,7 @@ erDiagram
 JSONB file_manifest 七个必要角色 model/front/back/left/right/top/bottom；每项 {key,bytes,sha256,contentType,etag}，etag 为平台读回存储条件写入验证值，不是 provider API 必填。真实 SHA 不能以 ETag 代替。附加清单 DDL 限制合计≤1024对象、单件≤32MiB、总≤1GiB、实际 MIME/摘要字段形状，且所有键不能重复或冲突七主件；业务路径/引用/实际文件仍需验证。键必须不同；对称模型的真实图像哈希可相同。extra_files 与 assembly_dependencies 为有界结构化文件清单，应用校验独立对象键、真实 MIME/bytes/SHA、路径归属、禁止与七主文件冲突或重复；Native URDF 可 standalone，依赖、派生 GLB、proxy 同一集合。Image2CAD AI 必须恰好七件、GLB 自包含可解析；Text2CAD URDF 输出另行正式契约。尺寸32MiB 模型、单PNG8MiB 初始限制按 V2.2，20–40MiB 等提升须同步迁移约束、上传/Render/网关和性能验收。
 
 ## 2. 身份与队伍隔离
-- 官网为真实 NT/名单/默认队伍权威；JWT/授权校验交给可信的官网接口或验证适配器。Browser 提供 X-Workspace-Id 只选择权限范围，不能证明身份；默认自己队伍，多队无默认时必须选择，不猜。admin 跨队读取可以，跨队写默认为禁止（显式公共配置管理除外）；复赛报名本人官网队员身份，不能代报。
+- 官网为真实 NT/名单/默认队伍权威；JWT/授权校验交给可信的官网接口或验证适配器。Browser 提供 X-Workspace-Id 只选择权限范围，不能证明身份；默认自己队伍，多队无默认时必须选择，不猜。已验证的官方 Admin 可显式选择任一有效队伍执行读写，并记录真实 Admin NT 与目标队伍；提交前重查有效名单与官方身份。观察角色表仅防撤权竞态，不可独立授权。复赛报名仍需本人官网队员身份，不能代报。
 - 名单按 globally unique official_team_id 同步；更高 revision 替换全名单，低 revision 拒绝；相同 revision 同内容幂等、异内容冲突。停用/移除成员使下一授权失效。长读取返回前复核成员及 scope，防止撤销后的响应泄漏。
 - 所有 private SQL 以 workspace_id 限定；资产/attempt 的复合 FK 避免跨队引用；ID 无权同样不返回对象。MinIO 前缀不是授权依据，浏览器不能得到私有 key、原模型、长期可读签名 URL。
 - Image2CAD A（分割6口）和 B（内网执行/回执2口）按既定无 Token 通道，由网关和内网精确隔离；C（工作台任务6口）校验 Bearer。其他 Workshop 业务路由也必须官网授权；API→Render 的内部认证并非 A/B。不改变既定 HTTP 200 code/message/data 与 Axios error/warning。
@@ -282,7 +282,7 @@ sequenceDiagram
 | 多Pod | 4 Worker竞争、global/source/worker/starts限额、0与热调、lease接管、重复/乱序/unknown、首次终态/提前释放、不重复GPU执行。 |
 | 上传与幂等 | 同/异指纹、进程中断各阶段、fence旧回写拒绝、真实SHA/PTS/mask、input cleanup-vs-retry、同job/决定重放。 |
 | 发布与恢复 | 实际MinIO条件创建、七件缺失/乱序/不符、SHA/类型/解码、原子替换与在途读、晚到PUT隔离、GC及assembly独立快照。 |
-| 安全 | 官网真实身份/成员撤销、队伍隔离、admin跨队读、不代报、无token A/B内网边界、归属路径、archive bomb/非法依赖。 |
+| 安全 | 官网真实身份/成员撤销、队伍隔离、admin显式跨队读写、真实操作者审计、不代报、无token A/B内网边界、归属路径、archive bomb/非法依赖。 |
 | API/界面 | 统一Axios envelope、8状态分页统计、上传0、主动补位、真实六视角、直接Render、不下发模型。 |
 | 性能 | 真实service模型吞吐、K8s 4 Pod实际CPU/RAM/ephemeral-storage、PG pool/locks、RPS/P95/P99、最大输入输出、读期限与GC安全。 |
 

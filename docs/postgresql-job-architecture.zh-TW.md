@@ -188,8 +188,8 @@ robotic_workshop/robot_library/{vendor_slug}/{category_slug}/{id}/...
 - 建立穩定 `asset_id` 再收檔，以 checksum、格式、大小、解包預算和完整性做驗證，確認檔齊才提交可見狀態。PG 與 MinIO 不是同一交易；崩潰後可按同一 key 校對重取。同 execution 的資產 ID 以唯一鍵定案；初次交付使用 create-only 寫入或等效可驗證條件。檔已存在且 checksum 相同視為重播，不同則對帳，過期 collector 不得覆寫已接受的檔。只在無有效 lease 或寫入操作且達保留期後清理。驗證物件來源（限已設定上游），避免回傳 URL 擴大存取權。
 - 覆蓋只改同一 canonical key。先落短期 staging 與 write op，再以正式物件的前置條件（須在目標 MinIO 版本和 SDK 實測）執行一次覆蓋。崩潰時比對 op 識別與 checksum，決定補 PG 或待核對；不得在第一筆是否寫完未知時接收第二筆覆蓋。若目標環境無法安全防舊寫入，先關閉幾何覆蓋 feature，不能假設 PG lease 可保護 MinIO。只改尺寸不碰模型檔；覆蓋幾何後原六視角標 stale，不誤顯。
 - 工作區 assets 路徑不整批加生命週期過期規則。只清已確認無使用的廢棄／失敗 staging 與完成寫入的短期 staging；正式資產軟刪除保留。組裝引用當前模型檔，不提供歷史幾何快照。Robot Library 下架不再選，新載入的舊組裝仍可讀。
-- `/tasks?teamId=...`、`/models?teamId=...`、`/editor?teamId=...` 為明確隊伍定位，省略時由後端從可信官網身份取自身隊伍；無隊管理員先選隊。不信任瀏覽器提供的隊伍／角色，明確指定不存在或未授權不得回退到本人隊。一般成員不得越隊；管理員跨隊只讀，記錄操作者、隊伍和動作；API 所有資產、影像、組裝引用含隊伍範圍。`/library` 是共用。
-- 瀏覽器 API 只用 `POST /api/{feature}/v1/{function}`；JSON `{code,message,data}`，圖片成功才使用原始二進位。Axios HTTP 錯誤顯示 error；HTTP 200 且非零 code 顯示後端英文 warning；受保護的模型 bytes 不交瀏覽器。跨隊快取 key 必須含作用中的隊伍；切隊取消舊請求，不將舊結果套到新頁。
+- `/tasks?teamId=...`、`/models?teamId=...`、`/editor?teamId=...` 為明確隊伍定位，省略時由後端從可信官網身份取自身隊伍；無隊管理員先選隊。不信任瀏覽器提供的隊伍／角色，明確指定不存在或未授權不得回退到本人隊。一般成員不得越隊；經驗證官方 Admin 顯式選定有效隊伍可跨隊讀寫，記錄真實操作者、隊伍和動作，不得代報；API 所有資產、影像、組裝引用含隊伍範圍。`/library` 是共用。
+- 瀏覽器 API 只用 `POST /api/v1/{feature}/{function}`；JSON `{code,message,data}`，圖片成功才使用原始二進位。Axios HTTP 錯誤顯示 error；HTTP 200 且非零 code 顯示後端英文 warning；受保護的模型 bytes 不交瀏覽器。跨隊快取 key 必須含作用中的隊伍；切隊取消舊請求，不將舊結果套到新頁。
 
 ## 7. SQLAlchemy、asyncpg 與 Alembic
 
@@ -210,7 +210,7 @@ robotic_workshop/robot_library/{vendor_slug}/{category_slug}/{id}/...
 |---|---|---|
 | 1 API Schema | Alembic baseline/expand，SQLAlchemy async 接線。測全新庫、現有資料庫 dry-run、資料映射、升級與舊版可讀；測試 schema 真跑 PG。 | 不切流量；保持舊程式可跑，不破壞舊資料。 |
 | 2 API Job Worker | 領取、限流、lease/fence、送單冪等與對帳、交付判斷、收檔、監控。多進程真 PG＋MinIO 先打 stub 的逾時、回調亂序、Pod crash 和窗口競態。 | admission=0；停止新送，保留舊結果的查詢與交付。 |
-| 3 Web + config | 具版本 POST、Axios、隊伍範圍、唯讀跨隊、共用 CRUD、待確認 badge、六視角與決策。Chrome 測深連結、切隊、多分頁、重整和後端未授權。 | 保持舊版同入口；關閉新前端或退回上一個可相容映像。 |
+| 3 Web + config | 具版本 POST、Axios、隊伍範圍、Admin 顯式跨隊讀寫、不代報、共用 CRUD、待確認 badge、六視角與決策。Chrome 測深連結、切隊、多分頁、重整和後端未授權。 | 保持舊版同入口；關閉新前端或退回上一個可相容映像。 |
 | 4 Render | 清楚分開互動 POST 與 AI 交付，禁止從生成 Worker 依賴 Render。量測互動 p95、503、CPU/memory；用實際 GLB／URDF 和並發重畫。 | 保留相容接口到新上游契約驗證完成；不以增加 Render Job 補救。 |
 | 5 串接放行 | 鎖定三 repo 的測試 SHA；真 PG＋MinIO＋Render＋新上游 POST＋SSO 的 staging E2E、峰值與故障恢復；校驗數據、追蹤與三 repo CI。 | 停止合併或切換；按實際失敗類型回到上一階段。 |
 | 6 Git | 每個 repo 用新分支、列 30 項 code review 證據；新分支 push，再透過 PR 合入各 repo 預設分支。若遠端是 `main`，以 `main` 為準，不另造 `master`。 | 不在未驗證時 merge；不能把「無已知阻擋缺陷」說成「零 bug」。 |
@@ -234,7 +234,7 @@ robotic_workshop/robot_library/{vendor_slug}/{category_slug}/{id}/...
 | 01 | 不同賽事相同隊號無碰撞：用複合鍵做 seed 測試。 |
 | 02 | 無 teamId 自動用自身隊伍；無隊的管理員先選隊。 |
 | 03 | 有 teamId 而未授權時拒絕，不能 fallback 或洩漏模型存在。 |
-| 04 | 通過官方驗權的管理員只跨隊讀取，寫入由後端拒絕。 |
+| 04 | 通過官方驗權的管理員可顯式跨隊讀寫；復賽報名僅本人有效隊員資格，不能代報。 |
 | 05 | 切隊後舊請求／舊快取不能覆蓋新隊畫面。 |
 | 06 | DB 及服務均阻擋 Execution 與資產跨 workspace 引用。 |
 | 07 | 組裝不接受他隊私有資產，測試正常共用庫及既有下架／軟刪引用。 |

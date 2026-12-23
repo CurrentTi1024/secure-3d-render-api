@@ -62,7 +62,7 @@ ScopedAssemblySources 要求注入可信的 workspace 授權查核並綁定同�
 robot.zip；尚無正規隊伍匯入對外路由。共用庫直接讀原始 URDF／ZIP／7z，
 不以 render.glb 取代關節來源。庫 rig metadata 驗證私有 manifest 所定摘要，
 隊伍 rig metadata 必須經已注入的內部 Render rig 操作求得；兩者均和原始素材
-SHA-256 綁定。現階段仍不掛正式 HTTP，不提供 admin 因可跨隊唯讀即替別隊組裝。
+SHA-256 綁定。現階段仍不掛正式 HTTP，此早期路由未掛載正式 HTTP；V2.3 的經官網驗證 Admin 顯式跨隊編輯政策另見 workshop-platform-api-v2.3.md，禁止代報。
 
 ### 私有匯入與隔離 HTTP
 

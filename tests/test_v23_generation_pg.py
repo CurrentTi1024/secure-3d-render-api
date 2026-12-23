@@ -165,7 +165,7 @@ async def seed(db, team, actor):
             c,
             "UPDATE workshop.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10",
         )
-    return Scope(team, actor, "TEST-" + str(team), True)
+    return Scope(team, actor, "TEST-" + str(team), True, member_verified=True)
 
 
 async def due_now(db, jid):
@@ -221,6 +221,8 @@ def test_real_pg_http_generation_lifecycle():
                 can_read=True,
                 can_edit=True,
                 is_admin=False,
+                explicit_workspace=False,
+                owns_active_team=True,
             )
 
         app = FastAPI()
@@ -313,7 +315,11 @@ def test_real_pg_http_generation_lifecycle():
                 async def revoked():
                     return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)
 
-                admin = Scope(s.workspace_id, "NT-admin", s.team_id, False, True)
+                from workshop_api.v23_roster_sync import audit_official_admin_observation
+
+                async with db.transaction() as c:
+                    await audit_official_admin_observation(c, "NT-admin", True)
+                admin = Scope(s.workspace_id, "NT-admin", s.team_id, True, True, True, False)
                 with pytest.raises(HTTPException) as deny:
                     await service.preview(admin, jid, 1, "front", reauthorize=revoked)
                 assert deny.value.status_code == 403
@@ -384,6 +390,106 @@ def test_real_pg_http_generation_lifecycle():
                 assert provider.execute_count == 2
         finally:
             await cleanup(db, teams)
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_real_pg_admin_generation_delegation():
+    """Real PG + in-memory storage + synthetic provider; no external authority."""
+    async def scenario():
+        from uuid import UUID
+
+        from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
+
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = [uuid4(), uuid4()]
+        owner = await seed(db, teams[0], "owner")
+        other = await seed(db, teams[1], "other")
+        actor = "admin-" + uuid4().hex[:10]
+        claims = {
+            "admin": OfficialClaims(actor, True, ()),
+            "owner": OfficialClaims("owner", False, (owner.team_id,), owner.team_id),
+            "other": OfficialClaims("other", False, (other.team_id,), other.team_id),
+            "judge": OfficialClaims("judge", False, ()),
+        }
+
+        async def verify(token):
+            return claims.get(token)
+
+        identity = OfficialIdentityAdapter(db, verify)
+        store = MemoryStore()
+        svc = GenerationV23Service(db, store, text_enabled=True)
+        app = FastAPI()
+        app.include_router(generation_v23_router(svc, identity.resolve))
+        provider = FakeProvider(store)
+        image = GenerationV23Worker(svc, provider, scope="image_video")
+        text_worker = GenerationV23Worker(svc, provider, scope="text")
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                async def call(path, payload=None, *, token="admin", target=teams[0], code=200, files=None):
+                    headers = {"Authorization": f"Bearer {token}"}
+                    if target is not None:
+                        headers["X-Workspace-Id"] = str(target)
+                    resp = await client.post("/api/v1/job/" + path, json=payload, files=files, headers=headers)
+                    assert resp.status_code == code, (path, resp.text)
+                    return resp
+
+                payload = {"requestId": str(uuid4()), "name": "AdminText", "prompt": "A clamp"}
+                await call("text-create", payload, target=None, code=422)
+                await call("text-create", payload, token="other", code=403)
+                await call("text-create", payload, token="judge", code=403)
+                created = (await call("text-create", payload)).json()["data"]
+                tjid = UUID(created["jobId"])
+                assert (await call("text-create", payload)).json()["data"] == created
+                await call("detail", {"jobId": created["jobId"]}, target=teams[1], code=404)
+                await call("detail", {"jobId": created["jobId"]}, token="owner")
+                provider.next = "failed"
+                assert await text_worker.tick()
+                await due_now(db, tjid)
+                assert await text_worker.tick()
+                assert (await attempt(db, tjid))["state"] == "failed"
+                retry = {"jobId": str(tjid), "requestId": str(uuid4()), "expectedAttemptNo": 1}
+                retried = (await call("retry", retry)).json()["data"]
+                assert retried["attemptNo"] == 2
+                assert (await call("retry", retry)).json()["data"] == retried
+                raw = png((2, 2), "RGB")
+                mask = base64.b64encode(png((2, 2), "L")).decode()
+                files = [
+                    ("requestId", (None, str(uuid4()))), ("name", (None, "AdminImage")),
+                    ("sourceType", (None, "image")), ("mediaSha256", (None, hashlib.sha256(raw).hexdigest())),
+                    ("selection", (None, json.dumps({"width": 2, "height": 2, "maskBase64": mask}), "application/json")),
+                    ("file", ("source.png", raw, "image/png")),
+                ]
+                created_img = (await call("create", files=files)).json()["data"]
+                ijid = UUID(created_img["jobId"])
+                provider.next = "succeeded"
+                assert await image.tick()
+                await due_now(db, ijid)
+                assert await image.tick()
+                assert (await attempt(db, ijid))["state"] == "succeeded"
+                assert (await call("preview", {"jobId": str(ijid), "attemptNo": 1, "view": "front"})).headers["content-type"] == "image/png"
+                decision = {"jobId": str(ijid), "attemptNo": 1, "requestId": str(uuid4()), "action": "save"}
+                saved = (await call("decide", decision)).json()["data"]
+                assert saved["state"] == "saved"
+                async with db.transaction() as c:
+                    j = await row(c, "SELECT workspace_id,created_by FROM workshop.generation_jobs WHERE id=:id", id=ijid)
+                    assert j == {"workspace_id": teams[0], "created_by": actor}
+                    asset = await row(c, "SELECT workspace_id,created_by,decided_by,model_key FROM workshop.assets WHERE id=CAST(:id AS uuid)", id=saved["assetId"])
+                    assert asset["workspace_id"] == teams[0] and asset["created_by"] == asset["decided_by"] == actor
+                    assert asset["model_key"].startswith(f"robotic_workshop/3d_workbench/{owner.team_id}/")
+                    retry_actor = await row(c, "SELECT requested_by FROM workshop.job_execute_log WHERE job_id=:id AND attempt_no=2", id=tjid)
+                    assert retry_actor["requested_by"] == actor
+                claims["admin"] = OfficialClaims(actor, False, ())
+                await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
+                claims["admin"] = OfficialClaims(actor, True, ())
+                async with db.transaction() as c:
+                    await run(c, "UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id", id=teams[0])
+                await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
+        finally:
+            await cleanup(db, teams)
+            async with db.transaction() as c:
+                await run(c, "DELETE FROM workshop.workspace_role_grants WHERE nt=:nt", nt=actor)
             await db.dispose()
 
     asyncio.run(scenario())

@@ -178,7 +178,8 @@ def test_v23_platform_disposable():
                 assert ctx["activeWorkspaceId"] == str(ids[0]) and ctx["permissions"]["canEdit"]
                 await call("access/context", {}, scope=ids[1], code=403)
                 admin = await call("access/context", {}, token="admin", scope=ids[0])
-                assert admin["permissions"]["canRead"] and not admin["permissions"]["canEdit"]
+                assert admin["permissions"]["canRead"] and admin["permissions"]["canEdit"]
+                assert not admin["permissions"]["canSubmitRegistration"]
                 await call("access/context", {}, token="bad", code=401)
                 conf = []
                 for group in ("vendor", "category"):
@@ -926,6 +927,49 @@ def test_v23_platform_disposable():
                     },
                     token="bob",
                 )
+                # Explicit cross-team admin can import, inspect, frame, rename,
+                # save and delete models without impersonating target membership.
+                denied = {**form, "name": "NoImplicitTarget", "requestId": str(uuid4())}
+                await call("asset/import", token="admin", files=f, data=denied, code=403)
+                delegated = await call(
+                    "asset/import", token="admin", scope=ids[1], files=f,
+                    data={**form, "name": "AdminTarget", "requestId": str(uuid4())},
+                )
+                assert render.display_scopes[-1] == str(ids[1])
+                await call("asset/detail", {"assetId": delegated["id"]}, token="admin", scope=ids[0], code=404)
+                await call("asset/detail", {"assetId": delegated["id"]}, token="alice", code=404)
+                opened = await call("editor/open", {"assetId": delegated["id"]}, token="admin", scope=ids[1])
+                assert opened["editable"] is True
+                await call("editor/frame", {"frameSeq": 1, "scene": opened["scene"], "view": "front"}, token="admin", scope=ids[1])
+                rename = await call(
+                    "asset/rename", {"assetId": delegated["id"], "name": "AdminRenamed",
+                    "expectedRevision": 0, "requestId": str(uuid4())}, token="admin", scope=ids[1],
+                )
+                reopened = await call("editor/open", {"assetId": delegated["id"]}, token="admin", scope=ids[1])
+                reopened["scene"]["instances"][0]["dimensionsMm"] = [120, 80, 50]
+                revised = await call(
+                    "editor/save", {"kind": "single", "id": delegated["id"],
+                    "expectedRevision": rename["revision"], "requestId": str(uuid4()), "scene": reopened["scene"]},
+                    token="admin", scope=ids[1],
+                )
+                await call(
+                    "asset/delete", {"assetId": delegated["id"], "expectedRevision": revised["revision"], "requestId": str(uuid4())},
+                    token="admin", scope=ids[1],
+                )
+                async with db.transaction() as s:
+                    actual = (await s.execute(text("""
+                        SELECT workspace_id,created_by,last_mutation_actor,deleted_at,model_key
+                        FROM workshop.assets WHERE id=CAST(:id AS uuid)
+                    """), {"id": delegated["id"]})).mappings().one()
+                    assert actual["workspace_id"] == ids[1] and actual["created_by"] == "admin"
+                    assert actual["last_mutation_actor"] == "admin" and actual["deleted_at"] is not None
+                    assert actual["model_key"].startswith("robotic_workshop/3d_workbench/ops/")
+                    assert await s.scalar(text("""
+                        SELECT requested_by FROM workshop.asset_write_ops
+                        WHERE asset_id=CAST(:id AS uuid) AND state='done'
+                    """), {"id": delegated["id"]}) == "admin"
+                    await s.execute(text("UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id"), {"id": ids[1]})
+                await call("access/context", {}, token="admin", scope=ids[1], code=403)
         finally:
             await storage.aclose()
             clean = sdk_client(**settings)

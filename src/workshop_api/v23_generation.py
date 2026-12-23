@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
+from .v23_platform.identity import has_current_admin_observation
 
 VIEWS = ("front", "back", "left", "right", "top", "bottom")
 PHASES = (
@@ -55,6 +56,8 @@ class Scope:
     team_id: str
     can_edit: bool
     is_admin: bool = False
+    explicit_workspace: bool = False
+    member_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -185,14 +188,17 @@ class GenerationV23Service:
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
             raise err(404, "Workspace not found.")
-        member = scope.actor in r["member_nt"]
-        if (
-            write
-            and (not member or not scope.can_edit)
-            or not write
-            and not (member or scope.is_admin)
-        ):
+        if write and not scope.can_edit:
             raise err(403, "Workspace access is not permitted.")
+        if scope.member_verified and scope.actor in r["member_nt"]:
+            return
+        if (
+            scope.is_admin is True
+            and scope.explicit_workspace
+            and await has_current_admin_observation(conn, scope.actor, lock=write)
+        ):
+            return
+        raise err(403, "Workspace access is not permitted.")
 
     async def reserve_upload(self, scope, meta: UploadMeta):
         owner = uuid4()

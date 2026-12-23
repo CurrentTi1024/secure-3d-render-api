@@ -19,7 +19,7 @@ workspace UUID。正式應用未掛載 HTTP 路由。
 
 用 generation_editor_scope 與可信的 VerifiedEditor 提供者明確掛載 `generation_review_router`，不是正式設定。
 `POST /api/generation/v1/decision?teamId=...`，不帶隊伍時用自己的預設隊伍；
-帶隊伍也只能寫入確認具有編輯資格的預設隊伍。跨隊伍管理權只可讀，不能決策。傳入 `jobId`、`expectedAttempt`、`action`
+帶隊伍也只能寫入確認具有編輯資格的預設隊伍。此早期規則已由 V2.3 明確 Admin 跨隊讀寫且禁止代報的使用者要求取代；舊路由不掛載正式服務。傳入 `jobId`、`expectedAttempt`、`action`
 （`save` 或 `discard`），可選 `scaleXYZ` 三個正數。成功回傳
 `data.assetId / assetState / scaleXYZ`。沿用 code/message/data 格式，
 除未驗證身分為 HTTP 401 外，業務拒絕在 HTTP 200 回非零 code。
