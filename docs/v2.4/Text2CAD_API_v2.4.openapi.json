@@ -2156,6 +2156,30 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -2504,6 +2528,35 @@
                     "const": []
                   }
                 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "sourceType": {
+                  "const": "text"
+                }
+              },
+              "required": [
+                "sourceType"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "not": {
+                    "enum": [
+                      "uploading",
+                      "upload_failed"
+                    ]
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "inputExpiresAt"
+                ]
               }
             }
           }
