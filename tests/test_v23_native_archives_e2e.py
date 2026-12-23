@@ -25,6 +25,7 @@ from PIL import Image
 from psycopg import sql
 from psycopg.rows import dict_row
 from sqlalchemy.engine import make_url
+
 from workshop_api.db import V23Database
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.v23_app import create_v23_app, identity_dependency

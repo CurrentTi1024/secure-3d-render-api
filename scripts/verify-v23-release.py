@@ -11,8 +11,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import uuid4
+from xml.etree import ElementTree
 
 import psycopg
 from psycopg import sql
@@ -43,10 +45,37 @@ TESTS = (
 )
 
 
-def run(env):
-    if env.get("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1" and env.get(
-        "WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST"
-    ) != "1":
+V24_TESTS = (
+    "tests/test_v24_callback_core_unit.py",
+    "tests/test_v24_worker_real_io.py",
+    "tests/test_v24_text_callback_source.py",
+    "tests/test_v24_text_real_io.py",
+    "tests/test_v24_iso_contract.py",
+    "tests/test_v24_iso_schema_pg.py",
+    "tests/test_v24_editor_input.py",
+    "tests/test_v24_render_strict_transport.py",
+    "tests/test_v24_render_stage3_e2e.py",
+    "tests/test_v24_metadata_contract.py",
+    "tests/test_v24_upload_boundary.py",
+    "tests/test_v24_platform_stage4_e2e.py",
+    "tests/test_v24_role_watermark_pg.py",
+)
+
+
+def run(env, *, v24=False):
+    if v24:
+        # A V2.4 release never silently skips seven-view, actual ingress or retry fences.
+        env.update(
+            WORKSHOP_V24_TEST_SEVEN_VIEWS="1",
+            WORKSHOP_RENDER_V24_STRICT="1",
+            WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST="1",
+            WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST="1",
+        )
+
+    if (
+        env.get("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1"
+        and env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") != "1"
+    ):
         raise RuntimeError("Retry fault injection requires the real integrity test gate.")
     missing = [name for name in NEEDED if not env.get(name)]
     if missing:
@@ -93,26 +122,59 @@ def run(env):
                 PYTHONDONTWRITEBYTECODE="1",
                 PYTHONIOENCODING="utf-8",
             )
-            tests = TESTS + (
-                ("tests/test_render_ingress_real.py",)
-                if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"
-                else ()
-            )
-            result = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *tests],
-                cwd=ROOT,
-                env=env,
-                timeout=600,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            print(result.stdout.encode(sys.stdout.encoding or "utf-8", errors="backslashreplace").decode(sys.stdout.encoding or "utf-8"))
-            if result.returncode or re.search(r"\b[1-9][0-9]* skipped\b", result.stdout):
-                raise RuntimeError(
-                    "V2.3 release verification failed or skipped required tests."
+            tests = (
+                TESTS
+                + (V24_TESTS if v24 else ())
+                + (
+                    ("tests/test_render_ingress_real.py",)
+                    if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"
+                    else ()
                 )
+            )
+            # Machine-readable counts are authoritative. A missing/empty report,
+            # skip, or failed test is a failed gate rather than a green workflow.
+            with TemporaryDirectory(prefix="workshop-release-report-") as tmp:
+                report = Path(tmp) / "pytest.xml"
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "pytest",
+                        "-q",
+                        "-rs",
+                        "-p",
+                        "no:cacheprovider",
+                        f"--junitxml={report}",
+                        *tests,
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    timeout=900 if v24 else 600,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                for stream in (result.stdout, result.stderr):
+                    print(
+                        stream.encode(
+                            sys.stdout.encoding or "utf-8", errors="backslashreplace"
+                        ).decode(sys.stdout.encoding or "utf-8")
+                    )
+                if result.returncode or not report.is_file():
+                    raise RuntimeError("Release verification failed or produced no report.")
+                cases = ElementTree.parse(report).findall(".//testcase")
+                if (
+                    not cases
+                    or any(
+                        case.find(tag) is not None
+                        for case in cases
+                        for tag in ("failure", "error", "skipped")
+                    )
+                    or re.search(r"\b[1-9][0-9]* skipped\b", result.stdout)
+                ):
+                    raise RuntimeError("Release verification failed or skipped required tests.")
+                print(f"Release gate: {len(cases)} cases; zero failures, errors or skips.")
         finally:
             # Never remove the configured root database or a database created by someone else.
             for name in names:
