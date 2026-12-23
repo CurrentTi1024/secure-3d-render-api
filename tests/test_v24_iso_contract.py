@@ -6,11 +6,13 @@ import io
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from PIL import Image
 
 from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
+from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import RenderRobotUploadValidator
 from workshop_api.v23_generation import make_summary
@@ -132,3 +134,69 @@ def test_write_set_seven_distinct_objects():
     assert len(set(store.keys)) == 8
     assert available_views(manifest, keys) == list(PREVIEW_VIEWS)
     assert extras == []
+
+
+def test_private_preview_uses_canonical_render_wire_contract():
+    raw = b"glTF" + bytes(16)
+    data = dict(
+        views=png_views(PREVIEW_VIEWS),
+        approximate=False,
+        originalTriangles=12,
+        renderedTriangles=12,
+        dimensionsMm=[10, 20, 30],
+    )
+
+    def reply(request):
+        assert str(request.url) == "http://render.test/api/v1/render/preview-views"
+        assert request.method == "POST"
+        assert request.headers["Authorization"].startswith("Bearer ")
+        body = request.read()
+        assert b"X-Render-Asset-Sha256:" in body
+        assert b"X-Render-Asset-Bytes: 20" in body
+        assert b"interactionProxy" in body
+        return httpx.Response(200, json={"code": 0, "message": "Success", "data": data})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        render = PostRenderClient(
+            client,
+            origin="http://render.test",
+            token="test-token-of-at-least-24-characters",
+            canonical=True,
+        )
+        assert render.call("preview-views", {"asset": raw}, interactionProxy=True) == data
+
+
+def test_legacy_iso_preview_404_before_object_read():
+    from contextlib import asynccontextmanager
+
+    from workshop_api.v23_generation import GenerationV23Service
+
+    class DB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield None
+
+    class NeverRead:
+        async def get(self, *args):
+            pytest.fail("A nonexistent legacy ISO must not be fetched")
+
+    keys, manifest = manifests(ORTHOGONAL_VIEWS)
+
+    class Service(GenerationV23Service):
+        async def check_scope(self, *args, **kwargs):
+            pass
+
+        async def get_view(self, *args):
+            return dict(
+                attempt_no=1,
+                phase="pending_review",
+                deleted_at=None,
+                file_manifest=manifest,
+                preview_keys=keys,
+                revision=0,
+                bucket="bucket",
+            )
+
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(Service(DB(), NeverRead()).preview(None, uuid4(), 1, "iso"))
+    assert err.value.status_code == 404
