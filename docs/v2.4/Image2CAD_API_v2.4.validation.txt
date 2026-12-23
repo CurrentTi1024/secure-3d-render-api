@@ -1,0 +1,5 @@
+V2.4 contract candidate (not deployed).
+Validated JSON Schema Draft 2020-12: 14 POST routes, 40 component schemas, 46 request/response examples, five negative schema tests, exact immutable request SHA256, 8 distinct result keys (1 GLB + 7 PNG), distinct receipt key.
+Unaffected 6 interactive API sections equal V2.3 Markdown.
+Offline HTML includes two sequence diagrams and state transition/architecture visualization.
+No runtime code/PG migration, GPU execution, or real upstream integration tests were performed for V2.4; design review and implementation acceptance remain pending.
