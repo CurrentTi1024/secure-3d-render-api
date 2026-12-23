@@ -200,3 +200,21 @@ def test_legacy_iso_preview_404_before_object_read():
     with pytest.raises(HTTPException) as err:
         asyncio.run(Service(DB(), NeverRead()).preview(None, uuid4(), 1, "iso"))
     assert err.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "mode,size,color",
+    [
+        ("RGBA", (511, 360), (1, 2, 3, 255)),
+        ("RGBA", (512, 360), (1, 2, 3, 0)),
+        ("RGB", (512, 360), (1, 2, 3)),
+    ],
+)
+def test_new_editor_rejects_invalid_native_preview(mode, size, color):
+    buf = io.BytesIO()
+    Image.new(mode, size, color).save(buf, format="PNG")
+    views = png_views(PREVIEW_VIEWS)
+    views["iso"] = base64.b64encode(buf.getvalue()).decode()
+    with pytest.raises(HTTPException) as raised:
+        _views({"views": views}, PREVIEW_VIEWS)
+    assert raised.value.status_code == 502

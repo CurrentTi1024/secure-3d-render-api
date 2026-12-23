@@ -22,6 +22,7 @@ from workshop_api.robot_library_import import (
     InvalidRobotUpload,
     RenderRobotUploadValidator,
     _detect,
+    verify_catalog_png,
 )
 
 from .creation import (
@@ -195,7 +196,12 @@ def _views(data, view_names=VIEWS):
         for png in result.values():
             if len(png) > PNG_LIMIT:
                 raise ValueError
-            _png(png, False)
+            if view_names == PREVIEW_VIEWS:
+                # The protected Render seven-view route produces native 512x360
+                # RGBA previews; never commit a malformed/empty private response.
+                verify_catalog_png(png)
+            else:
+                _png(png, False)
         return result
     except (KeyError, TypeError, ValueError):
         failure(502, "The rendering service returned invalid previews.")
