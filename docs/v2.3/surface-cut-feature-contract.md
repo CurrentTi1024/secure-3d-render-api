@@ -81,3 +81,50 @@ The API never locks PG during object or native HTTP IO. A per-process bounded tw
 ## Verification (local disposable only)
 
 Ruff check src/tests; 26 targeted contract tests; actual composed PG/MinIO/Render and full baseline release suite. See test_v23_composed_e2e.py with WORKSHOP_GLBCUT_E2E=1 and test_surface_cut_contract.py; actual loopback services required. Branch release runner includes the 26 transport/validation/cancellation tests; enable WORKSHOP_GLBCUT_E2E=1 against matching study Render for feature-specific real IO. Additional migration test validates 0003 -> 0004 -> 0003 -> 0004 preserving pre-existing workspace row. Uses synthetic box only, no company's data. Final 2026-12-23 actual results: 26/26 contract tests in 1.14s; 46/46 targeted real IO and PG schema tests in 41.71s; 55/55 baseline release gates in 100.88s. The final targeted suite asserts exact same derived digest for front versus ISO, different original/derived RGB pixels in ISO, concurrent same-request apply with one committed revision, stale/cancelled/peer/cross-team/expired/superseded intents, injected pre-commit 503 leaving original authoritative revision unchanged, expiry GC, old and new MinIO SHA, and immutable saved assembly pins. Actual final Chromium production build with separately provisioned synthetic fixture confirmed paired PNG review, no model downloads, 17 authenticated POST requests, 12 to 20 faces and revision 0 to 1. Both fixture runs cleaned up. See surface-cut-api-verification-20261223.json for exact run context.
+
+## Additional independent review: protected raster framing (2026-12-23)
+
+Pillow verify/load alone accepted a syntactically valid PNG with arbitrary bytes
+after IEND, PNG text metadata, and extraneous data after the IDAT zlib stream.
+The paired cut endpoint would forward those unchanged. A derived six-view set
+could likewise be stored before later authenticated preview delivery. Reject both
+paths before recording a preview receipt or uploading a candidate manifest.
+
+The dedicated cut transport now accepts only the exact fresh, noninterlaced
+8-bit RGB/RGBA raster emitted by VTK/Pillow: IHDR, contiguous nonempty IDAT chunks,
+IEND at the exact file end; canonical base64, per-chunk CRC and maximum 128
+chunks, exact expected dimensions (1000x700 paired PNG and 512x360 saved six),
+bounded zlib decompression to the expected filtered raster, valid row filters,
+single complete zlib stream, no unused/trailing compressed bytes and no
+ancillary chunks. Existing 3 MiB individual, 3.5 MiB paired and 5 MiB private JSON
+limits remain. Original accepted PNG bytes are unchanged; malformed images return
+HTTP 502. Both actual client and injected client output is rechecked. Expensive
+PNG decoding and derivative hashing remain in the bounded native-call thread.
+For apply, all six PNGs are checked before the first candidate object write;
+a rejected renderer response marks the claimed operation failed without publishing.
+
+This prevents obvious non-raster payloads and metadata transport, not malicious
+pixel steganography or a compromised Render process. The feature remains disabled.
+Any new renderer encoder adding legitimate optional chunks or changing dimensions
+must be reviewed and tested before expanding this strict contract. Existing non-cut
+PNG APIs are unchanged; their policy should be audited separately. No private
+geometry or real company infrastructure was used in this review.
+
+### API route convention reconciliation (not a migration)
+
+Main's V2.3 public boundary, platform route CSV, Image2CAD V2.3 contract,
+Axios base URL, private Render V2.3 client, and cut feature all use
+/api/v1/{module}/{function}. The older docs/postgresql-job-architecture.zh-TW.md
+still specifies /api/{feature}/v1/{function} as the user's rule. The V2.3
+implementation-verification document line 77 asserts later approval of the
+new ordering; this independent review could not locate an explicit later user
+message verifying that assertion. This feature therefore preserves the currently
+published, mutually consistent route contract and does not add alternate aliases.
+Reconcile the final required path convention with the owner before changing it.
+If migration is requested: inventory public platform, upstream and private routes,
+freeze a route matrix and OpenAPI, coordinate API boundary, Axios base/path
+builder, producer and Render clients, ingress/SSO allowlists and all contract
+tests as a synchronized deployment. Use a short, explicitly approved gateway
+compatibility window if needed, with canonical endpoint telemetry; remove it
+only after clients are upgraded. Do not duplicate API implementations or mix
+different route versions silently.

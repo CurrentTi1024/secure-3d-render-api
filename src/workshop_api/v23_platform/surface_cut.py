@@ -16,7 +16,7 @@ from sqlalchemy import text
 from workshop_api.render_response import validate_render_data
 
 from .creation import base_root
-from .editor import ASSET_NS, MIME, _id, _views, _write_set, display_stats
+from .editor import ASSET_NS, MIME, _id, _write_set, display_stats
 from .identity import Principal, fresh_identity, recheck_workspace, require_workspace
 from .metadata import (
     Body,
@@ -28,7 +28,14 @@ from .metadata import (
     lock_names,
     success,
 )
-from .surface_cut_transport import ALGORITHM, MAX_GLB, SHA, validate_cut_data, vec
+from .surface_cut_transport import (
+    ALGORITHM,
+    MAX_GLB,
+    SHA,
+    decode_surface_views,
+    validate_cut_data,
+    vec,
+)
 
 
 class CutTarget(Body):
@@ -172,22 +179,24 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
         return await get_verified(storage, row["bucket"], desc, content_type=MIME["glb"])
 
     async def cut(action, raw, **options):
-        value = await native_call(
-            lambda: renderer.surface_cut(action, raw, **options), limiter=threads
-        )
-        # Revalidate injected clients as well as the concrete HTTP transport.
-        if action == "surface-cut-derive":
-            if (
-                type(value) is not bytes
-                or not 20 <= len(value) <= MAX_GLB
-                or value[:4] != b"glTF"
-                or int.from_bytes(value[4:8], "little") != 2
-                or int.from_bytes(value[8:12], "little") != len(value)
-                or hashlib.sha256(value).hexdigest() != options["expectedDerivedSha256"]
-            ):
-                failure(502, "The rendering service returned an invalid derivative.")
-            return value
-        return validate_cut_data(action, value, options)
+        def call_and_validate():
+            value = renderer.surface_cut(action, raw, **options)
+            # Revalidate injected clients as well as the concrete HTTP transport.
+            # PNG decode and model hashing must remain off the API event loop.
+            if action == "surface-cut-derive":
+                if (
+                    type(value) is not bytes
+                    or not 20 <= len(value) <= MAX_GLB
+                    or value[:4] != b"glTF"
+                    or int.from_bytes(value[4:8], "little") != 2
+                    or int.from_bytes(value[8:12], "little") != len(value)
+                    or hashlib.sha256(value).hexdigest() != options["expectedDerivedSha256"]
+                ):
+                    failure(502, "The rendering service returned an invalid derivative.")
+                return value
+            return validate_cut_data(action, value, options)
+
+        return await native_call(call_and_validate, limiter=threads)
 
     @router.post("/surface-cut-capability")
     async def capability(body: CutTarget, request: Request, p: Principal = Depends(reader)):
@@ -497,7 +506,9 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 stats = display_stats(display)
                 if stats["approximate"] or stats["originalTriangles"] != faces:
                     failure(502, "The derivative could not be rendered exactly.")
-                views = _views(display)
+                views = await native_call(
+                    lambda: decode_surface_views(display), limiter=threads
+                )
                 meta = {
                     **(current["dimensions"] or {}),
                     **stats,

@@ -8,13 +8,18 @@ import json
 import random
 import struct
 import threading
+import zlib
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
 from anyio import CapacityLimiter
-from fastapi import HTTPException
-from PIL import Image
+from fastapi import HTTPException, Request
+from fastapi.testclient import TestClient
+from PIL import Image, PngImagePlugin
 from pydantic import ValidationError
 
 from workshop_api.render_client_v1 import PostRenderClient
@@ -280,3 +285,315 @@ def test_native_call_cancellation_waits_for_real_thread():
             await task
 
     asyncio.run(scenario())
+
+
+def _chunk(kind, payload):
+    return (
+        struct.pack(">I", len(payload))
+        + kind
+        + payload
+        + struct.pack(">I", zlib.crc32(kind + payload))
+    )
+
+
+def _rgba_render_like(size):
+    """Match the renderer's fresh PIL RGB(A) PNG writer settings."""
+    f = io.BytesIO()
+    raw = random.Random(123).randbytes(size[0] * size[1] * 4)
+    Image.frombytes("RGBA", size, raw).save(f, "PNG", compress_level=2)
+    return f.getvalue()
+
+
+def _png_polyglot(size, attack):
+    f = io.BytesIO()
+    im = Image.new("RGB", size)
+    im.save(f, "PNG")
+    raw = f.getvalue()
+    payload = b"glTF secret model payload"
+    if attack == "trailing":
+        return raw + payload
+    if attack == "crc":
+        return raw[:-1] + bytes([raw[-1] ^ 1])
+    if attack in ("text", "compressed-text", "international-text"):
+        f = io.BytesIO()
+        info = PngImagePlugin.PngInfo()
+        if attack == "international-text":
+            info.add_itxt("payload", payload.decode(), zip=True)
+        else:
+            info.add_text("payload", payload.decode(), zip=attack == "compressed-text")
+        im.save(f, "PNG", pnginfo=info)
+        return f.getvalue()
+    header = raw[:33]
+    raster = bytes((size[0] * 3 + 1) * size[1])
+    compressed = zlib.compress(raster)
+    if attack == "idat-trailing":
+        compressed += payload
+    elif attack == "idat-second-stream":
+        compressed += zlib.compress(payload)
+    elif attack == "idat-inflate":
+        compressed = zlib.compress(raster + bytes(1024 * 1024))
+    elif attack == "idat-truncated":
+        compressed = compressed[:-4]
+    elif attack == "invalid-filter":
+        compressed = zlib.compress(b"\x05" + raster[1:])
+    elif attack == "excess-chunks":
+        return (
+            header
+            + b"".join(_chunk(b"IDAT", bytes([x])) for x in compressed)
+            + _chunk(b"IEND", b"")
+        )
+    else:
+        raise AssertionError(attack)
+    return header + _chunk(b"IDAT", compressed) + _chunk(b"IEND", b"")
+
+
+@pytest.mark.parametrize("key", ["previewPng", "sourcePreviewPng"])
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "trailing",
+        "crc",
+        "text",
+        "compressed-text",
+        "international-text",
+        "idat-trailing",
+        "idat-second-stream",
+        "idat-inflate",
+        "idat-truncated",
+        "invalid-filter",
+        "excess-chunks",
+    ],
+)
+def test_pair_rejects_non_raster_payload(key, attack):
+    src, _, opts, data = fixture()
+    malformed = base64.b64encode(_png_polyglot((1000, 700), attack)).decode()
+    with pytest.raises(HTTPException) as error:
+        client(lambda req: response({**data, key: malformed})).surface_cut(
+            "surface-cut-preview", src, **opts
+        )
+    assert error.value.status_code == 502
+
+
+def test_render_like_multichunk_rgba_and_ordinary_rgb_preserved():
+    from workshop_api.v23_platform.surface_cut_transport import decode_png
+
+    size = (1000, 700)
+    raw = _rgba_render_like(size)
+    assert raw.count(b"IDAT") > 1
+    assert decode_png(base64.b64encode(raw).decode(), size) == raw
+    image = png("black", size)
+    assert decode_png(image, size) == base64.b64decode(image)
+
+
+@pytest.mark.parametrize("attack", ["trailing", "text", "idat-trailing", "idat-inflate", "crc"])
+def test_derivative_six_rejects_invalid_preview_before_storage(attack):
+    from workshop_api.v23_platform.metadata import VIEWS
+    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+
+    size = (512, 360)
+    raw = _rgba_render_like(size)
+    encoded = base64.b64encode(raw).decode()
+    views = {name: encoded for name in VIEWS}
+    assert decode_surface_views({"views": views}) == {name: raw for name in VIEWS}
+    views["bottom"] = base64.b64encode(_png_polyglot(size, attack)).decode()
+    with pytest.raises(HTTPException) as error:
+        decode_surface_views({"views": views})
+    assert error.value.status_code == 502
+
+
+def test_derivative_six_rejects_extra_missing_wrong_dimension():
+    from workshop_api.v23_platform.metadata import VIEWS
+    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+
+    image = png("black", (512, 360))
+    views = {name: image for name in VIEWS}
+    for malformed in (
+        {**views, "extra": image},
+        {k: v for k, v in views.items() if k != "bottom"},
+        {**views, "bottom": png("black", (1000, 700))},
+    ):
+        with pytest.raises(HTTPException):
+            decode_surface_views({"views": malformed})
+
+
+@pytest.mark.parametrize("route", ["preview", "apply"])
+def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
+    """Exercise the actual public ASGI route/envelope with synthetic DB/storage doubles."""
+    from workshop_api.v23_app import create_v23_app
+    from workshop_api.v23_platform import surface_cut as cut
+    from workshop_api.v23_platform.identity import Principal
+    from workshop_api.v23_platform.metadata import VIEWS
+
+    source, derived, opts, data = fixture()
+    actor, team, workspace, asset = "tester", "T001", uuid4(), uuid4()
+    p = Principal(actor, False, workspace, team, True, True, (team,), ())
+    preview_id = uuid4()
+    row = {
+        "id": asset,
+        "kind": "single",
+        "format": "glb",
+        "source": "upload",
+        "editable": True,
+        "published_ref": None,
+        "assembly_dependencies": [],
+        "extra_files": [],
+        "joint_preset": {},
+        "scale_xyz": [1, 1, 1],
+        "bucket": "test-bucket",
+        "model_key": f"robotic_workshop/3d_workbench/{team}/2026/12/23/assets/{asset}/model.glb",
+        "dimensions": {},
+        "revision": 0,
+    }
+    row["file_manifest"] = {"model": {"key": row["model_key"], "sha256": opts["sourceSha256"]}}
+    intent = {
+        "source_sha": opts["sourceSha256"],
+        "derived_sha": data["derivedSha256"],
+        "recipe": {k: v for k, v in opts.items() if k != "view"},
+        "result_faces": data["resultFaces"],
+    }
+    database_calls = []
+
+    class Query:
+        def __init__(self, value):
+            self.value = value
+
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return self.value
+
+    class DB:
+        async def check_schema(self):
+            pass
+
+        async def dispose(self):
+            pass
+
+        @asynccontextmanager
+        async def transaction(self):
+            yield self
+
+        async def execute(self, query, params):
+            statement = str(query)
+            database_calls.append(statement.strip())
+            if "SELECT * FROM workshop.asset_write_ops" in statement:
+                return Query(None)
+            if "SELECT * FROM workshop.surface_cut_intents" in statement:
+                return Query(intent)
+            return Query(None)
+
+        async def scalar(self, query, params):
+            statement = str(query)
+            database_calls.append(statement.strip())
+            if "SELECT EXISTS" in statement:
+                return False
+            if "UPDATE workshop.asset_write_ops" in statement:
+                return uuid4()
+            raise AssertionError(statement)
+
+    class Identity:
+        async def resolve(self, request: Request):
+            return p
+
+        async def resolve_fresh(self, request: Request):
+            return p
+
+    class Renderer:
+        def surface_cut(self, action, raw, **options):
+            assert raw == source
+            if action == "surface-cut-derive":
+                return derived
+            assert action == "surface-cut-preview"
+            hidden = base64.b64encode(_png_polyglot((1000, 700), "trailing")).decode()
+            return {**data, "sourcePreviewPng": hidden}
+
+        def call(self, action, files, **options):
+            assert action == "preview-six"
+            assert files["asset"] == derived
+            assert options["interactionProxy"]
+            views = {name: png("black", (512, 360)) for name in VIEWS}
+            hidden = _png_polyglot((512, 360), "text")
+            views["bottom"] = base64.b64encode(hidden).decode()
+            return {
+                "views": views,
+                "approximate": False,
+                "originalTriangles": data["resultFaces"],
+                "renderedTriangles": data["resultFaces"],
+                "dimensionsMm": [100, 100, 100],
+            }
+
+    async def asset_row(*args, **kwargs):
+        return row
+
+    async def no_op(*args, **kwargs):
+        pass
+
+    async def get_source(*args, **kwargs):
+        return source
+
+    storage_calls = []
+
+    async def forbidden_write(*args, **kwargs):
+        storage_calls.append("unexpected write")
+        raise AssertionError("Rejected raster must never be written")
+
+    monkeypatch.setattr(cut, "asset_row", asset_row)
+    monkeypatch.setattr(cut, "lock_names", no_op)
+    monkeypatch.setattr(cut, "recheck_workspace", no_op)
+    monkeypatch.setattr(cut, "get_verified", get_source)
+    monkeypatch.setattr(cut, "_write_set", forbidden_write)
+    db, identity = DB(), Identity()
+    router = cut.create_surface_cut_router(
+        db, identity, SimpleNamespace(bucket=row["bucket"]), Renderer(), enabled=True
+    )
+    app = create_v23_app(db, origin="http://127.0.0.1", identity=identity, routers=[router])
+    target = {"assetId": str(asset), "expectedRevision": 0}
+    body = (
+        {**target, **{k: opts[k] for k in ("view", "cutterMinM", "cutterMaxM")}}
+        if route == "preview"
+        else {**target, "previewId": str(preview_id), "requestId": str(uuid4())}
+    )
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            f"/api/v1/editor/surface-cut-{route}",
+            json=body,
+            headers={"Authorization": "Bearer test-token"},
+        )
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == 502
+    assert response.json()["data"] is None
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "glTF" not in response.text
+    assert storage_calls == []
+    if route == "preview":
+        assert not any("INSERT INTO workshop.surface_cut_intents" in q for q in database_calls)
+    else:
+        assert any("INSERT INTO workshop.asset_write_ops" in q for q in database_calls)
+        assert any("SET state='failed'" in q for q in database_calls)
+        assert not any("UPDATE workshop.assets" in q for q in database_calls)
+
+
+def test_noncanonical_base64_padding_bits_rejected():
+    from workshop_api.v23_platform.surface_cut_transport import decode_png
+
+    value = next(v for v in (png("black"), png("red"), png("white")) if v.endswith("="))
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    i = -3 if value.endswith("==") else -2
+    index = alphabet.index(value[i])
+    altered = value[:i] + alphabet[index + 1] + value[i + 1 :]
+    assert base64.b64decode(altered, validate=True) == base64.b64decode(value, validate=True)
+    with pytest.raises(HTTPException):
+        decode_png(altered, (1000, 700))
+
+
+def test_real_vtk_golden_pair_is_preserved():
+    from workshop_api.v23_platform.surface_cut_transport import decode_png
+
+    root = Path(__file__).parent / "fixtures" / "surface-cut-png-golden"
+    before, after = [
+        (root / f"shallow-iso-{view}.png").read_bytes() for view in ("before", "after")
+    ]
+    assert before != after
+    assert decode_png(base64.b64encode(before).decode(), (1000, 700)) == before
+    assert decode_png(base64.b64encode(after).decode(), (1000, 700)) == after
