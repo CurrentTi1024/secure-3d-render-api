@@ -40,10 +40,15 @@ TESTS = (
     "tests/test_v23_display_contract.py",
     "tests/test_surface_cut_contract.py",
     "tests/test_render_request_integrity.py",
+    "tests/test_render_integrity_retry.py",
 )
 
 
 def run(env):
+    if env.get("WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST") == "1" and env.get(
+        "WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST"
+    ) != "1":
+        raise RuntimeError("Retry fault injection requires the real integrity test gate.")
     missing = [name for name in NEEDED if not env.get(name)]
     if missing:
         raise RuntimeError("Missing test configuration: " + ", ".join(missing))
@@ -87,17 +92,24 @@ def run(env):
                 WORKSHOP_PLATFORM_TEST_S3_KEY=env["WORKSHOP_V23_TEST_S3_USER"],
                 WORKSHOP_PLATFORM_TEST_S3_SECRET=env["WORKSHOP_V23_TEST_S3_PASSWORD"],
                 PYTHONDONTWRITEBYTECODE="1",
+                PYTHONIOENCODING="utf-8",
+            )
+            tests = TESTS + (
+                ("tests/test_render_ingress_real.py",)
+                if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"
+                else ()
             )
             result = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *TESTS],
+                [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *tests],
                 cwd=ROOT,
                 env=env,
                 timeout=600,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 errors="replace",
             )
-            print(result.stdout)
+            print(result.stdout.encode(sys.stdout.encoding or "utf-8", errors="backslashreplace").decode(sys.stdout.encoding or "utf-8"))
             if result.returncode or re.search(r"\b[1-9][0-9]* skipped\b", result.stdout):
                 raise RuntimeError(
                     "V2.3 release verification failed or skipped required tests."

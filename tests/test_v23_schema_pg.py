@@ -56,6 +56,7 @@ def alembic(dsn, *args, ok=True):
         **os.environ,
         "WORKSHOP_MIGRATION_DATABASE_URL": dsn,
         "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT": "1",
+        "PYTHONIOENCODING": "utf-8",
     }
     env.pop("WORKSHOP_DATABASE_CA_FILE", None)
     result = subprocess.run(
@@ -64,6 +65,7 @@ def alembic(dsn, *args, ok=True):
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     if ok:

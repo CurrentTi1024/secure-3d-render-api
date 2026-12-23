@@ -1,8 +1,12 @@
 """Staged, opt-in API client for the private synchronous Render HTTP contract."""
 
 import json
+import math
+from contextlib import contextmanager
+from time import monotonic, sleep
 
 import httpx
+from anyio import from_thread
 from fastapi import HTTPException
 
 from .render_request import verified_render_parts
@@ -62,6 +66,70 @@ def _bounded_body(response, limit):
         raise invalid_render()
     return body
 
+
+_INTEGRITY_RETRY_ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "resize", "export", "urdf"})
+_INTEGRITY_DELAY = 1.0
+_MIN_RETRY_BUDGET = 0.25
+
+
+def _unique_json_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate private response field.")
+    return result
+
+
+def _precompute_integrity_rejection(response):
+    """Only the explicit, authenticated private Render rejection can be retried."""
+    if (
+        response.status_code != 503
+        or response.headers.get_list("x-render-reject-reason") != ["asset-integrity"]
+        or response.headers.get_list("retry-after") != ["1"]
+        or media_type(response) != "application/json"
+    ):
+        return False
+    try:
+        body = json.loads(_bounded_body(response, _ERROR_LIMIT), object_pairs_hook=_unique_json_object)
+    except (HTTPException, httpx.HTTPError, ValueError, RecursionError):
+        return False
+    return (
+        isinstance(body, dict)
+        and set(body) == {"code", "message", "data"}
+        and type(body["code"]) is int
+        and body["code"] == 503
+        and body["message"] == "Asset transfer integrity check failed"
+        and body["data"] is None
+    )
+
+
+def _check_retry_cancelled():
+    # Production V2.3 uses AnyIO worker threads. Cooperatively stop before
+    # a new native request if the caller's active cancel scope was cancelled.
+    try:
+        from_thread.check_cancelled()
+    except RuntimeError:
+        # Direct synchronous integrations or asyncio.to_thread do not have
+        # an AnyIO token. Existing admission ownership still remains held.
+        pass
+
+
+def _retry_deadline(original, started):
+    # HTTPX has per-phase/inactivity limits, not a hard wall-clock deadline.
+    # Do not admit an extra attempt without both finite read/write budgets.
+    values = (original.read, original.write)
+    if any(v is None or not math.isfinite(v) or v <= 0 for v in values):
+        return None
+    return started + min(values)
+
+
+def _residual_timeout(original, remaining):
+    def clamp(value):
+        return remaining if value is None else min(value, remaining)
+
+    return httpx.Timeout(
+        connect=clamp(original.connect), pool=clamp(original.pool),
+        read=clamp(original.read), write=clamp(original.write),
+    )
 
 def unavailable(response=None):
     retry = response.headers.get("Retry-After", "") if response is not None else ""
@@ -133,7 +201,40 @@ class PostRenderClient:
 
         return call_surface_cut(self._client, self._origin, self._headers, action, raw, options)
 
-    def call(self, action, files=None, **options):
+    @contextmanager
+    def _stream_with_integrity_retry(self, method, url, request_body, *, eligible):
+        started = monotonic()
+        args = {
+            "headers": self._headers,
+            "follow_redirects": False,
+            **request_body,
+        }
+        with self._client.stream(method, url, **args) as first:
+            if not eligible or not _precompute_integrity_rejection(first):
+                yield first
+                return
+            deadline = _retry_deadline(self._client.timeout, started)
+            if deadline is None or deadline - monotonic() <= _INTEGRITY_DELAY + _MIN_RETRY_BUDGET:
+                yield first
+                return
+
+        # Receiver disposed the first rejected request before compute. Closing
+        # the response also releases its connection before the one permitted retry.
+        _check_retry_cancelled()
+        sleep(_INTEGRITY_DELAY)
+        _check_retry_cancelled()
+        remaining = deadline - monotonic()
+        if remaining < _MIN_RETRY_BUDGET:
+            yield first
+            return
+        # New multipart framing, same options and immutable original asset bytes.
+        # Never retry this second response regardless of its status.
+        with self._client.stream(
+            method, url, **args, timeout=_residual_timeout(self._client.timeout, remaining)
+        ) as second:
+            yield second
+
+    def call(self, action, files=None, *, allow_integrity_retry=True, **options):
         if action not in _ACTIONS:
             raise ValueError("Unknown Render action.")
         url = (
@@ -154,12 +255,14 @@ class PostRenderClient:
             else {"json": options}
         )
         try:
-            with self._client.stream(
-                method,
-                url,
-                headers=self._headers,
-                follow_redirects=False,
-                **({} if method == "GET" else request_body),
+            with self._stream_with_integrity_retry(
+                method, url, {} if method == "GET" else request_body,
+                eligible=(
+                    allow_integrity_retry is True
+                    and self._canonical
+                    and bool(files)
+                    and action in _INTEGRITY_RETRY_ACTIONS
+                ),
             ) as response:
                 if response.status_code == 413:
                     raise HTTPException(413, "The scene exceeds the rendering input limit.")
