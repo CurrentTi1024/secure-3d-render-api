@@ -87,6 +87,9 @@ def test_private_preview_and_derive_digest_bound():
         assert req.method == "POST"
         assert req.headers["authorization"] == "Bearer " + "x" * 30
         assert b'name="file"' in req.content and b'name="options"' in req.content
+        from test_render_request_integrity import wire_parts
+
+        wire_parts(req, {"file": source})
         if req.url.path.endswith("preview"):
             return response(data)
         assert req.url.path.endswith("derive")

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from workshop_api.render_client_v1 import _bounded_body, unavailable
+from workshop_api.render_request import verified_render_parts
 from workshop_api.render_response import invalid_render, media_type, validate_binary
 
 from .metadata import VIEWS
@@ -204,7 +205,8 @@ def validate_cut_data(action, payload, options):
 def call_surface_cut(client, origin, headers, action, raw, options):
     if action not in ACTIONS or not 0 < len(raw) <= MAX_GLB:
         raise ValueError("Invalid surface-cut request.")
-    if hashlib.sha256(raw).hexdigest() != options["sourceSha256"]:
+    parts = verified_render_parts({"file": raw}, content_type="model/gltf-binary")
+    if parts["file"][3]["X-Render-Asset-Sha256"] != options["sourceSha256"]:
         raise invalid_render()
     try:
         with client.stream(
@@ -213,7 +215,7 @@ def call_surface_cut(client, origin, headers, action, raw, options):
             headers=headers,
             follow_redirects=False,
             data={"options": json.dumps(options, allow_nan=False)},
-            files={"file": ("part.glb", raw, "model/gltf-binary")},
+            files=parts,
         ) as response:
             if response.status_code == 404:
                 raise HTTPException(404, "Surface editing is unavailable.")
