@@ -649,9 +649,11 @@ def test_v24_real_callback_http_and_storage():
                     **os.environ,
                     "WORKSHOP_MIGRATION_DATABASE_URL": dsn,
                     "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT": "1",
+                    "PYTHONIOENCODING": "utf-8",
                 },
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             assert migration.returncode == 0, migration.stdout + migration.stderr
@@ -668,9 +670,11 @@ def test_v24_real_callback_http_and_storage():
                     **os.environ,
                     "WORKSHOP_MIGRATION_DATABASE_URL": dsn,
                     "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT": "1",
+                    "PYTHONIOENCODING": "utf-8",
                 },
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             assert (
@@ -697,9 +701,11 @@ def test_v24_real_callback_http_and_storage():
                         **os.environ,
                         "WORKSHOP_MIGRATION_DATABASE_URL": dsn,
                         "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT": "1",
+                        "PYTHONIOENCODING": "utf-8",
                     },
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=60,
                 )
                 assert (
