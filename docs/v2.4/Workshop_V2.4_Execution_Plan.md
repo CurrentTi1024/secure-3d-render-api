@@ -30,7 +30,7 @@
 - [ ] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
 - [ ] 保留 GLB 裁切/挖孔独立实验分支，未经批准不混入主线；明确降面预算与实测依据。
 
-**Stage3当前证据（本机隔离分支）**：10轮设计评审最终GO c833646e / OpenAPI11a2538 / review54636de / HTML a21ab9b，schema31例+6 nested+23反例+5额外正例通过。真实代码候选 API b531605ee49d04b7dc4e42940617e895e04af851（含 editor、transport strict、flag0兼容、QA tests）、Render 0de9be9a8244cedc310a18b0d3792e920a786b5c（174 Windows、Ruff、真实OSMesa llvmpipe启动）、FE 9e1786b94cb347f92aa719de84accf6cec4891d8（48单测、构建、18实际语言、Chromium实际故障注入/精确画面/量测/七图/15组视觉截图）。真实PG16+MinIO+CPU VTK Docker集成6/6：精确/选中/距离/真实错误/源及目标CAS/历史receipt/独立pins/rollback；原生归档+composed+PG平台+Image/Text实际HTTP回调5/5；容器已清理。G5当前正在单独复现实验4副本/资源性能，G6正式外部仍未测；未合并main。
+**Stage3当前证据（本机隔离分支）**：10轮设计评审最终GO c833646e / OpenAPI11a2538 / review54636de / HTML a21ab9b，schema31例+6 nested+23反例+5额外正例通过。真实代码候选 API b531605ee49d04b7dc4e42940617e895e04af851（含 editor、transport strict、flag0兼容、QA tests）、Render 0de9be9a8244cedc310a18b0d3792e920a786b5c（174 Windows、Ruff、真实OSMesa llvmpipe启动）、FE 9e1786b94cb347f92aa719de84accf6cec4891d8（48单测、构建、18实际语言、Chromium实际故障注入/精确画面/量测/七图/15组视觉截图）。真实PG16+MinIO+CPU VTK Docker集成6/6：精确/选中/距离/真实错误/源及目标CAS/历史receipt/独立pins/rollback；原生归档+composed+PG平台+Image/Text实际HTTP回调5/5；容器已清理。G5实际同负载复现：4 replicas ×1CPU/1GiB/inflight1，1,996,570原面→983,040显示面，冷启动6.66–7.32s；1RPS/60s 60/60, p50/p95 1067/1444ms, CPU63.09core-s，零busy；2RPS/90s 177/180有效图、3受控503，成功1.954 RPS，p50/p95 1223/1856ms，CPU209.262core-s，无OOM/其它HTTP或连接错误。cgroup峰1024MiB（触限无内存余量），RSS峰837.36MiB。1GiB不可视作安全生产余量，建议申请2GiB并在目标生产条件重新压测；2RPS仍非零拒绝，不能宣称SLA或2GiB提速。G6正式外部未测；未合并main。
 
 ## 4. 其余 Workshop API
 - [x] 盘点所有业务路由并排除前三文档，涵盖工作台/组别/权限、我的模型、导入、保存覆盖、软删除、Robot Library、common config、参赛选择、工作台统计、运维、共享 binary。
