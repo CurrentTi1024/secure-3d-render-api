@@ -17,20 +17,20 @@
 ### 1.1 模块定位与职责
 Workshop Browser：Canvas 2D 展示 PNG/图层、交互即时反馈（移动、旋转/缩放的预览过渡）、选中与关联显示；不持有任何真实 GLB/URDF、STL、mesh、顶点或 proxy GLB。
 Workshop API：官网权限/队伍隔离、任务与资产 manifest、MinIO读取校验、加载规范场景及 pass-bytes private render，坐标/关节/尺寸验证，返回受保护结果；保存覆盖通过 PG CAS。
-Render Service：接收受保护资产二进制和可信选项，验证/解析 GLB 或扩展 URDF/ZIP 依赖，计算 FK、变换、投影与 VTK offscreen raster；图像层与 cell picking/distance；不直接连接 PG/MinIO、不储存用户会话。Native 渲染固定线程，具有限额/预览锁。
+Render Service：接收受保护资产二进制和可信选项，验证/解析 GLB 或扩展 URDF/ZIP 依赖，计算 FK、变换、投影与 VTK offscreen raster；图像层与 cell picking/distance；不连接 PG 或主资产 MinIO、不储存用户会话；可选私网 derivative cache（默认关闭）使用独立 cache bucket/最小权限凭据，不得读主资产桶。Native 渲染固定线程，具有限额/预览锁。
 ### 1.2 HTTP、路径与调用通道
 
 | 通道 | 调用关系 | Path | 身份 |
 |---|---|---|---|
-| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私网固定 HTTPS origin；独立 WORKER_TOKEN 服务 bearer；不透传浏览器 token |
+| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私网固定 HTTPS origin；独立 WORKER_TOKEN 服务 bearer（24..512可见ASCII）；不透传浏览器 token |
 | C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 仅官网 Bearer token；可选 workspace scope |
 | H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
 
-POST 所有业务参数在 body，无 query 路径参数透出内部 key。R 只允许 Workshop 服务身份进入、NetworkPolicy/网关 exact path、TLS验证，Render token 由 Secret 管理且不进日志/浏览器。不得公开 R/H 任何路由。C 统一 Axios，一个 verified workspace 安全边界；Admin 可以按有效目标队伍授权编辑，不能代报名。身份与当前 revision 在外部 Render/MinIO 读写后再次验证，旧 frame 或已撤销权限不得作为新的结果返回（已传输的 bytes 不可撤销）。
+POST 所有业务参数在 body，R 与 C 拒绝任何 query string（HTTP400），无内部 key 作为路径参数。R 只允许 Workshop 服务身份进入、NetworkPolicy/网关 exact path、TLS验证，Render token 由 Secret 管理且不进日志/浏览器。不得公开 R/H 任何路由。C 统一 Axios，一个 verified workspace 安全边界；Admin 可以按有效目标队伍授权编辑，不能代报名。身份与当前 revision 在外部 Render/MinIO 读写后再次验证，旧 frame 或已撤销权限不得作为新的结果返回（已传输的 bytes 不可撤销）。
 ### 1.3 序列化／完整性／幂等
-JSON UTF-8、lowerCamelCase、禁止 NaN/Infinity/重复 JSON key/未知字段等；有限数字单位明确，拒绝不正的比例与非法坐标。R 除 local demo 的 JSON 外使用 multipart/form-data：Content-Length 必填、identity content encoding，禁 chunked，资产部分名为独立 ASCII alias；options 是单一 JSON 字符串字段，不是多个字段。每个 asset part 必须包含 `X-Render-Asset-Bytes`（正整数）与 `X-Render-Asset-SHA256`（lowercase SHA256 ≥精确文件 bytes）。既有 API 正常发送；新部署应要求 RENDER_REQUIRE_ASSET_INTEGRITY=1，旧临时兼容才允许省略两头。全体 multipart body 声明与实收、part parse size 与 spool read、part bytes SHA 三层一致；任何失败在 native compute 前拒绝 HTTP503 + X-Render-Reject-Reason: asset-integrity、Retry-After:1。API 仅对此确证未计算的 503 允许一次有界重送完全相同 bytes；未知 timeout/socket reset 不无条件重复。诊断环境选配 synthetic body hash/sequence，仅数字指标，不记录实际模型、ID、token、digest 值。Frame 用 frameSeq 表示客户端新旧请求，不是资源授权 ID；不持久化 frame。保存使用 requestId + assetId + expectedRevision + 规范指纹实现 CAS/幂等。
+JSON UTF-8、lowerCamelCase，拒绝重复 key、非法孤立 surrogate（包括转义）、NaN/Infinity或非有限 exponent；语法/UTF8/Unicode scalar损坏 HTTP400，结构正确但未知字段/非法数值为业务422；有限数字单位明确，拒绝不正的比例与非法坐标。R 除 local demo 的 JSON 外使用 multipart/form-data：Content-Length 必填、identity content encoding，禁 chunked，资产部分名为独立 ASCII alias；options 是单一 JSON 字符串字段，不是多个字段。每个 asset part 必须包含 `X-Render-Asset-Bytes`（正整数）与 `X-Render-Asset-SHA256`（lowercase SHA256 ≥精确文件 bytes）。既有 API 正常发送；新部署应要求 RENDER_REQUIRE_ASSET_INTEGRITY=1，旧临时兼容才允许省略两头。全体 multipart body 声明与实收、part parse size 与 spool read、part bytes SHA 三层一致；必需完整性头缺失或格式错误为业务422；声明总字节不符413，body慢408，断开400；仅已解析 part spool/声明 size/hash 实际不一致在 native compute 前拒绝 HTTP503 + X-Render-Reject-Reason: asset-integrity、Retry-After:1。API 仅对此确证未计算的 503 允许一次有界重送完全相同 bytes；未知 timeout/socket reset 不无条件重复。诊断环境选配 synthetic body hash/sequence，仅数字指标，不记录实际模型、ID、token、digest 值。Frame 用 frameSeq 表示客户端新旧请求，不是资源授权 ID；不持久化 frame。保存使用 requestId + assetId + expectedRevision + 规范指纹实现 CAS/幂等。
 ### 1.4 统一响应、HTTP和 Axios
-成功 JSON：HTTP200 `{"code":0,"message":"OK","data":{...}}`（R）或 `message:"Success"`（Workshop C），失败 HTTP200 非0 code + 英文 message + data:null；真实 transport 401/404/405/413/408/429/503、解析语法400等另有边界。浏览器 axios：HTTP 错误 error；HTTP200 nonzero warning 原英文。R inspect/rig/frame/preview 返回 JSON；resize/export/urdf/demo 成功 raw GLB `Content-Type:model/gltf-binary`，只供 C 后端，不可浏览器下载；失败 JSON；C open/frame/save 全 JSON，画布图 PNG base64 而非 GLB。响应 no-store/nosniff；服务端严格检验 MIME、长度、数据和输出 shape。仅私有 Render diagnostics 能见协议 detail，日志无敏感路径/模型。
+成功 JSON：HTTP200 `{"code":0,"message":"OK","data":{...}}`（R）或 `message:"Success"`（Workshop C），失败 HTTP200 非0 code + 英文 message + data:null；R transport 401/404/405/413/408/429/503（真实语法损坏400；旧 multipart/options parser 将 malformed syntax 返回业务422，V2.4按明确分类修正并回归）；C权限403/资源404按统一业务错误，gateway transport独立。浏览器 axios：HTTP 错误 error；HTTP200 nonzero warning 原英文。R inspect/rig/frame/preview 返回 JSON；resize/export/urdf/demo 成功 raw GLB `Content-Type:model/gltf-binary`，只供 C 后端，不可浏览器下载；失败 JSON；C open/frame/save 全 JSON，画布图 PNG base64 而非 GLB。响应 no-store/nosniff；服务端严格检验 MIME、长度、数据和输出 shape。仅私有 Render diagnostics 能见协议 detail，日志无敏感路径/模型。
 ### 1.5 资源、并发与超时预算（当前实测门槛）
 
 | 项目 | 当前值/约束 |
@@ -41,7 +41,7 @@ JSON UTF-8、lowerCamelCase、禁止 NaN/Infinity/重复 JSON key/未知字段�
 | exact GLB 单源/场景 | 1,000,000 / 1,500,000 triangle instances；原始几何精确 pick/measure/export |
 | display GLB 单源/场景原始 | 1,500,000 / 3,000,000；最终显示 triangle instances≤1,000,000；>1M静态源目标≤750k |
 | 纹理 | 场景 decoded pixel 实际上限 32,000,000（重复实例计入） |
-| URDF | 现有 loader 文件/解包/mesh限额、关节FK；默认 native links 不降面；实验动态link LOD仍关闭 |
+| URDF | 原始扩展URDF/ZIP/未加密不分卷7z≤32MiB，≤256条目/展开≤64MiB，唯一扩展URDF；本地依赖 STL/OBJ/DAE/PLY/内嵌GLB 等依据实际loader支持，无路径逃逸/外部资源；关节FK；默认 native links 不降面；实验动态link LOD仍关闭 |
 | 预览图片 | 固定512×360，透明 RGBA PNG，6/7 views；总 JSON response≤8 MiB |
 | editor frame | 1000×700；总 JSON response≤12 MiB；最多 image+background+layer |
 | inspect/rig | JSON response≤43 MiB / 8 MiB，inspect optional proxy 私网 |
@@ -55,7 +55,7 @@ Render repo docs/v23-four-pod-capacity.md：Linux llvmpipe 4 replicas 每个1CPU
 估算 RPS = 75组×同时活跃比例×每组活跃编辑人员×每人权威渲染请求/s（合并后）。如 2%×1×0.5=0.75 RPS；5%×1×0.5=1.875 RPS；实测1RPS无拒绝，2RPS不足。容量公式：实可用总核数×目标CPU利用率/平均每成功请求core·sec，1RPS场景实测1.186 core·s/成功，4核×0.6/1.186≈2.02理论，0.4 request核理论0.20；端到端实测仅1RPS无拒绝，不能用理论替代实测。推荐单Pod1CPU request与≥1GiB，dense场景可评估2GiB，申请实测更高 guaranteed CPU 而非只增 limit；不得把四个 limit=1CPU当成总保证4CPU。记实际 cgroup CPU usage delta、memory.peak、process peak RSS、spool peak和图像质量。
 ### 1.7 坐标、真实 URDF FK 与量测
 GLB Y-up（+X右、+Y上、+Z前）、URDF ROS Z-up 映射(x,y,z)→(x,z,-y)，只做一次。内部 mesh m，API按 mm；Euler XYZ 使用 degrees，Render转 radians 后计算 4×4 齐次矩阵。URDF links描述几何与父子参考系，joint origin xyz/rpy、axis、limit及 mimic；支持 fixed/revolute/continuous/prismatic。URDF rig controls、jointPreset、C/R joints 的 wire 数值均为原生 SI：revolute/continuous 用 rad，prismatic 用 m；前端 JointControl 仅显示 deg/mm 并作双向换算，避免服务端重复换算。mimic按 multiplier/offset约束，不能随意作为独立 slider。FK: T_world(child)=T_world(parent)·T_origin·T_motion(q)；装配附件 T_world= T_parent · T_link · T_local（局部 pose），父子无环必须真实 parent link。
-量测：正交相机和画布归一化点 (x,y) ∈[0,1]，转 VTK 像素(x·W,H-y·H)；vtkCellPicker在当前 exact scene 的 frontmost cell求交，选中 id/link；两点欧氏距离 `sqrt((x2-x1)^2+...)*1000` mm，四舍五入3位。点不命中逻辑422，两点都命中才返回距离。不能从简化 proxy 或 Canvas像素偏移反推真实长度。Front-end线和距离标签为2D overlay，server distance authority，必须使用同一相机、scene/revision、frameSeq。
+量测：正交相机和画布归一化点 (x,y) ∈[0,1]，转 VTK 像素(x·W,H-y·H)；vtkCellPicker在当前 exact scene 的 frontmost cell求交，选中 id/link；两点欧氏距离 `sqrt((x2-x1)^2+...)*1000` mm，四舍五入3位。点不命中逻辑422，两点都命中才返回距离。不能从简化 proxy 或 Canvas像素偏移反推真实长度。Front-end线和距离标签为2D overlay，server distance authority，必须精确使用显示帧返回的实际 camera span（非零）和 center、view/orbit azimuth/elevation，及同一 scene/revision/frameSeq；不得把初始 auto span=0 传给 exact picker，因为 proxy bounds 与 exact bounds 可能不同。未持有有效当前权威相机、已经修改 scene/camera 或 frame陈旧时不得量测，先请求新的显示帧。
 
 ## 2. 完整状态与渲染技术链路
 ### 2.1 编辑器调用时序
@@ -114,7 +114,7 @@ Display LOD 不降低存储源、不更改权威几何，按每个完整可见�
 ### 2.3 Canvas 2D 与防闪回
 Render 每次返回同一相机下整景 PNG；若 selected 且可见，额外 background（隐藏所选实例）和 layer（仅所选实例），前端使用 Canvas2D 合成。拖移/旋转预览是基于图层的临时变换，不宣称真实遮挡或精确3D；提交最新姿态后服务端最终图像覆盖。客户端 monotonic frameSeq＋当前 scene/camera hash/选中状态：仅在仍对应当前状态且最新请求时应用 response；中间旧图层不得复位拖移位置。pick/measure 请求使用同一场景与相机，测量模式时蓝线+距离标签保留直到取消或状态变化，不因图刷新消失。图像 base64 解码后及时释放 object URLs；未加载、失败、超时显示明确提示，不展示虚假结果；临时 UI 不回传/缓存 GLB。浏览器应 coalesce、debounce、最多1个权威 frame请求在途，保留最新待发送请求；CPU资源有限时 backpressure 提示选择小场景。
 ### 2.4 持久化、安全与故障边界
-Render 不拥有 存储、权限、任务队列，不接受 MinIO URL/secret；Workshop 从 PG manifest 明确授权、按 bucket/key/sha/bytes/type读取、校验后用私网 multipart。来源 revision/assembly pin 必须保留；保存组合记录实例和原模型依赖，不把简化模型作为权威；导出/预览仅内部；私网 derived merged GLB 可用性独立，不得替代完整 assembly_json。新建 ASSEMBLY- 或单体 SINGLE- 保存覆盖，同逻辑资产 + expectedRevision，候选整套先写/核验→PG CAS原子切换→旧对象在无引用并过安全期后回收；失败仍见原完整 manifest。非连续网络响应不可依据浏览器超时判断保存失败或重发新 requestId。涉及精密模型 GLB 裁切/实体挖孔属于独立功能分支，不纳入本契约正式动作，URDF不编辑拓扑。碰撞检测/IK/物理控制也非现有渲染能力，不伪装支持。
+Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/secret；可选共享 proxy cache 只由部署配置独立的私有 cache 身份；Workshop 从 PG manifest 明确授权、按 bucket/key/sha/bytes/type读取、校验后用私网 multipart。来源 revision/assembly pin 必须保留；保存组合记录实例和原模型依赖，不把简化模型作为权威；导出/预览仅内部；私网 derived merged GLB 可用性独立，不得替代完整 assembly_json。新建 ASSEMBLY- 或单体 SINGLE- 保存覆盖，同逻辑资产 + expectedRevision，候选整套先写/核验→PG CAS原子切换→旧对象在无引用并过安全期后回收；失败仍见原完整 manifest。非连续网络响应不可依据浏览器超时判断保存失败或重发新 requestId。涉及精密模型 GLB 裁切/实体挖孔属于独立功能分支，不纳入本契约正式动作，URDF不编辑拓扑。碰撞检测/IK/物理控制也非现有渲染能力，不伪装支持。
 
 ## 3. Render Service：9 个私网 POST + 1 个运维 probe
 
@@ -122,8 +122,8 @@ Render 不拥有 存储、权限、任务队列，不接受 MinIO URL/secret；W
 |---|---|---|---|
 | 3.2.1 | /api/v1/render/inspect | multipart options + 一 GLB | dimensions，私网 optional interaction proxy |
 | 3.2.2 | /api/v1/render/resize | multipart options + 单 GLB | raw GLB |
-| 3.2.3 | /api/v1/render/rig | multipart file URDF/ZIP | links, controls |
-| 3.2.4 | /api/v1/render/urdf | multipart file URDF/ZIP | raw GLB；默认姿态导出 |
+| 3.2.3 | /api/v1/render/rig | multipart file URDF/ZIP/7z | links, controls |
+| 3.2.4 | /api/v1/render/urdf | multipart file URDF/ZIP/7z | raw GLB；默认姿态导出 |
 | 3.2.5 | /api/v1/render/frame | multipart options + N assets | PNG/camera/layers，或精确 distance |
 | 3.2.6 | /api/v1/render/preview-six | multipart options + N assets | 6 个 PNG base64 |
 | 3.2.7 | /api/v1/render/preview-views | multipart options + N assets | 7 个 PNG base64 |
@@ -164,7 +164,7 @@ dimensions 是原静态模型在其坐标系的 extents mm，四位小数。可�
 成功 HTTP200 model/gltf-binary、完整≤32MiB GLB，normalized world extents 与目标一致（测试数值容差，grounded Y pivot），只返回私有 API，用户原记录由 save 工作流原子覆盖。无其它输出字段；失败 HTTP200 JSON code422（非法尺寸、退化模型、精确 budget），不会修改源。
 ### 3.2.3 · POST `/api/v1/render/rig` · URDF 关节结构
 
-**R | multipart | 仅 file part，一个标准 URDF或 ZIP（导入路径更宽格式需先规范化）**，无 options。
+**R | multipart | 仅 file part，一个扩展 URDF 或标准 ZIP/完整未加密7z（Render原生7z在内部安全规范化，无需API先转码；Text生成交付仍特定ZIP）**，无 options。
 成功 data：links string[]，controls[]（可驱动、非 mimic 独立 slider），每个 name、type=revolute/continuous/prismatic、lower/upper/default 均 SI rad 或 m；continuous 初始 [-π,π] 且受 mimic 合法范围。fixed/锁定关节无 slider。
 
 ```json
@@ -173,26 +173,26 @@ dimensions 是原静态模型在其坐标系的 extents mm，四位小数。可�
 若多关节无独立控制，controls 可空，links 必须真实非空。拒绝多根、循环、未知依赖/URDF joint type、非法范围/mimic、恶意压缩包。失败 code422 "URDF — ...安全英文错误"；不泄露任意 host 路径。
 ### 3.2.4 · POST `/api/v1/render/urdf` · Native URDF 转静态 GLB
 
-multipart仅一个 file（同 rig），默认合法姿态的真实 GLB（内部使用；需要可动关节时仍保存原URDF档案及依赖）。成功 raw GLB≤32MiB。转换不包含实时关节控制，不能替代用户资产原文件。失败 JSON，无外部资源下载。
+multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认合法姿态的真实 GLB（内部使用；需要可动关节时仍保存原URDF档案及依赖）。成功 raw GLB≤32MiB。转换不包含实时关节控制，不能替代用户资产原文件。失败 JSON，无外部资源下载。
 ### 3.2.5 · POST `/api/v1/render/frame` · 权威画布帧及精确 pick/measure
 
-**R | multipart options+同 scene asset aliases**
+**R | multipart options+同 scene asset aliases，action 对应允许字段集合；inspect/resize 在任何 native decode 之前确认恰好一个GLB part**
 
 | 字段 | 必填 | 类型与说明 |
 |---|---|---|
 | options.nodes | 是 | Node[]，1..24 |
-| options.rigs | 否 | URDF/ZIP alias[]，unique，默认[] |
+| options.rigs | 否 | 原始扩展URDF/ZIP/7z alias[]，unique，默认[] |
 | options.view | 是 | front/back/left/right/top/bottom/iso/orbit |
 | options.azimuth/elevation | orbit 是 | deg；azimuth±360000，elevation ±89.99 |
 | options.span/center | 否 | span=0自动，或 .01..10M mm；center xyz有限±1e7 mm，非零span需要center |
 | options.selected | 否 | node.id 或"" |
 | options.points | 否 | 0、1或2点，normalized [x,y]每值0..1 |
 | options.interactionProxy | 否 | display-only true；pick/measure必须false或省略 |
-| options.cacheScope | 否 | 由可信 API 传入实际 workspace ID；仅 display 可用，不让用户自报 |
+| options.cacheScope | 否 | 由可信 API 传入实际非nil UUID workspace ID；仅 interactionProxy=true 时可用。非法值不缓存且新严格路径422，不让用户自报 |
 
 请求示例 options（part bed=@bed.glb, arm=@arm.zip）：
 ```json
-{"nodes":[{"id":"bed","asset":"bed","position":[0,0,0],"rotation":[0,0,0]},{"id":"arm1","asset":"arm","position":[900,0,200],"rotation":[0,0,0],"joints":{"shoulder":0.2}}],"rigs":["arm"],"view":"iso","span":0,"selected":"arm1","interactionProxy":true,"cacheScope":"workspace-id"}
+{"nodes":[{"id":"bed","asset":"bed","position":[0,0,0],"rotation":[0,0,0]},{"id":"arm1","asset":"arm","position":[900,0,200],"rotation":[0,0,0],"joints":{"shoulder":0.2}}],"rigs":["arm"],"view":"iso","span":0,"selected":"arm1","interactionProxy":true,"cacheScope":"d16091e1-d7f9-4a12-b23d-10fe265fdab0"}
 ```
 成功 data 分型：
 | 字段 | 条件 | 类型 |
@@ -216,9 +216,9 @@ multipart仅一个 file（同 rig），默认合法姿态的真实 GLB（内部�
 ```
 单点 no surface 为 code422 No surface，Workshop 转为 hit:null；双点任一未命中明确失败，请重新选择；无假距离。display与 exact使用同一用户 pose/camera；预算不足明确422并提示缩小场景，而非用低面代理代替精确量测。
 ### 3.2.6 · POST `/api/v1/render/preview-six` · 旧六向预览
-multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。无 pick，六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
+multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
 ### 3.2.7 · POST `/api/v1/render/preview-views` · 七向
-请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+X,+Y,+Z) 等角相机；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
+请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
 {"code":0,"message":"OK","data":{"views":{"front":"<PNG>","back":"<PNG>","left":"<PNG>","right":"<PNG>","top":"<PNG>","bottom":"<PNG>","iso":"<PNG>"},"approximate":false,"originalTriangles":12000,"renderedTriangles":12000,"dimensionsMm":[1000,1800,800]}}
 ```
@@ -256,12 +256,12 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| draftId/draftRevision | UUID/int | 条件 | 持久模型或组装编辑当前 revision；需配对 |
+| draftId/draftRevision | UUID/int | 条件 | 持久模型或组装编辑当前 revision；二者必须都无/null或都为非null合法值 |
 | frameSeq | int | 是 | 0..2^53−1，客户端请求序号 |
 | scene | Scene | 是 | 1..24 instance，空画布前端本地显示 |
 | view | view | 否 | 默认 iso，含 orbit |
 | azimuth/elevation | number | 否 | 默认0，±360/±89.99 deg |
-| spanMm | number | 否 | 默认0自动，0..1,000,000 |
+| spanMm | number | 否 | 默认0自动，或 .01..1,000,000 |
 | centerMm | [x,y,z] | 否 | 默认0；每值±100000 mm |
 | selected | string/null | 否 | 当前 scene instance ID |
 | points | array 0..2 normalized | 否 | 默认[]；1点pick，2点measure |
@@ -285,7 +285,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 ```json
 {"code":0,"message":"Success","data":{"frameSeq":44,"calibrated":true,"distanceMm":142.857}}
 ```
-后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，模型重复 alias去重；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端只重试最新幂等帧且有界；取消操作不触发保存。
+后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA PNG+有限相机和display stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，模型重复 alias去重；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端只重试最新幂等帧且有界；取消操作不触发保存。
 ### 4.2.3 · POST `/api/v1/editor/save` · 新建组合或覆盖原模型
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -312,11 +312,11 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 ### Render Node / Scene
 | 字段 | 类型 | 约束/protocol |
 |---|---|---|
-| id / asset | string | ≤64，unique instance ID；asset引用本次文件 alias |
+| id / asset | string | ≤64，ASCII `[A-Za-z0-9_-]`，unique instance ID；asset引用本次文件 alias |
 | position / rotation | number[3] | mm ±100000 / deg ±360000，finite |
 | scale | number[3] | optional 默认1，each 0.000001..100000 |
-| parentId/linkId | string/null | 同时出现或均空；真实父node/link；无循环，不允许 self |
-| joints | object name→SI finite | optional ≤256，值±1e6，实际native upper/lower更严格；静态非 rig 不允许joints |
+| parentId/linkId | string/null | 同时出现或均空；parentId按ASCII instance ID；linkId是URDF原生名称，控制字符/非法Unicode排除、≤64、允许点/冒号/合法Unicode等原名，必须真实属于父rig；无循环，不允许 self。过长/不可表示的原生名称在导入/rig验证后明确拒绝，不让用户得到无法编辑的模型。 |
+| joints | object name→SI finite | optional ≤256；原生 joint名称控制字符/孤立surrogate禁止、≤64、保留原名；值±1e6，实际native upper/lower更严格；静态非 rig 不允许joints |
 | rigs | string[] | unique≤24，必须实际被nodes使用且有对应上传文件 |
 
 ### Workshop Instance / Pin / Scene
@@ -327,7 +327,7 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 | Instance.id | string | [A-Za-z0-9_-]{1,64} unique |
 | assetId/assetRevision | UUID/int | 原模型当前revision或合法pin |
 | name | string | ≤137展示名，不是权限或路径 |
-| positionMm/rotationDeg | number[3] | 默认0；有限，实际 API pose限制 |
+| positionMm/rotationDeg | number[3] | 默认0；有限，position/rotation每分量绝对值≤100000 |
 | dimensionsMm | number[3]/null | optional 用户GLB/URDF尺寸目标，单位mm，不可用于锁定标准库非法变形 |
 | joints | map | SI；实际 rig控制器范围，最多256 |
 | parentId/linkId | string/null | 真实父子装配关系，pair |
@@ -335,7 +335,7 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 
 ### Controls / Asset metadata / Render stats
 - Joint control: {name,type,lower,upper,default}; SI，lower≤default≤upper；only independent nonfixed controls。
-- AssetMetadata（protected）：id, name, kind, source, format（glb/zip/urdf/assembly等实际支持枚举，library/import格式依第四份API）、revision, availableViews（实际6/7/[]）, calibrated/locked/editable, createdAt/updatedAt；适用字段 dimensionsMm, links, controls, jointPreset, originalTriangles/renderedTriangles/approximate。无模型路径、sha、secret/raw/proxy。
+- AssetMetadata（protected）：id, name, kind, source, format（glb/zip/7z/urdf/assembly等实际支持枚举，library/import格式依第四份API）、revision, availableViews（实际6/7/[]）, calibrated/locked/editable, createdAt/updatedAt；适用字段 dimensionsMm, links, controls, jointPreset, originalTriangles/renderedTriangles/approximate。无模型路径、sha、secret/raw/proxy。
 - R frame/preview stats：明示 approximate bool 和 original/rendered ints，display时必须全有；preview额外 dimensionsMm；exact无 approximate 字段或错误，禁止 silent LOD。
 - R camera：right/up及localRight/localUp finite length3，真实相机 basis/tolerance；数据 shape和 image PNG严格结构解码。典型 message 仅技术示意；不能以模拟示例假装真实几何结果。
 - Header Content-Length 可信校验、multipart完整、严格允许 MIME，raw GLB version和length一致、JSON仅 envelope字段。无法解析/不匹配 response → Workshop 502不返回 partial data。
@@ -368,7 +368,7 @@ Render Pods 按实际 CPU/GPU能力独立配置，无数据库连接，无固定
 | R token错误/公网 | HTTP401/404拒绝；C 访问 scope失败403 |
 | Content-Length不合法/超body | HTTP413；body慢30s HTTP408；断开400；不进入 native后处理 |
 | 校验明确不匹配 | 503 asset-integrity + Retry-After:1，只一次真实 precompute retry |
-| JSON/选项/格式/几何非法 | 业务422清晰英文；语法错误400，若当前 multipart parser业务422需与文档在实现阶段统一，保留客户端兼容 |
+| JSON/选项/格式/几何非法 | 合法语法字段/格式/几何不合法业务422；损坏 JSON syntax、Unicode scalar、multipart syntax为HTTP400；旧客户端已兼容HTTP错误，保留正常请求 |
 | 预算内 exact无表面 | 单点 hit:null via C；两点失败422重选 |
 | 过载/timeout/异常 | 503/502错误，不造假图、不放回尚在运行 native permit；最新幂等帧有界退避，保存用相同requestId回查 |
 | 输出不合格 | C 502：MIME、长度、shape、PNG解码/GLB header validation，拒绝部分图/元数据 |
