@@ -384,18 +384,24 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 s3admin.put_object(
                     Bucket=bucket, Key=desc["key"], Body=png, ContentType="image/png"
                 )
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        "UPDATE workshop.robot_library_assets SET file_manifest=file_manifest-'iso' WHERE id=%s",
-                        (ident,),
-                    )
-                call(a, "library/visibility", publish, "admin", (422, 502, 503))
-                assert stock()["visible"] is False and stock()["revision"] == rev
-                with psycopg.connect(dsn) as conn:
-                    conn.execute(
-                        "UPDATE workshop.robot_library_assets SET file_manifest=CAST(%s AS jsonb) WHERE id=%s",
-                        (json.dumps(before["file_manifest"]), ident),
-                    )
+                # A missing manifest role is rejected either by the persistent SQL
+                # constraint itself or by the API's full manifest verification.
+                try:
+                    with psycopg.connect(dsn) as conn:
+                        conn.execute(
+                            "UPDATE workshop.robot_library_assets SET file_manifest=file_manifest-'iso' WHERE id=%s",
+                            (ident,),
+                        )
+                except psycopg.errors.CheckViolation:
+                    assert stock()["file_manifest"] == before["file_manifest"]
+                else:
+                    call(a, "library/visibility", publish, "admin", (422, 502, 503))
+                    assert stock()["visible"] is False and stock()["revision"] == rev
+                    with psycopg.connect(dsn) as conn:
+                        conn.execute(
+                            "UPDATE workshop.robot_library_assets SET file_manifest=CAST(%s AS jsonb) WHERE id=%s",
+                            (json.dumps(before["file_manifest"]), ident),
+                        )
                 published = call(a, "library/visibility", publish, "admin")
                 assert published["revision"] == rev + 1 and published["visible"]
                 assert call(a, "library/visibility", publish, "admin") == published
