@@ -163,7 +163,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -288,7 +302,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -441,7 +469,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -551,7 +593,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -607,7 +663,7 @@
               },
               "description": "Part names are asset aliases; options is exactly one JSON string.",
               "example": {
-                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"view\":\"iso\",\"span\":0,\"selected\":\"arm1\",\"interactionProxy\":true,\"cacheScope\":\"workspace-id\"}",
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"view\":\"iso\",\"span\":0,\"selected\":\"arm1\",\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
                 "bed": "@bed.glb",
                 "arm": "@arm.zip"
               }
@@ -708,7 +764,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -742,7 +812,7 @@
                     "type": "string",
                     "contentMediaType": "application/json",
                     "contentSchema": {
-                      "$ref": "#/components/schemas/PreviewOptions"
+                      "$ref": "#/components/schemas/LegacyPreviewSixOptions"
                     }
                   }
                 },
@@ -764,7 +834,7 @@
               },
               "description": "Part names are asset aliases; options is exactly one JSON string.",
               "example": {
-                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"workspace-id\"}",
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
                 "bed": "@bed.glb",
                 "arm": "@arm.zip"
               }
@@ -856,7 +926,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -912,7 +996,7 @@
               },
               "description": "Part names are asset aliases; options is exactly one JSON string.",
               "example": {
-                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"workspace-id\"}",
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
                 "bed": "@bed.glb",
                 "arm": "@arm.zip"
               }
@@ -1004,7 +1088,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1130,7 +1228,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1242,7 +1354,21 @@
             "description": "Transport failure; gateway response may be non-JSON"
           },
           "503": {
-            "description": "Transport failure; gateway response may be non-JSON"
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
           },
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
@@ -1887,17 +2013,13 @@
           "linkId": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^[A-Za-z0-9_-]+$"
-                  },
-                  {
-                    "const": ""
-                  }
-                ]
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+              },
+              {
+                "const": ""
               },
               {
                 "type": "null"
@@ -1915,7 +2037,8 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           }
         },
@@ -1984,15 +2107,35 @@
           },
           "cacheScope": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_-]+$"
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
           }
         },
         "required": [
           "nodes"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
       },
       "ExportOptions": {
         "type": "object",
@@ -2051,9 +2194,10 @@
           },
           "cacheScope": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_-]+$"
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
           },
           "view": {
             "type": "string",
@@ -2168,13 +2312,21 @@
               "properties": {
                 "interactionProxy": {
                   "const": false
+                },
+                "span": {
+                  "type": "number",
+                  "minimum": 0.01
                 }
               },
               "not": {
                 "required": [
                   "cacheScope"
                 ]
-              }
+              },
+              "required": [
+                "span",
+                "center"
+              ]
             }
           },
           {
@@ -2194,6 +2346,23 @@
                 "center"
               ]
             }
+          },
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
           }
         ]
       },
@@ -2203,7 +2372,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "type": {
             "enum": [
@@ -2245,10 +2415,12 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 1,
-            "maxItems": 512
+            "maxItems": 512,
+            "uniqueItems": true
           },
           "controls": {
             "type": "array",
@@ -2397,7 +2569,8 @@
           "linkId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "background": {
             "type": "string",
@@ -2484,7 +2657,8 @@
           "localUp": [
             "localRight"
           ]
-        }
+        },
+        "description": "Mode-aware checks required in runtime: 0 points display requires all display stats, complete actual PNG, valid axis basis; 1 point exact genuine hit; 2 points response RenderMeasure only. Cannot infer miss from invalid response."
       },
       "RenderMeasure": {
         "type": "object",
@@ -2793,8 +2967,8 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": -360000,
-              "maximum": 360000
+              "minimum": -100000,
+              "maximum": 100000
             },
             "minItems": 3,
             "maxItems": 3
@@ -2827,7 +3001,8 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
           "parentId": {
@@ -2849,7 +3024,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64,
-                "pattern": "^[A-Za-z0-9_-]+$"
+                "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
               },
               {
                 "type": "null"
@@ -2973,9 +3148,16 @@
             "maximum": 89.99
           },
           "spanMm": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1000000
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1000000
+              }
+            ]
           },
           "centerMm": {
             "type": "array",
@@ -3024,14 +3206,61 @@
           "scene"
         ],
         "additionalProperties": false,
-        "dependentRequired": {
-          "draftId": [
-            "draftRevision"
-          ],
-          "draftRevision": [
-            "draftId"
-          ]
-        }
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "draftId"
+              ],
+              "properties": {
+                "draftId": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "draftRevision"
+              ],
+              "properties": {
+                "draftRevision": {
+                  "type": "integer"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "draftRevision": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "points"
+              ],
+              "properties": {
+                "points": {
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "spanMm",
+                "centerMm"
+              ],
+              "properties": {
+                "spanMm": {
+                  "type": "number",
+                  "minimum": 0.01
+                }
+              }
+            }
+          }
+        ]
       },
       "EditorSave": {
         "type": "object",
@@ -3067,7 +3296,8 @@
           },
           "requestId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
           },
           "name": {
             "anyOf": [
@@ -3195,7 +3425,8 @@
               "glb",
               "urdf",
               "zip",
-              "assembly"
+              "assembly",
+              "7z"
             ]
           },
           "availableViews": {
@@ -3250,7 +3481,10 @@
           "links": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
             "maxItems": 512
@@ -3274,7 +3508,8 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
           "approximate": {
@@ -3343,7 +3578,8 @@
               "glb",
               "urdf",
               "zip",
-              "assembly"
+              "assembly",
+              "7z"
             ]
           },
           "availableViews": {
@@ -3398,7 +3634,10 @@
           "links": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
             "maxItems": 512
@@ -3422,7 +3661,8 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
           "approximate": {
@@ -3554,7 +3794,8 @@
           "linkId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "localRight": {
             "type": "array",
@@ -3637,7 +3878,10 @@
           "centerMm",
           "right",
           "up",
-          "selected"
+          "selected",
+          "approximate",
+          "originalTriangles",
+          "renderedTriangles"
         ],
         "additionalProperties": false,
         "dependentRequired": {
@@ -3690,7 +3934,9 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "maxLength": 64
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
                       },
                       {
                         "type": "null"
@@ -3813,6 +4059,122 @@
           "backend"
         ],
         "additionalProperties": false
+      },
+      "LegacyPreviewSixOptions": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderNode"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          },
+          "rigs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 24,
+            "uniqueItems": true
+          },
+          "interactionProxy": {
+            "type": "boolean"
+          },
+          "cacheScope": {
+            "type": "string",
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360000,
+            "maximum": 360000
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "span": {
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 10000000
+              }
+            ]
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
       }
     }
   }
