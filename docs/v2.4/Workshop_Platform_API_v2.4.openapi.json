@@ -2156,7 +2156,7 @@
           },
           "value": {
             "type": "object",
-            "description": "Public groups safe projected values; private secrets forbidden."
+            "description": "Public nonadmin projection is exactly {displayName}; other arbitrary metadata is visible only to Admin on allowed config group. Never store credentials."
           },
           "revision": {
             "type": "integer",
@@ -2272,7 +2272,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           }
         },
         "required": [
@@ -2326,7 +2327,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
@@ -2595,7 +2597,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
@@ -2609,7 +2612,41 @@
           "requestId",
           "expectedRevision"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "scope": {
+                  "const": "global"
+                }
+              },
+              "required": [
+                "scope"
+              ]
+            },
+            "then": {
+              "properties": {
+                "changes": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "providerProtocol"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "admissionOpen"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "RuntimeList": {
         "type": "object",
@@ -2620,7 +2657,54 @@
               "$ref": "#/components/schemas/RuntimeItem"
             },
             "minItems": 3,
-            "maxItems": 3
+            "maxItems": 3,
+            "allOf": [
+              {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "const": "global"
+                    }
+                  },
+                  "required": [
+                    "scope"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "const": "image_video"
+                    }
+                  },
+                  "required": [
+                    "scope"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "const": "text"
+                    }
+                  },
+                  "required": [
+                    "scope"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            ]
           }
         },
         "required": [
@@ -3417,7 +3501,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
@@ -3443,7 +3528,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
@@ -3522,7 +3608,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "mediaSha256": {
             "type": "string",
@@ -3562,7 +3649,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "mediaSha256": {
             "type": "string",
@@ -3644,7 +3732,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
@@ -3707,7 +3796,8 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
           },
           "expectedRevision": {
             "type": "integer",
