@@ -25,15 +25,15 @@
 
 ## 3. Render Service
 - [x] 完整实际路由及调用方盘点、独立契约 MD/HTML/OpenAPI；模型载入、几何、姿态/关节、尺寸、量测、组装、预览/编辑帧、安全响应、面数/资源/超载、错误与回退。
-- [ ] 真实架构流程与数据 schemas（MD/OpenAPI draft已完成，31例/6 multipart/12反例通过）、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
+- [x] 真实架构流程与数据 schemas（最终31例/6 multipart/23反例/5额外正例通过）、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
 - [x] 十轮不同侧重点实质审查（契约、几何、性能、资源/负载、缓存、资产安全、网络完整性、用户交互、部署故障、最终集成）；逐项记录修订。
-- [ ] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
-- [ ] 保留 GLB 裁切/挖孔独立实验分支，未经批准不混入主线；明确降面预算与实测依据。
+- [x] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
+- [x] 保留 GLB 裁切/挖孔独立实验分支（本次未混入主线，不等于该实验功能已完成），未经批准不混入主线；明确降面预算与实测依据。
 
-**Stage3当前证据（本机隔离分支）**：10轮设计评审最终GO c833646e / OpenAPI11a2538 / review54636de / HTML a21ab9b，schema31例+6 nested+23反例+5额外正例通过。真实代码候选 API b531605ee49d04b7dc4e42940617e895e04af851（含 editor、transport strict、flag0兼容、QA tests）、Render 0de9be9a8244cedc310a18b0d3792e920a786b5c（174 Windows、Ruff、真实OSMesa llvmpipe启动）、FE 9e1786b94cb347f92aa719de84accf6cec4891d8（48单测、构建、18实际语言、Chromium实际故障注入/精确画面/量测/七图/15组视觉截图）。真实PG16+MinIO+CPU VTK Docker集成6/6：精确/选中/距离/真实错误/源及目标CAS/历史receipt/独立pins/rollback；原生归档+composed+PG平台+Image/Text实际HTTP回调5/5；容器已清理。G5实际同负载复现：4 replicas ×1CPU/1GiB/inflight1，1,996,570原面→983,040显示面，冷启动6.66–7.32s；1RPS/60s 60/60, p50/p95 1067/1444ms, CPU63.09core-s，零busy；2RPS/90s 177/180有效图、3受控503，成功1.954 RPS，p50/p95 1223/1856ms，CPU209.262core-s，无OOM/其它HTTP或连接错误。cgroup峰1024MiB（触限无内存余量），RSS峰837.36MiB。1GiB不可视作安全生产余量，建议申请2GiB并在目标生产条件重新压测；2RPS仍非零拒绝，不能宣称SLA或2GiB提速。G6正式外部未测；未合并main。
+**Stage3当前证据（本机隔离分支）**：10轮设计评审最终GO c833646e / OpenAPI11a2538 / review54636de / HTML a21ab9b，schema31例+6 nested+23反例+5额外正例通过。真实代码候选 API b531605ee49d04b7dc4e42940617e895e04af851（含 editor、transport strict、flag0兼容、QA tests）、Render 0de9be9a8244cedc310a18b0d3792e920a786b5c（174 Windows、Ruff、真实OSMesa llvmpipe启动）、FE 9e1786b94cb347f92aa719de84accf6cec4891d8（48单测、构建、18实际语言、Chromium实际故障注入/精确画面/量测/七图/15组视觉截图）。真实PG16+MinIO+CPU VTK Docker集成6/6：精确/选中/距离/真实错误/源及目标CAS/历史receipt/独立pins/rollback；原生归档+composed+PG平台+Image/Text实际HTTP回调5/5；容器已清理。G5实际同负载复现：4 replicas ×1CPU/1GiB/inflight1，1,996,570原面→983,040显示面，冷启动6.66–7.32s；1RPS/60s 60/60, p50/p95 1067/1444ms, CPU63.09core-s，零busy；2RPS/90s 177/180有效图、3受控503，成功1.954 RPS，p50/p95 1223/1856ms，CPU209.262core-s，无OOM/其它HTTP或连接错误。cgroup峰1024MiB（触限无内存余量），RSS峰837.36MiB。1GiB不可视作安全生产余量，建议申请2GiB并在目标生产条件重新压测；2RPS仍非零拒绝，不能宣称SLA或2GiB提速。真实native timeout/stall注入503无integrity marker、readiness503/新请求busy、后恢复；测试证据Render1255c56（仅文档/测试harness，runtime0de9be9）；G6正式外部未测；未合并main。
 
 ## 4. 其余 Workshop API
 - [x] 盘点所有业务路由并排除前三文档，涵盖工作台/组别/权限、我的模型、导入、保存覆盖、软删除、Robot Library、common config、参赛选择、工作台统计、运维、共享 binary。
-- [ ] 独立完整契约/时序图/OpenAPI，严格审查安全、事务、幂等、版本覆盖、分页、国际化、浏览器路径、运营。
+- [x] 独立完整契约/时序图/OpenAPI，严格审查安全、事务、幂等、版本覆盖、分页、国际化、浏览器路径、运营。
 - [ ] 审查后代码与 migration，整合自动化测试和真实场景、性能验证、文档 ERD/状态机/七服务架构图一致。
 - [ ] 全仓最终集成，CI 与本机 E2E 证据、无未解决阻断级问题、无任何密钥/敏感数据泄露；推送三个仓库 main，复核远端 SHA。未完成外部联调的生产模式默认关闭。
