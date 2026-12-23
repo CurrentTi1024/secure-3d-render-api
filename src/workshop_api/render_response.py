@@ -5,6 +5,8 @@ import struct
 
 from fastapi import HTTPException
 
+from .preview_views import PREVIEW_VIEWS
+
 BINARY_ACTIONS = frozenset({"resize", "export", "demo", "urdf"})
 
 
@@ -53,9 +55,13 @@ def validate_render_data(op, payload, *, interaction_proxy=False):
         not isinstance(payload.get(key), list) for key in ("links", "controls")
     ):
         raise invalid
-    elif op == "preview-six" and not isinstance(payload.get("views"), dict):
-        raise invalid
-    if op in ("frame", "preview-six"):
+    elif op in {"preview-six", "preview-views"}:
+        views = payload.get("views")
+        if not isinstance(views, dict):
+            raise invalid
+        if op == "preview-views" and set(views) != set(PREVIEW_VIEWS):
+            raise invalid
+    if op in ("frame", "preview-six", "preview-views"):
         names = {"approximate", "originalTriangles", "renderedTriangles"}
         present = names & payload.keys()
         if interaction_proxy:
@@ -72,7 +78,7 @@ def validate_render_data(op, payload, *, interaction_proxy=False):
                 raise invalid
             if op == "frame" and "distance" in payload:
                 raise invalid
-            if op == "preview-six":
+            if op in ("preview-six", "preview-views"):
                 dimensions = payload.get("dimensionsMm")
                 if (
                     not isinstance(dimensions, list)

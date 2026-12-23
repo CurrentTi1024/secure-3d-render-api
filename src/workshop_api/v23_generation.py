@@ -11,10 +11,11 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .v23_platform.identity import has_current_admin_observation
 
-VIEWS = ("front", "back", "left", "right", "top", "bottom")
+VIEWS = PREVIEW_VIEWS
 PHASES = (
     "uploading",
     "upload_failed",
@@ -132,6 +133,11 @@ def make_summary(r, detail=False):
         updatedAt=ts(r["last_update"]),
         canRetry=bool(r["can_retry"]),
     )
+    data["availableViews"] = (
+        available_views(r.get("file_manifest"), r.get("preview_keys"))
+        if phase in {"pending_review", "saved"} and r.get("deleted_at") is None
+        else []
+    )
     if detail:
         if phase in {"failed", "upload_failed"}:
             data["errorMessage"] = r["error_message"]
@@ -150,7 +156,7 @@ _VIEW = """SELECT j.id,j.workspace_id,coalesce(a.name,j.name) name,j.source_type
  e.progress,
  (coalesce(e.state='failed',false) AND j.input_state='ready'
  AND (j.source_type='text' OR (j.input_expires_at IS NOT NULL AND j.input_expires_at>clock_timestamp()))) can_retry,
- a.id asset_id,a.bucket,a.file_manifest,a.revision,a.deleted_at,a.decision_name,a.decided_by,a.decision_request_id,a.decision_fingerprint,a.state asset_state,
+ a.id asset_id,a.bucket,a.file_manifest,a.preview_keys,a.revision,a.deleted_at,a.decision_name,a.decided_by,a.decision_request_id,a.decision_fingerprint,a.state asset_state,
  e.id attempt_id
  FROM workshop.generation_jobs j
  LEFT JOIN LATERAL (SELECT * FROM workshop.job_execute_log e1 WHERE e1.job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
@@ -167,6 +173,7 @@ class GenerationV23Service:
         video_decoder=None,
         spool_dir=None,
         text_enabled=False,
+        callback_enabled=False,
     ):
         self.db, self.storage, self.video_decoder, self.spool_dir = (
             db,
@@ -176,6 +183,25 @@ class GenerationV23Service:
         )
         self.upload_slots = asyncio.Semaphore(2)
         self.text_enabled = text_enabled
+        self.callback_enabled = callback_enabled
+
+    async def lock_visual_protocol(self, c):
+        """Serialize new reservations with protocol cutover; lock global before scope."""
+        await row(
+            c, "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
+        )
+        cfg = await row(
+            c,
+            "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE",
+        )
+        if cfg is None:
+            raise err(503, "Generation configuration is not available.")
+        return cfg["provider_protocol"]
+
+    def check_visual_protocol(self, protocol):
+        expected = "callback_v24" if self.callback_enabled else "receipt_v23"
+        if protocol != expected:
+            raise err(503, "Image/video generation protocol is changing.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
         # Recheck PG membership/read-admin even after external identity was verified.
@@ -204,6 +230,7 @@ class GenerationV23Service:
         owner = uuid4()
         job = uuid4()
         async with self.db.transaction() as c:
+            self.check_visual_protocol(await self.lock_visual_protocol(c))
             await self.check_scope(c, scope, write=True)
             await run(
                 c,
@@ -283,6 +310,7 @@ class GenerationV23Service:
             raise err(503, "Video decoding is temporarily unavailable.")
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
+            self.check_visual_protocol(await self.lock_visual_protocol(c))
             r = await row(
                 c,
                 """SELECT created_at FROM workshop.generation_jobs WHERE id=:id AND upload_owner=:owner
@@ -324,6 +352,7 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
+            self.check_visual_protocol(await self.lock_visual_protocol(c))
             await self.check_scope(c, scope, write=True)
             result = await run(
                 c,
@@ -358,11 +387,20 @@ class GenerationV23Service:
         eid = uuid4()
         aid = uuid4()
         out = snapshot(jid, number, "queued")
+        job = await row(
+            c, "SELECT source_type FROM workshop.generation_jobs WHERE id=:id", id=jid
+        )
+        callback = self.callback_enabled and job["source_type"] in {"image", "video"}
+        receipt_key = (
+            f"{prefix(scope.team_id, created)}/jobs/{jid}/attempts/{eid}/receipt.json"
+            if callback
+            else None
+        )
         await run(
             c,
             """INSERT INTO workshop.job_execute_log
-          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state)
-          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued')""",
+          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key)
+          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt)""",
             eid=eid,
             w=scope.workspace_id,
             jid=jid,
@@ -371,10 +409,12 @@ class GenerationV23Service:
             actor=scope.actor,
             fingerprint=fingerprint,
             snapshot=jsonstr(out),
+            receipt=receipt_key,
         )
         base = f"{prefix(scope.team_id, created)}/assets/{aid}"
         model = f"{base}/{'model.glb' if fmt == 'glb' else 'robot.zip'}"
-        previews = {v: f"{base}/previews/{v}.png" for v in VIEWS}
+        view_names = PREVIEW_VIEWS if callback else ORTHOGONAL_VIEWS
+        previews = {v: f"{base}/previews/{v}.png" for v in view_names}
         await run(
             c,
             """INSERT INTO workshop.assets
@@ -528,6 +568,7 @@ class GenerationV23Service:
         fingerprint = digest({"jobId": str(jid), "expectedAttemptNo": expected})
         # Check exact replay before external work.
         async with self.db.transaction() as c:
+            protocol = await self.lock_visual_protocol(c)
             await self.check_scope(c, scope, write=True)
             replay = await self.retry_snapshot(c, scope, rid, jid, fingerprint)
             if replay:
@@ -542,6 +583,8 @@ class GenerationV23Service:
                 raise err(404, "Job not found.")
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
+            if job["source_type"] != "text":
+                self.check_visual_protocol(protocol)
             current = await self.get_view(c, scope, jid)
             if current["attempt_no"] != expected or current["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")
@@ -573,6 +616,7 @@ class GenerationV23Service:
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
+            protocol = await self.lock_visual_protocol(c)
             await self.check_scope(c, scope, write=True)
             # Scope-wide request lock serializes different jobs using same retry ID.
             await run(
@@ -589,6 +633,10 @@ class GenerationV23Service:
                 id=jid,
                 w=scope.workspace_id,
             )
+            if latest is None:
+                raise err(404, "Job not found.")
+            if latest["source_type"] != "text":
+                self.check_visual_protocol(protocol)
             v = await self.get_view(c, scope, jid)
             if v["attempt_no"] != expected or v["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")
@@ -733,6 +781,8 @@ class GenerationV23Service:
             manifest = v["file_manifest"]
             revision = v["revision"]
             bucket = v["bucket"]
+            if view not in available_views(manifest, v["preview_keys"]):
+                raise err(404, "Preview view not available.")
             obj = manifest[view]
             aid = v["asset_id"]
         try:
@@ -942,8 +992,8 @@ class GenerationV23Service:
         # All keys are preallocated under this specific discarded asset; never use upstream-returned keys.
         keys = [valid["model_key"], *valid["preview_keys"].values()]
         if (
-            len(keys) != 7
-            or len(set(keys)) != 7
+            set(valid["preview_keys"]) not in (set(ORTHOGONAL_VIEWS), set(PREVIEW_VIEWS))
+            or len(set(keys)) != len(keys)
             or any(f"/assets/{candidate['id']}/" not in k for k in keys)
         ):
             return False

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from pydantic import Field, StrictBool, StrictInt
 from sqlalchemy import text
 
+from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import RenderPickMiss
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import (
@@ -97,9 +98,9 @@ def _root(p, ident):
     return f"robotic_workshop/3d_workbench/{p.team_id}/{date}/assets/{ident}"
 
 
-def _keys(prefix, fmt):
+def _keys(prefix, fmt, view_names=VIEWS):
     suffix = "assembly.json" if fmt == "assembly_json" else "model." + fmt
-    return prefix + "/" + suffix, {v: prefix + "/previews/" + v + ".png" for v in VIEWS}
+    return prefix + "/" + suffix, {v: prefix + "/previews/" + v + ".png" for v in view_names}
 
 
 async def _put(storage, bucket, key, data, mime):
@@ -118,14 +119,16 @@ async def _put(storage, bucket, key, data, mime):
     return {"key": key, "bytes": len(data), "sha256": sha, "contentType": mime, "etag": checked}
 
 
-async def _write_set(storage, bucket, prefix, fmt, raw, views, extra=(), guard=None):
-    model_key, view_keys = _keys(prefix, fmt)
-    if set(views) != set(VIEWS):
+async def _write_set(
+    storage, bucket, prefix, fmt, raw, views, extra=(), guard=None, view_names=VIEWS
+):
+    model_key, view_keys = _keys(prefix, fmt, view_names)
+    if set(views) != set(view_names):
         failure(502, "Incomplete model preview set.")
     if guard:
         await guard()
     manifest = {"model": await _put(storage, bucket, model_key, raw, MIME[fmt])}
-    for v in VIEWS:
+    for v in view_names:
         if guard:
             await guard()
         manifest[v] = await _put(storage, bucket, view_keys[v], views[v], "image/png")
@@ -184,11 +187,11 @@ def _meta(v):
         failure(502, "The rendering service returned invalid model metadata.")
 
 
-def _views(data):
+def _views(data, view_names=VIEWS):
     try:
-        if set(data["views"]) != set(VIEWS):
+        if set(data["views"]) != set(view_names):
             raise ValueError
-        result = {v: base64.b64decode(data["views"][v], validate=True) for v in VIEWS}
+        result = {v: base64.b64decode(data["views"][v], validate=True) for v in view_names}
         for png in result.values():
             if len(png) > PNG_LIMIT:
                 raise ValueError
@@ -267,12 +270,14 @@ def _scene_check(scene):
             failure(422, "Dimensions are out of range.")
 
 
-def create_editor_router(db, identity, storage, renderer):
+def create_editor_router(db, identity, storage, renderer, *, seven_views=False):
+    preview_names = PREVIEW_VIEWS if seven_views else VIEWS
+    preview_action = "preview-views" if seven_views else "preview-six"
     router = APIRouter(prefix="/api/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     capacity = CapacityLimiter(2)
     validator = (
-        RenderRobotUploadValidator(renderer, display_proxy=True)
+        RenderRobotUploadValidator(renderer, display_proxy=True, seven_views=seven_views)
         if renderer is not None
         else None
     )
@@ -328,6 +333,7 @@ def create_editor_router(db, identity, storage, renderer):
             vendor_id=vendorId,
             category_id=categoryId,
             reference_url=ref,
+            view_names=preview_names,
         )
         if replay is not None:
             return success(replay)
@@ -353,6 +359,7 @@ def create_editor_router(db, identity, storage, renderer):
                 v.png_previews,
                 additions,
                 guard=guard,
+                view_names=preview_names,
             )
             for desc in extras:
                 if desc.get("role") == "metadata":
@@ -409,6 +416,7 @@ def create_editor_router(db, identity, storage, renderer):
             fmt=fmt,
             asset_kind=kind,
             source="upload" if kind == "single" else "assembly",
+            view_names=preview_names,
         )
         if replay is not None:
             return success(replay)
@@ -482,6 +490,7 @@ def create_editor_router(db, identity, storage, renderer):
                 v.png_previews,
                 additions,
                 guard=guard,
+                view_names=preview_names,
             )
             p = await fresh_identity(identity, request, p, write=True)
             async with db.transaction() as s:
@@ -842,7 +851,11 @@ def create_editor_router(db, identity, storage, renderer):
                 center=list(body.centerMm),
                 selected=body.selected or "",
                 points=body.points,
-                **({"interactionProxy": True, "cacheScope": str(require_workspace(p))} if not body.points else {}),
+                **(
+                    {"interactionProxy": True, "cacheScope": str(require_workspace(p))}
+                    if not body.points
+                    else {}
+                ),
             )
             if not body.points:
                 validate_render_data("frame", result, interaction_proxy=True)
@@ -906,8 +919,10 @@ def create_editor_router(db, identity, storage, renderer):
         )
 
     async def preview_display(files, opts, workspace):
-        result = await render("preview-six", files, **opts, interactionProxy=True, cacheScope=str(workspace))
-        validate_render_data("preview-six", result, interaction_proxy=True)
+        result = await render(
+            preview_action, files, **opts, interactionProxy=True, cacheScope=str(workspace)
+        )
+        validate_render_data(preview_action, result, interaction_proxy=True)
         return result
 
     async def optional_derived(files, opts):
@@ -986,7 +1001,7 @@ def create_editor_router(db, identity, storage, renderer):
                     meta["dimensionsMm"] = display["dimensionsMm"]
                     if n.dimensionsMm:
                         meta["calibrated"] = True
-                views = _views(display)
+                views = _views(display, preview_names)
                 meta.update(display_stats(display))
             else:
                 if n.dimensionsMm:
@@ -1000,7 +1015,7 @@ def create_editor_router(db, identity, storage, renderer):
                 derived = await optional_derived(files, opts)
                 if derived is not None:
                     extra = [("derived_glb", "render.glb", derived, MIME["glb"])]
-                views = _views(display)
+                views = _views(display, preview_names)
                 meta.update(display_stats(display))
             return raw, fmt, views, extra, [], meta, scale, joints
 
@@ -1008,7 +1023,7 @@ def create_editor_router(db, identity, storage, renderer):
         # dependency pins. A merged GLB is optional; it must never contain display
         # proxy geometry or gate saving an otherwise valid dense assembly.
         display = await preview_display(files, opts, require_workspace(p))
-        views = _views(display)
+        views = _views(display, preview_names)
         extras = []
         if not display["approximate"]:
             merged = await optional_derived(files, opts)
@@ -1059,6 +1074,7 @@ def create_editor_router(db, identity, storage, renderer):
                 fmt="assembly_json",
                 asset_kind="assembly",
                 source="assembly",
+                view_names=preview_names,
             )
             if replay is not None:
                 return success(replay)
@@ -1187,7 +1203,15 @@ def create_editor_router(db, identity, storage, renderer):
                 )
                 deps.append({**dep, **{k: v for k, v in rec.items() if k != "raw"}})
             model, keys, manifest, extra_files = await _write_set(
-                storage, storage.bucket, prefix, fmt, raw, views, extras, guard=guard
+                storage,
+                storage.bucket,
+                prefix,
+                fmt,
+                raw,
+                views,
+                extras,
+                guard=guard,
+                view_names=preview_names,
             )
             p = await fresh_identity(identity, request, p, write=True)
             await check_scene_access(p, body.scene)

@@ -35,11 +35,10 @@ class Creation:
     bucket: str
 
 
-def keys(prefix, fmt):
+def keys(prefix, fmt, view_names=("front", "back", "left", "right", "top", "bottom")):
     suffix = "assembly.json" if fmt == "assembly_json" else "model." + fmt
     return prefix + "/" + suffix, {
-        name: prefix + "/previews/" + name + ".png"
-        for name in ("front", "back", "left", "right", "top", "bottom")
+        name: prefix + "/previews/" + name + ".png" for name in view_names
     }
 
 
@@ -130,6 +129,7 @@ async def claim_creation(
     vendor_id=None,
     category_id=None,
     reference_url=None,
+    view_names=("front", "back", "left", "right", "top", "bottom"),
 ):
     """Return (Creation, None) or (None, immutable prior creation receipt)."""
     table, state = TABLE[kind], STATE[kind]
@@ -203,7 +203,7 @@ async def claim_creation(
                     failure(409, "Stored upload path is inconsistent.")
                 await assert_name_available(s, workspace, name, skip=ident)
             prefix = root + "/create/" + str(fence)
-            model, previews = keys(prefix, fmt)
+            model, previews = keys(prefix, fmt, view_names)
             await s.execute(
                 text(f"""
                 UPDATE workshop.{table} SET {state}='staging',
@@ -236,7 +236,7 @@ async def claim_creation(
             fence = 1
             expires = now + RETRY_HORIZON
             prefix = root + "/create/1"
-            model, previews = keys(prefix, fmt)
+            model, previews = keys(prefix, fmt, view_names)
             params = {
                 "id": ident,
                 "actor": p.nt,

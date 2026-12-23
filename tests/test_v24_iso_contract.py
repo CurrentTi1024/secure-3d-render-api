@@ -1,0 +1,134 @@
+"""Legacy and real ISO manifests are distinct, additive server contracts."""
+
+import asyncio
+import base64
+import io
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from PIL import Image
+
+from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
+from workshop_api.render_response import validate_render_data
+from workshop_api.robot_library_import import RenderRobotUploadValidator
+from workshop_api.v23_generation import make_summary
+from workshop_api.v23_platform.editor import _views, _write_set
+from workshop_api.v23_platform.metadata import Preview, _metadata
+
+
+def manifests(names):
+    keys = {v: f"asset/previews/{v}.png" for v in names}
+    manifest = {v: {"key": k, "contentType": "image/png"} for v, k in keys.items()}
+    return keys, manifest
+
+
+@pytest.mark.parametrize("names", [ORTHOGONAL_VIEWS, PREVIEW_VIEWS])
+def test_availability_from_committed_descriptors(names):
+    keys, manifest = manifests(names)
+    assert available_views(manifest, keys) == list(names)
+    assert available_views(None, keys) == []
+    manifest["front"]["key"] = "wrong"
+    assert available_views(manifest, keys) == list(names[1:])
+
+
+def test_summary_hides_uncommitted_or_deleted():
+    keys, manifest = manifests(PREVIEW_VIEWS)
+    now = datetime.now(timezone.utc)
+    row = dict(
+        id=uuid4(),
+        attempt_no=1,
+        phase="pending_review",
+        error_code=None,
+        progress=None,
+        name="SINGLE-X",
+        source_type="image",
+        created_by="x",
+        created_at=now,
+        last_update=now,
+        can_retry=False,
+        file_manifest=manifest,
+        preview_keys=keys,
+        deleted_at=None,
+        input_expires_at=None,
+    )
+    assert make_summary(row, detail=True)["availableViews"] == list(PREVIEW_VIEWS)
+    assert make_summary(dict(row, phase="running"))["availableViews"] == []
+    assert make_summary(dict(row, phase="saved", deleted_at=now))["availableViews"] == []
+    asset = dict(
+        id=uuid4(),
+        kind="single",
+        source="upload",
+        name="SINGLE-X",
+        format="glb",
+        revision=0,
+        editable=True,
+        created_at=now,
+        updated_at=now,
+        file_manifest=manifest,
+        preview_keys=keys,
+    )
+    assert _metadata(asset)["availableViews"] == list(PREVIEW_VIEWS)
+    assert Preview(assetId=uuid4(), expectedRevision=0, view="iso").view == "iso"
+
+
+def png_views(names):
+    result = {}
+    for i, name in enumerate(names):
+        buf = io.BytesIO()
+        Image.new("RGBA", (512, 360), (i * 20, 100, 120, 255)).save(buf, format="PNG")
+        result[name] = base64.b64encode(buf.getvalue()).decode()
+    return result
+
+
+def test_render_and_editor_require_exact_seven():
+    data = dict(
+        views=png_views(PREVIEW_VIEWS),
+        approximate=False,
+        originalTriangles=12,
+        renderedTriangles=12,
+        dimensionsMm=[1, 2, 3],
+    )
+    assert validate_render_data("preview-views", data, interaction_proxy=True) == data
+    assert set(_views(data, PREVIEW_VIEWS)) == set(PREVIEW_VIEWS)
+    bad = dict(data, views=png_views(ORTHOGONAL_VIEWS))
+    with pytest.raises(HTTPException):
+        validate_render_data("preview-views", bad, interaction_proxy=True)
+    with pytest.raises(HTTPException):
+        _views(bad, PREVIEW_VIEWS)
+    assert set(_views(bad)) == set(ORTHOGONAL_VIEWS)
+
+    class FakeRenderer:
+        def call(self, action, _parts, **_options):
+            assert action == "preview-views"
+            return data
+
+    source = b"glTF\x02\x00\x00\x00\x14\x00\x00\x00" + b" " * 8
+    validator = RenderRobotUploadValidator(FakeRenderer(), display_proxy=True, seven_views=True)
+    assert set(asyncio.run(validator.validate(source)).png_previews) == set(PREVIEW_VIEWS)
+
+
+def test_write_set_seven_distinct_objects():
+    class Store:
+        def __init__(self):
+            self.keys = []
+
+        async def put_bytes(self, bucket, key, data, mime):
+            self.keys.append(key)
+            return "etag"
+
+        async def verify(self, bucket, key, sha, size, mime):
+            return "etag"
+
+    store = Store()
+    previews = _views({"views": png_views(PREVIEW_VIEWS)}, PREVIEW_VIEWS)
+    model, keys, manifest, extras = asyncio.run(
+        _write_set(
+            store, "bucket", "asset", "glb", b"model", previews, view_names=PREVIEW_VIEWS
+        )
+    )
+    assert model == "asset/model.glb"
+    assert len(set(store.keys)) == 8
+    assert available_views(manifest, keys) == list(PREVIEW_VIEWS)
+    assert extras == []

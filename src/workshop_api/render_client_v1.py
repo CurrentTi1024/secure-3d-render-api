@@ -18,12 +18,16 @@ from .render_response import (
     validate_render_data,
 )
 
-_ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "health"}) | BINARY_ACTIONS
+_ACTIONS = (
+    frozenset({"frame", "preview-six", "preview-views", "inspect", "rig", "health"})
+    | BINARY_ACTIONS
+)
 _MIB = 1024**2
 _BINARY_LIMIT = 32 * _MIB  # Render's GLB export/validation limit.
 _JSON_LIMIT = {
     "frame": 5 * _MIB,  # Legacy private frame, without V2.3 selection layers.
     "preview-six": 8 * _MIB,  # Set of 512x360 PNGs plus base64.
+    "preview-views": 8 * _MIB,  # Seven real 512x360 PNGs plus base64.
     "inspect": 43 * _MIB,  # Optional <=32 MiB interaction proxy, base64-encoded.
     "rig": 8 * _MIB,  # Bounded URDF links, joints and identifiers.
     "health": 16 * 1024,
@@ -67,7 +71,9 @@ def _bounded_body(response, limit):
     return body
 
 
-_INTEGRITY_RETRY_ACTIONS = frozenset({"frame", "preview-six", "inspect", "rig", "resize", "export", "urdf"})
+_INTEGRITY_RETRY_ACTIONS = frozenset(
+    {"frame", "preview-six", "preview-views", "inspect", "rig", "resize", "export", "urdf"}
+)
 _INTEGRITY_DELAY = 1.0
 _MIN_RETRY_BUDGET = 0.25
 
@@ -89,7 +95,9 @@ def _precompute_integrity_rejection(response):
     ):
         return False
     try:
-        body = json.loads(_bounded_body(response, _ERROR_LIMIT), object_pairs_hook=_unique_json_object)
+        body = json.loads(
+            _bounded_body(response, _ERROR_LIMIT), object_pairs_hook=_unique_json_object
+        )
     except (HTTPException, httpx.HTTPError, ValueError, RecursionError):
         return False
     return (
@@ -127,9 +135,12 @@ def _residual_timeout(original, remaining):
         return remaining if value is None else min(value, remaining)
 
     return httpx.Timeout(
-        connect=clamp(original.connect), pool=clamp(original.pool),
-        read=clamp(original.read), write=clamp(original.write),
+        connect=clamp(original.connect),
+        pool=clamp(original.pool),
+        read=clamp(original.read),
+        write=clamp(original.write),
     )
+
 
 def unavailable(response=None):
     retry = response.headers.get("Retry-After", "") if response is not None else ""
@@ -206,7 +217,10 @@ class PostRenderClient:
                 yield first
                 return
             deadline = _retry_deadline(self._client.timeout, started)
-            if deadline is None or deadline - monotonic() <= _INTEGRITY_DELAY + _MIN_RETRY_BUDGET:
+            if (
+                deadline is None
+                or deadline - monotonic() <= _INTEGRITY_DELAY + _MIN_RETRY_BUDGET
+            ):
                 yield first
                 return
 
@@ -248,7 +262,9 @@ class PostRenderClient:
         )
         try:
             with self._stream_with_integrity_retry(
-                method, url, {} if method == "GET" else request_body,
+                method,
+                url,
+                {} if method == "GET" else request_body,
                 eligible=(
                     allow_integrity_retry is True
                     and self._canonical
@@ -310,6 +326,7 @@ class PostRenderClient:
             action,
             body["data"],
             interaction_proxy=(
-                options.get("interactionProxy") is True and action in {"frame", "preview-six"}
+                options.get("interactionProxy") is True
+                and action in {"frame", "preview-six", "preview-views"}
             ),
         )

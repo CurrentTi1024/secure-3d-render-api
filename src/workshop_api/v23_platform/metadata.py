@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from ..preview_views import ORTHOGONAL_VIEWS, available_views
 from .identity import (
     Principal,
     fresh_identity,
@@ -25,7 +26,7 @@ from .identity import (
     require_workspace,
 )
 
-VIEWS = ("front", "back", "left", "right", "top", "bottom")
+VIEWS = ORTHOGONAL_VIEWS
 PUBLIC_GROUPS = ("vendor", "category")
 PNG_LIMIT = 8 * 1024**2
 MODEL_LIMIT = 32 * 1024**2
@@ -97,7 +98,7 @@ class AssetAddress(Body):
 
 class Preview(AssetAddress):
     expectedRevision: StrictInt = Field(ge=0, le=2**53 - 1)
-    view: Literal["front", "back", "left", "right", "top", "bottom"]
+    view: Literal["front", "back", "left", "right", "top", "bottom", "iso"]
     thumbnail: StrictBool = False
 
 
@@ -249,6 +250,7 @@ def _metadata(row, library=False, *, detail=False):
         "name": row["name"],
         "format": "assembly" if row["format"] == "assembly_json" else row["format"],
         "revision": row["revision"],
+        "availableViews": available_views(row.get("file_manifest"), row.get("preview_keys")),
         "calibrated": library,
         "locked": library,
         "editable": not library and row["editable"],
@@ -877,6 +879,8 @@ def create_metadata_router(db, identity, storage=None):
         async with db.transaction() as s:
             row = await asset_row(s, p, body.assetId, body.source)
             _check_revision(row, body.expectedRevision)
+        if body.view not in row["preview_keys"]:
+            failure(404, "Preview view not available.")
         desc = row["file_manifest"].get(body.view)
         if not isinstance(desc, dict) or desc.get("key") != row["preview_keys"].get(body.view):
             failure(502, "Stored preview metadata is invalid.")

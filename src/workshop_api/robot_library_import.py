@@ -10,6 +10,7 @@ from anyio import CapacityLimiter, to_thread
 from fastapi import HTTPException
 from PIL import Image
 
+from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import invalid_render, valid_number, validate_render_data
 from workshop_api.robot_library_upload import (
@@ -111,16 +112,27 @@ class RenderRobotUploadValidator:
     """Bound blocking HTTP and image work; use only a fixed trusted Render origin/client."""
 
     def __init__(
-        self, client: PostRenderClient, *, concurrent: int = 2, display_proxy: bool = False
+        self,
+        client: PostRenderClient,
+        *,
+        concurrent: int = 2,
+        display_proxy: bool = False,
+        seven_views: bool = False,
     ):
         if type(concurrent) is not int or not 1 <= concurrent <= 4:
             raise ValueError("Robot upload concurrency must be between 1 and 4.")
         self.client = client
         self.display_proxy = display_proxy
+        self.view_names = PREVIEW_VIEWS if seven_views else VIEWS
+        self.preview_action = "preview-views" if seven_views else "preview-six"
         self.capacity = CapacityLimiter(concurrent)
 
-    async def validate(self, upload: bytes, *, cache_scope: str | None = None) -> ValidatedRobot:
-        return await to_thread.run_sync(self._validate, upload, cache_scope, limiter=self.capacity)
+    async def validate(
+        self, upload: bytes, *, cache_scope: str | None = None
+    ) -> ValidatedRobot:
+        return await to_thread.run_sync(
+            self._validate, upload, cache_scope, limiter=self.capacity
+        )
 
     def _validate(self, upload: bytes, cache_scope: str | None = None) -> ValidatedRobot:
         fmt = _detect(upload)
@@ -139,8 +151,8 @@ class RenderRobotUploadValidator:
                 options["interactionProxy"] = True
                 if cache_scope is not None:
                     options["cacheScope"] = cache_scope
-                six = self.client.call("preview-six", {_ALIAS: upload}, **options)
-                validate_render_data("preview-six", six, interaction_proxy=True)
+                six = self.client.call(self.preview_action, {_ALIAS: upload}, **options)
+                validate_render_data(self.preview_action, six, interaction_proxy=True)
                 # New display prepass bounds are measured using original geometry;
                 # this allows a bounded dense static GLB without exact inspect/export.
                 dims = six.get("dimensionsMm")
@@ -149,7 +161,7 @@ class RenderRobotUploadValidator:
             else:
                 info = self.client.call("inspect", {_ALIAS: rendered})
                 dims = info["dimensions"]
-                six = self.client.call("preview-six", {_ALIAS: upload}, **options)
+                six = self.client.call(self.preview_action, {_ALIAS: upload}, **options)
             if len(dims) != 3 or not all(valid_number(value) and value > 0 for value in dims):
                 raise invalid_render()
         except HTTPException as exc:
@@ -157,9 +169,9 @@ class RenderRobotUploadValidator:
                 raise InvalidRobotUpload(exc.detail) from None
             raise
         encoded = six["views"]
-        if set(encoded) != set(VIEWS):
+        if set(encoded) != set(self.view_names):
             raise invalid_render()
-        previews = {name: _view_png(encoded[name]) for name in VIEWS}
+        previews = {name: _view_png(encoded[name]) for name in self.view_names}
         display = {}
         if self.display_proxy:
             keys = {"approximate", "originalTriangles", "renderedTriangles"}
