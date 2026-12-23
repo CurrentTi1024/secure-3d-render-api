@@ -3513,6 +3513,17 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1000000
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
           }
         },
         "required": [
@@ -3662,6 +3673,17 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1000000
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
           }
         },
         "required": [
@@ -3695,7 +3717,8 @@
               "$ref": "#/components/schemas/SourceMeta"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 24,
+            "description": "Exactly one entry per scene.instances in the same stable order, including duplicates with different pins."
           },
           "editable": {
             "type": "boolean"
