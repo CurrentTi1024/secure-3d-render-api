@@ -74,3 +74,9 @@ stateDiagram-v2
 active以app实际已预占且未权威释放permit计数，不是HTTP连接数量。Image provider每Pod一个真实生成资源slot，Text provider实际key capacity的aggregate cap。严格source身份、claim前权威grant、短重送窗口、stable attempt ID、dispatch epoch和execution instance，unknown保持permit，明确终态物理结束才release once。正式队列入口/模式切换遵循对应文档；V2.3 receipt兼容默认不切换，旧可读6图不伪造iso。
 ## 测试与部署
 具体证据请参阅 Workshop_V2.4_Execution_Plan.md 和各接口文档review / validation、Render实际G5 raw报告。真实机器4×1CPU/1GiB/inflight1 1RPS60/60及2RPS177/180（3受控HTTP503），峰值触1GiB，无已测生产余量，建议目标2GiB内存与保证CPU并重测。实际正式上游/身份/网关/TLS/IAM/K8s/GPU/长soak不是已完成的本机合成测试。源代码合并不等于正式环境发布；新callback及strict mode按部署review和开关独立启用。
+
+### 部署配置与切换门槛
+- 延用现有 deploy/v2.3 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0007，备份/恢复与旧资料迁移 preflight 按该目录 README。
+- Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
+- Callback私网入口正确限制源CIDR：`IMAGE_CAD_CALLBACK_TRUSTED_CIDRS` / `TEXT_CAD_CALLBACK_TRUSTED_CIDRS`；`IMAGE_CAD_URL` / `TEXT_CAD_URL`采用真实上游地址；不得暴露到公共浏览器。官网 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY`对接，不得替换成测试SSO。
+- `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。

@@ -269,7 +269,7 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 
 RuntimeItem = scope + revision + 上表非null完整字段；global mode字段只读、不能变成独立provider；所有update任意无效组合业务422，不让配置删除历史窗口以超发。实际lease/fence、pending timeout、unknown/stop semantics见Image/Text各自详细文档。
 ### 4.3 Storage manifest（仅私有，不返C）
-每份源存在实际bucket/key/bytes/hash/contentType，另可能 extra files与assembly dependency mapping。对已分配对象key做严格安全ASCII与path验证，不接任意外部URI、路径穿越；读取后校验实际bytes、sha、mime、归档和png。源资产 revision 和 assembly保留依赖独立。Asset ID不等于对MinIO的直接访问权；对象桶只服务账号能访问。 
+每份源存在实际bucket/key/bytes/hash/contentType，另可能 extra files与assembly dependency mapping。对已分配对象key做严格安全ASCII与path验证，不接任意外部URI、路径穿越；读取后校验实际bytes、sha、mime、归档和png。源资产 revision 和 assembly保留依赖独立。Asset ID不等于对MinIO的直接访问权；对象桶只服务账号能访问。
 ### 4.4 业务错误总览
 
 | code / transport | 意义与前端策略 |
@@ -313,4 +313,8 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 
 ## 8. 实现与本机验收
 
-**Stage4真实本机验收记录（2026-12-24）**：候选API e05758fad19b067c2725cf86b5a868a53030ac78（0007、新增metadata/上传保护、编辑器实时scope与测试fixture修正），Render 1255c56a2345984a050f7ba7539eedf015aa86db。实际独立Docker PostgreSQL、MinIO、CPU VTK 联合验收38/38：Stage4 3项/10.03s；Stage1–3综合回归6项/37.18s；PG schema、migration与generation 29项/30.84s。覆盖两份API/DB实例交错的权限观察、撤销和再次授权、旧Principal拒绝、目录草稿/配置字段隔离、真实损坏ISO和缺少role拒绝、畸形multipart、源模型依赖、两生成回调与数据库并发。前端605a6034144f3ea18ce8f811986e11621b3bab1d：49单元、TypeScript/Vite、实际Chromium UI及18语言通过。四份OpenAPI验证器一次连续通过。此前旧合成fixture缺少admin_grant_id，测试修复后全套重测通过，生产授权未放宽。真实官网、客户机器/正式GPU服务、部署环境压测仍为G6。代码尚未推送main；CI与真实浏览器组合验证继续。
+**Stage4真实本机验收记录（2026-12-24）**：候选API e05758fad19b067c2725cf86b5a868a53030ac78（0007、新增metadata/上传保护、编辑器实时scope与测试fixture修正），Render 1255c56a2345984a050f7ba7539eedf015aa86db。实际独立Docker PostgreSQL、MinIO、CPU VTK 联合验收38/38：Stage4 3项/10.03s；Stage1–3综合回归6项/37.18s；PG schema、migration与generation 29项/30.84s。覆盖两份API/DB实例交错的权限观察、撤销和再次授权、旧Principal拒绝、目录草稿/配置字段隔离、真实损坏ISO和缺少role拒绝、畸形multipart、源模型依赖、两生成回调与数据库并发。前端605a6034144f3ea18ce8f811986e11621b3bab1d：49单元、TypeScript/Vite、实际Chromium UI及18语言通过。四份OpenAPI验证器一次连续通过。此前旧合成fixture缺少admin_grant_id，测试修复后全套重测通过，生产授权未放宽。真实官网、客户机器/正式GPU服务、部署环境压测仍为G6。该记录为中间验收快照；最终验收见下方。
+
+**真实浏览器联合验收：** Frontend 352b5d85e580dcd382216646b0e8ca96575a571c（runtime 605a603，新增可重复测试与CI），使用已构建生产页面 Chromium→实际 Backend API c4ab664→PostgreSQL/MinIO/CPU VTK，71 次规范POST，4.132s；只有官网SSO身份是测试替身。验证管理员上传、厂商/分类、安全草稿与七张512×360真实视角图；普通用户403；发布/撤回 revision 0→1→2；普通用户实际上传、改名、软删除 revision 0→1→2；浏览器没有接收GLB/URDF原檔。前端49项单元、生产构建、18语系与新增CI测试通过。
+
+**最终本机释放门槛（2026-12-24 03:21 UTC+8）：** 原样运行已更新的CI release verifier，176/176通过（122.11s），JUnit零failure、error、skip。实际API f4a17ae262904d9d3fdaa40b2d01c673ee2edbde，Render 1255c56a2345984a050f7ba7539eedf015aa86db；使用独立真实PG/MinIO/Linux CPU VTK（1CPU/2GiB，固定依赖镜像与真实源码绑定）、合成HTTP上游、原生7图、HTTP ingress/retry、dense及元数据、权限和并发。初次3项失败均为测试跨平台编码/请求契约问题，修正后针对性3/3（12.14s）再完整重测。所有测试容器OOM=false，且已清理；仅TestClient已知弃用警告。独立四API machine verifier及V2.3 146 assertions、完整Ruff均通过。真实浏览器合并门槛亦通过。CI定义已升级；尚未假称远端GitHub Actions运行成功。此版本符合本机代码交付门槛，正式上游/SSO/目标环境仍需G6。
