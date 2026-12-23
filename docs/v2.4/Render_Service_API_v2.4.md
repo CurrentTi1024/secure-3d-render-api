@@ -424,3 +424,23 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 | G6 生产外部 | 公司真实TLS/IAM/NetworkPolicy/SSO、实际同事AI与厂内异构模型、真实目标资源与长期压力 | 本机无权代验收，仍外部门槛；默认旧协议并保留关闭新能力的部署控制，不能报告已PROD |
 
 基线测试入口包括 API `test_v23_boundary_storage.py`、`test_v23_native_archives_e2e.py`、`test_v23_composed_e2e.py`、`test_v23_dense_e2e.py`、`test_v23_display_contract.py`、`test_v23_platform.py`、`test_v23_schema_pg.py` 及 Stage1/2 的真实 callback/worker fixture 和 Text fixture；复用已有基线与针对新契约的新增用例。Gate记录三个候选SHA、OS/GPU或Mesa真实backend/driver、cgroup/CPU/内存配置、运行命令、实际通过/失败/skip理由与原始证据；缺Docker/缺opt-in为UNTESTED而非PASS。严格几何结果用独立已知坐标计算并预声明容差，不拿同一实现结果作oracle。未完成正式环境证据不得提高上限或声称容量/SLA达标。
+
+### 7.4 V2.4 当前实际本机验收（实施后更新）
+
+| Gate | 真实证据 |
+|---|---|
+| G1 | Windows jsonschema 12 POST + 1 private health GET，31 schemas，31 examples，6 nested multipart，23 negatives +5 additional positives |
+| G2 | Render 0de9be9a8244cedc310a18b0d3792e920a786b5c，174 Windows tests/Ruff，真实OSMesa/llvmpipe CPU readiness；native FK/归档/图像/完整性边界 |
+| G3 | API b531605ee49d04b7dc4e42940617e895e04af851 + Render上述，PG16/MinIO/CPU Linux VTK 实际 integrated tests 6通过：精确帧/选中/测量/坏响应/source+target CAS/pin/replay/rollback，以及native archive/composed/platform/真实双来源HTTP callback；strict transport 16通过（actual slow-drip hard deadline） |
+| G4 | FE 9e1786b94cb347f92aa719de84accf6cec4891d8，48单位、TS和build；实际Chromium exactDisplay切换、容量422保留列表、503一次重试、同画面距离、旧响应拒绝、save/reopen、18语系、15组实际截图捕获；真正等角gallery，原始编辑器orbit不改 |
+| G5 | 精确Render SHA同上，Linux cached依赖overlay image sha256:d9e941cbac90891936358ca0eb85bb3d1792e384c752545f7faf715f8f24d2dc，4 replicas ×1CPU/1GiB/inflight1，strict multipart integrity，llvmpipe实际Backend；见下表及故障探针 |
+| G6 | 正式环境未完成；实际公司SSO/同事生成服务、GPU实测、K8s真实运维、正式IAM/TLS以及长时资源soak仍为外部门槛，默认关闭尚未验证的新模式 |
+
+| 四副本同dense场景 | 实际成功率 | 成功RPS | p50/p95 | aggregate CPU |
+|---|---|---|---|---|
+| 1 RPS ×60s | 60/60真实PNG，0拒绝 | 0.998 | 1067/1444ms | 63.09 core-s |
+| 2 RPS ×90s | 177/180真实PNG，3受控HTTP503 | 1.954 | 1223/1856ms | 209.262 core-s |
+
+场景原始1,996,570 faces → 983,040显示，34.31MiB双源，4/4冷warmup 6.66–7.32s；各pod无OOM，真实容器停止并清理。cgroup peak最高1024.0MiB、process RSS峰837.36MiB，**1GiB触限无余量，不可作为生产安全配置**。2RPS有3个503（记录不含message/headers，不将其全部断言为busy subtype）。与旧同场景基线（1 RPS p95 1509ms、2 RPS 152/180）比较本次更少503，但只是一场有限短测，非长期SLA。建议申请1CPU保证与2GiB内存并于目标环境测量峰值/并发；2GiB主要增加headroom，未在同G5场景实测前不能宣称速度提升。
+
+实际native fault probe：dense工作注入50ms compute timeout / 200ms stall budget，约346ms返回HTTP503“Render compute timed out”，无asset-integrity标志；native仍执行时readiness503、新admission503，随后真实llvmpipe恢复，OOMKilled=false。没有在此次故障探针实测客户断线（已有unit cancellation tests），K8s supervisor真实重启仍需G6。以上是本机G1–G5有限证据，不虚构正式上游和生产结果。
