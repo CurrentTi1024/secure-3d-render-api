@@ -1,0 +1,114 @@
+"""Stage3: strict output, request shape and hard total network deadline."""
+import base64
+import io
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from PIL import Image
+
+from workshop_api.render_client_v1 import PostRenderClient, render_deadline
+from workshop_api.render_response import validate_render_data
+
+
+def png(size=(1000, 700), rgba=(1, 2, 3, 255)):
+    stream = io.BytesIO()
+    Image.new('RGBA', size, rgba).save(stream, format='PNG')
+    return base64.b64encode(stream.getvalue()).decode()
+
+
+def frame():
+    return dict(view='front', azimuth=0, elevation=0, image=png(), span=100,
+                center=[0, 0, 0], right=[1, 0, 0], up=[0, 1, 0], selected='',
+                approximate=False, originalTriangles=12, renderedTriangles=12)
+
+
+@pytest.mark.parametrize('change', [
+    {'image': 'iVBORw0KGgo'}, {'image': png((100, 70))},
+    {'image': png(rgba=(1, 2, 3, 0))}, {'right': [1, 1, 0]},
+    {'up': [1, 0, 0]}, {'span': 0}, {'center': [0, 0, float('inf')]},
+    {'layer': png()}, {'approximate': True}, {'renderedTriangles': 11},
+    {'selected': 'other'}, {'rawGeometry': 'forbidden'},
+])
+def test_strict_exact_frame(change):
+    options = {'nodes': [{'id': 'box'}]}
+    assert validate_render_data('frame', frame(), point_count=0, strict=True, options=options)
+    with pytest.raises(HTTPException) as e:
+        validate_render_data('frame', frame() | change, point_count=0, strict=True, options=options)
+    assert e.value.status_code == 502
+
+
+def test_strict_point_modes():
+    exact = {k:v for k,v in frame().items() if k not in
+             {'approximate', 'originalTriangles', 'renderedTriangles'}}
+    assert validate_render_data('frame', exact | {'selected': 'box'}, point_count=1,
+                                strict=True, options={'nodes':[{'id':'box'}]})
+    assert validate_render_data('frame', {'distance': 12.5}, point_count=2, strict=True)
+    for points,payload in [(0, {'distance':0}), (1,exact), (2,frame()), (0,exact)]:
+        with pytest.raises(HTTPException):
+            validate_render_data('frame', payload, point_count=points, strict=True)
+
+
+def test_strict_rig_and_preview():
+    control = {'name':'軸1','type':'revolute','lower':-1,'upper':1,'default':0}
+    assert validate_render_data('rig', {'links':['連杆'],'controls':[control]},strict=True)
+    with pytest.raises(HTTPException):
+        validate_render_data('rig', {'links':['a','a'],'controls':[control]},strict=True)
+    with pytest.raises(HTTPException):
+        validate_render_data('rig', {'links':['a'],'controls':[control,control]},strict=True)
+    views = dict.fromkeys(('front','back','left','right','top','bottom'), png((512,360)))
+    assert validate_render_data('preview-six',{'views':views},strict=True)
+    with pytest.raises(HTTPException):
+        validate_render_data('preview-views',{'views':views},strict=True)
+    views['iso'] = png((512,360))
+    assert validate_render_data('preview-views',{'views':views},strict=True)
+
+
+def test_real_http_trickle_does_not_reset_overall_deadline():
+    done = threading.Event()
+    calls = []
+    class Slow(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(self.path)
+            body = json.dumps({'code':0,'message':'OK','data':{'ready':True,'backend':'OSMesa'}}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            try:
+                for byte in body:
+                    self.wfile.write(bytes([byte]))
+                    self.wfile.flush()
+                    time.sleep(.04)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                done.set()
+        def log_message(self,*_):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1',0), Slow)
+    thread = threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(timeout=httpx.Timeout(2),trust_env=False) as client:
+            render = PostRenderClient(client,origin=f'http://127.0.0.1:{server.server_port}',
+                                      token='test-token-at-least-24-characters', canonical=True,
+                                      strict=True,hard_deadline=True)
+            started = time.monotonic()
+            ctx=render_deadline.set(started+.5)
+            try:
+                with pytest.raises(HTTPException) as e:
+                    render.call('health')
+            finally:
+                render_deadline.reset(ctx)
+            elapsed = time.monotonic()-started
+            assert e.value.status_code==503 and elapsed < 1.5 and calls==['/health']
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        assert done.wait(2)

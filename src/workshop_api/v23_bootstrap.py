@@ -169,6 +169,8 @@ def create_app():
         origin=required("RENDER_URL"),
         token=required("WORKER_TOKEN"),
         canonical=True,
+        strict=os.getenv("WORKSHOP_RENDER_V24_STRICT", "0") == "1",
+        hard_deadline=True,
     )
     generation = make_generation(db, objects)
     image_enabled = image_protocol() == "callback_v24"

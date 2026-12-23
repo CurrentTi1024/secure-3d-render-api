@@ -1,11 +1,16 @@
 """Shared response checking for both private Render contracts."""
 
+import base64
+import io
 import math
+import re
 import struct
 
 from fastapi import HTTPException
+from PIL import Image
 
-from .preview_views import PREVIEW_VIEWS
+from .generated_delivery import InvalidDelivery, _glb
+from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
 
 BINARY_ACTIONS = frozenset({"resize", "export", "demo", "urdf"})
 
@@ -22,19 +27,26 @@ def valid_number(value):
     return type(value) in (int, float) and abs(value) < 1e20 and math.isfinite(value)
 
 
-def validate_binary(response, *, strict=False):
+def validate_binary(response, *, strict=False, structural=False):
     raw = response.content
     if media_type(response) != "model/gltf-binary" or not raw.startswith(b"glTF"):
         raise invalid_render()
     if strict and (len(raw) < 20 or struct.unpack_from("<II", raw, 4) != (2, len(raw))):
         raise invalid_render()
+    if structural:
+        try:
+            _glb(raw, max_triangles=1_500_000, max_accessor_count=4_500_000)
+        except InvalidDelivery:
+            raise invalid_render() from None
     return raw
 
 
-def validate_render_data(op, payload, *, interaction_proxy=False):
+def validate_render_data(op, payload, *, interaction_proxy=False, point_count=None, strict=False, options=None):
     invalid = invalid_render()
     if not isinstance(payload, dict):
         raise invalid
+    if strict:
+        return _strict_result(op, payload, interaction_proxy=interaction_proxy, point_count=point_count, options=options)
     if op == "frame":
         if "distance" in payload:
             if not valid_number(payload["distance"]) or payload["distance"] < 0:
@@ -90,3 +102,150 @@ def validate_render_data(op, payload, *, interaction_proxy=False):
             # Exact operations must never silently use simplified geometry.
             raise invalid
     return payload
+
+
+def _number_between(value, low, high):
+    return valid_number(value) and low <= value <= high
+
+
+def _vector(value, low, high):
+    return isinstance(value, list) and len(value) == 3 and all(
+        _number_between(v, low, high) for v in value
+    )
+
+
+def _native_name(value):
+    return isinstance(value, str) and 0 < len(value) <= 64 and all(
+        ord(c) >= 32 and ord(c) != 127 and not 0xD800 <= ord(c) <= 0xDFFF for c in value
+    )
+
+
+def _alias(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
+
+
+def _png(value, size, *, visible=True):
+    if not isinstance(value, str) or not 0 < len(value) <= 4 * ((4 * 1024**2 + 2) // 3):
+        raise invalid_render()
+    try:
+        raw = base64.b64decode(value, validate=True)
+        # Canonical 8-bit true-color RGBA, single ordinary PNG. No APNG or data after IEND.
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n") or raw[24:26] != b"\x08\x06":
+            raise ValueError
+        offset = 8
+        while offset + 12 <= len(raw):
+            length = int.from_bytes(raw[offset:offset+4], "big")
+            kind = raw[offset+4:offset+8]
+            offset += length + 12
+            if offset > len(raw) or kind in {b"acTL", b"fcTL", b"fdAT"}:
+                raise ValueError
+            if kind == b"IEND":
+                if length or offset != len(raw):
+                    raise ValueError
+                break
+        else:
+            raise ValueError
+        # Verify CRC and load pixels separately. Dimensions checked before decoding.
+        with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
+            if im.size != size or im.n_frames != 1 or im.mode != "RGBA":
+                raise ValueError
+            im.verify()
+        with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
+            im.load()
+            if visible and not im.getchannel("A").getextrema()[1]:
+                raise ValueError
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise invalid_render() from None
+
+
+def _stats(payload, *, maximum, exact=False):
+    original, rendered = payload.get("originalTriangles"), payload.get("renderedTriangles")
+    if (type(original) is not int or type(rendered) is not int
+            or not 0 < rendered <= min(original, maximum)
+            or not 0 < original <= (maximum if exact else 3_000_000)
+            or type(payload.get("approximate")) is not bool
+            or payload["approximate"] != (rendered < original)
+            or exact and rendered != original):
+        raise invalid_render()
+
+
+def _strict_result(op, p, *, interaction_proxy, point_count, options):
+    def reject(condition):
+        if condition:
+            raise invalid_render()
+
+    stats = {"approximate", "originalTriangles", "renderedTriangles"}
+    if op == "frame":
+        if point_count == 2:
+            reject(set(p) != {"distance"} or not valid_number(p.get("distance")) or p["distance"] < 0)
+            return p
+        required = {"view", "azimuth", "elevation", "image", "span", "center", "right", "up", "selected"}
+        allowed = required | stats | {"linkId", "background", "layer", "localRight", "localUp"}
+        reject(not required <= p.keys() or bool(p.keys() - allowed))
+        reject(p["view"] not in (*PREVIEW_VIEWS, "orbit") or
+               not _number_between(p["azimuth"], -360, 360) or
+               not _number_between(p["elevation"], -89.99, 89.99) or
+               not _number_between(p["span"], .01, 10_000_000) or
+               not _vector(p["center"], -10_000_000, 10_000_000) or
+               any(not _vector(p[k], -1, 1) for k in ("right", "up")) or
+               not (p["selected"] == "" or _alias(p["selected"])))
+        reject(any(abs(sum(v*v for v in p[key]) - 1) > 1e-5 for key in ("right", "up")) or
+               abs(sum(a*b for a,b in zip(p["right"], p["up"]))) > 1e-5)
+        if options and "nodes" in options:
+            ids = {n["id"] for n in options["nodes"]}
+            reject(bool(p["selected"]) and p["selected"] not in ids)
+        reject("linkId" in p and (not p["selected"] or not _native_name(p["linkId"])))
+        for a,b in (("background", "layer"), ("localRight", "localUp")):
+            reject((a in p) != (b in p))
+        if "localRight" in p:
+            reject(any(not _vector(p[k], -1e10, 1e10) for k in ("localRight", "localUp")))
+        _png(p["image"], (1000,700))
+        if "layer" in p:
+            _png(p["background"], (1000,700), visible=False)
+            _png(p["layer"], (1000,700))
+        if point_count == 1:
+            reject(not p["selected"] or bool(stats & p.keys()) or interaction_proxy)
+        else:
+            _stats(p, maximum=1_000_000 if interaction_proxy else 1_500_000, exact=not interaction_proxy)
+    elif op in {"preview-six", "preview-views"}:
+        expected = set(ORTHOGONAL_VIEWS if op == "preview-six" else PREVIEW_VIEWS)
+        reject(not isinstance(p.get("views"), dict) or set(p["views"]) != expected)
+        allowed = {"views"}
+        if interaction_proxy:
+            allowed |= stats | {"dimensionsMm"}
+            _stats(p, maximum=1_000_000)
+            reject(not _vector(p.get("dimensionsMm"), 1e-6, 1e10))
+        reject(set(p) != allowed)
+        for value in p["views"].values():
+            _png(value, (512,360))
+    elif op == "inspect":
+        reject(not _vector(p.get("dimensions"), 1e-6, 1e10))
+        allowed = {"dimensions"}
+        if "proxy" in p:
+            allowed |= {"proxy", "originalFaces", "proxyFaces"}
+            reject(not interaction_proxy or type(p.get("originalFaces")) is not int or
+                   type(p.get("proxyFaces")) is not int or
+                   not 0 < p["proxyFaces"] <= p["originalFaces"] <= 1_000_000 or
+                   not isinstance(p["proxy"], str) or len(p["proxy"]) > 4*((32*1024**2+2)//3))
+            try:
+                _glb(base64.b64decode(p["proxy"], validate=True), max_triangles=1_000_000)
+            except (InvalidDelivery, ValueError):
+                raise invalid_render() from None
+        reject(set(p) != allowed)
+    elif op == "rig":
+        reject(set(p) != {"links", "controls"} or not isinstance(p.get("links"), list) or
+               not 0 < len(p["links"]) <= 512 or not all(_native_name(n) for n in p["links"]) or
+               len(set(p["links"])) != len(p["links"]) or not isinstance(p.get("controls"), list) or
+               len(p["controls"]) > 256)
+        seen = set()
+        for c in p["controls"]:
+            reject(not isinstance(c, dict) or set(c) != {"name","type","lower","upper","default"} or
+                   not _native_name(c["name"]) or c["name"] in seen or
+                   c["type"] not in ("continuous","revolute","prismatic") or
+                   any(not _number_between(c[k], -1e6, 1e6) for k in ("lower","upper","default")) or
+                   not c["lower"] <= c["default"] <= c["upper"])
+            seen.add(c["name"])
+    elif op == "health":
+        reject(set(p) != {"ready", "backend"} or p["ready"] is not True or
+               not isinstance(p["backend"], str) or not 0 < len(p["backend"]) <= 128)
+    return p
