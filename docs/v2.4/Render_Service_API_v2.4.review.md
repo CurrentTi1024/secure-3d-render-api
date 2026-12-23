@@ -1,0 +1,10 @@
+# Render V2.4 联合审查记录
+
+必须完成十轮实质独立审查后才实施运行时代码。每轮以已提交的文档版本为输入，记录发现及修订，不将自动 schema 校验等同于业务联调。正式上游及部署验收独立。
+
+| 轮次 | 审查输入 | 架构/资深后端/Render 审查结果 | 修订与证据 |
+|---|---|---|---|
+| 1 | a490d768b5bd98e305f105d5e85260f5bfe92f88 | 真实接口对比发现 request-aware frame/pick/measure 审验缺口、原生7z兼容、link/joint ID与alias区别、相机重放、旧六视图兼容、缓存身份、完整性错误分类、JSON Unicode有限数、draft revision配对及保存UUID约束。 | MD 0cf7598591856b9f23e7c8adbb510bcba38fd58c；OpenAPI add9bc3da070bf1ceb998d7b8d93d79304e4b72e。真实 Windows Python jsonschema 校验 12 POST+1 private health GET、31 schemas、31 examples、6 nested multipart、12 negatives均通过。 |
+| 2 | add9bc3da070bf1ceb998d7b8d93d79304e4b72e | 架构复核首轮问题已修正；补充逐通道成功 envelope、旧六视角空 points 兼容。 | 等待资深后端复核并修订。 |
+
+Runtime 尚未变更。
