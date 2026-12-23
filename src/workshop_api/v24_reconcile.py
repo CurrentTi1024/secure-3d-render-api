@@ -1,4 +1,4 @@
-"""Restricted operations CLI for positively confirmed stopped visual executions.
+"""Restricted operations CLI for positively confirmed stopped generation executions.
 
 Deployment IAM must restrict invocation and audit the operator; there is no HTTP route.
 Never use this command merely because a lease expired or a Pod is unready.
@@ -9,15 +9,27 @@ import asyncio
 import re
 from uuid import UUID
 
-from .v23_bootstrap import assert_image_protocol, database, storage
+from .v23_bootstrap import database, storage
 from .v23_generation import row
 from .v23_generation_input import strict_json
-from .v24_callback import TERMINAL, apply_callback, validate_event
+from .v24_callback import SOURCE_SCOPES, TERMINAL, apply_callback, validate_event
 
 
-async def resolve(db, objects, request_id, dispatch_id, execution_id, *, operator, evidence_id):
+async def resolve(
+    db,
+    objects,
+    request_id,
+    dispatch_id,
+    execution_id,
+    *,
+    operator,
+    evidence_id,
+    source_scope="image_video",
+):
     """Read exact assigned receipt first. If absent, caller must have independently
     confirmed old execution and all writes have stopped; transaction rechecks identity."""
+    if source_scope not in SOURCE_SCOPES:
+        raise ValueError("Validated source scope is required.")
     if any(
         not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", v)
         for v in (operator, evidence_id)
@@ -30,8 +42,13 @@ async def resolve(db, objects, request_id, dispatch_id, execution_id, *, operato
         current = await row(
             c,
             """SELECT e.id,e.dispatch_id,e.execution_id,e.receipt_key,a.bucket
-            FROM workshop.job_execute_log e JOIN workshop.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
+            FROM workshop.job_execute_log e JOIN workshop.assets a ON a.attempt_id=e.id
+            JOIN workshop.generation_jobs j ON j.id=e.job_id
+            JOIN workshop.job_runtime_config cfg ON cfg.scope=:source
+            WHERE e.id=:id AND cfg.provider_protocol='callback_v24'
+              AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:source""",
             id=request_id,
+            source=source_scope,
         )
     if (
         not current
@@ -55,11 +72,11 @@ async def resolve(db, objects, request_id, dispatch_id, execution_id, *, operato
                 "Receipt exists but cannot be validated; investigate before resolution."
             )
         data = strict_json(receipt.data)
-        if validate_event(data) not in TERMINAL or any(
+        if validate_event(data, source_scope) not in TERMINAL or any(
             data.get(k) != v for k, v in ids.items()
         ):
             raise ValueError("Receipt identity/state mismatch; investigate before resolution.")
-        return await apply_callback(db, data)
+        return await apply_callback(db, data, source_scope=source_scope)
     audit = {"operator": operator, "evidenceId": evidence_id, "source": "manual_confirmed_stop"}
     return await apply_callback(
         db,
@@ -69,6 +86,7 @@ async def resolve(db, objects, request_id, dispatch_id, execution_id, *, operato
             "errorCode": "EXECUTION_CONFIRMED_STOPPED",
             "errorMessage": "Generation stopped before a valid result was available.",
         },
+        source_scope=source_scope,
         manual_audit=audit,
     )
 
@@ -78,7 +96,6 @@ async def main_async(args):
     objects = storage()
     try:
         await db.check_schema()
-        await assert_image_protocol(db)
         result = await resolve(
             db,
             objects,
@@ -87,6 +104,7 @@ async def main_async(args):
             args.execution_id,
             operator=args.operator,
             evidence_id=args.evidence_id,
+            source_scope=args.source_scope,
         )
         print(result)
     finally:
@@ -96,6 +114,7 @@ async def main_async(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--source-scope", required=True, choices=sorted(SOURCE_SCOPES))
     p.add_argument("--request-id", required=True)
     p.add_argument("--dispatch-id", required=True)
     p.add_argument("--execution-id", required=True)

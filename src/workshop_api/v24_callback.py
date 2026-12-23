@@ -18,17 +18,42 @@ TERMINAL = {"succeeded", "failed"}
 LOG = logging.getLogger(__name__)
 
 
+SOURCE_SCOPES = frozenset({"image_video", "text"})
+
+
 class CallbackNetwork:
-    def __init__(self, cidrs):
-        self.networks = tuple(
-            ipaddress.ip_network(v.strip(), strict=True) for v in cidrs.split(",") if v.strip()
-        )
-        if not self.networks or any(
-            net.prefixlen < (24 if net.version == 4 else 64) for net in self.networks
+    """Resolve identity only from a trusted, source-specific network peer.
+
+    Production must isolate actual peers by ingress/listener and NetworkPolicy;
+    the application never trusts headers or request IDs to determine the source.
+    """
+
+    def __init__(self, image_cidrs="", text_cidrs=""):
+        self.networks = {
+            source: tuple(
+                ipaddress.ip_network(v.strip(), strict=True)
+                for v in cidrs.split(",")
+                if v.strip()
+            )
+            for source, cidrs in (("image_video", image_cidrs), ("text", text_cidrs))
+        }
+        all_networks = tuple(net for group in self.networks.values() for net in group)
+        mapped = ipaddress.ip_network("::ffff:0:0/96")
+        if not all_networks or any(
+            net.prefixlen < (24 if net.version == 4 else 64)
+            or net.is_global
+            or (net.version == 6 and net.overlaps(mapped))
+            for net in all_networks
         ):
             raise ValueError("Explicit private callback networks are required.")
+        if any(
+            image.version == text.version and image.overlaps(text)
+            for image in self.networks["image_video"]
+            for text in self.networks["text"]
+        ):
+            raise ValueError("Callback source networks must not overlap.")
 
-    def allows(self, scope, headers):
+    def resolve(self, scope, headers):
         if any(
             headers.getlist(h)
             for h in (
@@ -42,14 +67,29 @@ class CallbackNetwork:
                 "x-forwarded-host",
                 "x-forwarded-proto",
                 "x-forwarded-port",
+                "x-workshop-callback-source",
+                "x-provider-source",
             )
         ):
-            return False
+            return None
         try:
             peer = ipaddress.ip_address(scope["client"][0])
-            return any(peer in net for net in self.networks)
-        except (KeyError, TypeError, ValueError):
-            return False
+            # A dual-stack listener can represent IPv4 as IPv6; use one canonical
+            # source identity and forbid mapped IPv6 network declarations above.
+            if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped is not None:
+                peer = peer.ipv4_mapped
+            matched = [
+                source
+                for source, nets in self.networks.items()
+                if any(peer in net for net in nets)
+            ]
+            return matched[0] if len(matched) == 1 else None
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+
+    def allows(self, scope, headers):
+        """Legacy predicate; only resolve() supplies an authenticated source."""
+        return self.resolve(scope, headers) is not None
 
 
 def invalid():
@@ -67,7 +107,14 @@ def callback_fingerprint(data):
     return digest(data)
 
 
-def validate_event(data):
+def validate_event(data, source_scope="image_video"):
+    if not isinstance(source_scope, str) or source_scope not in SOURCE_SCOPES:
+        invalid()
+    model_mimes = (
+        ("model/gltf-binary", "application/zip")
+        if source_scope == "text"
+        else ("model/gltf-binary",)
+    )
     if (
         type(data) is not dict
         or not isinstance(data.get("event"), str)
@@ -113,12 +160,12 @@ def validate_event(data):
                 or not 1 <= item["bytes"] <= 32 * 1024**2
                 or not isinstance(item["sha256"], str)
                 or not re.fullmatch("[a-f0-9]{64}", item["sha256"])
-                or item["contentType"] not in ("model/gltf-binary", "image/png")
+                or item["contentType"] not in (*model_mimes, "image/png")
             ):
                 invalid()
             if item["contentType"] == "image/png" and item["bytes"] > 8 * 1024**2:
                 invalid()
-            model_count += item["contentType"] == "model/gltf-binary"
+            model_count += item["contentType"] in model_mimes
             token = digest(item)
             if token in seen:
                 invalid()
@@ -140,8 +187,8 @@ def validate_event(data):
     return event
 
 
-async def apply_callback(db, data, *, manual_audit=None):
-    event = validate_event(data)
+async def apply_callback(db, data, *, source_scope, manual_audit=None):
+    event = validate_event(data, source_scope)
     ids = {k: data[k] for k in IDS}
     request_id, dispatch_id, execution_id = (
         UUID(data[k]) for k in ("requestId", "dispatchId", "executionId")
@@ -152,15 +199,18 @@ async def apply_callback(db, data, *, manual_audit=None):
             c, "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
         )
         cfg = await row(
-            c, "SELECT * FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE"
+            c,
+            "SELECT * FROM workshop.job_runtime_config WHERE scope=:source FOR UPDATE",
+            source=source_scope,
         )
-        if cfg["provider_protocol"] != "callback_v24":
+        if not cfg or cfg["provider_protocol"] != "callback_v24":
             conflict()
         job = await row(
             c,
             """SELECT j.id FROM workshop.generation_jobs j JOIN workshop.job_execute_log e ON e.job_id=j.id
-             WHERE e.id=:id AND j.source_type IN ('image','video') FOR UPDATE OF j""",
+             WHERE e.id=:id AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:source FOR UPDATE OF j""",
             id=request_id,
+            source=source_scope,
         )
         if not job:
             conflict()
@@ -171,7 +221,8 @@ async def apply_callback(db, data, *, manual_audit=None):
             job=job["id"],
         )
         if (
-            latest["id"] != request_id
+            not latest
+            or latest["id"] != request_id
             or latest["dispatch_id"] != dispatch_id
             or not latest["receipt_key"]
         ):
@@ -227,7 +278,8 @@ async def apply_callback(db, data, *, manual_audit=None):
             )
             await run(
                 c,
-                "UPDATE workshop.job_runtime_config SET cooldown_until=NULL WHERE scope='image_video'",
+                "UPDATE workshop.job_runtime_config SET cooldown_until=NULL WHERE scope=:source",
+                source=source_scope,
             )
             return ack
         if owner != execution_id:
@@ -292,7 +344,7 @@ async def apply_callback(db, data, *, manual_audit=None):
             )
             await run(
                 c,
-                "UPDATE workshop.generation_jobs SET input_expires_at=clock_timestamp()+interval '24 hours',updated_at=clock_timestamp() WHERE id=:id",
+                "UPDATE workshop.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,updated_at=clock_timestamp() WHERE id=:id",
                 id=job["id"],
             )
         return ack
@@ -303,16 +355,20 @@ def create_callback_router(service):
 
     @router.post(PATH)
     async def callback(request: Request):
-        if not getattr(request.state, "v24_callback_trusted", False):
+        source_scope = getattr(request.state, "v24_callback_source", None)
+        if source_scope not in SOURCE_SCOPES:
             raise HTTPException(403, "Private callback access required.")
         data = await request.json()
         try:
-            result = await apply_callback(service.db, data)
+            result = await apply_callback(service.db, data, source_scope=source_scope)
         except HTTPException as exc:
-            LOG.warning("generation_callback_rejected code=%s", exc.status_code)
+            LOG.warning(
+                "generation_callback_rejected source=%s code=%s", source_scope, exc.status_code
+            )
             raise
         LOG.info(
-            "generation_callback event=%s applied=%s",
+            "generation_callback source=%s event=%s applied=%s",
+            source_scope,
             data["event"],
             result.get("applied", result.get("granted")),
         )

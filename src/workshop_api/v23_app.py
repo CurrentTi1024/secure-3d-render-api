@@ -159,13 +159,14 @@ class V23Boundary:
         internal_probe = path == "/api/v1/system/ready"
         private_callback = path == "/api/v1/job/callback"
         if private_callback:
-            if (
-                path not in self.routes
-                or self.callback_network is None
-                or not self.callback_network.allows(scope, headers)
-            ):
+            source_scope = (
+                self.callback_network.resolve(scope, headers)
+                if path in self.routes and self.callback_network is not None
+                else None
+            )
+            if source_scope is None:
                 return await reject(403, "Private callback access required.")
-            state["v24_callback_trusted"] = True
+            state["v24_callback_source"] = source_scope
         elif not internal_probe:
             if headers.getlist("origin") not in ([], [self.origin]) or headers.getlist(
                 "sec-fetch-site"
