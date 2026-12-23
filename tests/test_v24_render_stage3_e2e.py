@@ -372,7 +372,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                     origin=render_url,
                     token=os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"],
                     canonical=True,
-                    strict=True,
+                    strict=False,
                 )
                 identity6 = OfficialIdentityAdapter(db6, verifier)
                 app6 = create_v23_app(
@@ -399,6 +399,19 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         },
                     )
                     png_ok(iso.content, (512, 360))
+                    compatible = old.post(
+                        "/api/v1/editor/frame",
+                        headers=one,
+                        json={
+                            "scene": pinned,
+                            "view": "front",
+                            "frameSeq": 17,
+                            "exactDisplay": True,
+                        },
+                    )
+                    assert compatible.status_code == 200 and compatible.json()["code"] == 0
+                    assert compatible.json()["data"]["approximate"] is False
+
                     same = old.post("/api/v1/editor/save", headers=one, json=body)
                     assert same.json()["data"] == saved
                     rejected = old.post(
