@@ -17,7 +17,7 @@ LOG=logging.getLogger(__name__)
 
 
 def admission_window(cfg, now):
-    if any(cfg.get(k) is not None and cfg[k]>now for k in ("rate_resume_at","cooldown_until")):
+    if any(cfg.get(k) is not None and cfg[k]>now for k in ("rate_paused_until","cooldown_until")):
         return None
     stamp=int(now.timestamp()*1_000_000)
     raw=cfg["admission_timestamps"]
@@ -78,13 +78,15 @@ class GenerationV24Worker(GenerationV23Worker):
                 history=[*current["dispatch_history"],{"dispatchId":str(current["dispatch_id"]),
                     "reason":"busy" if busy is not None else "ungranted_expired","at":now.isoformat()}][-32:]
                 await run(c,"""UPDATE workshop.job_execute_log SET state='queued',dispatch_id=NULL,dispatch_deadline=NULL,
-                  admission_worker=NULL,admitted_at=NULL,released_at=NULL,sent_at=NULL,execute_fingerprint=NULL,
+                  admission_worker=NULL,admitted_at=NULL,released_at=NULL,sent_at=NULL,
                   lease_owner=NULL,lease_until=NULL,fence=fence+1,dispatch_retry_count=:count,
                   busy_since=:since,last_busy_at=:last,dispatch_history=CAST(:history AS jsonb),
                   due_at=clock_timestamp()+make_interval(secs=>:delay),updated_at=clock_timestamp() WHERE id=:id""",
                   count=count,since=since if busy is not None else current["busy_since"],
                   last=now if busy is not None else current["last_busy_at"],history=jsonstr(history),delay=delay,id=claim.id)
-                if busy is not None and (now-since).total_seconds()>=cfg["busy_alert_seconds"]:
+                recent_grant = await row(c, """SELECT id FROM workshop.job_execute_log WHERE receipt_key IS NOT NULL
+                  AND claimed_at>clock_timestamp()-make_interval(secs=>:window) LIMIT 1""",window=cfg["busy_alert_seconds"])
+                if busy is not None and not recent_grant and (now-since).total_seconds()>=cfg["busy_alert_seconds"]:
                     LOG.warning("Visual generation provider persistently busy.")
                     await run(c,"""UPDATE workshop.job_runtime_config SET cooldown_until=clock_timestamp()+
                     make_interval(secs=>:seconds) WHERE scope='image_video'""",seconds=cfg["busy_cooldown_seconds"])

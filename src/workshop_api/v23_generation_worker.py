@@ -224,14 +224,14 @@ class GenerationV23Worker:
             )["provider_protocol"]
             if self.scope == "image_video" and (protocol == "callback_v24") != self.callback_protocol:
                 return None
-            callback_rate = protocol == "callback_v24"
             selected = await row(
                 c,
                 """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
              WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-             AND e.state IN ('submitting','running','reconciling','verifying') AND e.due_at<=clock_timestamp()
+             AND e.state IN ('submitting','running','reconciling','verifying')
+             AND (e.due_at<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
              AND (e.receipt_key IS NOT NULL)=:callback
-             AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp())
+             AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
              ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
                 scope=self.scope, callback=self.callback_protocol,
             )
@@ -240,54 +240,34 @@ class GenerationV23Worker:
                     c,
                     """UPDATE workshop.job_execute_log SET lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),
                  fence=fence+1,updated_at=clock_timestamp() WHERE id=:id AND finished_at IS NULL
-                 AND due_at<=clock_timestamp() AND (lease_until IS NULL OR lease_until<=clock_timestamp())""",
+                 AND ((due_at<=clock_timestamp() AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
+                  OR (:callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()))""",
                     worker=self.worker_id,
-                    lease=cfg["lease_seconds"],
+                    lease=cfg["lease_seconds"], callback=self.callback_protocol,
                     id=selected["id"],
                 )
                 if recovered.rowcount != 1:
                     return None
             else:
-                # Only unreleased permits and starts inside either rate window
-                # can contribute. Existing partial indexes cover both sets.
-                # Use the same statement-stable cutoff throughout; lock order
-                # and admission update remain unchanged.
+                # Shared active permits and rolling starts across both provider protocols.
                 counts = await row(
-                    c,
-                    """SELECT
-                 count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL) active,
-                 count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL AND admission_worker=:worker) worker_active,
-                 count(*) FILTER(WHERE admitted_at>statement_timestamp()-make_interval(secs=>:gw)) global_starts,
-                 count(*) FILTER(WHERE admitted_at IS NOT NULL AND released_at IS NULL AND
-                    (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active,
-                 count(*) FILTER(WHERE admitted_at>statement_timestamp()-make_interval(secs=>:sw) AND
-                    (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_starts
-                 FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
-                 WHERE admitted_at IS NOT NULL AND (released_at IS NULL
-                    OR admitted_at>statement_timestamp()-make_interval(secs=>:mw))""",
-                    worker=self.worker_id,
-                    scope=self.scope,
-                    gw=global_cfg["window_seconds"],
-                    sw=cfg["window_seconds"],
-                    mw=max(global_cfg["window_seconds"], cfg["window_seconds"]),
-                )
+                    c, """SELECT count(*) active,
+                    count(*) FILTER(WHERE admission_worker=:worker) worker_active,
+                    count(*) FILTER(WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active
+                    FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                    WHERE admitted_at IS NOT NULL AND released_at IS NULL""",
+                    worker=self.worker_id, scope=self.scope)
                 if (
                     counts["active"] >= global_cfg["max_active"]
                     or counts["scoped_active"] >= cfg["max_active"]
-                    or counts["worker_active"]
-                    >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
-                    or (not callback_rate and (
-                        counts["global_starts"] >= global_cfg["max_starts"]
-                        or counts["scoped_starts"] >= cfg["max_starts"]
-                    ))
+                    or counts["worker_active"] >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
                 ):
                     return None
-                if callback_rate:
-                    from .v24_generation_worker import admission_window
-                    now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
-                    windows = [admission_window(v, now) for v in (global_cfg, cfg)]
-                    if any(v is None for v in windows):
-                        return None
+                from .v24_generation_worker import admission_window
+                now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+                windows = [admission_window(v, now) for v in (global_cfg, cfg)]
+                if any(v is None for v in windows):
+                    return None
                 selected = await row(
                     c,
                     """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
@@ -299,10 +279,9 @@ class GenerationV23Worker:
                 )
                 if not selected:
                     return None
-                if callback_rate:
-                    for runtime, window in zip((global_cfg, cfg), windows):
-                        await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
-                                  window=jsonstr(window), scope=runtime["scope"])
+                for runtime, window in zip((global_cfg, cfg), windows):
+                    await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
+                              window=jsonstr(window), scope=runtime["scope"])
                 await run(
                     c,
                     """UPDATE workshop.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),

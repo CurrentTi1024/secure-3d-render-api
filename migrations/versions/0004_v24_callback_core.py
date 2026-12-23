@@ -16,7 +16,7 @@ CONFIG_COLUMNS = (
     "provider_protocol", "busy_base_seconds", "busy_max_seconds", "busy_alert_seconds",
     "busy_cooldown_seconds", "execute_deadline_seconds", "dispatch_grant_window_seconds",
     "reconcile_after_seconds", "reconcile_interval_seconds", "admission_timestamps",
-    "cooldown_until", "rate_resume_at",
+    "cooldown_until", "rate_paused_until", "admission_open",
 )
 
 
@@ -81,12 +81,14 @@ def upgrade():
       ADD COLUMN reconcile_interval_seconds integer NOT NULL DEFAULT 60 CHECK(reconcile_interval_seconds BETWEEN 1 AND 3600),
       ADD COLUMN admission_timestamps jsonb NOT NULL DEFAULT '[]' CHECK(
         jsonb_typeof(admission_timestamps)='array' AND jsonb_array_length(admission_timestamps)<=1000),
+      ADD COLUMN admission_open boolean NOT NULL DEFAULT true,
       ADD COLUMN cooldown_until timestamptz,
-      ADD COLUMN rate_resume_at timestamptz,
+      ADD COLUMN rate_paused_until timestamptz,
       ADD CONSTRAINT v24_runtime_intervals CHECK(
         busy_base_seconds<=busy_max_seconds AND execute_deadline_seconds<dispatch_grant_window_seconds
       );
     """)
+    op.execute("UPDATE workshop.job_runtime_config SET rate_paused_until=clock_timestamp()+make_interval(secs=>window_seconds)")
 
 
 def downgrade():
@@ -97,7 +99,7 @@ def downgrade():
       IF EXISTS (SELECT 1 FROM workshop.job_execute_log WHERE receipt_key IS NOT NULL)
         OR EXISTS (SELECT 1 FROM workshop.job_runtime_config
           WHERE provider_protocol<>'receipt_v23' OR admission_timestamps<>'[]'::jsonb
-            OR cooldown_until IS NOT NULL OR rate_resume_at IS NOT NULL
+            OR NOT admission_open OR cooldown_until IS NOT NULL OR rate_paused_until IS NOT NULL
             OR busy_base_seconds<>5 OR busy_max_seconds<>60 OR busy_alert_seconds<>300
             OR busy_cooldown_seconds<>60 OR execute_deadline_seconds<>15
             OR dispatch_grant_window_seconds<>45 OR reconcile_after_seconds<>900
