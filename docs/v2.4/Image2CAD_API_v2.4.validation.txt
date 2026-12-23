@@ -1,5 +1,5 @@
-V2.4 contract candidate (not deployed).
-Validated JSON Schema Draft 2020-12: 14 POST routes, 40 component schemas, 46 request/response examples, five negative schema tests, exact immutable request SHA256, 8 distinct result keys (1 GLB + 7 PNG), distinct receipt key.
-Unaffected 6 interactive API sections equal V2.3 Markdown.
-Offline HTML includes two sequence diagrams and state transition/architecture visualization.
-No runtime code/PG migration, GPU execution, or real upstream integration tests were performed for V2.4; design review and implementation acceptance remain pending.
+2026-12-24: Image2CAD V2.4 design review completed (five rounds, see review.md).
+Local Windows Python 3.12 / jsonschema Draft 2020-12 validation at 919b0bb231e45a9bc5b2ee769e0a74c09e6eb4ef, scripts/verify-v24-contract.py exit 0:
+PASS: 14 POST paths, 40 schemas, 46 request/response examples, 10 negative schema cases; exact claim digest and 9 distinct object keys verified.
+Offline HTML regenerated from reviewed Markdown, four existing SVG diagrams verified against identical Mermaid source text.
+Design accepted for implementation only. Actual code integration, PG/MinIO, genuine AI pod, gateway identity, workload tests remain distinct release gates.
