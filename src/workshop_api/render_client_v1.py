@@ -5,6 +5,7 @@ import json
 import httpx
 from fastapi import HTTPException
 
+from .render_request import verified_render_parts
 from .render_response import (
     BINARY_ACTIONS,
     invalid_render,
@@ -135,8 +136,6 @@ class PostRenderClient:
     def call(self, action, files=None, **options):
         if action not in _ACTIONS:
             raise ValueError("Unknown Render action.")
-        if files and sum(map(len, files.values())) > 64 * 1024**2:
-            raise HTTPException(413, "The scene exceeds 64 MiB.")
         url = (
             self._origin
             + ("/api/v1/render/" if self._canonical else "/api/render/v1/")
@@ -149,7 +148,7 @@ class PostRenderClient:
         request_body = (
             {
                 "data": None if action in {"urdf", "rig"} else {"options": json.dumps(options)},
-                "files": {key: ("part.glb", value) for key, value in files.items()},
+                "files": verified_render_parts(files),
             }
             if files
             else {"json": options}
