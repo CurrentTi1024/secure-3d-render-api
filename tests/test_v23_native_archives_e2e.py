@@ -25,7 +25,6 @@ from PIL import Image
 from psycopg import sql
 from psycopg.rows import dict_row
 from sqlalchemy.engine import make_url
-
 from workshop_api.db import V23Database
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.v23_app import create_v23_app, identity_dependency
@@ -111,6 +110,7 @@ def external_glb(data):
 )
 def test_native_archive_calibration_and_pins():
     trimesh = pytest.importorskip("trimesh")
+    seven_views = os.getenv("WORKSHOP_V24_TEST_SEVEN_VIEWS") == "1"
     url = make_url(os.environ["WORKSHOP_V23_TEST_DSN"])
     endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
     render_url = os.environ["WORKSHOP_V23_TEST_RENDER_URL"]
@@ -186,7 +186,9 @@ def test_native_archive_calibration_and_pins():
                 routers=[
                     generation_v23_router(generation, identity_dependency(identity)),
                     create_metadata_router(db, identity, store),
-                    create_editor_router(db, identity, store, renderer),
+                    create_editor_router(
+                        db, identity, store, renderer, seven_views=seven_views
+                    ),
                 ],
                 resources=(store, SyncClientResource(render_http)),
             )
@@ -274,7 +276,9 @@ def test_native_archive_calibration_and_pins():
 
                 def all_previews(ident, revision):
                     pictures = {}
-                    for view in ("front", "back", "left", "right", "top", "bottom"):
+                    for view in ("front", "back", "left", "right", "top", "bottom") + (
+                        ("iso",) if seven_views else ()
+                    ):
                         r = client.post(
                             "/api/v1/asset/preview",
                             headers=one,
@@ -471,8 +475,11 @@ def test_native_archive_calibration_and_pins():
                 assert selected["localRight"] != selected["right"]
                 png_ok(base64.b64decode(selected["layerBase64"], validate=True), (1000, 700))
                 before_save = frame(scene, 7)
-                api_failure("editor/frame", {"scene": scene, "view": "iso", "frameSeq": 70,
-                    "cacheScope": str(w2)}, (422,))
+                api_failure(
+                    "editor/frame",
+                    {"scene": scene, "view": "iso", "frameSeq": 70, "cacheScope": str(w2)},
+                    (422,),
+                )
                 assembly = post(
                     "editor/save",
                     {
@@ -547,10 +554,15 @@ def test_native_archive_calibration_and_pins():
                             item["positionMm"][1] += 1300 * group
                         nested_scene["instances"].append(item)
                 nested_frame = frame(nested_scene, 91)
-                nested = post("editor/save", {
-                    "kind": "assembly", "name": "Repeated native assembly",
-                    "requestId": str(uuid4()), "scene": nested_scene,
-                })
+                nested = post(
+                    "editor/save",
+                    {
+                        "kind": "assembly",
+                        "name": "Repeated native assembly",
+                        "requestId": str(uuid4()),
+                        "scene": nested_scene,
+                    },
+                )
                 nested_deps = stored(nested["id"])["assembly_dependencies"]
                 assert len(nested_deps) == len(saved)  # each source stored only once
                 assert all(len(d["instanceIds"]) == 2 for d in nested_deps)
@@ -558,7 +570,11 @@ def test_native_archive_calibration_and_pins():
                     n["id"] for n in nested_scene["instances"]
                 }
                 for d in nested_deps:
-                    source_raw = next(raw for ident, rev, raw, _ in saved if ident == d["assetId"] and rev == d["assetRevision"])
+                    source_raw = next(
+                        raw
+                        for ident, rev, raw, _ in saved
+                        if ident == d["assetId"] and rev == d["assetRevision"]
+                    )
                     assert s3_bytes(d) == source_raw
                 nested_open = post("editor/open", {"assetId": nested["id"]})["scene"]
                 assert frame(nested_open, 92) == nested_frame
@@ -588,7 +604,10 @@ def test_native_archive_calibration_and_pins():
                 reopened_after_replace = post("editor/open", {"assetId": assembly["id"]})
                 assert frame(reopened_after_replace["scene"], 11) == changed_frame
                 all_previews(assembly["id"], superseding["revision"])
-                assert frame(post("editor/open", {"assetId": nested["id"]})["scene"], 93) == nested_frame
+                assert (
+                    frame(post("editor/open", {"assetId": nested["id"]})["scene"], 93)
+                    == nested_frame
+                )
                 api_failure("editor/open", {"assetId": assembly["id"]}, (403, 404), auth=two)
         finally:
             if created_bucket:
