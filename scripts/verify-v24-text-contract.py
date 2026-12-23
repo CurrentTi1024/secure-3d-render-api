@@ -39,7 +39,7 @@ def invalid(name,value):
     assert not validator({"$ref":"#/components/schemas/"+name}).is_valid(value),name
 v=validator({"$ref":"#/components/schemas/TextCreateRequest"})
 create=doc["paths"]["/api/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["example"]
-for prompt in ("中文\n和\t日本語","x"*32000):
+for prompt in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
     assert v.is_valid({**create,"prompt":prompt})
 for prompt in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
     invalid("TextCreateRequest",{**create,"prompt":prompt})
