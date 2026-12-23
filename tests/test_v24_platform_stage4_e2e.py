@@ -1,0 +1,486 @@
+"""Stage4 acceptance with disposable actual PG/MinIO/Render, synthetic official identity only."""
+
+import asyncio
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from psycopg import sql
+from psycopg.rows import dict_row
+from sqlalchemy.engine import make_url
+from test_v24_render_stage3_e2e import NEEDED, ROOT
+
+from workshop_api.db import V23Database
+from workshop_api.render_client_v1 import PostRenderClient
+from workshop_api.v23_app import create_v23_app
+from workshop_api.v23_bootstrap import SyncClientResource
+from workshop_api.v23_platform import metadata
+from workshop_api.v23_platform.editor import create_editor_router
+from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.v23_platform.metadata import create_metadata_router
+from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+
+
+@pytest.mark.skipif(
+    not all(os.getenv(k) for k in NEEDED), reason="Disposable real services required"
+)
+def test_stage4_platform_security_and_publish(monkeypatch):
+    trimesh = pytest.importorskip("trimesh")
+    url = make_url(os.environ["WORKSHOP_V23_TEST_DSN"])
+    endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
+    render_url = os.environ["WORKSHOP_V23_TEST_RENDER_URL"]
+    assert url.host in ("127.0.0.1", "::1")
+    assert urlsplit(endpoint).hostname in ("127.0.0.1", "::1")
+    assert urlsplit(render_url).hostname in ("127.0.0.1", "::1")
+    dbname = "test_v24_stage4_" + uuid4().hex
+    bucket = "workshop-v24-test-" + uuid4().hex
+    admin_dsn = url.set(drivername="postgresql").render_as_string(hide_password=False)
+    dsn = url.set(drivername="postgresql", database=dbname).render_as_string(
+        hide_password=False
+    )
+    s3config = dict(
+        endpoint=endpoint,
+        access_key=os.environ["WORKSHOP_V23_TEST_S3_USER"],
+        secret_key=os.environ["WORKSHOP_V23_TEST_S3_PASSWORD"],
+        region="us-east-1",
+        allow_loopback_http=True,
+    )
+    s3admin = sdk_client(**s3config, limits=S3Limits())
+    with psycopg.connect(admin_dsn, autocommit=True) as pg_admin:
+        pg_admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname)))
+        made_bucket = False
+        try:
+            migration = subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=ROOT,
+                env={
+                    **os.environ,
+                    "WORKSHOP_MIGRATION_DATABASE_URL": dsn,
+                    "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT": "1",
+                },
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            assert migration.returncode == 0, migration.stdout + migration.stderr
+            ws = uuid4()
+            with psycopg.connect(dsn) as conn:
+                conn.execute(
+                    "INSERT INTO workshop.team_workspaces "
+                    "(id,official_team_id,team_name,member_nt,roster_revision) "
+                    "VALUES(%s,'STAGE4','stage4',ARRAY['member'],1)",
+                    (ws,),
+                )
+            s3admin.create_bucket(Bucket=bucket)
+            made_bucket = True
+            entered, release = threading.Event(), threading.Event()
+
+            async def verify(token):
+                if token == "member":
+                    return OfficialClaims("member", False, ("STAGE4",), "STAGE4")
+                if token == "admin":
+                    return OfficialClaims("stock-admin", True, ())
+                if token == "race-delayed":
+                    entered.set()
+                    if not await asyncio.to_thread(release.wait, 4):
+                        raise TimeoutError("test race barrier")
+                if token in {"race-delayed", "race-positive", "race-negative"}:
+                    return OfficialClaims("race-admin", token != "race-negative", ())
+                return None
+
+            def app():
+                db = V23Database(dsn, allow_local_plaintext=True)
+                store = V23ObjectStore.configure(**s3config, bucket=bucket)
+                client = httpx.Client(timeout=45, trust_env=False)
+                render = PostRenderClient(
+                    client,
+                    origin=render_url,
+                    token=os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"],
+                    canonical=True,
+                    strict=True,
+                )
+                identity = OfficialIdentityAdapter(db, verify)
+                return create_v23_app(
+                    db,
+                    origin="http://127.0.0.1",
+                    identity=identity,
+                    routers=[
+                        create_metadata_router(db, identity, store),
+                        create_editor_router(db, identity, store, render, seven_views=True),
+                    ],
+                    resources=(store, SyncClientResource(client)),
+                )
+
+            def headers(token="member", explicit=False):
+                result = {"Authorization": "Bearer " + token}
+                if explicit:
+                    result["X-Workspace-Id"] = str(ws)
+                return result
+
+            def request(client, path, body, token="member", explicit=False):
+                return client.post(
+                    "/api/v1/" + path, json=body, headers=headers(token, explicit)
+                )
+
+            def call(client, path, body, token="member", expected=0, explicit=False):
+                response = request(client, path, body, token, explicit)
+                assert response.status_code in (200, 401, 502, 503), (
+                    path,
+                    response.status_code,
+                    response.text[:300],
+                )
+                envelope = response.json()
+                acceptable = (expected,) if isinstance(expected, int) else expected
+                assert envelope["code"] in acceptable, (path, envelope)
+                if envelope["code"]:
+                    assert envelope["data"] is None
+                return envelope["data"]
+
+            with ExitStack() as stack:
+                a = stack.enter_context(TestClient(app()))
+                b = stack.enter_context(TestClient(app()))
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+                assert call(a, "access/context", {})["activeWorkspaceId"] == str(ws)
+                # Separate DB pools and application replicas, controlled verifier responses.
+                old = pool.submit(request, a, "runtime/query", {}, "race-delayed")
+                try:
+                    assert entered.wait(3)
+                    call(b, "runtime/query", {}, "race-negative", 403)
+                    # Later verified negative with no previous grant is durable.
+                finally:
+                    release.set()
+                assert old.result(timeout=6).json()["code"] == 403
+                # Old positive can never borrow a newer grant after revoke + regrant.
+                call(b, "runtime/query", {}, "race-positive")
+                entered.clear()
+                release.clear()
+                old = pool.submit(request, a, "runtime/query", {}, "race-delayed")
+                try:
+                    assert entered.wait(3)
+                    call(b, "runtime/query", {}, "race-negative", 403)
+                    call(b, "runtime/query", {}, "race-positive")
+                finally:
+                    release.set()
+                assert old.result(timeout=6).json()["code"] == 403
+                # Also block an already minted Principal at the route's final guard.
+                entered.clear()
+                release.clear()
+                real_guard = metadata.recheck_admin
+                intercepted = False
+
+                async def delayed_guard(session, p):
+                    nonlocal intercepted
+                    if p.nt == "race-admin" and not intercepted:
+                        intercepted = True
+                        entered.set()
+                        if not await asyncio.to_thread(release.wait, 4):
+                            raise TimeoutError("test route guard barrier")
+                    return await real_guard(session, p)
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(metadata, "recheck_admin", delayed_guard)
+                    old = pool.submit(request, a, "runtime/query", {}, "race-positive")
+                    try:
+                        assert entered.wait(3)
+                        call(b, "access/context", {}, "race-negative")
+                        assert (
+                            call(b, "access/context", {}, "race-positive")["libraryAdmin"]
+                            is True
+                        )
+                    finally:
+                        release.set()
+                    assert old.result(timeout=6).json()["code"] == 403
+
+                def config(group, key):
+                    return call(
+                        a,
+                        "config/upsert",
+                        {
+                            "group": group,
+                            "key": key,
+                            "displayName": key.title(),
+                            "value": {},
+                            "requestId": str(uuid4()),
+                        },
+                        "admin",
+                    )
+
+                vendor = config("vendor", "stage4vendor")
+                category = config("category", "stage4category")
+                # Simulate legacy private config content in DB; public projection must not leak.
+                sentinel = "SYNTHETIC_SECRET_NEVER_RETURNED"
+                with psycopg.connect(dsn) as conn:
+                    conn.execute(
+                        "UPDATE workshop.common_configs SET value_json=value_json || "
+                        "jsonb_build_object('internalToken',CAST(%s AS text)) WHERE id=%s",
+                        (sentinel, vendor["id"]),
+                    )
+                config_public = call(
+                    a, "config/query", {"group": "vendor", "keyword": "stage4vendor"}
+                )
+                assert config_public["total"] == 1
+                assert config_public["items"][0]["value"] == {
+                    "displayName": vendor["displayName"]
+                }
+                assert sentinel not in str(config_public)
+                call(a, "config/query", {"group": "internal"}, expected=403)
+                call(a, "config/query", {"includeInactive": True}, expected=403)
+                raw = trimesh.creation.box(extents=[0.2, 0.1, 0.08]).export(file_type="glb")
+                fields = {
+                    "name": "Stage4 stock",
+                    "vendorId": vendor["id"],
+                    "categoryId": category["id"],
+                    "requestId": str(uuid4()),
+                    "mediaSha256": hashlib.sha256(raw).hexdigest(),
+                }
+
+                def upload(form, token="admin", files=None):
+                    return a.post(
+                        "/api/v1/library/upload",
+                        headers=headers(token),
+                        data=form,
+                        files=files or {"file": ("box.glb", raw, "model/gltf-binary")},
+                    )
+
+                assert upload(fields, "member").json()["code"] == 403
+                assert (
+                    upload(
+                        {**fields, "requestId": str(uuid4()), "mediaSha256": "0" * 64}
+                    ).json()["code"]
+                    == 422
+                )
+                assert (
+                    upload({**fields, "requestId": str(uuid4()), "unexpected": "field"}).json()[
+                        "code"
+                    ]
+                    == 422
+                )
+                duplicate = [
+                    ("file", ("box.glb", raw, "model/gltf-binary")),
+                    ("file", ("dup.glb", raw, "model/gltf-binary")),
+                ]
+                assert (
+                    upload({**fields, "requestId": str(uuid4())}, files=duplicate).json()[
+                        "code"
+                    ]
+                    == 422
+                )
+                result = upload(fields).json()
+                assert result["code"] == 0, result
+                draft = result["data"]
+                ident = draft["id"]
+                rev = draft["revision"]
+                assert draft["status"] == "unlisted" and draft["ready"]
+                assert upload(fields).json()["data"] == draft
+                address = {"assetId": ident, "source": "library"}
+                listing = {
+                    "scope": "library",
+                    "categoryId": category["id"],
+                    "keyword": "Stage4 stock",
+                }
+                for token in ("member", "admin"):
+                    visible = call(a, "asset/list", listing, token)
+                    assert visible["total"] == 0 and visible["vendorFacets"] == []
+                    call(a, "asset/detail", address, token, 404)
+                    call(
+                        a,
+                        "asset/preview",
+                        {**address, "expectedRevision": rev, "view": "front"},
+                        token,
+                        404,
+                    )
+                call(a, "asset/list", {**listing, "includeUnlisted": True}, expected=403)
+                call(a, "asset/detail", {**address, "includeUnlisted": True}, expected=403)
+                drafts = call(a, "asset/list", {**listing, "includeUnlisted": True}, "admin")
+                assert drafts["total"] == 1 and drafts["items"][0]["id"] == ident
+                assert drafts["items"][0]["status"] == "unlisted"
+                assert {x["id"] for x in drafts["vendorFacets"]} == {vendor["id"]}
+                assert sentinel not in str(drafts)
+                assert "robotic_workshop/" not in str(drafts)
+                detail = call(a, "asset/detail", {**address, "includeUnlisted": True}, "admin")
+                assert detail["id"] == ident and set(detail["availableViews"]) == {
+                    "front",
+                    "back",
+                    "left",
+                    "right",
+                    "top",
+                    "bottom",
+                    "iso",
+                }
+                preview = {
+                    **address,
+                    "expectedRevision": rev,
+                    "view": "iso",
+                    "includeUnlisted": True,
+                }
+                r = request(a, "asset/preview", preview, "admin")
+                assert r.status_code == 200 and r.headers["content-type"].startswith(
+                    "image/png"
+                )
+                with Image.open(io.BytesIO(r.content), formats=["PNG"]) as im:
+                    im.load()
+                    assert im.size == (512, 360) and im.mode == "RGBA"
+                call(a, "asset/preview", preview, expected=403)
+                scene = {
+                    "schemaVersion": 1,
+                    "instances": [{"id": "candidate", "assetId": ident, "assetRevision": rev}],
+                }
+                call(
+                    a,
+                    "editor/frame",
+                    {"scene": scene, "view": "front", "frameSeq": 1},
+                    "admin",
+                    (403, 404),
+                    True,
+                )
+                call(
+                    a,
+                    "editor/open",
+                    {**address, "includeUnlisted": True},
+                    "admin",
+                    (403, 422),
+                    True,
+                )
+
+                def stock():
+                    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                        return conn.execute(
+                            "SELECT * FROM workshop.robot_library_assets WHERE id=%s", (ident,)
+                        ).fetchone()
+
+                before = stock()
+                desc = before["file_manifest"]["iso"]
+                with s3admin.get_object(Bucket=bucket, Key=desc["key"])["Body"] as stream:
+                    png = stream.read()
+                assert hashlib.sha256(png).hexdigest() == desc["sha256"]
+                # Real bytes corrupted in an isolated bucket; visibility cannot publish.
+                s3admin.put_object(
+                    Bucket=bucket,
+                    Key=desc["key"],
+                    Body=b"broken preview",
+                    ContentType="image/png",
+                )
+                publish = {
+                    "assetId": ident,
+                    "expectedRevision": rev,
+                    "requestId": str(uuid4()),
+                    "visible": True,
+                }
+                call(a, "library/visibility", publish, "admin", (422, 502, 503))
+                assert stock()["visible"] is False and stock()["revision"] == rev
+                s3admin.put_object(
+                    Bucket=bucket, Key=desc["key"], Body=png, ContentType="image/png"
+                )
+                with psycopg.connect(dsn) as conn:
+                    conn.execute(
+                        "UPDATE workshop.robot_library_assets SET file_manifest=file_manifest-'iso' WHERE id=%s",
+                        (ident,),
+                    )
+                call(a, "library/visibility", publish, "admin", (422, 502, 503))
+                assert stock()["visible"] is False and stock()["revision"] == rev
+                with psycopg.connect(dsn) as conn:
+                    conn.execute(
+                        "UPDATE workshop.robot_library_assets SET file_manifest=CAST(%s AS jsonb) WHERE id=%s",
+                        (json.dumps(before["file_manifest"]), ident),
+                    )
+                published = call(a, "library/visibility", publish, "admin")
+                assert published["revision"] == rev + 1 and published["visible"]
+                assert call(a, "library/visibility", publish, "admin") == published
+                visible = call(a, "asset/list", listing)
+                assert visible["total"] == 1 and visible["items"][0]["id"] == ident
+                scene["instances"][0]["assetRevision"] = published["revision"]
+                frame = call(
+                    a,
+                    "editor/frame",
+                    {"scene": scene, "view": "front", "frameSeq": 2, "exactDisplay": True},
+                )
+                assert frame["renderedTriangles"] == 12 and not frame["approximate"]
+                saved = call(
+                    a,
+                    "editor/save",
+                    {
+                        "kind": "assembly",
+                        "name": "Stock pin",
+                        "requestId": str(uuid4()),
+                        "scene": scene,
+                    },
+                )
+                call(
+                    a,
+                    "library/visibility",
+                    {
+                        "assetId": ident,
+                        "expectedRevision": published["revision"],
+                        "requestId": str(uuid4()),
+                        "visible": False,
+                    },
+                    "admin",
+                )
+                call(a, "asset/detail", address, expected=404)
+                pinned = call(a, "editor/open", {"assetId": saved["id"]})["scene"]
+                reopened = call(
+                    a,
+                    "editor/frame",
+                    {"scene": pinned, "view": "front", "frameSeq": 3, "exactDisplay": True},
+                )
+                assert reopened["imageBase64"] == frame["imageBase64"]
+                assert stock()["file_manifest"] == before["file_manifest"]
+
+                # Runtime protocol cannot be flipped until its independent scope is drained.
+                rows = call(a, "runtime/query", {}, "admin")["items"]
+                by_scope = {x["scope"]: x for x in rows}
+                call(a, "runtime/query", {}, expected=403)
+                for scope in ("image_video", "text"):
+                    row = by_scope[scope]
+                    other = (
+                        "callback_v24"
+                        if row["providerProtocol"] == "receipt_v23"
+                        else "receipt_v23"
+                    )
+
+                    def update(row, changes, expected=0):
+                        return call(
+                            a,
+                            "runtime/update",
+                            {
+                                "scope": scope,
+                                "changes": changes,
+                                "expectedRevision": row["revision"],
+                                "requestId": str(uuid4()),
+                            },
+                            "admin",
+                            expected,
+                        )
+
+                    if row["admissionOpen"] or row["maxActive"]:
+                        update(row, {"providerProtocol": other}, 409)
+                    drained = update(row, {"admissionOpen": False, "maxActive": 0})
+                    next_state = update(drained, {"providerProtocol": other})
+                    assert (
+                        next_state["providerProtocol"] == other
+                        and not next_state["admissionOpen"]
+                    )
+                    assert next_state["maxActive"] == 0
+                    update(next_state, {"providerProtocol": row["providerProtocol"]})
+        finally:
+            if made_bucket:
+                for item in s3admin.list_objects_v2(Bucket=bucket).get("Contents", []):
+                    s3admin.delete_object(Bucket=bucket, Key=item["Key"])
+                s3admin.delete_bucket(Bucket=bucket)
+            s3admin.close()
+            pg_admin.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(dbname))
+            )
