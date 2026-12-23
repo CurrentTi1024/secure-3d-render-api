@@ -266,7 +266,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     upload({**fields, "requestId": str(uuid4()), "unexpected": "field"}).json()[
                         "code"
                     ]
-                    == 422
+                    == 400
                 )
                 duplicate = [
                     ("file", ("box.glb", raw, "model/gltf-binary")),
@@ -276,7 +276,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     upload({**fields, "requestId": str(uuid4())}, files=duplicate).json()[
                         "code"
                     ]
-                    == 422
+                    == 400
                 )
                 result = upload(fields).json()
                 assert result["code"] == 0, result
