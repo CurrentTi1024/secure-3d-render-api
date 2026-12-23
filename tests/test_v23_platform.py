@@ -117,9 +117,13 @@ def test_v23_platform_disposable():
                     {"id": i, "t": team, "nt": nt},
                 )
         revoked_calls = 0
+        revoked_writer_calls = 0
 
         async def verified(token):
-            nonlocal revoked_calls
+            nonlocal revoked_calls, revoked_writer_calls
+            if token == "revoked-writer":
+                revoked_writer_calls += 1
+                return OfficialClaims("revoked-writer", revoked_writer_calls == 1, ())
             if token == "revoked-admin":
                 revoked_calls += 1
                 return OfficialClaims("admin", True, ()) if revoked_calls == 1 else None
@@ -931,6 +935,24 @@ def test_v23_platform_disposable():
                 # save and delete models without impersonating target membership.
                 denied = {**form, "name": "NoImplicitTarget", "requestId": str(uuid4())}
                 await call("asset/import", token="admin", files=f, data=denied, code=403)
+                # The official token remains valid, but its Admin claim is removed
+                # after real MinIO I/O. No candidate may become visible or saved.
+                revoked_form = {**form, "name": "RevokedImport", "requestId": str(uuid4())}
+                await call(
+                    "asset/import", token="revoked-writer", scope=ids[1],
+                    files=f, data=revoked_form, code=403,
+                )
+                assert revoked_writer_calls == 2
+                discarded = await row_for("assets", revoked_form["requestId"])
+                assert discarded["workspace_id"] == ids[1]
+                assert discarded["created_by"] == "revoked-writer"
+                assert discarded["state"] == "discarded" and discarded["file_manifest"] is None
+                assert discarded["creation_owner"] is None and discarded["retired_creations"]
+                async with db.transaction() as s:
+                    assert await s.scalar(text("""
+                        SELECT count(*) FROM workshop.workspace_role_grants
+                        WHERE nt='revoked-writer' AND role='admin' AND revoked_at IS NULL
+                    """)) == 0
                 delegated = await call(
                     "asset/import", token="admin", scope=ids[1], files=f,
                     data={**form, "name": "AdminTarget", "requestId": str(uuid4())},
