@@ -1,0 +1,4241 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Robotic Workshop Render Service API",
+    "version": "2.4.0",
+    "description": "Design candidate: nine private Render POST actions, three public authenticated editor POST paths, one operational private GET /health. Exact source geometry and display proxy separated. No browser raw geometry. Schemas will undergo ten review rounds."
+  },
+  "servers": [
+    {
+      "url": "https://workshop.example.invalid"
+    }
+  ],
+  "paths": {
+    "/api/v1/render/inspect": {
+      "post": {
+        "operationId": "api_v1_render_inspect",
+        "summary": "inspect",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/InspectOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 2,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"interactionProxy\":false}",
+                "station": "@station.glb"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/InspectResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "dimensions": [
+                          1000,
+                          1800,
+                          800
+                        ]
+                      }
+                    }
+                  },
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/resize": {
+      "post": {
+        "operationId": "api_v1_render_resize",
+        "summary": "resize",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/ResizeOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 2,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"dimensions\":[1000,1800,800]}",
+                "station": "@station.glb"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              },
+              "model/gltf-binary": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/rig": {
+      "post": {
+        "operationId": "api_v1_render_rig",
+        "summary": "rig",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "file": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RigInfo"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "links": [
+                          "base_link",
+                          "jaw_link"
+                        ],
+                        "controls": [
+                          {
+                            "name": "jaw_joint",
+                            "type": "prismatic",
+                            "lower": 0,
+                            "upper": 0.03,
+                            "default": 0
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/urdf": {
+      "post": {
+        "operationId": "api_v1_render_urdf",
+        "summary": "urdf",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "file": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              },
+              "model/gltf-binary": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/frame": {
+      "post": {
+        "operationId": "api_v1_render_frame",
+        "summary": "frame",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/FrameOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 25,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"view\":\"iso\",\"span\":0,\"selected\":\"arm1\",\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
+                "bed": "@bed.glb",
+                "arm": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RenderFrameResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "measurement": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "distance": 142.857
+                      }
+                    }
+                  },
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/preview-six": {
+      "post": {
+        "operationId": "api_v1_render_preview_six",
+        "summary": "preview-six",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/LegacyPreviewSixOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 25,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
+                "bed": "@bed.glb",
+                "arm": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PreviewSix"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/preview-views": {
+      "post": {
+        "operationId": "api_v1_render_preview_views",
+        "summary": "preview-views",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/PreviewOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 25,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"],\"interactionProxy\":true,\"cacheScope\":\"d16091e1-d7f9-4a12-b23d-10fe265fdab0\"}",
+                "bed": "@bed.glb",
+                "arm": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PreviewSeven"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/export": {
+      "post": {
+        "operationId": "api_v1_render_export",
+        "summary": "export",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/ExportOptions"
+                    }
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "minProperties": 2,
+                "maxProperties": 25,
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "32 MiB asset part, include X-Render-Asset-Bytes and X-Render-Asset-SHA256."
+                }
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Part names are asset aliases; options is exactly one JSON string.",
+              "example": {
+                "options": "{\"nodes\":[{\"id\":\"bed\",\"asset\":\"bed\",\"position\":[0,0,0],\"rotation\":[0,0,0]},{\"id\":\"arm1\",\"asset\":\"arm\",\"position\":[900,0,200],\"rotation\":[0,0,0],\"joints\":{\"shoulder\":0.2}}],\"rigs\":[\"arm\"]}",
+                "bed": "@bed.glb",
+                "arm": "@arm.zip"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              },
+              "model/gltf-binary": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/render/demo": {
+      "post": {
+        "operationId": "api_v1_render_demo",
+        "summary": "demo",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "enum": [
+                      "chamber",
+                      "arm",
+                      "block"
+                    ]
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "name": "chamber"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessError"
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              },
+              "model/gltf-binary": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/editor/open": {
+      "post": {
+        "operationId": "api_v1_editor_open",
+        "summary": "Editor open",
+        "servers": [
+          {
+            "url": "https://workshop.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorOpen"
+              },
+              "example": {
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "source": "workspace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/EditorOpenResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/editor/frame": {
+      "post": {
+        "operationId": "api_v1_editor_frame",
+        "summary": "Editor frame",
+        "servers": [
+          {
+            "url": "https://workshop.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorFrame"
+              },
+              "example": {
+                "frameSeq": 42,
+                "scene": {
+                  "schemaVersion": 1,
+                  "instances": [
+                    {
+                      "id": "arm1",
+                      "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                      "assetRevision": 3,
+                      "positionMm": [
+                        900,
+                        0,
+                        200
+                      ],
+                      "rotationDeg": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "joints": {
+                        "shoulder": 0.2
+                      }
+                    }
+                  ]
+                },
+                "view": "iso",
+                "spanMm": 0,
+                "selected": "arm1",
+                "points": []
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/EditorFrameResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "pick": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "frameSeq": 43,
+                        "hit": {
+                          "instanceId": "arm1",
+                          "linkId": "jaw_link"
+                        }
+                      }
+                    }
+                  },
+                  "measurement": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "frameSeq": 44,
+                        "calibrated": true,
+                        "distanceMm": 142.857
+                      }
+                    }
+                  },
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/api/v1/editor/save": {
+      "post": {
+        "operationId": "api_v1_editor_save",
+        "summary": "Editor save",
+        "servers": [
+          {
+            "url": "https://workshop.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorSave"
+              },
+              "example": {
+                "kind": "assembly",
+                "name": "Wafer Handling Station",
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780",
+                "scene": {
+                  "schemaVersion": 1,
+                  "instances": [
+                    {
+                      "id": "arm1",
+                      "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                      "assetRevision": 3,
+                      "positionMm": [
+                        900,
+                        0,
+                        200
+                      ],
+                      "rotationDeg": [
+                        0,
+                        0,
+                        0
+                      ],
+                      "joints": {
+                        "shoulder": 0.2
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/EditorSaveResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 4
+                      }
+                    }
+                  },
+                  "validationFailure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "render_health",
+        "summary": "Private Kubernetes readiness only",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/HealthResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "ready": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "ready": true,
+                        "backend": "vtkOSOpenGLRenderWindow"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "RenderBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private worker token, never browser."
+      },
+      "WorkshopBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Official website authentication."
+      }
+    },
+    "schemas": {
+      "RenderNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "asset": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rotation": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -360000,
+              "maximum": 360000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 100000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  {
+                    "const": ""
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+              },
+              {
+                "const": ""
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "joints": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "position",
+          "rotation"
+        ],
+        "additionalProperties": false
+      },
+      "InspectOptions": {
+        "type": "object",
+        "properties": {
+          "interactionProxy": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "ResizeOptions": {
+        "type": "object",
+        "properties": {
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "dimensions"
+        ],
+        "additionalProperties": false
+      },
+      "PreviewOptions": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderNode"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          },
+          "rigs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 24,
+            "uniqueItems": true
+          },
+          "interactionProxy": {
+            "type": "boolean"
+          },
+          "cacheScope": {
+            "type": "string",
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ExportOptions": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderNode"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          },
+          "rigs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 24,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "additionalProperties": false
+      },
+      "FrameOptions": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderNode"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          },
+          "rigs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 24,
+            "uniqueItems": true
+          },
+          "interactionProxy": {
+            "type": "boolean"
+          },
+          "cacheScope": {
+            "type": "string",
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360000,
+            "maximum": 360000
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "span": {
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 10000000
+              }
+            ]
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 0,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "nodes",
+          "view"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "orbit"
+                }
+              },
+              "required": [
+                "view"
+              ]
+            },
+            "then": {
+              "required": [
+                "azimuth",
+                "elevation"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "points": {
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "points"
+              ]
+            },
+            "then": {
+              "properties": {
+                "interactionProxy": {
+                  "const": false
+                },
+                "span": {
+                  "type": "number",
+                  "minimum": 0.01
+                }
+              },
+              "not": {
+                "required": [
+                  "cacheScope"
+                ]
+              },
+              "required": [
+                "span",
+                "center"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "span": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "span"
+              ]
+            },
+            "then": {
+              "required": [
+                "center"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Control": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+          },
+          "type": {
+            "enum": [
+              "continuous",
+              "prismatic",
+              "revolute"
+            ]
+          },
+          "lower": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "upper": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "default": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "lower",
+          "upper",
+          "default"
+        ],
+        "additionalProperties": false
+      },
+      "RigInfo": {
+        "type": "object",
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            },
+            "minItems": 1,
+            "maxItems": 512,
+            "uniqueItems": true
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "links",
+          "controls"
+        ],
+        "additionalProperties": false
+      },
+      "InspectResult": {
+        "type": "object",
+        "properties": {
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "proxy": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "model/gltf-binary"
+          },
+          "originalFaces": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "proxyFaces": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "dimensions"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "proxy": [
+            "originalFaces",
+            "proxyFaces"
+          ],
+          "originalFaces": [
+            "proxy",
+            "proxyFaces"
+          ],
+          "proxyFaces": [
+            "proxy",
+            "originalFaces"
+          ]
+        }
+      },
+      "RenderFrameImage": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "image": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "span": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 10000000
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "right": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "up": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "linkId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+          },
+          "background": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "layer": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "localRight": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000000,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "localUp": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000000,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1500000,
+            "description": "Ordinary display <=1M; exactDisplay original geometry <=1.5M, approximate=false and rendered=original; request-aware validator enforces."
+          }
+        },
+        "required": [
+          "view",
+          "azimuth",
+          "elevation",
+          "image",
+          "span",
+          "center",
+          "right",
+          "up",
+          "selected"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "approximate": [
+            "originalTriangles",
+            "renderedTriangles"
+          ],
+          "originalTriangles": [
+            "approximate",
+            "renderedTriangles"
+          ],
+          "renderedTriangles": [
+            "approximate",
+            "originalTriangles"
+          ],
+          "background": [
+            "layer"
+          ],
+          "layer": [
+            "background"
+          ],
+          "localRight": [
+            "localUp"
+          ],
+          "localUp": [
+            "localRight"
+          ]
+        },
+        "description": "Mode-aware checks required in runtime: 0 points display requires all display stats, complete actual PNG, valid axis basis; 1 point exact genuine hit; 2 points response RenderMeasure only. Cannot infer miss from invalid response."
+      },
+      "RenderMeasure": {
+        "type": "object",
+        "properties": {
+          "distance": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "distance"
+        ],
+        "additionalProperties": false
+      },
+      "RenderFrameResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RenderFrameImage"
+          },
+          {
+            "$ref": "#/components/schemas/RenderMeasure"
+          }
+        ]
+      },
+      "PreviewSix": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "type": "object",
+            "properties": {
+              "front": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "back": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "left": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "right": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "top": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "bottom": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              }
+            },
+            "required": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "additionalProperties": false
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "approximate": [
+            "originalTriangles",
+            "renderedTriangles",
+            "dimensionsMm"
+          ],
+          "originalTriangles": [
+            "approximate",
+            "renderedTriangles",
+            "dimensionsMm"
+          ],
+          "renderedTriangles": [
+            "approximate",
+            "originalTriangles",
+            "dimensionsMm"
+          ],
+          "dimensionsMm": [
+            "approximate",
+            "originalTriangles",
+            "renderedTriangles"
+          ]
+        }
+      },
+      "PreviewSeven": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "type": "object",
+            "properties": {
+              "front": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "back": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "left": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "right": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "top": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "bottom": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              },
+              "iso": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "contentMediaType": "image/png",
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+                "maxLength": 11184812
+              }
+            },
+            "required": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso"
+            ],
+            "additionalProperties": false
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "approximate": [
+            "originalTriangles",
+            "renderedTriangles",
+            "dimensionsMm"
+          ],
+          "originalTriangles": [
+            "approximate",
+            "renderedTriangles",
+            "dimensionsMm"
+          ],
+          "renderedTriangles": [
+            "approximate",
+            "originalTriangles",
+            "dimensionsMm"
+          ],
+          "dimensionsMm": [
+            "approximate",
+            "originalTriangles",
+            "renderedTriangles"
+          ]
+        }
+      },
+      "Pin": {
+        "type": "object",
+        "properties": {
+          "assemblyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instanceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "assemblyId",
+          "instanceId"
+        ],
+        "additionalProperties": false
+      },
+      "Instance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 137
+          },
+          "positionMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rotationDeg": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "dimensionsMm": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 100000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "joints": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            }
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "assetId",
+          "assetRevision"
+        ],
+        "additionalProperties": false
+      },
+      "Scene": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1,
+            "default": 1
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Instance"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          }
+        },
+        "required": [
+          "instances"
+        ],
+        "additionalProperties": false
+      },
+      "EditorOpen": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "library"
+            ],
+            "default": "workspace"
+          }
+        },
+        "required": [
+          "assetId"
+        ],
+        "additionalProperties": false
+      },
+      "EditorFrame": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draftRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frameSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "scene": {
+            "$ref": "#/components/schemas/Scene"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "spanMm": {
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 10000000
+              }
+            ]
+          },
+          "centerMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 0,
+            "maxItems": 2
+          },
+          "interactive": {
+            "type": "boolean"
+          },
+          "exactDisplay": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only 0-point frame. Original geometry exact display to enable precision selection after an approximate frame."
+          }
+        },
+        "required": [
+          "frameSeq",
+          "scene"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "draftId"
+              ],
+              "properties": {
+                "draftId": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "draftRevision"
+              ],
+              "properties": {
+                "draftRevision": {
+                  "type": "integer"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "draftRevision": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "points"
+              ],
+              "properties": {
+                "points": {
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "spanMm",
+                "centerMm"
+              ],
+              "properties": {
+                "spanMm": {
+                  "type": "number",
+                  "minimum": 0.01
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "exactDisplay"
+              ],
+              "properties": {
+                "exactDisplay": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "points": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "EditorSave": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "single",
+              "assembly"
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scene": {
+            "$ref": "#/components/schemas/Scene"
+          }
+        },
+        "required": [
+          "kind",
+          "requestId",
+          "scene"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "single"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "id",
+                "expectedRevision"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "then": {
+              "required": [
+                "expectedRevision"
+              ],
+              "properties": {
+                "expectedRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "else": {
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "expectedRevision": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AssetMeta": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 137
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "assembly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "ai",
+              "upload",
+              "assembly",
+              "library"
+            ]
+          },
+          "format": {
+            "enum": [
+              "glb",
+              "urdf",
+              "zip",
+              "assembly",
+              "7z"
+            ]
+          },
+          "availableViews": {
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            },
+            "minItems": 0,
+            "maxItems": 512
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          },
+          "jointPreset": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            }
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "kind",
+          "source",
+          "format",
+          "availableViews",
+          "calibrated",
+          "locked",
+          "editable",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "SourceMeta": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 137
+          },
+          "kind": {
+            "const": "single"
+          },
+          "source": {
+            "enum": [
+              "ai",
+              "upload",
+              "assembly",
+              "library"
+            ]
+          },
+          "format": {
+            "enum": [
+              "glb",
+              "urdf",
+              "zip",
+              "7z"
+            ]
+          },
+          "availableViews": {
+            "enum": [
+              [],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom"
+              ],
+              [
+                "front",
+                "back",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "iso"
+              ]
+            ]
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            },
+            "minItems": 0,
+            "maxItems": 512
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          },
+          "jointPreset": {
+            "type": "object",
+            "maxProperties": 256,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+            }
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "baseDimensionsMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0.000001,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "kind",
+          "source",
+          "format",
+          "calibrated",
+          "locked",
+          "editable",
+          "links",
+          "controls",
+          "jointPreset"
+        ],
+        "additionalProperties": false
+      },
+      "EditorOpenResult": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/AssetMeta"
+          },
+          "scene": {
+            "$ref": "#/components/schemas/Scene"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceMeta"
+            },
+            "minItems": 1,
+            "maxItems": 24,
+            "description": "Exactly one entry per scene.instances in the same stable order, including duplicates with different pins."
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asset",
+          "scene",
+          "sources",
+          "editable"
+        ],
+        "additionalProperties": false
+      },
+      "EditorFrameImage": {
+        "type": "object",
+        "properties": {
+          "frameSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "right": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "up": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "linkId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+          },
+          "localRight": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000000,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "localUp": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000000,
+              "maximum": 10000000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "originalTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000000
+          },
+          "renderedTriangles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1500000,
+            "description": "Ordinary display <=1M; exactDisplay original geometry <=1.5M, approximate=false and rendered=original; request-aware validator enforces."
+          },
+          "imageBase64": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "backgroundBase64": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "layerBase64": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "pattern": "^iVBORw0KGgo[A-Za-z0-9+/=]+$",
+            "maxLength": 11184812
+          },
+          "spanMm": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 10000000
+          },
+          "centerMm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "frameSeq",
+          "calibrated",
+          "view",
+          "azimuth",
+          "elevation",
+          "imageBase64",
+          "spanMm",
+          "centerMm",
+          "right",
+          "up",
+          "selected",
+          "approximate",
+          "originalTriangles",
+          "renderedTriangles"
+        ],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "approximate": [
+            "originalTriangles",
+            "renderedTriangles"
+          ],
+          "originalTriangles": [
+            "approximate",
+            "renderedTriangles"
+          ],
+          "renderedTriangles": [
+            "approximate",
+            "originalTriangles"
+          ],
+          "backgroundBase64": [
+            "layerBase64"
+          ],
+          "layerBase64": [
+            "backgroundBase64"
+          ],
+          "localRight": [
+            "localUp"
+          ],
+          "localUp": [
+            "localRight"
+          ]
+        }
+      },
+      "EditorPick": {
+        "type": "object",
+        "properties": {
+          "frameSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "hit": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "instanceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "linkId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "instanceId",
+                  "linkId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "frameSeq",
+          "hit"
+        ],
+        "additionalProperties": false
+      },
+      "EditorMeasure": {
+        "type": "object",
+        "properties": {
+          "frameSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "calibrated": {
+            "type": "boolean"
+          },
+          "distanceMm": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "frameSeq",
+          "calibrated",
+          "distanceMm"
+        ],
+        "additionalProperties": false
+      },
+      "EditorFrameResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EditorFrameImage"
+          },
+          {
+            "$ref": "#/components/schemas/EditorPick"
+          },
+          {
+            "$ref": "#/components/schemas/EditorMeasure"
+          }
+        ]
+      },
+      "EditorSaveResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "BusinessError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "not": {
+              "const": 0
+            }
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "data": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "HealthResult": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "const": true
+          },
+          "backend": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "ready",
+          "backend"
+        ],
+        "additionalProperties": false
+      },
+      "LegacyPreviewSixOptions": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderNode"
+            },
+            "minItems": 1,
+            "maxItems": 24
+          },
+          "rigs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "minItems": 0,
+            "maxItems": 24,
+            "uniqueItems": true
+          },
+          "interactionProxy": {
+            "type": "boolean"
+          },
+          "cacheScope": {
+            "type": "string",
+            "format": "uuid",
+            "not": {
+              "const": "00000000-0000-0000-0000-000000000000"
+            }
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso",
+              "orbit"
+            ]
+          },
+          "azimuth": {
+            "type": "number",
+            "minimum": -360000,
+            "maximum": 360000
+          },
+          "elevation": {
+            "type": "number",
+            "minimum": -89.99,
+            "maximum": 89.99
+          },
+          "span": {
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 10000000
+              }
+            ]
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "Legacy ignored value must still be empty or reference an actual node in nodes."
+          },
+          "points": {
+            "type": "array",
+            "maxItems": 0,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cacheScope"
+              ]
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "view"
+              ],
+              "properties": {
+                "view": {
+                  "const": "orbit"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "azimuth",
+                "elevation"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "span"
+              ],
+              "properties": {
+                "span": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "center"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

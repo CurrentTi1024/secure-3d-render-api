@@ -6,28 +6,36 @@
 - [x] 保留 V2.3，提供完整 V2.4 MD、离线 HTML、OpenAPI。
 - [x] 架构与资深后端五轮实质联合审查，逐项修订；见 review.md。
 - [x] OpenAPI 14 POST / 40 schemas / 46 examples / 10 negative cases，摘要与对象键验证通过。
-- [ ] API：九表扩展 migration、共享 PG 配额/窗口、源/工作负载身份、dispatch/claim/callback、幂等、恢复、fail-closed、真实七视角、历史兼容。
-- [ ] Render：新私网七视角 route，保留既有六视角；Windows 与 Linux 实测，再与整个平台验证。
-- [ ] Frontend：共享预览组件、视角实际可用性、滚轮/历史资产、18语言、示范一致性。
-- [ ] 真 PG/MinIO 与合成上游 HTTP 端到端：并发、BUSY、丢 ACK、重复/迟到/恶意回调、上传/重试/发布/GC、冷却及切换、验证失败不超发。
+- [x] API：九表扩展 migration、共享 PG 配额/窗口、源/工作负载身份、dispatch/claim/callback、幂等、恢复、fail-closed、真实七视角、历史兼容。
+- [x] Render：新私网七视角 route，保留既有六视角；Windows 与 Linux 实测，再与整个平台验证。
+- [x] Frontend：共享预览组件、视角实际可用性、滚轮/历史资产、18语言、示范一致性。
+- [x] 真 PG/MinIO 与合成上游 HTTP 端到端：并发、BUSY、丢 ACK、重复/迟到/恶意回调、上传/重试/发布/GC、冷却及切换、验证失败不超发。
 - [ ] 实际同事端、生产私网权限、真实多 GPU Pod、性能与灾难恢复属于外部上线门槛；不将本机 mock 当成实测同事服务。
 
+**Stage1 实际验收证据（本机隔离分支，未合并 main）**：API runtime c9e02a3ff86cf21872e1a8c87ca377031545248b、测试 13b9c9f93506cb6f1c8b91469a85bf9d0a381e5e；实测 PostgreSQL 42通过/1跳过、API单元与接口26通过/2跳过（最终集成另测），真实 HTTP+PG+MinIO callback故障注入1通过/6.54s，真实 PG+MinIO+Linux VTK模型导入/七视角/组装/迁移与完整性4通过/14.67s（无跳过）；Render 69ffd6e375e745470cd1785ab9f8bb3ec987621d，Windows 158/158，Linux Docker 1CPU/2GiB 158/158；FE f83d23dc3ceae3b76afbba9a55d0351fdcea2a54，43 units/4组浏览器测试、18 locales和live demo验证。所有测试专用容器已清理；真实 AI 同事服务、正式网关与生产配置尚未联调，callback 仍默认关闭。
+
 ## 2. Text2CAD
-- [ ] 盘点现有 text-create、worker adapter、PG/MinIO、GLB/URDF ZIP 格式与限制。
-- [ ] 独立完整 MD/HTML/OpenAPI，与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
-- [ ] 仅 Text source 的全域生成请求上限（API key 容量可配置），不加入每 Pod 单任务限制；占用到真实计算请求停止，异步 callback；实际来源认证、明确 busy/限流与异常恢复。
-- [ ] 联合审查 Image+Text 共享 PG/MinIO/API；是否需要迁移或字段变更须给出必要性，禁止无意义新表。
-- [ ] 审查通过才改三个仓库；运行单元、实际 PG/MinIO、模拟上游多并发、异构 GLB/URDF ZIP、Unicode prompt、旧资产兼容、浏览器验收。
+- [x] 盘点现有 text-create、worker adapter、PG/MinIO、GLB/URDF ZIP 格式与限制。
+- [x] 独立完整 MD/HTML/OpenAPI，与 Image2CAD 章节、HTTP POST/envelope 一致；平台、worker、provider、共享 callback 职责；七 views + 模型 + 私有 receipt。
+- [x] 仅 Text source 的全域生成请求上限（API key 容量可配置），不加入每 Pod 单任务限制；占用到真实计算请求停止，异步 callback；实际来源认证、明确 busy/限流与异常恢复。
+- [x] 联合审查 Image+Text 共享 PG/MinIO/API；是否需要迁移或字段变更须给出必要性，禁止无意义新表。
+- [x] 审查通过才改三个仓库；运行单元、实际 PG/MinIO、模拟上游多并发、异构 GLB/URDF ZIP、Unicode prompt、旧资产兼容、浏览器验收。
+
+**Stage2实际验收证据（本机隔离分支，不合并 main）**：API runtime `91f0ab04afe36e793b4cd2bafca02c85b0576698`，最终测试 `19db7f26717d3003a463e9fe1760abba73fa5d60`；真实PG回归44通过，API focused31通过/2 opt-in skip（修复前），Unicode wire回归21通过/1 opt-in skip；最终真实双来源HTTP+PG+MinIO 2通过/10.84s，覆盖两Text同时授权同worker（per-worker cap0仍允许）、shared global/source caps/rate、BUSY/429/revoke、跨来源、GLB/真实URDF ZIP及7图、schema与语义错误分离、Unicode、独立gate/rollback/migration；FE `6631e405eff514e0c32f9ae6a10b94c7e7aa9a2b` 46单元+类型/构建、18真实浏览器locale、Text实际浏览器模拟后端流程、Image及6/7、demo回归均通过；Render沿用Stage1真实GLB/URDF+7已验收，无不必要代码变更。隔离容器已清理。正式AI实际生成服务/正式身份与key容量仍外部验收，默认旧协议，禁止假报PROD。
 
 ## 3. Render Service
-- [ ] 完整实际路由及调用方盘点、独立契约 MD/HTML/OpenAPI；模型载入、几何、姿态/关节、尺寸、量测、组装、预览/编辑帧、安全响应、面数/资源/超载、错误与回退。
-- [ ] 真实架构流程与数据 schemas、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
-- [ ] 十轮不同侧重点实质审查（契约、几何、性能、资源/负载、缓存、资产安全、网络完整性、用户交互、部署故障、最终集成）；逐项记录修订。
-- [ ] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
-- [ ] 保留 GLB 裁切/挖孔独立实验分支，未经批准不混入主线；明确降面预算与实测依据。
+- [x] 完整实际路由及调用方盘点、独立契约 MD/HTML/OpenAPI；模型载入、几何、姿态/关节、尺寸、量测、组装、预览/编辑帧、安全响应、面数/资源/超载、错误与回退。
+- [x] 真实架构流程与数据 schemas（最终31例/6 multipart/23反例/5额外正例通过）、请求响应例、权限、MinIO 私有资产、可观测性、容量、API 与 FE 调用关系。
+- [x] 十轮不同侧重点实质审查（契约、几何、性能、资源/负载、缓存、资产安全、网络完整性、用户交互、部署故障、最终集成）；逐项记录修订。
+- [x] 审查通过后实现三个仓库；真实 GLB/URDF 边界、多模型压力、内存 CPU、异构格式、图像质量、pick/measure、状态一致性。
+- [x] 保留 GLB 裁切/挖孔独立实验分支（本次未混入主线，不等于该实验功能已完成），未经批准不混入主线；明确降面预算与实测依据。
+
+**Stage3当前证据（本机隔离分支）**：10轮设计评审最终GO c833646e / OpenAPI11a2538 / review54636de / HTML a21ab9b，schema31例+6 nested+23反例+5额外正例通过。真实代码候选 API b531605ee49d04b7dc4e42940617e895e04af851（含 editor、transport strict、flag0兼容、QA tests）、Render 0de9be9a8244cedc310a18b0d3792e920a786b5c（174 Windows、Ruff、真实OSMesa llvmpipe启动）、FE 9e1786b94cb347f92aa719de84accf6cec4891d8（48单测、构建、18实际语言、Chromium实际故障注入/精确画面/量测/七图/15组视觉截图）。真实PG16+MinIO+CPU VTK Docker集成6/6：精确/选中/距离/真实错误/源及目标CAS/历史receipt/独立pins/rollback；原生归档+composed+PG平台+Image/Text实际HTTP回调5/5；容器已清理。G5实际同负载复现：4 replicas ×1CPU/1GiB/inflight1，1,996,570原面→983,040显示面，冷启动6.66–7.32s；1RPS/60s 60/60, p50/p95 1067/1444ms, CPU63.09core-s，零busy；2RPS/90s 177/180有效图、3受控503，成功1.954 RPS，p50/p95 1223/1856ms，CPU209.262core-s，无OOM/其它HTTP或连接错误。cgroup峰1024MiB（触限无内存余量），RSS峰837.36MiB。1GiB不可视作安全生产余量，建议申请2GiB并在目标生产条件重新压测；2RPS仍非零拒绝，不能宣称SLA或2GiB提速。真实native timeout/stall注入503无integrity marker、readiness503/新请求busy、后恢复；测试证据Render1255c56（仅文档/测试harness，runtime0de9be9）；G6正式外部未测；未合并main。
 
 ## 4. 其余 Workshop API
-- [ ] 盘点所有业务路由并排除前三文档，涵盖工作台/组别/权限、我的模型、导入、保存覆盖、软删除、Robot Library、common config、参赛选择、工作台统计、运维、共享 binary。
-- [ ] 独立完整契约/时序图/OpenAPI，严格审查安全、事务、幂等、版本覆盖、分页、国际化、浏览器路径、运营。
-- [ ] 审查后代码与 migration，整合自动化测试和真实场景、性能验证、文档 ERD/状态机/七服务架构图一致。
+- [x] 盘点所有业务路由并排除前三文档，涵盖工作台/组别/权限、我的模型、导入、保存覆盖、软删除、Robot Library、common config、参赛选择、工作台统计、运维、共享 binary。
+- [x] 独立完整契约/时序图/OpenAPI，严格审查安全、事务、幂等、版本覆盖、分页、国际化、浏览器路径、运营。
+- [x] 审查后代码与 migration，整合自动化测试和真实场景、性能验证、文档 ERD/状态机/七服务架构图一致。
 - [ ] 全仓最终集成，CI 与本机 E2E 证据、无未解决阻断级问题、无任何密钥/敏感数据泄露；推送三个仓库 main，复核远端 SHA。未完成外部联调的生产模式默认关闭。
+
+**Stage4真实本机验收记录（2026-12-24）**：候选API e05758fad19b067c2725cf86b5a868a53030ac78（0007、新增metadata/上传保护、编辑器实时scope与测试fixture修正），Render 1255c56a2345984a050f7ba7539eedf015aa86db。实际独立Docker PostgreSQL、MinIO、CPU VTK 联合验收38/38：Stage4 3项/10.03s；Stage1–3综合回归6项/37.18s；PG schema、migration与generation 29项/30.84s。覆盖两份API/DB实例交错的权限观察、撤销和再次授权、旧Principal拒绝、目录草稿/配置字段隔离、真实损坏ISO和缺少role拒绝、畸形multipart、源模型依赖、两生成回调与数据库并发。前端605a6034144f3ea18ce8f811986e11621b3bab1d：49单元、TypeScript/Vite、实际Chromium UI及18语言通过。四份OpenAPI验证器一次连续通过。此前旧合成fixture缺少admin_grant_id，测试修复后全套重测通过，生产授权未放宽。真实官网、客户机器/正式GPU服务、部署环境压测仍为G6。代码尚未推送main；CI与真实浏览器组合验证继续。

@@ -1,0 +1,76 @@
+# Robotic Workshop V2.4 系统架构与 PostgreSQL/MinIO契约
+
+**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。V2.3文档保留。七服务架构图（Mermaid/SVG）与PG九张domain表ERD见同目录。Stage4 migration0007在既有表增加观察水位；不新增队列/独立dispatch表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
+
+## 七个服务边界
+
+| 服务 | 主要职责 | 权威 / 不承担 |
+|---|---|---|
+| FrontEnd | React/Axios、工具入口、任务6/7视角、Canvas2D、组装、量测UI、Admin配置 | 不接触模型原始几何、S3 secret、生成服务内部状态；报名只衔接正式官网 |
+| Backend API | 真实SSO和workspace、PG任务/资产、校验MinIO、Render私网调用、source-bound callback | 官方身份来源、模型执行调度不由API伪造 |
+| Image2CAD Worker | PG global+image预占、原子dispatch、短execute ACK、异常receipt核对 | 不持GPU token/长HTTP等待到完成；不负责实际模型生成 |
+| Text2CAD Worker | PG global+text总capacity、短dispatch、callback/receipt | 无provider Pod=1限制，不占worker永久slot；LLM API key scheduler由Text provider负责 |
+| Render Service | VTK OpenGL offscreen native；GLB/URDF/ZIP/7z解析、FK、姿态/尺寸、精确pick/measure、展示LOD、6/7图 | 同步私网HTTP、有界准入；不连主资产PG/MinIO，不另建job queue。可选derived cache只在部署隔离 |
+| Image2CAD Service | 图片视频分割、真实一Pod一生成、claim后计算、生成真实GLB和7PNG | 无共享PG；多Pods经claim防重，provider本地资源门闩 |
+| Text2CAD Service | Prompt→GLB/URDF ZIP，多生成并发、API key预算、claim后真实计算/沙箱、7图 | 不设每Pod=1；key总预算由提供方控制，无依赖共享Workshop数据库 |
+
+**核心数据链路。** 官網Gateway公开精确批准的C和Image交互路由，只有同源已认证请求可进入。所有业务路径POST。两个生成worker以同一job_execute_log attempt为权威身份、固定源+global窗口短分发，provider通过认证私网callback claim获得实际开始权，终态权威stop后一次释放名额；MinIO已分配输出完整校验后进入pending_review；失联exception-only read精确receipt而非扫对象列表。Image与Text生成服务直接生成七真实图，不调用Workshop Render。Render仅为用户编辑、库素材入库验收提供同步渲染。
+
+## PG九表 / migration
+核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张domain表，不以额外队列表重复权威。
+| 表 | 权威职责 |
+|---|---|
+| team_workspaces | 正式team映射、active roster、成员和单调同步版本 |
+| workspace_role_grants | 官网Admin已观察授权/撤销，negative guard和observation watermark；非独立身份来源 |
+| generation_jobs | 用户任务、workspace、标准化input、状态决策；用户重试同job |
+| job_execute_log | 每次正式attempt一行，stable requestId=此id，dispatchId每次preaccept epoch、executionId实际实例、安全grant与terminal、fence/lease、admit/release、receipt_key |
+| job_runtime_config | global/image_video/text，总量与时间窗口、独立source protocol/admission gate，Text不限制provider Pod单笔 |
+| assets | team模型/assembly的逻辑ID、状态、revision、真实6/7分配key、manifest及独立source依赖 |
+| robot_library_assets | Admin共享目录、vendor/category、model和views manifest、可见状态与审查 |
+| common_configs | public vendor/category字典（普通用户只安全投影）、其余Admin配置，不保存Secret |
+| asset_write_ops | 保存候选/fence/lease、原manifest/target manifest、原子pointer切换、失败恢复与GC |
+请查看 `workshop-pg-v2.4-erd.mmd` 和 SVG。ERD仅列关键字段，不替代Alembic DDL。真实PG全量迁移测试及版本回滚须止旧writers、拒绝会清除已用证据的downgrade。
+
+## MinIO真实路径（私有 bucket）
+以实际配置bucket；team使用全局唯一official team id，日期UTC+08。根路径ASCII，前端只见asset ID/revision与可用的PNG视角：
+<pre>
+robotic_workshop/
+  3d_workbench/{teamId}/{YYYY}/{MM}/{DD}/
+    jobs/{jobId}/attempts/{attemptId}/receipt.json
+    assets/{assetId}/
+      model.glb | robot.zip | model.{format} | assembly.json
+      previews/{front,back,left,right,top,bottom,iso}.png
+      dependencies/...      # assembly retained source pins
+      ops/{opId}/...        # immutable candidate set for overwrite
+      create/...            # service-assigned creation candidate
+  robot_library/{vendorSlug}/{categorySlug}/{assetId}/
+    model.{format}
+    previews/{actual views}.png
+    metadata.json
+    render.glb              # optional internal derived; never authoritative source
+</pre>
+以上各分支是不同来源/候选生命周期示意，具体模型文件与candidate路径按服务端分配的真实 manifest；不要求每个asset同时存在所有示例文件。Image原生成输入/media及selection的指定对象键由PG分配；交互分割临时Mask不当作永久资产。Text prompt存PG input_payload，不使用媒体expiry。生成provider只写自己的assigned eight result objects和private receipt session，不从对象key推导权限。软删除只隐藏用户可读逻辑，不物理删除模型；编辑逻辑覆盖同assetId，通过完整候选→PG CAS，旧bytes只有无当前或assembly引用、过安全期后清理，并不提供用户可见历史版本。源被覆盖/软删，已保存assembly利用自己独立pins仍合法读。PNG是唯一浏览器图片对象内容。
+
+## 任务状态与并发
+```mermaid
+stateDiagram-v2
+ [*] --> queued
+ queued --> submitting: PG atomic reserve global/source
+ submitting --> queued: explicit preaccept busy / ungranted expired
+ submitting --> running: authenticated claim
+ submitting --> reconciling: ACK lost or ambiguous
+ reconciling --> queued: proving no grant, revoke epoch
+ reconciling --> running: existing claim remains
+ running --> delivering: actual compute/key resources released
+ running --> verifying: succeeded terminal
+ delivering --> verifying: succeeded terminal
+ running --> failed: verified terminal fail
+ delivering --> failed: verified terminal fail
+ verifying --> pending_review: full model and 7 PNG verified
+ verifying --> failed: delivery invalid
+ pending_review --> saved
+ pending_review --> discarded
+```
+active以app实际已预占且未权威释放permit计数，不是HTTP连接数量。Image provider每Pod一个真实生成资源slot，Text provider实际key capacity的aggregate cap。严格source身份、claim前权威grant、短重送窗口、stable attempt ID、dispatch epoch和execution instance，unknown保持permit，明确终态物理结束才release once。正式队列入口/模式切换遵循对应文档；V2.3 receipt兼容默认不切换，旧可读6图不伪造iso。
+## 测试与部署
+具体证据请参阅 Workshop_V2.4_Execution_Plan.md 和各接口文档review / validation、Render实际G5 raw报告。真实机器4×1CPU/1GiB/inflight1 1RPS60/60及2RPS177/180（3受控HTTP503），峰值触1GiB，无已测生产余量，建议目标2GiB内存与保证CPU并重测。实际正式上游/身份/网关/TLS/IAM/K8s/GPU/长soak不是已完成的本机合成测试。源代码合并不等于正式环境发布；新callback及strict mode按部署review和开关独立启用。

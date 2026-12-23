@@ -1,0 +1,41 @@
+flowchart LR
+  subgraph Browser["使用者 / 官網"]
+    F["01 FrontEnd<br/>React 18 · Axios · Canvas 2D<br/>僅 PNG / 數值 metadata"]
+    G["官網 Gateway / SSO<br/>身份、隊伍、報名"]
+  end
+  subgraph Pod["Workshop deployments · 副本可配置，不固定為4"]
+    B["02 Backend API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限 / Job / 資產 / Callback"]
+    IW["03 Image2CAD Worker<br/>PG 預占、短 HTTP dispatch<br/>異常 receipt recovery"]
+    TW["04 Text2CAD Worker<br/>PG source/global aggregate<br/>短 HTTP dispatch"]
+  end
+  subgraph Private["受保護服務"]
+    R["05 Render Service<br/>VTK / Mesa llvmpipe CPU<br/>無 PG job queue · 6/7 PNG · exact"]
+    I["06 Image2CAD Service<br/>每個 Pod 1 真實生成<br/>分割 / 生成 / claim"]
+    T["07 Text2CAD Service<br/>多 job / Pod 可並發<br/>API key quota 自行治理"]
+  end
+  P[("PostgreSQL · 9 tables<br/>權威任務狀態、名額、epoch<br/>隊伍、資產、版本與配置")]
+  M[("Private MinIO<br/>GLB 或 URDF ZIP + 7 PNG<br/>attempt receipt、source pins")]
+  C[("Optional derivative cache<br/>HMAC / TTL / scope<br/>Default off")]
+  F -->|"all public POST"| G
+  G -->|"Bearer / authorized API"| B
+  G -.->|"A image/video segmentation only"| I
+  B <-->|"synchronous private render<br/>verified bytes and PNG"| R
+  B <-->|"short DB transactions"| P
+  IW <-->|"global/source slot + claim state"| P
+  TW <-->|"global/text aggregate slot"| P
+  IW -->|"short execute ACK only"| I
+  TW -->|"short execute ACK only"| T
+  I -->|"private source-bound claim + terminal callback"| B
+  T -->|"private source-bound claim + terminal callback"| B
+  I -->|"allocated GLB + 7 PNG + receipt"| M
+  T -->|"allocated GLB/ZIP + 7 PNG + receipt"| M
+  IW -.->|"exception-only exact receipt read"| M
+  TW -.->|"exception-only exact receipt read"| M
+  B <-->|"verified data / assembly pins / stored PNG"| M
+  R -.->|"private derivative-only optional"| C
+  classDef ui fill:#e7f1ff,stroke:#2475d5,color:#18324b
+  classDef worker fill:#f1edff,stroke:#7761c8,color:#262145
+  classDef storage fill:#e8f5f1,stroke:#14856f,color:#163e36
+  class F,B,R ui
+  class IW,TW,I,T worker
+  class P,M,C storage
