@@ -192,16 +192,18 @@ class GenerationV23Service:
         )
         cfg = await row(
             c,
-            "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE",
+            "SELECT provider_protocol,admission_open FROM workshop.job_runtime_config WHERE scope='image_video' FOR UPDATE",
         )
         if cfg is None:
             raise err(503, "Generation configuration is not available.")
-        return cfg["provider_protocol"]
+        return cfg
 
-    def check_visual_protocol(self, protocol):
+    def check_visual_protocol(self, cfg, *, new=False):
         expected = "callback_v24" if self.callback_enabled else "receipt_v23"
-        if protocol != expected:
+        if cfg['provider_protocol'] != expected:
             raise err(503, "Image/video generation protocol is changing.")
+        if new and not cfg["admission_open"]:
+            raise err(503, "Image/video generation is temporarily paused.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
         # Recheck PG membership/read-admin even after external identity was verified.
@@ -230,13 +232,14 @@ class GenerationV23Service:
         owner = uuid4()
         job = uuid4()
         async with self.db.transaction() as c:
-            self.check_visual_protocol(await self.lock_visual_protocol(c))
+            cfg = await self.lock_visual_protocol(c)
+            self.check_visual_protocol(cfg)
             await self.check_scope(c, scope, write=True)
             await run(
                 c,
                 """INSERT INTO workshop.generation_jobs
               (id,workspace_id,created_by,request_id,request_fingerprint,source_type,name,input_state,upload_owner,upload_fence,upload_lease_until)
-              VALUES(:id,:w,:actor,:request,:fingerprint,:source,:name,'uploading',:owner,1,clock_timestamp()+interval '10 minutes')
+              SELECT :id,:w,:actor,:request,:fingerprint,:source,:name,'uploading',:owner,1,clock_timestamp()+interval '10 minutes' WHERE :admission_open
               ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING""",
                 id=job,
                 w=scope.workspace_id,
@@ -245,7 +248,7 @@ class GenerationV23Service:
                 fingerprint=meta.fingerprint,
                 source=meta.source_type,
                 name="SINGLE-" + meta.name,
-                owner=owner,
+                owner=owner, admission_open=cfg['admission_open'],
             )
             r = await row(
                 c,
@@ -255,6 +258,8 @@ class GenerationV23Service:
                 actor=scope.actor,
                 request=meta.request_id,
             )
+            if r is None:
+                raise err(503, "Image/video generation is temporarily paused.")
             if r["request_fingerprint"] != meta.fingerprint:
                 raise err(409, "Request ID is already associated with different input.")
             jid = r["id"]
@@ -263,6 +268,7 @@ class GenerationV23Service:
             if r["input_state"] == "uploading" and r["lease_valid"]:
                 return Reservation(jid, None, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] in {"uploading", "upload_failed"}:
+                self.check_visual_protocol(cfg, new=True)
                 rr = await row(
                     c,
                     """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
@@ -584,7 +590,7 @@ class GenerationV23Service:
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
             if job["source_type"] != "text":
-                self.check_visual_protocol(protocol)
+                self.check_visual_protocol(protocol, new=True)
             current = await self.get_view(c, scope, jid)
             if current["attempt_no"] != expected or current["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")
@@ -636,7 +642,7 @@ class GenerationV23Service:
             if latest is None:
                 raise err(404, "Job not found.")
             if latest["source_type"] != "text":
-                self.check_visual_protocol(protocol)
+                self.check_visual_protocol(protocol, new=True)
             v = await self.get_view(c, scope, jid)
             if v["attempt_no"] != expected or v["phase"] != "failed":
                 raise err(409, "Generation attempt changed or is not retryable.")
@@ -960,7 +966,7 @@ class GenerationV23Service:
                 """SELECT a.id,a.bucket,a.model_key,a.preview_keys,e.job_id
               FROM workshop.assets a JOIN workshop.job_execute_log e ON e.id=a.attempt_id
               WHERE a.source='ai' AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
-              AND e.state='failed' AND e.provider_state='failed'
+              AND e.state='failed' AND (e.provider_state='failed' OR e.provider_state='succeeded' AND e.error_code='DELIVERY_INVALID')
               AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)"""
                 + extra
                 + " ORDER BY a.id LIMIT 1",
@@ -981,7 +987,7 @@ class GenerationV23Service:
                 """SELECT a.bucket,a.model_key,a.preview_keys FROM workshop.assets a
              JOIN workshop.job_execute_log e ON e.id=a.attempt_id WHERE a.id=:id
              AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
-             AND e.state='failed' AND e.provider_state='failed' AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
+             AND e.state='failed' AND (e.provider_state='failed' OR e.provider_state='succeeded' AND e.error_code='DELIVERY_INVALID') AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
              FOR UPDATE OF e,a""",
                 id=candidate["id"],
                 grace=grace_seconds,

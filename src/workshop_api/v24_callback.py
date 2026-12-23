@@ -24,7 +24,7 @@ class CallbackNetwork:
 
     def allows(self, scope, headers):
         if any(headers.getlist(h) for h in ("authorization", "cookie", "origin", "sec-fetch-site",
-              "forwarded", "x-forwarded-for", "x-real-ip", "x-forwarded-host")):
+              "forwarded", "x-forwarded-for", "x-real-ip", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port")):
             return False
         try:
             peer = ipaddress.ip_address(scope["client"][0])
@@ -67,14 +67,24 @@ def validate_event(data):
         if not isinstance(data.get("files"), list) or len(data["files"]) != 8:
             invalid()
         seen = set()
+        model_count=0
         for item in data["files"]:
             if (type(item) is not dict or set(item) != {"key", "bytes", "sha256", "contentType"}
-                or not isinstance(item["key"], str) or item["key"] in seen
+                or not isinstance(item["key"], str) or not 1<=len(item["key"])<=1024
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*",item["key"])
                 or type(item["bytes"]) is not int or not 1 <= item["bytes"] <= 32*1024**2
                 or not isinstance(item["sha256"], str) or not re.fullmatch("[a-f0-9]{64}", item["sha256"])
                 or item["contentType"] not in ("model/gltf-binary", "image/png")):
                 invalid()
-            seen.add(item["key"])
+            if item["contentType"]=="image/png" and item["bytes"]>8*1024**2:
+                invalid()
+            model_count+=item["contentType"]=="model/gltf-binary"
+            token=digest(item)
+            if token in seen:
+                invalid()
+            seen.add(token)
+        if model_count!=1:
+            invalid()
     elif event == "failed":
         required |= {"errorCode", "errorMessage"}
         if (not isinstance(data.get("errorCode"), str) or not re.fullmatch("[A-Z][A-Z0-9_]{0,63}",data["errorCode"])
@@ -133,19 +143,12 @@ async def apply_callback(db, data):
         prior = ledger.get(event)
         if prior is not None and prior["digest"] == fingerprint:
             return prior["ack"]
-        if prior is not None and event != "running":
+        if prior is not None:
             conflict()
         if prev in TERMINAL and event in TERMINAL:
             conflict()
-        if event == "succeeded":
-            expected={latest["model_key"]:"model/gltf-binary", **{v:"image/png" for v in latest["preview_keys"].values()}}
-            if {v["key"]:v["contentType"] for v in data["files"]} != expected:
-                invalid()
         applied = prev not in TERMINAL and not (prev=="delivering" and event=="running")
         state=event if applied else prev
-        if event=="running" and applied and latest["progress"] is not None:
-            if "progress" not in data or data["progress"] <= latest["progress"]:
-                applied=False
         ack={**ids,"event":event,"applied":applied,"state":state}
         ledger[event]={"digest":fingerprint,"ack":ack}
         if event in TERMINAL:

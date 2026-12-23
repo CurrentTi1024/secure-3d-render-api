@@ -163,7 +163,7 @@ async def seed(db, team, actor):
         )
         await run(
             c,
-            "UPDATE workshop.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10",
+            "UPDATE workshop.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
         )
     return Scope(team, actor, "TEST-" + str(team), True, member_verified=True)
 
@@ -195,7 +195,7 @@ async def cleanup(db, teams):
             await run(c, "DELETE FROM workshop.team_workspaces WHERE id=:w", w=team)
         await run(
             c,
-            "UPDATE workshop.job_runtime_config SET max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,max_starts=2,worker_max_active=2",
+            "UPDATE workshop.job_runtime_config SET max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,max_starts=2,worker_max_active=2,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
         )
 
 
@@ -899,6 +899,8 @@ def test_four_replicas_75_team_admission_and_source_limits():
                     WHERE admitted_at IS NOT NULL AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
                     teams=teams,
                 )
+            async with db.transaction() as c:
+                await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb")
             second = await burst()
             assert len(second) == 2 and await counts() == 4
             assert len({c.id for _, c in first + second}) == 4
@@ -937,6 +939,8 @@ def test_four_replicas_75_team_admission_and_source_limits():
                     AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
                     teams=teams,
                 )
+            async with db.transaction() as c:
+                await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb")
             third = await burst()
             assert len(third) == 1 and await counts() == 4
         finally:
@@ -989,6 +993,10 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                 WHERE id=:id""",
                     id=first.id,
                 )
+            async with db.transaction() as c:
+                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                  (extract(epoch FROM (clock_timestamp()-interval '80 seconds'))*1000000)::bigint)
+                  WHERE scope IN ('global','text')""")
             # Outside the global window, but still a released start in text's 120s window.
             assert await worker.claim() is None
             async with db.transaction() as c:
@@ -1000,6 +1008,10 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                 WHERE id=:id""",
                     id=first.id,
                 )
+            async with db.transaction() as c:
+                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                  (extract(epoch FROM (clock_timestamp()-interval '130 seconds'))*1000000)::bigint)
+                  WHERE scope IN ('global','text')""")
             second = await worker.claim()
             assert second is not None and second.id != first.id
             async with db.transaction() as c:
@@ -1012,6 +1024,8 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
                     id=second.id,
                 )
                 await run(c, "UPDATE workshop.job_runtime_config SET max_active=1")
+            async with db.transaction() as c:
+                await run(c, """UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb""")
             # The old, still unresolved permit must count even outside both windows.
             assert await worker.claim() is None
             assert await worker.mark_sent(second, worker.payload(second))

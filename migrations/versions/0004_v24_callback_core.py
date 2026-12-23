@@ -81,7 +81,7 @@ def upgrade():
       ADD COLUMN reconcile_interval_seconds integer NOT NULL DEFAULT 60 CHECK(reconcile_interval_seconds BETWEEN 1 AND 3600),
       ADD COLUMN admission_timestamps jsonb NOT NULL DEFAULT '[]' CHECK(
         jsonb_typeof(admission_timestamps)='array' AND jsonb_array_length(admission_timestamps)<=1000),
-      ADD COLUMN admission_open boolean NOT NULL DEFAULT true,
+      ADD COLUMN admission_open boolean NOT NULL DEFAULT true CHECK(scope='image_video' OR admission_open),
       ADD COLUMN cooldown_until timestamptz,
       ADD COLUMN rate_paused_until timestamptz,
       ADD CONSTRAINT v24_runtime_intervals CHECK(
@@ -99,7 +99,7 @@ def downgrade():
       IF EXISTS (SELECT 1 FROM workshop.job_execute_log WHERE receipt_key IS NOT NULL)
         OR EXISTS (SELECT 1 FROM workshop.job_runtime_config
           WHERE provider_protocol<>'receipt_v23' OR admission_timestamps<>'[]'::jsonb
-            OR NOT admission_open OR cooldown_until IS NOT NULL OR rate_paused_until IS NOT NULL
+            OR NOT admission_open OR cooldown_until IS NOT NULL
             OR busy_base_seconds<>5 OR busy_max_seconds<>60 OR busy_alert_seconds<>300
             OR busy_cooldown_seconds<>60 OR execute_deadline_seconds<>15
             OR dispatch_grant_window_seconds<>45 OR reconcile_after_seconds<>900

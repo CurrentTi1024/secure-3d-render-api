@@ -81,9 +81,10 @@ def _strict_json(data):
 class V23Boundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
-    def __init__(self, app, *, origin, identity, routes=()):
+    def __init__(self, app, *, origin, identity, routes=(), callback_network=None):
         self.app, self.origin, self.identity = app, origin, identity
         self.routes = frozenset(routes)
+        self.callback_network = callback_network
         # Local per-process admission for large request spooling. No AI job quota here.
         self.spool_slots = asyncio.Semaphore(2)
 
@@ -150,7 +151,12 @@ class V23Boundary:
             return await reject(400, "Business request parameters must be in the POST body.")
         # This separate internal probe is not a browser route and must not be exposed by ingress.
         internal_probe = path == "/api/v1/system/ready"
-        if not internal_probe:
+        private_callback = path == "/api/v1/job/callback"
+        if private_callback:
+            if path not in self.routes or self.callback_network is None or not self.callback_network.allows(scope, headers):
+                return await reject(403, "Private callback access required.")
+            state["v24_callback_trusted"] = True
+        elif not internal_probe:
             if headers.getlist("origin") not in ([], [self.origin]) or headers.getlist(
                 "sec-fetch-site"
             ) not in ([], ["same-origin"], ["none"]):
@@ -201,7 +207,7 @@ class V23Boundary:
             or not declared[0].isdecimal()
         ):
             return await reject(400, "Invalid content length.")
-        limit = _MULTIPART.get(path, _MAX_JSON)
+        limit = 64 * 1024 if private_callback else _MULTIPART.get(path, _MAX_JSON)
         length = int(declared[0]) if declared else None
         if length is not None and length > limit:
             return await reject(413, "Request body is too large.")
@@ -244,7 +250,9 @@ class V23Boundary:
             _strict_json(body)
         except HTTPException as exc:
             return await reject(exc.status_code, _message(exc))
-        except (UnicodeDecodeError, ValueError, RecursionError):
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return await reject(400, "Malformed JSON request.")
+        except (ValueError, RecursionError):
             return await reject(
                 422,
                 "Invalid request parameters. Check the format and value ranges.",
@@ -273,7 +281,7 @@ def identity_dependency(identity):
 
 
 def create_v23_app(
-    db, *, origin, identity, routers: Sequence[APIRouter], resources=(), readiness_checker=None
+    db, *, origin, identity, routers: Sequence[APIRouter], resources=(), readiness_checker=None, callback_network=None
 ) -> FastAPI:
     """Build from injected identity, database and storage. Refuse mismatched DB at startup."""
     url = urlsplit(origin)
@@ -305,7 +313,7 @@ def create_v23_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     registered = {route.path for router in routers for route in router.routes}
     registered.add("/api/v1/system/ready")
-    app.add_middleware(V23Boundary, origin=origin, identity=identity, routes=registered)
+    app.add_middleware(V23Boundary, origin=origin, identity=identity, routes=registered, callback_network=callback_network)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, _exc):

@@ -71,11 +71,21 @@ class ConfigDelete(Mutation):
 class RuntimeChanges(Body):
     workerMaxActive: StrictInt | None = Field(default=None, ge=0, le=1000)
     maxActive: StrictInt | None = Field(default=None, ge=0, le=10000)
-    maxStarts: StrictInt | None = Field(default=None, ge=0, le=100000)
+    maxStarts: StrictInt | None = Field(default=None, ge=0, le=1000)
     windowSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
     leaseSeconds: StrictInt | None = Field(default=None, ge=30, le=3600)
     heartbeatSeconds: StrictInt | None = Field(default=None, ge=1, le=300)
     pollSeconds: StrictInt | None = Field(default=None, ge=1, le=300)
+    busyBaseSeconds: StrictInt | None = Field(default=None, ge=1, le=60)
+    busyMaxSeconds: StrictInt | None = Field(default=None, ge=1, le=60)
+    busyAlertSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
+    busyCooldownSeconds: StrictInt | None = Field(default=None, ge=1, le=3600)
+    executeDeadlineSeconds: StrictInt | None = Field(default=None, ge=1, le=120)
+    dispatchGrantWindowSeconds: StrictInt | None = Field(default=None, ge=2, le=300)
+    reconcileAfterSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
+    reconcileIntervalSeconds: StrictInt | None = Field(default=None, ge=1, le=3600)
+    providerProtocol: Literal["receipt_v23", "callback_v24"] | None = None
+    admissionOpen: StrictBool | None = None
 
 
 class RuntimeUpdate(Mutation):
@@ -223,6 +233,16 @@ RUNTIME_FIELDS = {
     "leaseSeconds": "lease_seconds",
     "heartbeatSeconds": "heartbeat_seconds",
     "pollSeconds": "poll_seconds",
+    "busyBaseSeconds": "busy_base_seconds",
+    "busyMaxSeconds": "busy_max_seconds",
+    "busyAlertSeconds": "busy_alert_seconds",
+    "busyCooldownSeconds": "busy_cooldown_seconds",
+    "executeDeadlineSeconds": "execute_deadline_seconds",
+    "dispatchGrantWindowSeconds": "dispatch_grant_window_seconds",
+    "reconcileAfterSeconds": "reconcile_after_seconds",
+    "reconcileIntervalSeconds": "reconcile_interval_seconds",
+    "providerProtocol": "provider_protocol",
+    "admissionOpen": "admission_open",
 }
 
 
@@ -701,6 +721,25 @@ def create_metadata_router(db, identity, storage=None):
             values = {**_runtime_item(row), **changes, "revision": row["revision"] + 1}
             if 2 * values["heartbeatSeconds"] >= values["leaseSeconds"]:
                 failure(422, "Heartbeat interval must be less than half the lease duration.")
+            if values["busyBaseSeconds"] > values["busyMaxSeconds"] or values["executeDeadlineSeconds"] >= values["dispatchGrantWindowSeconds"]:
+                failure(422, "Invalid retry or dispatch deadline settings.")
+            if body.scope != "image_video" and {"providerProtocol", "admissionOpen"} & changes.keys():
+                failure(422, "Provider protocol and admission gate apply only to image/video.")
+            switching = values["providerProtocol"] != row["provider_protocol"]
+            if switching:
+                if row["max_active"] or values["maxActive"] or row["admission_open"] or values["admissionOpen"]:
+                    failure(409, "Close image/video admission and drain all jobs before protocol change.")
+                unfinished = await s.scalar(text("""SELECT EXISTS (SELECT 1 FROM workshop.generation_jobs j
+                  WHERE j.source_type IN ('image','video') AND (j.input_state='uploading' OR EXISTS(
+                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""))
+                if unfinished:
+                    failure(409, "Image/video jobs or uploads are still active.")
+                await s.execute(text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                    rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))"""))
+            if values["windowSeconds"] > row["window_seconds"]:
+                await s.execute(text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                  rate_paused_until,clock_timestamp()+make_interval(secs=>:window)) WHERE scope=:scope"""),
+                  {"window":values["windowSeconds"],"scope":body.scope})
             pairs = ", ".join(f"{RUNTIME_FIELDS[k]}=:{k}" for k in changes)
             await s.execute(
                 text(
