@@ -178,6 +178,7 @@ class Claim:
     lease_seconds: int
     heartbeat_seconds: int
     poll_seconds: int
+    runtime: dict | None = None
 
     @property
     def id(self):
@@ -204,6 +205,7 @@ class GenerationV23Worker:
         self.worker_id = worker_id or uuid4()
         self.scope = scope
         self.maintenance = maintenance
+        self.callback_protocol = False
 
     async def claim(self):
         async with self.db.transaction() as c:
@@ -217,14 +219,21 @@ class GenerationV23Worker:
             )
             if not global_cfg or not cfg:
                 raise RuntimeError("Generation runtime config missing.")
+            protocol = cfg["provider_protocol"] if self.scope == "image_video" else (
+                await row(c, "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'")
+            )["provider_protocol"]
+            if self.scope == "image_video" and (protocol == "callback_v24") != self.callback_protocol:
+                return None
+            callback_rate = protocol == "callback_v24"
             selected = await row(
                 c,
                 """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
              WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
              AND e.state IN ('submitting','running','reconciling','verifying') AND e.due_at<=clock_timestamp()
+             AND (e.receipt_key IS NOT NULL)=:callback
              AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp())
              ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
-                scope=self.scope,
+                scope=self.scope, callback=self.callback_protocol,
             )
             if selected:
                 recovered = await run(
@@ -267,27 +276,42 @@ class GenerationV23Worker:
                     or counts["scoped_active"] >= cfg["max_active"]
                     or counts["worker_active"]
                     >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
-                    or counts["global_starts"] >= global_cfg["max_starts"]
-                    or counts["scoped_starts"] >= cfg["max_starts"]
+                    or (not callback_rate and (
+                        counts["global_starts"] >= global_cfg["max_starts"]
+                        or counts["scoped_starts"] >= cfg["max_starts"]
+                    ))
                 ):
                     return None
+                if callback_rate:
+                    from .v24_generation_worker import admission_window
+                    now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+                    windows = [admission_window(v, now) for v in (global_cfg, cfg)]
+                    if any(v is None for v in windows):
+                        return None
                 selected = await row(
                     c,
                     """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                  AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
+                 AND (e.receipt_key IS NOT NULL)=:callback
                  ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
-                    scope=self.scope,
+                    scope=self.scope, callback=self.callback_protocol,
                 )
                 if not selected:
                     return None
+                if callback_rate:
+                    for runtime, window in zip((global_cfg, cfg), windows):
+                        await run(c, "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
+                                  window=jsonstr(window), scope=runtime["scope"])
                 await run(
                     c,
                     """UPDATE workshop.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),
-                  lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),fence=fence+1,updated_at=clock_timestamp()
+                  lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),fence=fence+1,updated_at=clock_timestamp(),
+                  dispatch_id=:dispatch, dispatch_deadline=CASE WHEN :callback THEN clock_timestamp()+make_interval(secs=>:grant) ELSE NULL END
                   WHERE id=:id AND state='queued'""",
                     worker=self.worker_id,
-                    lease=cfg["lease_seconds"],
+                    lease=cfg["lease_seconds"], callback=self.callback_protocol,
+                    dispatch=uuid4() if self.callback_protocol else None, grant=cfg["dispatch_grant_window_seconds"],
                     id=selected["id"],
                 )
             r = await row(
@@ -297,7 +321,7 @@ class GenerationV23Worker:
              JOIN workshop.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
                 id=selected["id"],
             )
-            return Claim(r, cfg["lease_seconds"], cfg["heartbeat_seconds"], cfg["poll_seconds"])
+            return Claim(r, cfg["lease_seconds"], cfg["heartbeat_seconds"], cfg["poll_seconds"], cfg)
 
     def payload(self, claim):
         c = claim.values
@@ -511,8 +535,8 @@ class GenerationV23Worker:
     async def verify_manifest(self, claim, receipt):
         expected = {"model": claim.values["model_key"], **claim.values["preview_keys"]}
         files = receipt.get("files")
-        if not isinstance(files, list) or len(files) != 7 or len(set(expected.values())) != 7:
-            raise InvalidDelivery("Expected exactly seven allocated files.")
+        if not isinstance(files, list) or len(files) != len(expected) or len(set(expected.values())) != len(expected):
+            raise InvalidDelivery("Delivery must match all allocated files.")
         indexed = {}
         for item in files:
             if (
