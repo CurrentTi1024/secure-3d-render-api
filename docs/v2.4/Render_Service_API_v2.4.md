@@ -28,9 +28,9 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 
 POST 所有业务参数在 body，R 与 C 拒绝任何 query string（HTTP400），无内部 key 作为路径参数。R 只允许 Workshop 服务身份进入、NetworkPolicy/网关 exact path、TLS验证，Render token 由 Secret 管理且不进日志/浏览器。不得公开 R/H 任何路由。C 统一 Axios，一个 verified workspace 安全边界；Admin 可以按有效目标队伍授权编辑，不能代报名。身份与当前 revision 在外部 Render/MinIO 读写后再次验证，旧 frame 或已撤销权限不得作为新的结果返回（已传输的 bytes 不可撤销）。
 ### 1.3 序列化／完整性／幂等
-JSON UTF-8、lowerCamelCase，拒绝重复 key、非法孤立 surrogate（包括转义）、NaN/Infinity或非有限 exponent；语法/UTF8/Unicode scalar损坏 HTTP400，结构正确但未知字段/非法数值为业务422；有限数字单位明确，拒绝不正的比例与非法坐标。R 除 local demo 的 JSON 外使用 multipart/form-data：Content-Length 必填、identity content encoding，禁 chunked，资产部分名为独立 ASCII alias；options 是单一 JSON 字符串字段，不是多个字段。每个 asset part 必须包含 `X-Render-Asset-Bytes`（正整数）与 `X-Render-Asset-SHA256`（lowercase SHA256 ≥精确文件 bytes）。既有 API 正常发送；新部署应要求 RENDER_REQUIRE_ASSET_INTEGRITY=1，旧临时兼容才允许省略两头。全体 multipart body 声明与实收、part parse size 与 spool read、part bytes SHA 三层一致；必需完整性头缺失或格式错误为业务422；声明总字节不符413，body慢408，断开400；仅已解析 part spool/声明 size/hash 实际不一致在 native compute 前拒绝 HTTP503 + X-Render-Reject-Reason: asset-integrity、Retry-After:1。API 仅对此确证未计算的 503 允许一次有界重送完全相同 bytes；未知 timeout/socket reset 不无条件重复。诊断环境选配 synthetic body hash/sequence，仅数字指标，不记录实际模型、ID、token、digest 值。Frame 用 frameSeq 表示客户端新旧请求，不是资源授权 ID；不持久化 frame。保存使用 requestId + assetId + expectedRevision + 规范指纹实现 CAS/幂等。
+JSON UTF-8、lowerCamelCase，拒绝重复 key、非法孤立 surrogate（包括转义）、NaN/Infinity或非有限 exponent；语法/UTF8/Unicode scalar损坏 HTTP400，结构正确但未知字段/非法数值为业务422；有限数字单位明确，拒绝不正的比例与非法坐标。R 除 local demo 的 JSON 外使用 multipart/form-data：Content-Length 必填、identity content encoding，禁 chunked，资产部分名为独立 ASCII alias；options 是单一 JSON 字符串字段，不是多个字段。每个 asset part 必须包含 `X-Render-Asset-Bytes`（正整数）与 `X-Render-Asset-SHA256`（lowercase SHA256 为原始 part bytes 的精确 SHA256（64位小写十六进制））。既有 API 正常发送；新部署应要求 RENDER_REQUIRE_ASSET_INTEGRITY=1，旧临时兼容才允许省略两头。全体 multipart body 声明与实收、part parse size 与 spool read、part bytes SHA 三层一致；必需完整性头缺失或格式错误为业务422；声明总字节不符413，body慢408，断开400；仅已解析 part spool/声明 size/hash 实际不一致在 native compute 前拒绝 HTTP503 + X-Render-Reject-Reason: asset-integrity、Retry-After:1。API 仅对此确证未计算的 503 允许一次有界重送完全相同 bytes；未知 timeout/socket reset 不无条件重复。诊断环境选配 synthetic body hash/sequence，仅数字指标，不记录实际模型、ID、token、digest 值。Frame 用 frameSeq 表示客户端新旧请求，不是资源授权 ID；不持久化 frame。保存使用 requestId + assetId + expectedRevision + 规范指纹实现 CAS/幂等。
 ### 1.4 统一响应、HTTP和 Axios
-成功 JSON：HTTP200 `{"code":0,"message":"OK","data":{...}}`（R）或 `message:"Success"`（Workshop C），失败 HTTP200 非0 code + 英文 message + data:null；R transport 401/404/405/413/408/429/503（真实语法损坏400；旧 multipart/options parser 将 malformed syntax 返回业务422，V2.4按明确分类修正并回归）；C权限403/资源404按统一业务错误，gateway transport独立。浏览器 axios：HTTP 错误 error；HTTP200 nonzero warning 原英文。R inspect/rig/frame/preview 返回 JSON；resize/export/urdf/demo 成功 raw GLB `Content-Type:model/gltf-binary`，只供 C 后端，不可浏览器下载；失败 JSON；C open/frame/save 全 JSON，画布图 PNG base64 而非 GLB。响应 no-store/nosniff；服务端严格检验 MIME、长度、数据和输出 shape。仅私有 Render diagnostics 能见协议 detail，日志无敏感路径/模型。
+成功 JSON：HTTP200 `{"code":0,"message":"OK","data":{...}}`（R）或 `message:"Success"`（Workshop C），失败 HTTP200 非0 code + 英文 message + data:null；R transport 401/404/405/413/408/429/503（真实语法损坏400；旧 multipart/options parser 将 malformed syntax 返回业务422，V2.4按明确分类修正并回归）；C权限403/资源404按统一业务错误，gateway transport独立。R 成功 message 严格 OK，C 成功 message 严格 Success；应用业务422统一 HTTP200，HTTP422不是应用业务契约（若网关自身异常返回，仍按 transport处理）。浏览器 axios：HTTP 错误 error；HTTP200 nonzero warning 原英文。R inspect/rig/frame/preview 返回 JSON；resize/export/urdf/demo 成功 raw GLB `Content-Type:model/gltf-binary`，只供 C 后端，不可浏览器下载；失败 JSON；C open/frame/save 全 JSON，画布图 PNG base64 而非 GLB。响应 no-store/nosniff；服务端严格检验 MIME、长度、数据和输出 shape。仅私有 Render diagnostics 能见协议 detail，日志无敏感路径/模型。
 ### 1.5 资源、并发与超时预算（当前实测门槛）
 
 | 项目 | 当前值/约束 |
@@ -55,7 +55,7 @@ Render repo docs/v23-four-pod-capacity.md：Linux llvmpipe 4 replicas 每个1CPU
 估算 RPS = 75组×同时活跃比例×每组活跃编辑人员×每人权威渲染请求/s（合并后）。如 2%×1×0.5=0.75 RPS；5%×1×0.5=1.875 RPS；实测1RPS无拒绝，2RPS不足。容量公式：实可用总核数×目标CPU利用率/平均每成功请求core·sec，1RPS场景实测1.186 core·s/成功，4核×0.6/1.186≈2.02理论，0.4 request核理论0.20；端到端实测仅1RPS无拒绝，不能用理论替代实测。推荐单Pod1CPU request与≥1GiB，dense场景可评估2GiB，申请实测更高 guaranteed CPU 而非只增 limit；不得把四个 limit=1CPU当成总保证4CPU。记实际 cgroup CPU usage delta、memory.peak、process peak RSS、spool peak和图像质量。
 ### 1.7 坐标、真实 URDF FK 与量测
 GLB Y-up（+X右、+Y上、+Z前）、URDF ROS Z-up 映射(x,y,z)→(x,z,-y)，只做一次。内部 mesh m，API按 mm；Euler XYZ 使用 degrees，Render转 radians 后计算 4×4 齐次矩阵。URDF links描述几何与父子参考系，joint origin xyz/rpy、axis、limit及 mimic；支持 fixed/revolute/continuous/prismatic。URDF rig controls、jointPreset、C/R joints 的 wire 数值均为原生 SI：revolute/continuous 用 rad，prismatic 用 m；前端 JointControl 仅显示 deg/mm 并作双向换算，避免服务端重复换算。mimic按 multiplier/offset约束，不能随意作为独立 slider。FK: T_world(child)=T_world(parent)·T_origin·T_motion(q)；装配附件 T_world= T_parent · T_link · T_local（局部 pose），父子无环必须真实 parent link。
-量测：正交相机和画布归一化点 (x,y) ∈[0,1]，转 VTK 像素(x·W,H-y·H)；vtkCellPicker在当前 exact scene 的 frontmost cell求交，选中 id/link；两点欧氏距离 `sqrt((x2-x1)^2+...)*1000` mm，四舍五入3位。点不命中逻辑422，两点都命中才返回距离。不能从简化 proxy 或 Canvas像素偏移反推真实长度。Front-end线和距离标签为2D overlay，server distance authority，必须精确使用显示帧返回的实际 camera span（非零）和 center、view/orbit azimuth/elevation，及同一 scene/revision/frameSeq；不得把初始 auto span=0 传给 exact picker，因为 proxy bounds 与 exact bounds 可能不同。未持有有效当前权威相机、已经修改 scene/camera 或 frame陈旧时不得量测，先请求新的显示帧。
+量测：正交相机和画布归一化点 (x,y) ∈[0,1]，转 VTK 像素(x·W,H-y·H)；vtkCellPicker在当前 exact scene 的 frontmost cell求交，选中 id/link；两点欧氏距离 `sqrt((x2-x1)^2+...)*1000` mm，四舍五入3位。点不命中逻辑422，两点都命中才返回距离。不能从简化 proxy 或 Canvas像素偏移反推真实长度。Front-end线和距离标签为2D overlay，server distance authority，必须精确使用显示帧返回的实际 camera span（非零）和 center、view/orbit azimuth/elevation，及同一 scene/revision/frameSeq；不得把初始 auto span=0 传给 exact picker，因为 proxy bounds 与 exact bounds 可能不同。未持有有效当前权威相机、已经修改 scene/camera 或 frame陈旧时不得量测，先请求新的显示帧。旧直接R调用以auto span=0发pick/measure明确业务422而非猜测相机，FE必须等待最新权威frame回包后才允许精确交互；添加旧请求及边缘端点测试。
 
 ## 2. 完整状态与渲染技术链路
 ### 2.1 编辑器调用时序
@@ -188,7 +188,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 | options.selected | 否 | node.id 或"" |
 | options.points | 否 | 0、1或2点，normalized [x,y]每值0..1 |
 | options.interactionProxy | 否 | display-only true；pick/measure必须false或省略 |
-| options.cacheScope | 否 | 由可信 API 传入实际非nil UUID workspace ID；仅 interactionProxy=true 时可用。非法值不缓存且新严格路径422，不让用户自报 |
+| options.cacheScope | 否 | 由可信 API 传入实际非nil UUID workspace ID；仅 interactionProxy=true 时可用。非法值不缓存且新严格路径422，不让用户自报；标准库上传无 workspace 时省略可选 scope，不伪造 UUID |
 
 请求示例 options（part bed=@bed.glb, arm=@arm.zip）：
 ```json
@@ -216,7 +216,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 ```
 单点 no surface 为 code422 No surface，Workshop 转为 hit:null；双点任一未命中明确失败，请重新选择；无假距离。display与 exact使用同一用户 pose/camera；预算不足明确422并提示缩小场景，而非用低面代理代替精确量测。
 ### 3.2.6 · POST `/api/v1/render/preview-six` · 旧六向预览
-multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
+multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span/selected/空 points=[]；view=orbit 仍需有限 azimuth+elevation，非零span仍需center，selected若非空仍需真实scene ID；不接受非空 points），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
 ### 3.2.7 · POST `/api/v1/render/preview-views` · 七向
 请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
@@ -251,7 +251,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 ```json
 {"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}
 ```
-成功 data：`{asset:AssetMetadata,scene:Scene,sources:SourceMetadata[],editable:boolean}`。asset 包含 id/kind/source/name/format/revision/availableViews/calibrated/locked/editable/createdAt/updatedAt；动态 metadata包含 dimensionsMm、links/controls/jointPreset、display triangle stats（适用才有）。单体 scene.instances恰好一项、原始姿态0，使用实际默认 joint preset；组装解析 authority JSON，逐个绑定历史分配的 pins，不能偷偷使用不同 revision；sources是每个实例可供编辑的受保护元数据，不暴露 raw/storage key。已存6图实际可读，不补假图。若源缺 metadata，API 内部调用 rig/preview-six 仅为建立 metadata，并验证返回真实状态；保存用7图当前配置。读完后 fresh identity+revision复验。失败：403 scope/库打开、404不存在/删除、409模型已变化、502无效持久化/渲染结果。新建工作台画布默认空，前端无需此接口构造空 scene，第一项加入后才 render。
+成功 data：`{asset:AssetMetadata,scene:Scene,sources:SourceMetadata[],editable:boolean}`。asset 包含 id/kind/source/name/format/revision/availableViews/calibrated/locked/editable/createdAt/updatedAt；动态 metadata包含 dimensionsMm、links/controls/jointPreset、display triangle stats（适用才有）。单体 scene.instances恰好一项、原始姿态0，使用实际默认 joint preset；组装解析 authority JSON，逐个绑定历史分配的 pins，不能偷偷使用不同 revision；sources是每个实例可供编辑的受保护元数据，不暴露 raw/storage key；SourceMeta.kind=single，只能引用实际单体GLB/URDF/ZIP/7z，不能把嵌套assembly当 material source。历史pin的instance.name为空时允许 SourceMeta.name 为空（AssetMeta模型名仍非空），FE可用真实已有标签回退，不伪造来源名、revision或availableViews。已存6图实际可读，不补假图。若源缺 metadata，API 内部调用 rig/preview-six 仅为建立 metadata，并验证返回真实状态；保存用7图当前配置。读完后 fresh identity+revision复验。失败：403 scope/库打开、404不存在/删除、409模型已变化、502无效持久化/渲染结果。新建工作台画布默认空，前端无需此接口构造空 scene，第一项加入后才 render。
 ### 4.2.2 · POST `/api/v1/editor/frame` · 场景画布 / 精确选中 / 量测
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -277,7 +277,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 响应模式（统一 code=0）：
 - 0 points：data.frameSeq、calibrated、view、azimuth/elevation、imageBase64、spanMm/centerMm、right/up、selected；若选中有 backgroundBase64/layerBase64，挂接条件有 localRight/localUp；显示模式 approximate/originalTriangles/renderedTriangles（完整成组）。
 - 1 point：data 恰为 frameSeq 与 hit（null 或 `{instanceId,linkId}`，linkId可null）；返回命中的实际 instance，不返回整景 PNG（R内部可以有图，C不暴露无用数据）；空面点击 hit:null。
-- 2 points：data.frameSeq、calibrated、distanceMm，真实已知距离；任一点未命中失败422，没有虚构数值。前端标明未校准模型尺寸的物理不确定性；支持配置单位换算，不改变 server mm。
+- 2 points：data.frameSeq、calibrated、distanceMm，真实已知距离；任一点未命中失败422，没有虚构数值。归一化点表示可见图像半开像素域，端点0/1映射至最近边缘有效像素（x=1最后一列、y=0最上行），不得超出 VTK 设备坐标；明确测试四边/角及图像内外，outside参数拒绝、不夹持为命中。前端标明未校准模型尺寸的物理不确定性；支持配置单位换算，不改变 server mm。
 示例：
 ```json
 {"code":0,"message":"Success","data":{"frameSeq":43,"hit":{"instanceId":"arm1","linkId":"jaw_link"}}}
