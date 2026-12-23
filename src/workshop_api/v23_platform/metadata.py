@@ -1,5 +1,7 @@
 """Production V2.3 metadata and protected preview routes; SQL schema is explicit."""
 
+import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -13,14 +15,27 @@ from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StrictBool,
+    StrictInt,
+    model_validator,
+)
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..preview_views import ORTHOGONAL_VIEWS, available_views
+from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
+from ..render_response import _png as verify_render_png
+from ..render_response import valid_number, validate_render_data
+from ..robot_library_import import _detect
+from ..robot_library_upload import InvalidRobotUpload
 from .identity import (
     Principal,
     fresh_identity,
+    recheck_admin,
     recheck_workspace,
     require_admin,
     require_workspace,
@@ -31,6 +46,8 @@ PUBLIC_GROUPS = ("vendor", "category")
 PNG_LIMIT = 8 * 1024**2
 MODEL_LIMIT = 32 * 1024**2
 MAX_PAGE = 100000
+MIME = {"glb": "model/gltf-binary", "urdf": "application/xml", "zip": "application/zip",
+        "7z": "application/x-7z-compressed", "assembly_json": "application/json"}
 
 
 class Body(BaseModel):
@@ -48,12 +65,24 @@ class ConfigQuery(Page):
     includeInactive: StrictBool = False
 
 
-class Mutation(Body):
+class RequestIdBody(Body):
     requestId: UUID
+    _new_id_ok: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def check_new_id(cls, raw, handler):
+        result = handler(raw)
+        value = raw.get("requestId") if isinstance(raw, dict) else result.requestId
+        result._new_id_ok = result.requestId.version == 4 and str(result.requestId) == str(value)
+        return result
+
+
+class Mutation(RequestIdBody):
     expectedRevision: StrictInt = Field(ge=0, le=2**53 - 1)
 
 
-class ConfigUpsert(Body):
+class ConfigUpsert(RequestIdBody):
     id: UUID | None = None
     group: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     key: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")
@@ -61,7 +90,6 @@ class ConfigUpsert(Body):
     value: dict = Field(default_factory=dict)
     active: StrictBool = True
     expectedRevision: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
-    requestId: UUID
 
 
 class ConfigDelete(Mutation):
@@ -99,14 +127,20 @@ class AssetList(Page):
     categoryId: UUID | None = None
     vendorIds: list[UUID] = Field(default_factory=list, max_length=100)
     excludeAssetId: UUID | None = None
+    includeUnlisted: StrictBool = False
 
 
 class AssetAddress(Body):
+    # Shared with editor/open; admin-only draft flags must never enter editor.
     assetId: UUID
     source: Literal["workspace", "library"] = "workspace"
 
 
-class Preview(AssetAddress):
+class AssetDetailAddress(AssetAddress):
+    includeUnlisted: StrictBool = False
+
+
+class Preview(AssetDetailAddress):
     expectedRevision: StrictInt = Field(ge=0, le=2**53 - 1)
     view: Literal["front", "back", "left", "right", "top", "bottom", "iso"]
     thumbnail: StrictBool = False
@@ -193,11 +227,16 @@ async def assert_name_available(session, workspace, name, skip=None):
 
 
 def _replay(row, body, p, digest):
-    if row["last_mutation_id"] == body.requestId and row["last_mutation_actor"] == p.nt:
-        if row["last_mutation_fingerprint"] != digest:
+    if row["last_mutation_id"] == body.requestId:
+        if row["last_mutation_actor"] != p.nt or row["last_mutation_fingerprint"] != digest:
             failure(409, "This request ID is already used for another operation.")
         return row["last_mutation_result"]
     return None
+
+
+def _check_new_request(body):
+    if not body._new_id_ok:
+        failure(422, "A canonical UUIDv4 request ID is required.")
 
 
 def _check_revision(row, expected):
@@ -205,13 +244,24 @@ def _check_revision(row, expected):
         failure(409, "The object has changed. Refresh before saving.")
 
 
-def _config_item(row):
+def _config_name(row):
+    value = row["value_json"]
+    if not isinstance(value, dict):
+        failure(502, "Stored configuration metadata is invalid.")
+    name = value.get("displayName", row["config_key"])
+    if not isinstance(name, str) or not 0 < len(name) <= 256 or not name.isprintable():
+        failure(502, "Stored configuration metadata is invalid.")
+    return name
+
+
+def _config_item(row, *, public=False):
+    name = _config_name(row)
     return {
         "id": str(row["id"]),
         "group": row["config_group"],
         "key": row["config_key"],
-        "displayName": row["value_json"].get("displayName", row["config_key"]),
-        "value": row["value_json"],
+        "displayName": name,
+        "value": {"displayName": name} if public else row["value_json"],
         "revision": row["revision"],
         "active": row["deleted_at"] is None,
     }
@@ -260,7 +310,120 @@ def public_display_stats(meta):
     return {}
 
 
-def _metadata(row, library=False, *, detail=False):
+def _manifest_views(row, *, strict=False):
+    """Validate committed allocation and roles, not just advertised view names."""
+    keys, manifest = row.get("preview_keys"), row.get("file_manifest")
+    fmt, model = row.get("format"), row.get("model_key")
+    valid = isinstance(keys, dict) and isinstance(manifest, dict) and fmt in MIME
+    if valid:
+        names = set(keys)
+        valid = names in (set(ORTHOGONAL_VIEWS), set(PREVIEW_VIEWS))
+        valid = valid and set(manifest) == names | {"model"}
+        if valid:
+            allocated = {"model": model, **keys}
+            for role, key in allocated.items():
+                desc = manifest[role]
+                expected = MIME[fmt] if role == "model" else "image/png"
+                if not _desc_valid(desc, content_type=expected,
+                                   limit=MODEL_LIMIT if role == "model" else PNG_LIMIT) or desc["key"] != key:
+                    valid = False
+                    break
+            if valid:
+                valid = len(set(allocated.values())) == len(allocated)
+    if not valid:
+        if strict:
+            failure(502, "Stored model manifest is invalid.")
+        return []
+    return available_views(manifest, keys)
+
+
+def _dims(value):
+    if (not isinstance(value, list) or len(value) != 3 or
+            not all(valid_number(x) and 1e-6 <= x <= 1e10 for x in value)):
+        failure(502, "Stored model dimensions are invalid.")
+    return value
+
+
+def _stats(meta, *, strict):
+    result = public_display_stats(meta)
+    if strict and any(k in meta for k in ("approximate", "originalTriangles", "renderedTriangles")) and not result:
+        failure(502, "Stored model display metadata is invalid.")
+    return result
+
+
+def _rig_meta(rig, preset):
+    if rig is None:
+        links, controls = [], []
+    else:
+        if not isinstance(rig, dict):
+            failure(502, "Stored model rig is invalid.")
+        validate_render_data("rig", rig, strict=True)
+        links, controls = rig["links"], rig["controls"]
+    ranges = {c["name"]: (c["lower"], c["upper"]) for c in controls}
+    if not isinstance(preset, dict) or len(preset) > 256 or any(
+            name not in ranges or not valid_number(v) or not ranges[name][0] <= v <= ranges[name][1]
+            for name, v in preset.items()):
+        failure(502, "Stored model joint preset is invalid.")
+    return {"links": links, "controls": controls, "jointPreset": preset}
+
+
+def _unique_json(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate metadata field")
+    return result
+
+
+def _library_meta(data, fmt):
+    try:
+        meta = json.loads(data, object_pairs_hook=_unique_json)
+        if not isinstance(meta, dict) or meta.get("format") != fmt:
+            raise ValueError
+        if meta.get("render_model") != (None if fmt == "glb" else "render.glb"):
+            raise ValueError
+        if fmt != "glb" and meta.get("rig") is None:
+            raise ValueError
+        if fmt == "glb" and meta.get("rig") is not None:
+            raise ValueError
+        result = {"dimensionsMm": _dims(meta["dimensions_mm"]),
+                  **_stats(meta, strict=True), **_rig_meta(meta.get("rig"), {})}
+    except (ValueError, KeyError, TypeError, RecursionError, UnicodeError):
+        failure(502, "Stored model metadata is invalid.")
+    return result
+
+
+def _library_extras(row, *, required=False):
+    extras = row.get("extra_files")
+    if not isinstance(extras, list):
+        failure(502, "Stored model extra files are invalid.")
+    found = {}
+    primary = {row["model_key"], *row["preview_keys"].values()}
+    for desc in extras:
+        if not isinstance(desc, dict):
+            failure(502, "Stored model extra files are invalid.")
+        role = desc.get("role")
+        if role not in ("metadata", "derived_glb") or role in found:
+            failure(502, "Stored model extra files are invalid.")
+        expected, limit = ("application/json", 256*1024) if role == "metadata" else (MIME["glb"], MODEL_LIMIT)
+        if not _desc_valid(desc, content_type=expected, limit=limit) or desc["key"] in primary:
+            failure(502, "Stored model extra files are invalid.")
+        primary.add(desc["key"])
+        found[role] = desc
+    expected_roles = {"metadata"} if row["format"] == "glb" else {"metadata", "derived_glb"}
+    if (required and set(found) != expected_roles) or not set(found) <= expected_roles:
+        failure(502, "Stored model extra files are incomplete.")
+    return found
+
+
+def _model_format(raw, fmt):
+    try:
+        if _detect(raw) != fmt:
+            raise ValueError
+    except (InvalidRobotUpload, ValueError):
+        failure(502, "Stored model format is invalid.")
+
+
+def _metadata(row, library=False, *, detail=False, show_visibility=False):
     source = "library" if library else row["source"]
     kind = "single" if library else row["kind"]
     out = {
@@ -270,7 +433,7 @@ def _metadata(row, library=False, *, detail=False):
         "name": row["name"],
         "format": "assembly" if row["format"] == "assembly_json" else row["format"],
         "revision": row["revision"],
-        "availableViews": available_views(row.get("file_manifest"), row.get("preview_keys")),
+        "availableViews": _manifest_views(row, strict=detail),
         "calibrated": library,
         "locked": library,
         "editable": not library and row["editable"],
@@ -289,24 +452,31 @@ def _metadata(row, library=False, *, detail=False):
                 "referenceUrl": row["reference_url"],
             }
         )
+        if show_visibility:
+            out.update(visible=row["visible"], status="published" if row["visible"] else "unlisted")
         metadata_entry = next(
-            (v for v in row["extra_files"] if v.get("role") == "metadata"), {}
+            (v for v in row["extra_files"] if isinstance(v, dict) and v.get("role") == "metadata"), {}
         )
-        out.update(public_display_stats(metadata_entry))
+        out.update(_stats(metadata_entry, strict=detail))
     else:
-        d = row.get("dimensions") or {}
-        out.update(public_display_stats(d))
-        if "dimensionsMm" in d:
-            out["dimensionsMm"] = d["dimensionsMm"]
-        elif "dimensions_mm" in d:
-            out["dimensionsMm"] = d["dimensions_mm"]
+        d = row.get("dimensions")
+        if d is None:
+            d = {}
+        if not isinstance(d, dict):
+            failure(502, "Stored model metadata is invalid.")
+        out.update(_stats(d, strict=detail))
+        for field, source_field in (("dimensionsMm", "dimensionsMm" if "dimensionsMm" in d else "dimensions_mm"),
+                                    ("baseDimensionsMm", "baseDimensionsMm")):
+            if source_field in d:
+                try:
+                    out[field] = _dims(d[source_field])
+                except HTTPException:
+                    if detail:
+                        raise
         out["calibrated"] = d.get("calibrated") is True
         out["locked"] = not row["editable"]
         if detail:
-            rig = d.get("rig") or {}
-            out["links"] = rig.get("links", [])
-            out["controls"] = rig.get("controls", [])
-            out["jointPreset"] = row["joint_preset"]
+            out.update(_rig_meta(d.get("rig"), row["joint_preset"]))
     return out
 
 
@@ -432,10 +602,32 @@ async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lo
     return row
 
 
+async def _check_asset_access(session, p, source, include_unlisted):
+    if include_unlisted:
+        require_admin(p)
+        if source != "library":
+            failure(422, "Unlisted models are only available in Robot Library.")
+        await recheck_admin(session, p)
+    elif source == "workspace":
+        await recheck_workspace(session, p, write=False)
+
+
 def create_metadata_router(db, identity, storage=None):
     router = APIRouter(prefix="/api/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     png_slots = CapacityLimiter(2)
+    protected_io = asyncio.BoundedSemaphore(2)
+
+    async def acquire_protected_io():
+        try:
+            async with asyncio.timeout(3):
+                await protected_io.acquire()
+        except TimeoutError:
+            failure(503, "Protected model read capacity is busy.")
+        try:
+            yield
+        finally:
+            protected_io.release()
 
     @router.post("/access/context")
     async def context(_: Body, p: Principal = Depends(reader)):
@@ -476,7 +668,9 @@ def create_metadata_router(db, identity, storage=None):
         }
         sql = " FROM workshop.common_configs WHERE " + " AND ".join(filters)
         async with db.transaction() as s:
-            await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+            await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+            if p.is_admin:
+                await recheck_admin(s, p)
             total = await s.scalar(text("SELECT count(*)" + sql), params)
             rows = (
                 (
@@ -494,7 +688,7 @@ def create_metadata_router(db, identity, storage=None):
             )
         return success(
             {
-                "items": [_config_item(r) for r in rows],
+                "items": [_config_item(r, public=not p.is_admin) for r in rows],
                 "total": total,
                 "page": body.page,
                 "pageSize": body.pageSize,
@@ -514,6 +708,7 @@ def create_metadata_router(db, identity, storage=None):
         digest = fingerprint(body, actor=p.nt, operation="config/upsert")
         try:
             async with db.transaction() as s:
+                await recheck_admin(s, p)
                 await s.execute(
                     text(
                         "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
@@ -551,6 +746,7 @@ def create_metadata_router(db, identity, storage=None):
                         if replay is not None:
                             return success(replay)
                         failure(409, "This configuration key already exists.")
+                    _check_new_request(body)
                     ident = uuid4()
                     oldrev = None
                 else:
@@ -571,6 +767,7 @@ def create_metadata_router(db, identity, storage=None):
                     replay = _replay(row, body, p, digest)
                     if replay is not None:
                         return success(replay)
+                    _check_new_request(body)
                     _check_revision(row, body.expectedRevision)
                     key = row["config_key"]
                     if body.key is not None and body.key != key:
@@ -631,6 +828,7 @@ def create_metadata_router(db, identity, storage=None):
         require_admin(p)
         digest = fingerprint(body, actor=p.nt, operation="config/delete")
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             # Discover group without a row lock; acquire in same order as upsert.
             group = await s.scalar(
                 text("SELECT config_group FROM workshop.common_configs WHERE id=:id"),
@@ -657,6 +855,7 @@ def create_metadata_router(db, identity, storage=None):
             replay = _replay(row, body, p, digest)
             if replay is not None:
                 return success(replay)
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
             result = {"id": str(body.id), "revision": row["revision"] + 1, "active": False}
             await s.execute(
@@ -677,6 +876,7 @@ def create_metadata_router(db, identity, storage=None):
     async def runtime_query(_: Body, p: Principal = Depends(reader)):
         require_admin(p)
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             rows = (
                 (
                     await s.execute(
@@ -698,6 +898,7 @@ def create_metadata_router(db, identity, storage=None):
             failure(422, "Provide at least one non-null runtime setting.")
         digest = fingerprint(body, actor=p.nt, operation="runtime/update")
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             # Worker and editor take global before source; same order prevents deadlocks.
             locked = (
                 (
@@ -717,6 +918,7 @@ def create_metadata_router(db, identity, storage=None):
                 if row["last_request_fingerprint"] != digest:
                     failure(409, "This request ID is already used for another operation.")
                 return success(row["last_request_result"])
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
             values = {**_runtime_item(row), **changes, "revision": row["revision"] + 1}
             if 2 * values["heartbeatSeconds"] >= values["leaseSeconds"]:
@@ -789,7 +991,12 @@ def create_metadata_router(db, identity, storage=None):
     @router.post("/asset/list")
     async def asset_list(body: AssetList, p: Principal = Depends(reader)):
         needle = body.keyword.strip()
+        if body.includeUnlisted:
+            require_admin(p)
+            if body.scope != "library":
+                failure(422, "Unlisted models are only available in Robot Library.")
         params = {
+            "include_unlisted": body.includeUnlisted,
             "key": needle,
             "category": body.categoryId,
             "vendors": body.vendorIds,
@@ -799,13 +1006,14 @@ def create_metadata_router(db, identity, storage=None):
             "size": body.pageSize,
         }
         async with db.transaction() as s:
-            await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+            await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+            await _check_asset_access(s, p, "library" if body.scope == "library" else "workspace", body.includeUnlisted)
             if body.scope == "library":
                 # Category and name filters define vendor facets independently of chosen vendors/page.
                 base = """ FROM workshop.robot_library_assets a
                     JOIN workshop.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
                     JOIN workshop.common_configs c ON c.id=a.category_id AND c.config_group='category'
-                    WHERE a.deleted_at IS NULL AND a.visible AND a.creation_state='ready' AND
+                    WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready' AND
                     (CAST(:category AS uuid) IS NULL OR a.category_id=:category) AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
@@ -846,8 +1054,9 @@ def create_metadata_router(db, identity, storage=None):
                         await s.execute(
                             text("""SELECT id,config_group,config_key,value_json FROM workshop.common_configs cc
                     WHERE config_group IN ('vendor','category') AND (deleted_at IS NULL OR EXISTS
-                      (SELECT 1 FROM workshop.robot_library_assets a WHERE a.deleted_at IS NULL AND a.visible AND a.creation_state='ready'
-                       AND (a.vendor_id=cc.id OR a.category_id=cc.id))) ORDER BY config_key,id""")
+                      (SELECT 1 FROM workshop.robot_library_assets a WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready'
+                       AND (a.vendor_id=cc.id OR a.category_id=cc.id))) ORDER BY config_key,id"""),
+                            params
                         )
                     )
                     .mappings()
@@ -858,7 +1067,7 @@ def create_metadata_router(db, identity, storage=None):
                     return {
                         "id": str(r["id"]),
                         "slug": r["config_key"],
-                        "displayName": r["value_json"].get("displayName", r["config_key"]),
+                        "displayName": _config_name(r),
                     }
 
                 extra = {
@@ -895,7 +1104,7 @@ def create_metadata_router(db, identity, storage=None):
                 extra = {}
         return success(
             {
-                "items": [_metadata(r, body.scope == "library") for r in rows],
+                "items": [_metadata(r, body.scope == "library", show_visibility=body.includeUnlisted) for r in rows],
                 "total": total,
                 "page": body.page,
                 "pageSize": body.pageSize,
@@ -903,50 +1112,38 @@ def create_metadata_router(db, identity, storage=None):
             }
         )
 
-    @router.post("/asset/detail")
+    @router.post("/asset/detail", dependencies=[Depends(acquire_protected_io)])
     async def asset_detail(
-        body: AssetAddress, request: Request, p: Principal = Depends(reader)
+        body: AssetDetailAddress, request: Request, p: Principal = Depends(reader)
     ):
         async with db.transaction() as s:
-            row = await asset_row(s, p, body.assetId, body.source)
-        result = _metadata(row, body.source == "library", detail=True)
+            await _check_asset_access(s, p, body.source, body.includeUnlisted)
+            row = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
+        result = _metadata(row, body.source == "library", detail=True, show_visibility=body.includeUnlisted)
         if body.source == "library":
             # Ingest metadata is private and only the approved scalar rig/dimensions are projected.
-            extra = next((d for d in row["extra_files"] if d.get("role") == "metadata"), None)
+            extra = _library_extras(row).get("metadata")
             if extra:
-                data = await get_verified(
-                    storage,
-                    row["bucket"],
-                    extra,
-                    content_type="application/json",
-                    limit=256 * 1024,
-                )
-                try:
-                    meta = json.loads(data)
-                    result.update(
-                        dimensionsMm=meta["dimensions_mm"], **public_display_stats(meta)
-                    )
-                    rig = meta.get("rig") or {}
-                    result.update(
-                        links=rig.get("links", []),
-                        controls=rig.get("controls", []),
-                        jointPreset={},
-                    )
-                except (ValueError, KeyError, TypeError):
-                    failure(502, "Stored model metadata is invalid.")
-        p = await fresh_identity(identity, request, p)
+                data = await get_verified(storage, row["bucket"], extra,
+                                          content_type="application/json", limit=256*1024)
+                result.update(_library_meta(data, row["format"]))
+        p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)
         async with db.transaction() as s:
-            latest = await asset_row(s, p, body.assetId, body.source)
-            if latest["revision"] != row["revision"]:
+            await _check_asset_access(s, p, body.source, body.includeUnlisted)
+            latest = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
+            if any(latest.get(k) != row.get(k) for k in
+                   ("revision", "file_manifest", "preview_keys", "extra_files", "format", "dimensions", "joint_preset")):
                 failure(409, "The model has changed.")
         return success(result)
 
-    @router.post("/asset/preview", response_class=Response)
+    @router.post("/asset/preview", response_class=Response, dependencies=[Depends(acquire_protected_io)])
     async def preview(body: Preview, request: Request, p: Principal = Depends(reader)):
         async with db.transaction() as s:
-            row = await asset_row(s, p, body.assetId, body.source)
+            await _check_asset_access(s, p, body.source, body.includeUnlisted)
+            row = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
             _check_revision(row, body.expectedRevision)
-        if body.view not in row["preview_keys"]:
+        names = _manifest_views(row, strict=True)
+        if body.view not in names:
             failure(404, "Preview view not available.")
         desc = row["file_manifest"].get(body.view)
         if not isinstance(desc, dict) or desc.get("key") != row["preview_keys"].get(body.view):
@@ -954,13 +1151,19 @@ def create_metadata_router(db, identity, storage=None):
         data = await get_verified(
             storage, row["bucket"], desc, content_type="image/png", limit=PNG_LIMIT
         )
-        image = await to_thread.run_sync(_png, data, body.thumbnail, limiter=png_slots)
-        p = await fresh_identity(identity, request, p)
+        def decode_preview():
+            if len(names) == 7:
+                verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
+            return _png(data, body.thumbnail)
+        image = await to_thread.run_sync(decode_preview, limiter=png_slots)
+        p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)
         async with db.transaction() as s:
-            again = await asset_row(s, p, body.assetId, body.source)
+            await _check_asset_access(s, p, body.source, body.includeUnlisted)
+            again = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
             if (
                 again["revision"] != row["revision"]
-                or again["file_manifest"].get(body.view) != desc
+                or again["file_manifest"] != row["file_manifest"]
+                or again["preview_keys"] != row["preview_keys"]
             ):
                 failure(409, "The model has changed. Refresh the preview.")
         return Response(
@@ -978,12 +1181,13 @@ def create_metadata_router(db, identity, storage=None):
             await recheck_workspace(s, p)
             await lock_names(s, workspace)
             row = await asset_row(s, p, body.assetId, "workspace", lock=True)
+            if not row["editable"] or row["published_ref"] is not None:
+                failure(403, "This model cannot be renamed.")
             replay = _replay(row, body, p, digest)
             if replay is not None:
                 return success(replay)
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
-            if not row["editable"] or row["published_ref"] is not None:
-                failure(403, "This model cannot be renamed.")
             if await s.scalar(
                 text(
                     "SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
@@ -1033,6 +1237,7 @@ def create_metadata_router(db, identity, storage=None):
                 return success(replay)
             if row["deleted_at"] is not None:
                 failure(404, "Model not found.")
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
             if row["published_ref"] is not None:
                 failure(403, "Published models cannot be deleted.")
@@ -1063,12 +1268,14 @@ def create_metadata_router(db, identity, storage=None):
         url = _reference(body.referenceUrl)
         digest = fingerprint(body, actor=p.nt, operation="library/reference")
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             row = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
             replay = _replay(row, body, p, digest)
             if replay is not None:
                 return success(replay)
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
             result = {
                 "id": str(body.assetId),
@@ -1089,43 +1296,55 @@ def create_metadata_router(db, identity, storage=None):
             )
         return success(result)
 
-    @router.post("/library/visibility")
+    @router.post("/library/visibility", dependencies=[Depends(acquire_protected_io)])
     async def visibility(body: Visibility, request: Request, p: Principal = Depends(reader)):
         require_admin(p)
         digest = fingerprint(body, actor=p.nt, operation="library/visibility")
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True)
             replay = _replay(row, body, p, digest)
             if replay is not None:
                 return success(replay)
+            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
         if body.visible:
             if storage is None:
                 failure(503, "Object storage is not configured.")
+            views = _manifest_views(row, strict=True)
+            extras = _library_extras(row, required=True)
             for role, desc in row["file_manifest"].items():
                 data = await get_verified(
-                    storage,
-                    row["bucket"],
-                    desc,
-                    content_type="image/png" if role != "model" else None,
-                    limit=PNG_LIMIT if role != "model" else MODEL_LIMIT,
+                    storage, row["bucket"], desc,
+                    content_type=MIME[row["format"]] if role == "model" else "image/png",
+                    limit=MODEL_LIMIT if role == "model" else PNG_LIMIT,
                 )
-                if role != "model":
+                if role == "model":
+                    _model_format(data, row["format"])
+                elif len(views) == 7:
+                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360)), limiter=png_slots)
+                else:
                     await to_thread.run_sync(_png, data, False, limiter=png_slots)
-            for desc in row["extra_files"]:
-                await get_verified(storage, row["bucket"], desc)
+            for role, desc in extras.items():
+                data = await get_verified(storage, row["bucket"], desc,
+                                          content_type=desc["contentType"], limit=256*1024 if role == "metadata" else MODEL_LIMIT)
+                if role == "metadata":
+                    _library_meta(data, row["format"])
+                else:
+                    _model_format(data, "glb")
         p = await fresh_identity(identity, request, p, admin=True)
         async with db.transaction() as s:
+            await recheck_admin(s, p)
             latest = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
             replay = _replay(latest, body, p, digest)
             if replay is not None:
                 return success(replay)
+            _check_new_request(body)
             _check_revision(latest, body.expectedRevision)
             if (
-                latest["file_manifest"] != row["file_manifest"]
-                or latest["extra_files"] != row["extra_files"]
+                any(latest[k] != row[k] for k in ("file_manifest", "extra_files", "preview_keys", "model_key", "format", "vendor_id", "category_id", "bucket"))
             ):
                 failure(409, "The model has changed. Refresh before saving.")
             if body.visible:
@@ -1133,9 +1352,9 @@ def create_metadata_router(db, identity, storage=None):
                     (
                         await s.execute(
                             text(
-                                "SELECT id FROM workshop.common_configs WHERE id=ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL ORDER BY id FOR SHARE"
+                                "SELECT id FROM workshop.common_configs WHERE ((id=:vendor AND config_group='vendor') OR (id=:category AND config_group='category')) AND deleted_at IS NULL ORDER BY id FOR SHARE"
                             ),
-                            {"ids": [latest["vendor_id"], latest["category_id"]]},
+                            {"vendor": latest["vendor_id"], "category": latest["category_id"]},
                         )
                     )
                     .scalars()

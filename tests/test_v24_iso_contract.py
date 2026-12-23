@@ -58,6 +58,9 @@ def test_summary_hides_uncommitted_or_deleted():
     assert make_summary(row, detail=True)["availableViews"] == list(PREVIEW_VIEWS)
     assert make_summary(dict(row, phase="running"))["availableViews"] == []
     assert make_summary(dict(row, phase="saved", deleted_at=now))["availableViews"] == []
+    asset_manifest = {v: {**desc, "bytes": 24, "sha256": "0"*64, "etag": "synthetic"} for v, desc in manifest.items()}
+    asset_manifest["model"] = {"key": "asset/model.glb", "contentType": "model/gltf-binary", "bytes": 24,
+                               "sha256": "1"*64, "etag": "synthetic"}
     asset = dict(
         id=uuid4(),
         kind="single",
@@ -68,7 +71,8 @@ def test_summary_hides_uncommitted_or_deleted():
         editable=True,
         created_at=now,
         updated_at=now,
-        file_manifest=manifest,
+        file_manifest=asset_manifest,
+        model_key="asset/model.glb",
         preview_keys=keys,
     )
     assert _metadata(asset)["availableViews"] == list(PREVIEW_VIEWS)
