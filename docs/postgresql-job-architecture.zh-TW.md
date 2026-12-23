@@ -189,7 +189,7 @@ robotic_workshop/robot_library/{vendor_slug}/{category_slug}/{id}/...
 - 覆蓋只改同一 canonical key。先落短期 staging 與 write op，再以正式物件的前置條件（須在目標 MinIO 版本和 SDK 實測）執行一次覆蓋。崩潰時比對 op 識別與 checksum，決定補 PG 或待核對；不得在第一筆是否寫完未知時接收第二筆覆蓋。若目標環境無法安全防舊寫入，先關閉幾何覆蓋 feature，不能假設 PG lease 可保護 MinIO。只改尺寸不碰模型檔；覆蓋幾何後原六視角標 stale，不誤顯。
 - 工作區 assets 路徑不整批加生命週期過期規則。只清已確認無使用的廢棄／失敗 staging 與完成寫入的短期 staging；正式資產軟刪除保留。組裝引用當前模型檔，不提供歷史幾何快照。Robot Library 下架不再選，新載入的舊組裝仍可讀。
 - `/tasks?teamId=...`、`/models?teamId=...`、`/editor?teamId=...` 為明確隊伍定位，省略時由後端從可信官網身份取自身隊伍；無隊管理員先選隊。不信任瀏覽器提供的隊伍／角色，明確指定不存在或未授權不得回退到本人隊。一般成員不得越隊；管理員跨隊只讀，記錄操作者、隊伍和動作；API 所有資產、影像、組裝引用含隊伍範圍。`/library` 是共用。
-- 瀏覽器 API 只用 `POST /api/{feature}/v1/{function}`；JSON `{code,message,data}`，圖片成功才使用原始二進位。Axios HTTP 錯誤顯示 error；HTTP 200 且非零 code 顯示後端英文 warning；受保護的模型 bytes 不交瀏覽器。跨隊快取 key 必須含作用中的隊伍；切隊取消舊請求，不將舊結果套到新頁。
+- 瀏覽器 API 只用 `POST /api/v1/{feature}/{function}`；JSON `{code,message,data}`，圖片成功才使用原始二進位。Axios HTTP 錯誤顯示 error；HTTP 200 且非零 code 顯示後端英文 warning；受保護的模型 bytes 不交瀏覽器。跨隊快取 key 必須含作用中的隊伍；切隊取消舊請求，不將舊結果套到新頁。
 
 ## 7. SQLAlchemy、asyncpg 與 Alembic
 

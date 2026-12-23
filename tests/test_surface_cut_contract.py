@@ -597,3 +597,13 @@ def test_real_vtk_golden_pair_is_preserved():
     assert before != after
     assert decode_png(base64.b64encode(before).decode(), (1000, 700)) == before
     assert decode_png(base64.b64encode(after).decode(), (1000, 700)) == after
+
+
+def test_real_vtk_golden_six_images_are_preserved():
+    from workshop_api.v23_platform.metadata import VIEWS
+    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+
+    root = Path(__file__).parent / "fixtures" / "surface-cut-png-golden"
+    raw = {name: (root / f"{name}.png").read_bytes() for name in VIEWS}
+    encoded = {name: base64.b64encode(data).decode() for name, data in raw.items()}
+    assert decode_surface_views({"views": encoded}) == raw

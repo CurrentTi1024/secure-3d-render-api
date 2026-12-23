@@ -110,24 +110,14 @@ must be reviewed and tested before expanding this strict contract. Existing non-
 PNG APIs are unchanged; their policy should be audited separately. No private
 geometry or real company infrastructure was used in this review.
 
-### API route convention reconciliation (not a migration)
+### API route convention clarification (no migration)
 
-Main's V2.3 public boundary, platform route CSV, Image2CAD V2.3 contract,
-Axios base URL, private Render V2.3 client, and cut feature all use
-/api/v1/{module}/{function}. The older docs/postgresql-job-architecture.zh-TW.md
-still specifies /api/{feature}/v1/{function} as the user's rule. The V2.3
-implementation-verification document line 77 asserts later approval of the
-new ordering; this independent review could not locate an explicit later user
-message verifying that assertion. This feature therefore preserves the currently
-published, mutually consistent route contract and does not add alternate aliases.
-Reconcile the final required path convention with the owner before changing it.
-If migration is requested: inventory public platform, upstream and private routes,
-freeze a route matrix and OpenAPI, coordinate API boundary, Axios base/path
-builder, producer and Render clients, ingress/SSO allowlists and all contract
-tests as a synchronized deployment. Use a short, explicitly approved gateway
-compatibility window if needed, with canonical endpoint telemetry; remove it
-only after clients are upgraded. Do not duplicate API implementations or mix
-different route versions silently.
+The user's later explicit API clarification on 2026-12-22 (16:45 UTC) specifies
+/api/v1/{module}/{function}, superseding the earlier order in the old
+architecture note. This matches Main's V2.3 public boundary, platform route CSV,
+Image2CAD V2.3 contract, Axios base URL, private Render V2.3 client, and all four
+cut endpoints. Older architecture documentation is corrected accordingly.
+No URL alias, route migration, endpoint count change, or client change is needed.
 
 Reconstructed Windows isolated candidate validation (same approved local pinned
 Python 3.12 dependencies, SQLAlchemy 2.0.59, FastAPI 0.168.4, Pillow 13.0.0):
@@ -142,3 +132,42 @@ Six-view acceptance also uses fresh high-entropy RGBA Pillow capture-format
 fixtures; historical cloud EGL VTK six raster compatibility was observed before
 that cloud scratch environment reset, but its golden bytes were lost. No new real
 PG/MinIO/Render integration or production load tests were run in this review.
+### Subsequent exact cross-repository real-service regression
+
+API bd175c40af160e4605c6f2109a1caa02b3431e33 and private Render
+ef792072057604b7f0d7788a291e022ad7b2ca1f were exercised together using disposable
+Windows-hosted Linux Docker PostgreSQL, MinIO and CPU VTK (Render 1 CPU/2 GiB,
+standard 10k source-face profile; dense profile not enabled). The full
+verify-v23-release.py acceptance suite with WORKSHOP_GLBCUT_E2E=1 produced
+**114 passed, zero skipped in 103.20 seconds**. Actual composed cut tests include
+paired same-camera PNGs, strict source/result decoding, derived six-view storage,
+protected authorization, stale/cancelled/peer/cross-team/expired receipt
+rejection, duplicate apply, fenced failure and revision/MinIO/pinned assembly
+checks, and migration upgrade/rollback tests. The first wrapper then failed
+printing a Windows GBK warning after the successful suite; release.log retained
+the complete pytest result and exact labeled containers were removed. It was
+not reported as an integration test failure. A separate fresh tiny browser
+fixture was used subsequently.
+
+The same API also accepted all six actual Render security-study PNGs and both
+synthetic dense-study PNG pairs byte-for-byte; six golden images now retained
+under tests/fixtures/surface-cut-png-golden. The product surface API remains
+10k and disabled by default; this raster compatibility check does not enable or
+qualify dense editing. No real company upstream, SSO, target K8s or PROD
+deployment was tested.
+
+The subsequent actual Edge Chromium test used reviewed UI bbd9928 plus strengthened
+test-only commit 53c0e33, against the exact API/Render above. It verified distinct
+same-camera 1000x700 source/result PNGs (16,729 / 16,967 bytes), exact DOM raster
+bytes, 12 to 20 triangles, revision 0 to 1, 17 authenticated POST requests, no
+browser exceptions, model download requests or external HTTP origins. The same
+Linux container verified the negative output symlink/hardlink/FIFO and directory-FD
+replacement guard. Tiny browser fixture peak Render memory 295,006,208 bytes
+(281.34 MiB), 4.329 CPU-core seconds total; no OOM/kill/restart. This is not a
+capacity benchmark. Both unique-run fixture container sets were removed with
+their anonymous volumes; zero matching containers, networks or volumes remained.
+See surface-cut-cross-review-verification-20261223.json for sanitized evidence.
+
+The six newly tracked actual VTK golden images and previous paired golden images
+were tested together: 2 passed, 58 deselected. These fixture-only changes after
+the 114-test integration run do not alter API runtime code.

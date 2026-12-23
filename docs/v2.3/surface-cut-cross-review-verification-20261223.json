@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-23",
+  "environment": "Windows host, disposable Linux Docker and actual loopback Chromium",
+  "api": "bd175c40af160e4605c6f2109a1caa02b3431e33",
+  "render": "ef792072057604b7f0d7788a291e022ad7b2ca1f",
+  "renderProfile": "standard",
+  "renderLimit": {
+    "cpu": 1,
+    "memoryGiB": 2,
+    "sourceFaces": 10000
+  },
+  "fullRelease": {
+    "passed": 114,
+    "skipped": 0,
+    "seconds": 103.2,
+    "run": "wcut-review-b9af90c1c6",
+    "logSha256": "6b5dcd93e6fec39a978d16575c985643e1402387a6e36c82a0e02e2073a322d8",
+    "wrapperEncodingIssue": "After completed pytest output; exact container cleanup succeeded"
+  },
+  "browser": {
+    "run": "wcut-review-ce7545a448",
+    "frontend": "bbd9928",
+    "testOnlyCommit": "53c0e33",
+    "passed": true,
+    "sourcePreviewBytes": 16729,
+    "resultPreviewBytes": 16967,
+    "dimensions": [
+      1000,
+      700
+    ],
+    "sourceFaces": 12,
+    "resultFaces": 20,
+    "oldRevision": 0,
+    "newRevision": 1,
+    "authenticatedPostCount": 17,
+    "browserErrors": 0,
+    "modelDownloads": 0,
+    "externalHttpOrigins": 0,
+    "sourceAndResultDomImageBytesExact": true
+  },
+  "linuxPrivateFileGuards": "LINUX_OUTPUT_GUARDS_PASS",
+  "browserFixtureHealth": {
+    "pg": "true false 0",
+    "minio": "true false 0",
+    "render": "true false 0"
+  },
+  "browserFixtureRenderMemoryPeakBytes": 295006208,
+  "browserFixtureRenderMemoryEvents": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0",
+  "browserFixtureRenderCpuStat": "usage_usec 4329052\nuser_usec 3745360\nsystem_usec 583692\nnice_usec 0\nnr_periods 240\nnr_throttled 3\nthrottled_usec 65361\nnr_bursts 0\nburst_usec 0",
+  "cleanup": {
+    "release": {
+      "render": "removed",
+      "minio": "removed",
+      "pg": "removed"
+    },
+    "browser": {
+      "render": "removed",
+      "minio": "removed",
+      "pg": "removed"
+    },
+    "remainingLabeledContainersNetworksVolumes": 0
+  },
+  "notes": [
+    "Synthetic fixture only; no real company assets or services.",
+    "Browser test used separate fresh fixture after completed release suite.",
+    "No dense-profile enablement or independent main merge.",
+    "Resource snapshot pertains only to tiny browser fixture, not the full regression."
+  ]
+}
