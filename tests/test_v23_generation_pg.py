@@ -224,6 +224,7 @@ def test_real_pg_http_generation_lifecycle():
                 is_admin=False,
                 explicit_workspace=False,
                 owns_active_team=True,
+                admin_grant_id=None,
             )
 
         app = FastAPI()
