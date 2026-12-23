@@ -54,7 +54,7 @@ Render 是同步即时操作，不为每次拖动创建 PG Job/Worker 队列。�
 Render repo docs/v23-four-pod-capacity.md：Linux llvmpipe 4 replicas 每个1CPU/1GiB/inflight1，2 distinct dense源原始1,996,570 faces，display 999,998。1 RPS 60s，60/60 OK, p50/p95 1165/1509ms；2 RPS 90s，152/180 OK，28个受控503，p50/p95 1634/2664ms；无 OOM，真实短测而非长期 SLA。单 1CPU/1GiB cold 约7–9s，缓存命中改善。来源超32 MiB 的 38.9MiB合成纹理GLB被正常拒绝；仅诊断临时48MiB允许有结果，不作为正式扩限依据。Stage1 真七视图 Linux Docker1CPU/2GiB 158 tests；混合 GLB/URDF，旧轴向6图字节相同，真实新 iso 512×360，关节姿态变化可见；不是七图 dense throughput 压测。公司实际 Pod 资源、node contention、GPU driver 与官方模型须另测。
 估算 RPS = 75组×同时活跃比例×每组活跃编辑人员×每人权威渲染请求/s（合并后）。如 2%×1×0.5=0.75 RPS；5%×1×0.5=1.875 RPS；实测1RPS无拒绝，2RPS不足。容量公式：实可用总核数×目标CPU利用率/平均每成功请求core·sec，1RPS场景实测1.186 core·s/成功，4核×0.6/1.186≈2.02理论，0.4 request核理论0.20；端到端实测仅1RPS无拒绝，不能用理论替代实测。推荐单Pod1CPU request与≥1GiB，dense场景可评估2GiB，申请实测更高 guaranteed CPU 而非只增 limit；不得把四个 limit=1CPU当成总保证4CPU。记实际 cgroup CPU usage delta、memory.peak、process peak RSS、spool peak和图像质量。
 ### 1.7 坐标、真实 URDF FK 与量测
-GLB Y-up（+X右、+Y上、+Z前）、URDF ROS Z-up 映射(x,y,z)→(x,z,-y)，只做一次。内部 mesh m，API按 mm；Euler XYZ 使用 degrees，Render转 radians 后计算 4×4 齐次矩阵。URDF links描述几何与父子参考系，joint origin xyz/rpy、axis、limit及 mimic；支持 fixed/revolute/continuous/prismatic。URDF rig controls、jointPreset、C/R joints 的 wire 数值均为原生 SI：revolute/continuous 用 rad，prismatic 用 m；前端 JointControl 仅显示 deg/mm 并作双向换算，避免服务端重复换算。mimic按 multiplier/offset约束，不能随意作为独立 slider。FK: T_world(child)=T_world(parent)·T_origin·T_motion(q)；装配附件 T_world= T_parent · T_link · T_local（局部 pose），父子无环必须真实 parent link。URDF 非等比尺寸校准遵循根中性姿态基准：对 joint origin/运动的平移向量 t 用其原生中性正交基 R，t'=Rᵀdiag(scale)Rt；视觉几何应用相同基准的非等比变换。但关节/挂接 frame 的旋转矩阵本身不加缩放/剪切，仍为正交基；子模型跟随已校准 link 位置和方向，其自身scale/局部pose独立，不重复施加父scale。对于prismatic，wire q 为原生SI参数，校准后的实际位移由FK和scale计算，可与原生数值不同；真实量测以最终world几何为准。localRight/localUp仅在确认正交旋转基时用 Rᵀ；不把任意仿射矩阵的转置当逆。增加非等比+旋转父link、prismatic+mimic及附件方向数值测试。
+GLB Y-up（+X右、+Y上、+Z前）、URDF ROS Z-up 映射(x,y,z)→(x,z,-y)，只做一次。内部 mesh m，API按 mm；Euler XYZ 使用 degrees，Render转 radians 后计算 4×4 齐次矩阵。URDF links描述几何与父子参考系，joint origin xyz/rpy、axis、limit及 mimic；支持 fixed/revolute/continuous/prismatic。URDF rig controls、jointPreset、C/R joints 的 wire 数值均为原生 SI：revolute/continuous 用 rad，prismatic 用 m；前端 JointControl 仅显示原生参数 deg/mm 并作双向换算，不把未校准的slider原始m→mm冒充实际校准后的行程；实际位移由FK/world及scale决定。尺寸 metadata 中 baseDimensionsMm 为原模型中性基准；dimensionsMm 是该资产校准的基准目标，而非任意pose时的 world AABB。姿态可见 bounds 单独报告；保存→重开→保存按同一未校准baseline计算scale，不累乘既有scale。mimic按 multiplier/offset约束，不能随意作为独立 slider。FK: T_world(child)=T_world(parent)·T_origin·T_motion(q)；装配附件 T_world= T_parent · T_link · T_local（局部 pose），父子无环必须真实 parent link。URDF 非等比尺寸校准遵循根中性姿态基准：对 joint origin/运动的平移向量 t 用其原生中性正交基 R，t'=Rᵀdiag(scale)Rt；视觉几何应用相同基准的非等比变换。但关节/挂接 frame 的旋转矩阵本身不加缩放/剪切，仍为正交基；子模型跟随已校准 link 位置和方向，其自身scale/局部pose独立，不重复施加父scale。对于prismatic，wire q 为原生SI参数，校准后的实际位移由FK和scale计算，可与原生数值不同；真实量测以最终world几何为准。localRight/localUp仅在确认正交旋转基时用 Rᵀ；不把任意仿射矩阵的转置当逆。增加非等比+旋转父link、prismatic+mimic及附件方向数值测试。
 量测：正交相机和画布归一化点 (x,y) ∈[0,1]，先校验归一化点∈[0,1]，再映射有效 VTK 像素 `px=min(W−1,floor(x·W)); py=H−1−min(H−1,floor(y·H))`；前端必须从实际 PNG 的内容矩形（排除 letterbox/工具栏，CSS/DPR只换算一次）取得坐标；vtkCellPicker在当前 exact scene 的 frontmost cell求交，选中 id/link；两点欧氏距离 `sqrt((x2-x1)^2+...)*1000` mm，四舍五入3位。点不命中逻辑422，两点都命中才返回距离。不能从简化 proxy 或 Canvas像素偏移反推真实长度。降面预览 approximate=true 时，即便同一相机且exact几何未超预算，代理表面/边缘/遮挡与原始表面可能不同；UI明确提示，精准选择/量测须在新鲜exact显示下进行（在exact上限内复用同frame路由关闭proxy；超预算明确拒绝并提示隔离模型），不能把proxy屏幕点声称为同一原始三角面。Front-end线和距离标签为2D overlay，server distance authority，必须精确使用显示帧返回的实际 camera span（非零）和 center、view/orbit azimuth/elevation，及同一 scene/revision/frameSeq；不得把初始 auto span=0 传给 exact picker，因为 proxy bounds 与 exact bounds 可能不同。未持有有效当前权威相机、已经修改 scene/camera 或 frame陈旧时不得量测，先请求新的显示帧。旧直接R调用以auto span=0发pick/measure明确业务422而非猜测相机，FE必须等待最新权威frame回包后才允许精确交互；添加旧请求及边缘端点测试。
 
 ## 2. 完整状态与渲染技术链路
@@ -210,7 +210,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 ```json
 {"code":0,"message":"OK","data":{"view":"front","azimuth":0,"elevation":0,"image":"<PNG>","span":2300,"center":[0,550,0],"right":[1,0,0],"up":[0,1,0],"selected":"","approximate":false,"originalTriangles":12000,"renderedTriangles":12000}}
 ```
-两点量测 exact scene 同 options，去掉 interactionProxy/cacheScope，points=[[0.2,0.5],[0.6,0.5]]。成功：
+两点量测 exact scene 同 options，去掉 interactionProxy/cacheScope，回放前一次实际显示camera（span>0、center、view/必要orbit角度），points=[[0.2,0.5],[0.6,0.5]]。成功：
 ```json
 {"code":0,"message":"OK","data":{"distance":142.857}}
 ```
@@ -261,11 +261,12 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 | scene | Scene | 是 | 1..24 instance，空画布前端本地显示 |
 | view | view | 否 | 默认 iso，含 orbit |
 | azimuth/elevation | number | 否 | 默认0，±360/±89.99 deg |
-| spanMm | number | 否 | 默认0自动，或 .01..1,000,000 |
-| centerMm | [x,y,z] | 否 | 默认0；每值±100000 mm |
+| spanMm | number | 否 | 默认0自动，或 .01..10,000,000 |
+| centerMm | [x,y,z] | 否 | 默认0；每值±10,000,000 mm（与R一致） |
 | selected | string/null | 否 | 当前 scene instance ID |
 | points | array 0..2 normalized | 否 | 默认[]；1点pick，2点measure |
-| interactive | boolean | 否 | 默认false，兼容提示；不作为服务端授权或代理精度开关（实际由 points 决定） |
+| interactive | boolean | 否 | 默认false，兼容提示，不作为权限或精度开关 |
+| exactDisplay | boolean | 否 | 默认false，仅0点frame可选；用于降面显示后精确选择/量测的显式原始几何权威帧。true走exact R frame、不用LOD；超预算422，提示缩小场景。 |
 
 请求：
 ```json
@@ -275,7 +276,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 }
 ```
 响应模式（统一 code=0）：
-- 0 points：data.frameSeq、calibrated、view、azimuth/elevation、imageBase64、spanMm/centerMm、right/up、selected；若选中有 backgroundBase64/layerBase64，挂接条件有 localRight/localUp；显示模式 approximate/originalTriangles/renderedTriangles（完整成组）。
+- 0 points：data.frameSeq、calibrated、view、azimuth/elevation、imageBase64、spanMm/centerMm、right/up、selected；若选中有 backgroundBase64/layerBase64，只有 selected为真实附属实例才允许成对 localRight/localUp，均为单位正交向量；显示模式 approximate/originalTriangles/renderedTriangles（完整成组）。exactDisplay=true 时原始帧必须来自未降面的真实几何，approximate=false且 rendered=original≤1.5M；普通display仍≤1M，R exact frame(0 points)提供真实计数，永不从proxy计数伪造。
 - 1 point：data 恰为 frameSeq 与 hit（null 或 `{instanceId,linkId}`，linkId可null）；返回命中的实际 instance，不返回整景 PNG（R内部可以有图，C不暴露无用数据）；空面点击 hit:null。
 - 2 points：data.frameSeq、calibrated、distanceMm，真实已知距离；任一点未命中失败422，没有虚构数值。归一化点表示可见图像半开像素域，端点0/1映射至最近边缘有效像素（x=1最后一列、y=0最上行），不得超出 VTK 设备坐标；明确测试四边/角及图像内外，outside参数拒绝、不夹持为命中。前端标明未校准模型尺寸的物理不确定性；支持配置单位换算，不改变 server mm。
 示例：
@@ -285,7 +286,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 ```json
 {"code":0,"message":"Success","data":{"frameSeq":44,"calibrated":true,"distanceMm":142.857}}
 ```
-后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA PNG+有限相机和display stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，模型重复 alias去重；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端只重试最新幂等帧且有界；取消操作不触发保存。
+后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA PNG+有限且可重放相机和真实display/exact stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，模型重复 alias去重；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端只重试最新幂等帧且有界；取消操作不触发保存。
 ### 4.2.3 · POST `/api/v1/editor/save` · 新建组合或覆盖原模型
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -337,7 +338,7 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 - Joint control: {name,type,lower,upper,default}; SI，lower≤default≤upper；only independent nonfixed controls。
 - AssetMetadata（protected）：id, name, kind, source, format（glb/zip/7z/urdf/assembly等实际支持枚举，library/import格式依第四份API）、revision, availableViews（实际6/7/[]）, calibrated/locked/editable, createdAt/updatedAt；适用字段 dimensionsMm, links, controls, jointPreset, originalTriangles/renderedTriangles/approximate。无模型路径、sha、secret/raw/proxy。
 - R frame/preview stats：明示 approximate bool 和 original/rendered ints，display时必须全有；preview额外 dimensionsMm；exact无 approximate 字段或错误，禁止 silent LOD。
-- R camera：right/up及localRight/localUp finite length3，真实相机 basis/tolerance；数据 shape和 image PNG严格结构解码。典型 message 仅技术示意；不能以模拟示例假装真实几何结果。
+- R camera：right/up及localRight/localUp finite length3，真实相机单位正交basis/tolerance；C/R返回center每分量±1e7mm，span .01..1e7mm，必须可被相同协议无损重放；auto camera超限场景明确422，禁止假clamp或返回无法重放的姿态。保持view标识而非把top/bottom转换为截断orbit角度；数据 shape和 image PNG严格结构解码。典型 message 仅技术示意；不能以模拟示例假装真实几何结果。
 - Header Content-Length 可信校验、multipart完整、严格允许 MIME，raw GLB version和length一致、JSON仅 envelope字段。无法解析/不匹配 response → Workshop 502不返回 partial data。
 
 ## 6. 双方生产实现机制（设计要求）
