@@ -11,6 +11,8 @@
 
 第4轮：以bfeb8b2为输入；架构+资深后端发现inflight预占非native并行、响应缓冲释放早、MinIO下载前无独立I/O gate、native stall需安全drain/restart、aggregate顶点/visual/多pose内存、缓存实际上限/HMAC/TTL及抗锯齿4×成本。MD修订4f12a1679ce8225d45bb1aba41dde03cbd02626f。轮3 schema校验通过（真实Windows运行，31 schemas/31 examples/6 nested/12 negatives）。
 
-第5轮：4f12a167，归档/parser/来源与缓存/模型泄露安全审查中。
+第5轮：4f12a167，架构与资深后端核查实际loader/缓存/传输源码，确认 multipart options需strict原bytes UTF8、重复header/body拒绝；ZIP全路径/特殊文件/展开实际bounded read、7z子进程stdout上限与kill/reap、GLB accessor和XML/外部URL防护、native cache预算/授权、sanitized错误及私有cache权限。MD b41b4fa399b9e986ab19262e237887597c45d97d。
+
+第6轮：以b41b4fa为输入，实际网络传输完整性、deadline、重试与取消生命周期审查中。
 
 Runtime 尚未变更。
