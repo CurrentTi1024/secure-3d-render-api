@@ -612,6 +612,7 @@ def create_editor_router(
 
     async def read_scene_row(p, ident):
         async with db.transaction() as s:
+            await recheck_workspace(s, p, write=False)
             return await asset_row(s, p, ident, "workspace")
 
     async def source_meta(row, library, raw, workspace):
@@ -710,6 +711,7 @@ def create_editor_router(
                 ("workspace", a["id"], a["revision"], dep),
             )
         async with db.transaction() as s:
+            await recheck_workspace(s, p, write=False)
             try:
                 row = await asset_row(s, p, n.assetId, "workspace")
             except HTTPException as e:
@@ -1087,6 +1089,7 @@ def create_editor_router(
             if latest["revision"] != body.draftRevision:
                 failure(409, "The draft has changed.")
         async with db.transaction() as s:
+            await recheck_workspace(s, p, write=False)
             await check_scene_access(s, p, body.scene, snapshots)
         if len(body.points) == 1:
             hit = result.get("selected")
