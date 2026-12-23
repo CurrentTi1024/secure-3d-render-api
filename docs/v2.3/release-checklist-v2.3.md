@@ -54,3 +54,7 @@
 - 前端慢 frame 採每個 editor 一個 active request、只保留最新 pending；Chromium 實際模擬 slow response：X=1 尚未返回期間輸入 10、100，無重疊送出；完成後只送 100。38/38 unit + build、31 frame UI history/pose 測試通過。
 - Render 125/125 unit，新增 native URDF metadata cache 隔離、來源變更、eviction、關節姿勢及拒絕超限回歸。原始 mesh / 關節 / exact path 不變。新 Render image 是原本已驗證 runtime 的離線 source overlay，仍須正式 registry 重建驗收。最新混合負載詳見 Render `docs/v23-mixed-vendor-capacity.md`，不要把先前全 synthetic GLB 容量當作多隊伍實際 SLA。
 - main 放行條件未變更；正式 SSO/隊伍身分、兩個 AI producer POST 契約、企業 PG/MinIO/K8s 與 legacy cutover 仍需正式驗收。
+
+## 2026-12-23 08:28 UTC+8 — main 程式基線與正式部署分離
+
+使用者最新決定先將本機驗收的 V2.3 候選版推送至三倉 main，再優化剩餘待辦。第 32 項「main merge」在此僅指**程式基線**發布，已取得使用者同意；前述以正式環境放行才可 merge 的限制由此最新決定取代。**這不授權部署公司 PROD**：SSO/roster、兩個真實 AI producer、企業 PG/MinIO/IAM/TLS/K8s、legacy cutover、真實冷暖長穩負載、正式網站與報名的 production gates 全部保持未放行。GLB 編修研究分支不在本次 main。現有實測 API54、Render125、Frontend38（另 build/Chromium）；Render 4×1 CPU/2GiB 暖共享 cache 1RPS 60/60，不能外推冷啟動或正式 SLA。後續項目以 Render `docs/v23-todo-status.md` 為準。
