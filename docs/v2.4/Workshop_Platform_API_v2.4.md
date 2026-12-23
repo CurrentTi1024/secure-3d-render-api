@@ -22,10 +22,10 @@ Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工�
 
 ### 1.2 HTTP、路径与身份
 公开所有 `POST /api/v1/{feature}/{function}`，请求参数在body；只有运维私网POST /api/v1/system/ready 不走浏览器授权，Render私网GET /health 已见第三份文档。API网关路由采用明确白名单而非/job/* or /api/v1/*，绝不暴露 generation provider B/D、Render、PG/MinIO、内部探针。HTTPS，same-origin / CSRF/私网边界按正式部署验收，不信任用户自报角色/队伍、任意转发header。
-公开C接口 `Authorization: Bearer <official token>` exactly once，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、team IDs、isAdmin，与PG当前active roster双向交集；无默认且多队时返回 activeWorkspaceId:null，UI让用户选择。管理员必须显式选目标workspace才能跨队编辑；即使是真Admin，只有本人实际团队成员可submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
+公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、team IDs、isAdmin，与PG当前active roster双向交集；无默认且多队时返回 activeWorkspaceId:null，UI让用户选择。管理员必须显式选目标workspace才能跨队编辑；即使是真Admin，只有本人实际团队成员可submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
 
 ### 1.3 数据、幂等、序列化
-JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有 mutation 带 requestId UUIDv4（兼容旧已保存幂等记录）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同已持久key/指纹回原结果，跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
+JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有新 mutation 带 canonical UUIDv4（旧已保存幂等记录的normalized UUID回放先按现有receipt核对，不强制重新生成旧ID）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同资源范围已持久key/指纹回原结果（config/runtime/asset mutation是目标资源级最新receipt；不同资源相同UUID可以独立执行，但绝不能借用别的成功结果；creation ID实际按scope/actor/requestId确定，不假称全局UUID去重），跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
 分页默认page1/pageSize9，page∈[1,100000]，pageSize∈{9,18,36}；keyword trim ≤128，literal case-insensitive，不作为SQL模式表达式，total、items、facets同一个一致性snapshot；顺序稳定（更新时间/id或配置group/key/id），不传全量爬取目录。
 名称：用户省略系统前缀，API添加 SINGLE-/ASSEMBLY-；平台当前元数据NFKC trim且禁止路径/控制字符、组别名规范化比较；生成接口NFC是已冻结契约，其独立输入仍按对应文档。返还名称必须以实际资产名为准，禁止前端重复前缀；统一工作区唯一性比较使用既有NFKC+空白归并+casefold，不偷偷改历史存储displayName。
 
@@ -121,7 +121,7 @@ stateDiagram-v2
 | group | string/null | 否 | /^[a-z][a-z0-9_]{0,63}$/；普通仅vendor/category |
 | keyword | string | 否 | ≤128，默认"" |
 | includeInactive | bool | 否 | 默认false；仅Admin可true |
-请求 `{"group":"vendor","keyword":"Universal","page":1,"pageSize":9}`。成功 data `{items:ConfigItem[],total,page,pageSize}`。普通客户端仅得到 vendor/category 对外安全字段（默认 id/group/key/displayName/value中公开白名单/revision/active），不要把管理员塞进通用JSON的任意密钥、内部URL、私有配置返回普通用户。Admin查所有groups也禁止把密钥存common config（部署Secret专管），限制value 8KiB且合法JSON。现有响应普通用户直接返回value_json需审查并最小修正安全投影。
+请求 `{"group":"vendor","keyword":"Universal","page":1,"pageSize":9}`。成功 data `{items:ConfigItem[],total,page,pageSize}`。普通客户端仅得到 vendor/category 对外安全字段（id/group/key/displayName/value严格投影成 `{displayName}`/revision/active），不要把管理员塞进通用JSON的任意密钥、内部URL、私有配置返回普通用户。Admin查所有groups也禁止把密钥存common config（部署Secret专管），限制value 8KiB且合法JSON。现有响应普通用户直接返回value_json需审查并最小修正安全投影。
 
 ### 3.3 POST `/api/v1/config/upsert` — 新增/更新
 | 字段 | 类型 | 必填 | 说明 |
@@ -153,7 +153,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```json
 {"scope":"text","changes":{"maxActive":3},"expectedRevision":7,"requestId":"2b4fa203-7c0d-41b5-861a-14e9ba5a7780"}
 ```
-成功 data=修改后完整RuntimeItem。锁global后目标scope、receipt幂等+revision、约束cross-fields：2heartbeat<lease，busyBase≤busyMax，executeDeadline<dispatchGrantWindow；source admissionOpen/protocol仅适用image_video/text。已授权名额只由权威实际停止释放，降低cap不杀任务、不强行释放，停止新admission但已有queued可排空；maxActive=0不能在queued/active仍在时切protocol。切换真实上游、兼容binary、无未终止任务后事务CAS，保留rolling历史，Text自身切换不重置Image窗口；window扩大仅按文档保守屏障。禁止用Admin配置endpoint绕过正式上游验证；实际UI显示当前模式/配额和变更风险。运行参数详见5.2和生成文档。
+成功 data=修改后完整RuntimeItem。锁global后目标scope、receipt幂等+revision、约束cross-fields：2heartbeat<lease，busyBase≤busyMax，executeDeadline<dispatchGrantWindow；source admissionOpen/protocol仅适用image_video/text。已授权名额只由权威实际停止释放，降低cap不杀任务、不强行释放，停止新admission但已有queued可排空；maxActive=0不能在queued/active仍在时切protocol。只有旧与目标均admissionOpen=false且scope maxActive=0、无上传/queued/unfinished/verify，完成可信发布运维外部联调后事务CAS；gate关闭保持正数cap先正常drain，随后归零切换。配置接口不能自行验证同事部署完成；经外部正式release证据后再恢复cap/打开gate，保留rolling历史，Text自身切换不重置Image窗口；window扩大仅按文档保守屏障。禁止用Admin配置endpoint绕过正式上游验证；实际UI显示当前模式/配额和变更风险。运行参数详见5.2和生成文档。
 
 ### 3.7 POST `/api/v1/asset/list` — 模型／Robot Library 列表
 | 字段 | 类型 | 必填 | 说明 |
@@ -169,7 +169,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```json
 {"scope":"library","keyword":"gripper","page":1,"pageSize":18,"categoryId":null,"vendorIds":[]}
 ```
-成功 data `{items:AssetSummary[],total,page,pageSize}`。scope=library 额外 `categories,vendors,vendorFacets` 类型 Option{id,slug,displayName}[]。vendorFacets根据category+keyword+exclude及可读发布状态统计、独立于已选vendor与当前页；前端切类别后清理不在当前facet中的厂商选择，普通模型分页从PG当前一致snapshot。Admin查看未发布目录是明确筛选选项，不默认混入所有普通用户目录。当前真实实现仅visible && ready，导致Admin刷新无法找回unlisted稿件，本契约拟用小范围includeUnlisted扩展并同步detail/preview权限，而不是开新全量API。Admin列表能显示有权限的真实metadata，不泄露模型。普通关键词不用于SQL pattern，不返回跨workspace记录。
+成功 data `{items:AssetSummary[],total,page,pageSize}`。scope=library 额外 `categories,vendors,vendorFacets` 类型 Option{id,slug,displayName}[]。vendorFacets根据category+keyword+exclude及可读发布状态统计、独立于已选vendor与当前页；前端切类别后清理不在当前facet中的厂商选择，普通模型分页从PG当前一致snapshot。Admin查看未发布目录是明确筛选选项，不默认混入所有普通用户目录。当前真实实现仅visible && ready，导致Admin刷新无法找回unlisted稿件，本契约用小范围includeUnlisted扩展并同步detail/preview权限，而非增新API；items/total/facets及历史标签的可见性条件必须同一snapshot一致。explicit flag须scope library并当前Admin观察guard，普通用户的默认查询不含unlisted数量/状态/厂商facets，且该flag不可透传editor/source打开。Admin列表能显示有权限的真实metadata，不泄露模型。普通关键词不用于SQL pattern，不返回跨workspace记录。
 资产scope=single/assembly均已saved&未软删、未published，scope=published为已发布资产（当前只读，非所有队伍公共排行）。公开共享Robot Library不要求工作区，标准素材用户不可改源尺寸。分页查询总量/facets consistency，以实际数据库状态为准。
 
 ### 3.8 POST `/api/v1/asset/detail` — 获取授权元数据
@@ -180,7 +180,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 | includeUnlisted | bool | 否，默认false；Admin显式library专用（待审查） |
 
 成功 AssetDetail=AssetSummary加适用dimensionsMm、baseDimensionsMm（仅可验证时）、links[]、controls[]、jointPreset{}。对Library从实际authorized metadata JSON（私有，≤256KiB、字节SHA）读取安全标量，按rig信息验证后返回，不传文件路径/raw。真实历史无部分维度/关节允许省略而不是假数值。可用views数组只能根据已验证manifest存在6/7，空/error时不得伪造图。用户当前授权与revision在对象读取完成之后再fresh复查。
-请求 `{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}`。失败404not found/deleted/不可见、403workspace scope/非法unlisted、409revision变更、502坏metadata或存储完整性；普通用户不能通过状态码区分其他队伍的存在性。
+请求 `{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}`。失败404not found/deleted/不可见、403workspace scope/非法unlisted、409revision变更、502坏metadata或存储完整性；普通用户不能通过状态码区分其他队伍的存在性。若显式Admin `includeUnlisted=true` 必须 source=library、同交易当前admin observation仍有效；普通用户true→403，默认false维持现有目录。detail/preview长I/O完成后fresh同actor+当前admin role或workspace roster读权限锁复验。
 
 ### 3.9 POST `/api/v1/asset/preview` — 受保护单张PNG
 | 字段 | 类型 | 必填 |
@@ -195,7 +195,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```json
 {"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace","expectedRevision":3,"view":"iso","thumbnail":false}
 ```
-HTTP200 raw image/png; private,no-store/nosniff。缩略图最多320×224按等比缩小，full原实际图（新模型512×360单帧完整PNG；历史安全边界按原图约束，不无证据强制改为七视角或假图）。API定位PG实际分配的view key，核对descriptor byte length/SHA/MIME及PNG实际decode；未授权/不支持view不读取MinIO；读图后fresh token+同资产revision及manifest再次核对，变化409。返回错误为JSON envelope，浏览器按类型区分；只发PNG，不发模型包。滚轮放大及6/7组件基于availableViews动态排列。
+HTTP200 raw image/png; private,no-store/nosniff。缩略图最多320×224按等比缩小，full原实际图（新模型512×360单帧完整PNG；历史安全边界按原图约束，不无证据强制改为七视角或假图）。API定位PG实际分配的view key，核对descriptor byte length/SHA/MIME及PNG实际decode；若view在实际preview_keys未分配（例如旧6请求iso），明确404且不访问MinIO；若已分配但desc损坏或bytes不符为502，不伪装视图缺失。未授权不读取MinIO；读图后fresh token+同资产revision及manifest再次核对，变化409。返回错误为JSON envelope，浏览器按类型区分；只发PNG，不发模型包。滚轮放大及6/7组件基于availableViews动态排列。
 
 ### 3.10 POST `/api/v1/asset/import` — 上传自己的模型
 C、multipart/form-data，准确file part长度/实际sha。字段：
@@ -230,7 +230,7 @@ C、multipart/form-data，准确file part长度/实际sha。字段：
 ### 3.14 POST `/api/v1/library/reference`
 Admin，`{assetId,referenceUrl:string|null,expectedRevision,requestId}`；允许修改已验证unlisted或published库模型外部介绍URL，null清空。HTTP/HTTPS绝对URI，无user:password、control/backslash、非法port，最大2048。后端不发fetch/HEAD，外链UI以安全新tab隔离（显示真实domain、rel noopener/noreferrer），防止javascript/data及任意本地路径。事务锁revision及当前合法Admin，结果 `{id,revision,referenceUrl}`。
 ### 3.15 POST `/api/v1/library/visibility`
-Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿件并确认后 publish visible=true：API实际校验所有manifest（原model及6/7预览）与extras存储字节/类型/hash，当前启用vendor/category，真实ready；重新验证Admin、同资产manifest和revision+配置状态后事务更新；unlist=false仅更改可见状态，不删除底层模型和已保存组装自己的pin；普通用户新查询/新加入拒绝。
+Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿件并确认后 publish visible=true：API实际校验所有manifest（原model及6/7预览）与extras存储字节/类型/hash，当前启用vendor/category，真实ready；重新验证Admin、同资产manifest/extra/format及revision、vendorId/categoryId未变、实际启用且仍Admin当前观察锁后事务更新；unlist=false仅更改可见状态，不删除底层模型和已保存组装自己的pin；普通用户新查询/新加入拒绝。
 成功
 ```json
 {"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":1,"visible":true,"status":"published","ready":true}}
@@ -285,7 +285,7 @@ RuntimeItem = scope + revision + 上表非null完整字段；global mode字段�
 
 ## 5. 生产实施机制
 ### 5.1 身份与PG锁
-每次公开访问真实token官网校验；含long I/O的导入、库发布、资产detail/preview及editor save在返回/最终事务前fresh verify或事务内 roster/Admin observation guard。跨队管理员显式workspace，上游撤销/离队后禁止继续；所有configuration mutating Admin endpoint需要当前Admin观察状态最终recheck，不能仅信请求开始时的布尔值。Role观察数据只能减权限不增权限。无正式认证环境时fail closed；实际 website resolver由同事交付，本机用隔离模拟负向权限测，明确标识未测真实SSO。
+每次公开访问真实token官网校验；含long I/O的导入、库发布、资产detail/preview及editor save在返回/最终事务前fresh verify或事务内 roster/Admin observation guard。跨队管理员显式workspace，上游撤销/离队后禁止继续；所有configuration mutating Admin endpoint需要当前Admin观察状态最终recheck，不能仅信请求开始时的布尔值。Role观察数据只能减权限不增权限。所有Admin mutation、unlisted显式读（查询、详情、PNG最后回读）在实际事务中先检查当前admin observation FOR SHARE或等价锁、再资源锁；普通workspace读同事务检查active roster/claims交集，长I/O后fresh token同actor/workspace并在最终交易锁复验。当前adapter存在较慢的旧正向Admin响应比后来的负向响应晚到重新grant竞态：在IdP请求开始前从PG取统一时间watermark，观察按actor advisory lock核对最近真实撤销完成watermark；即使未见active grant，负观察也须留下有界否决watermark而非直接return；旧请求开始于已观测的撤销之前且后到的正claim一律不给principal Admin（fail closed），不得重新打开grant。优先复用现有workspace_role_grants同表记录/最小字段扩展、不添表。此为本地观测竞态防护，不证明IdP返回线性一致；真实上游fresh/no stale缓存或官方单调role/revision需正式联调验收，无法保证时关闭Admin写入口。无正式认证环境时fail closed；实际 website resolver由同事交付，本机用隔离模拟负向权限测，明确标识未测真实SSO。
 
 ### 5.2 配置、运行许可及幂等
 config group/key及display名称约束以PG advisory lock+唯一索引；普通用户不能读任意public group内管理员误填的秘密，采用字段白名单而不是浏览器隐藏。runtime更新只对合法组合、同事务global→targetscope，共享window并发限制；保持Text源切换独立、Image来源保留已有计数，不能为恢复未知任务强制释放名额。数据库现有9表与receipt字段足够，不引入不必要队列/分布式锁；具体历史idempotency仅最近mutation或持久创建/保存receipt，现有实现不是无限期所有变更重放。明确测试多Pod重复同key、同scope跨role、CAS conflict、lost ACK。
