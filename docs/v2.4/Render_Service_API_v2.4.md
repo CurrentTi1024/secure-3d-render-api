@@ -412,3 +412,15 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 十轮架构师与资深后端评审记录另存，逐版核对实现与契约、做真实修订后再改 runtime。没有实测依据不扩大 limits，不用"没有任何 bug"代替验收证据。
 
 **Round7 额外验收：** final CAS 前人为设置source overwrite/unlist/ACL撤销 barrier、target并发published、source pin复制后原source软删、合法持久assembly关闭重开、同源多个不同pin/pose，均需实际并发测试；原生URDF不等比C输入拒绝回归。
+
+### 7.3 Release gate trace（逐项有数据才可判定）
+| Gate | 实测范围 | 验收证据 |
+|---|---|---|
+| G1 机器契约 | 9 R POST+3 C POST、私有H probe、mode-specific请求/响应、malformed语法/UTF8/multipart/重复header、no public raw GLB | docs verifier + HTTP原始错误形状/大小/动作负例；旧六图同build/renderer/fixture真实比较，不以跨Windows/Linux字节差异误判 |
+| G2 Native Render | Linux实际VTK：合成独立已知坐标/精确距离/容差、SI mimic/prismatic、旋转parent+mount、角/边像素、真实iso、归档安全 | 实际 raw 7z合法rig/preview并保存重开；encrypted/overlimit/CRC/bomb/XXE/外部URI负例；R底层native非等比算法数值验证，但C仍拒绝articulated非等比尺寸请求（保持当前范围），C合法等比save→reopen→save不累乘 |
+| G3 API整合 | 真PG+MinIO+真Render HTTP；所有权限和revision；CAS前确定性barrier、来源/target race、独立pins/GC | CAS提交后ACK丢失与提交前故障分别确认实际当前manifest、候选和refs；失败/回滚后读原完整bytes而非只检查status；旧6与7保留，flag0下既有七图写入暂拒绝；Image/Text legacy/callback均回归 |
+| G4 浏览器 | 真浏览器 protected UI、旧tab/epoch、stale frame/drop、量测同画面、蓝线、选中、6/7、单体/组装保存重开 | 网络记录无GLB/URDF下载；普通display两源各≤1M、总1.2–1.5M→proxy≤1M再exactDisplay真实original=rendered<=1.5M（无新增路线）；单源1.2M或总>1.5M exact明确422，但列表选择/普通变换/小场景仍可操作 |
+| G5 性能/故障 | 同Linux/cgroup/CPU Mesa版本、原fixture与duration复现实验1CPU/1GiB和2GiB、inflight1、4 replicas 1及2 RPS，mixed GLB/URDF+7图+exactDisplay冷/暖 | baseline旧测1 RPS 60s 60/60且P95≈1509ms，2RPS有受控503非SLA；重新记录成功率/正确性/503、p50/p95/p99、CPU core·s/cgroup memory.peak/RSS/spool/throttling；慢读/慢body、cancel、hung native进程监督及恢复，实际无OOM/无意外重启/无无限排队；长30min/4h soak另列目标测试，短测不能替代 |
+| G6 生产外部 | 公司真实TLS/IAM/NetworkPolicy/SSO、实际同事AI与厂内异构模型、真实目标资源与长期压力 | 本机无权代验收，仍外部门槛；默认旧协议并保留关闭新能力的部署控制，不能报告已PROD |
+
+基线测试入口包括 API `test_v23_boundary_storage.py`、`test_v23_native_archives_e2e.py`、`test_v23_composed_e2e.py`、`test_v23_dense_e2e.py`、`test_v23_display_contract.py`、`test_v23_platform.py`、`test_v23_schema_pg.py` 及 Stage1/2 的真实 callback/worker fixture 和 Text fixture；复用已有基线与针对新契约的新增用例。Gate记录三个候选SHA、OS/GPU或Mesa真实backend/driver、cgroup/CPU/内存配置、运行命令、实际通过/失败/skip理由与原始证据；缺Docker/缺opt-in为UNTESTED而非PASS。严格几何结果用独立已知坐标计算并预声明容差，不拿同一实现结果作oracle。未完成正式环境证据不得提高上限或声称容量/SLA达标。
