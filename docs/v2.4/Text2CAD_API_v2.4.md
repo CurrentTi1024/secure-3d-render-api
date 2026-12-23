@@ -27,7 +27,7 @@
 | C | Browser → Workshop API | POST /api/v1/job/text-create、list、detail、retry、preview、decide | 官网 Authorization: Bearer；可选 X-Workspace-Id |
 | D | Text2CAD → Workshop API | POST /api/v1/job/callback | 受保护私网真实 Text workload identity；非浏览器接口 |
 
-全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口从可信来源解析 Image 或 Text，必须与 PG attempt.source_type 一致；对外网关精确拒绝 D/B，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。
+全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口首先从独立且不重叠的可信 Image/Text workload 身份解析来源（直接互斥可信 peer CIDR 或受保护代理验证的身份；拒绝重叠配置），按来源专有 wire schema 校验，之后在 PG 锁 global→该 source→job 并核对实际 attempt.source_type；不能通过 UUID/PG 推导或自报来源代替认证；对外网关精确拒绝 D/B，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。
 
 ### 1.3 序列化／幂等／传输
 JSON UTF-8、lowerCamelCase、拒绝重复 key/未知字段/NaN/Infinity、无孤立 surrogate 或非法控制字符；语法错误 HTTP400，明确合法语法但业务字段无效 HTTP200/code422。时间 UTC RFC3339（Z）。所有公共操作 UUIDv4，重送同一操作保留 ID，不同操作才换；同 scope/actor/operation/requestId 不同规范输入为409。执行 requestId 等于 job_execute_log.id（一个正式 attempt 一行）；安全重分发换 dispatchId，相同 attempt/请求/输出绑定；provider 本地生成 executionId，授权后不可换。用户重试才产生新 attempt 和输出键。
@@ -121,7 +121,7 @@ SQL attempt state retains submitting/running/reconciling/verifying/succeeded/fai
 ### 2.4 存储协议
 Text 无媒体输入对象；PG input_payload 为 `{prompt,options}`，实际输出路径由平台明确分配，私有 bucket 下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为 model.glb，URDF 为 robot.zip，7 个 views.*.png 与 attempt 专属 receiptKey 一共9个互不相同的 key。所有结果写入前验证权限、身份和当前执行上下文。条件创建 If-None-Match:*；同键已有必须 hash/bytes/MIME 完全相同，禁止覆盖冲突；模型服务无 Delete/List/非 AI 路径权限（部署支持时）。先写完整八文件，再写 ≤64 KiB 最终 receipt.json（等于终态 callback 无 envelope），随后 callback。失败时必须确认 computation 和 future writes 全部停止；若 MinIO 挂掉可直接发送权威 failed；两处都挂保留 permit，异常告警。平台只访问给定键，不自报 URL 或路径；校验真实字节/格式/解码/可引用资源，成功才显示。失败/废弃清理仅已确定停止、无引用且过安全期的分配对象，receipt独立保留≥30天。用户编辑保存仍按同 logical assetId 原子替换整套 manifest，不建立用户可见历史版本。
 
-URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（不是仅 XML 声明 MIME=application/zip；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
+URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（先 zipfile.is_zipfile 后深层 `_read_zip` 验证 exact bytes；不是仅 XML 声明 MIME=application/zip，不隐式包装/替换已验 hash 的对象；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
 
 ## 3. Text2CAD Service：1 个接口
 
@@ -243,7 +243,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | requestId | UUIDv4 | 是 | 同一用户请求重放保持 ID |
 | name | string | 是 | 1..128，trim/NFC，禁止路径分隔符、控制字元、系统 SINGLE-/ASSEMBLY- 前缀 |
 | prompt | string | 是 | trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位 |
-| options | TextOptions | 否 | 仅允许 format=glb/urdf；缺省往 GLB；旧 options 为空可兼容 |
+| options | TextOptions | 否 | 仅允许 format=glb/urdf；缺省往 GLB；旧 options 为空可兼容，format 必须为字符串枚举，数组/对象等类型直接业务422 |
 
 **请求示例** 
 ```json
@@ -807,7 +807,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | sha256 | string | 是 | 小写十六进制64 |
 | contentType | enum | 是 | model/gltf-binary / application/zip / image/png |
 
-回调规范要求恰好一个 model MIME（GLB 和 ZIP 二选一）以及7张 PNG，共8项。Text 真实 allocated format 与实际 MIME 一致才是语义验收；Image callback 不得借 Text schema 上传 ZIP。结构合法但格式绑定不一致按已真实停止的交付失败处理。
+回调规范要求恰好一个 model MIME（GLB 和 ZIP 二选一）以及7张 PNG，共8项。Text 真实 allocated format 与实际 MIME 一致才是语义验收；Image 来源 callback 继续严格使用 Image schema，ZIP 是来源级 wire-invalid，422且不释放；Text 允许 GLB/ZIP 二选一，若实际 allocated 格式不匹配则是已真实停止的语义交付失败，释放后 DELIVERY_INVALID。内部 receipt 对账函数同样必须由该来源的 Worker 传入可信来源，不绕过来源校验。
 
 ### JobSummary
 
@@ -867,7 +867,7 @@ flowchart LR
 | global.max_active | 全平台实际未释放生成名额安全上界 | 按两类服务能力及 PG 资源共同配置 |
 | text.max_active | Text2CAD 所有正在生成的任务总数 | 初值2供联调，实测 key 容量后热调；不依赖 Text Pod数量 |
 | global/text.max_starts & window_seconds | 统一 PG 持久分发频率防风暴 | 初始2/60s，可配置；预占包括失败前 BUSY |
-| worker_max_active | Image 兼容已有 Worker 上限；Text callback 不以它作为 provider 业务容量 | Text Worker HTTP I/O 有界技术 semaphore，不长期占用连接，不绑定 Pod |
+| worker_max_active | Image 兼容已有 Worker 上限；Text callback 不以它作为 provider 业务容量（legacy Text 保持兼容旧限制直到切换） | Text Worker HTTP I/O 有界技术 semaphore，不长期占用连接，不绑定 Pod |
 | execute_deadline/grant_window | 短分发&授权 | 15/45s，前者<后者 |
 | reconcile_after/interval | 已授权无终态的异常对账 | 900/60s，告警并保持未知名额 |
 | admission_open, provider_protocol | 新建/重试闸门及明确版本 | text 独立配置，默认 receipt_v23，联合联调后切 callback_v24 |
@@ -884,8 +884,8 @@ flowchart LR
 | assets | 既有 format=glb/zip，staging 与 pending_review/saved/discarded，六/七视图 manifest 兼容；Text V2.4 分配七图 |
 | 其余五表 | 保持，不重构 unrelated 业务 |
 
-不会重复建立 dispatch 表或 execution log 表，不用 Redis 当作权威。事务固定 global config → 目标 source config → job → current attempt → asset（只读取必要键）。旧 Text 内部 legacy provider 继续使用统一窗口/配置 gate，只有确认切换后新增 Text V2.4 callback attempts；新 callback router 按可信来源识别，PG 再核对真实 task source，实例不得自报绕过。
-幂等：browser create/ retry 原请求与稳定响应；dispatch revive/revoke CAS；claim 同实例重放；callback 事件 ledger 原子提交；终态与资产验收分离；已授权 unknown 或 receipt 缺失不能当作失败/释放。Worker lease 仅允许恢复执行记录处理，不能终止 provider 实际计算。过期**未授权** epoch 有界接管后撤销、重排不增加正式 attemptNo。既有后台清理不得触碰未知执行或活动依赖；Text prompt 在 PG，不给其设置媒体 inputExpiresAt 或误删为视频文件。
+不会重复建立 dispatch 表或 execution log 表，不用 Redis 当作权威。事务固定 global config → 目标 source config → job → current attempt → asset（只读取必要键）。旧 Text 内部 legacy provider 继续使用统一窗口/配置 gate；Text create 在 global→text config 锁下检查新建闸门，retry 先读取实际来源再锁该来源 config、锁 job 后重新确认来源及权限；已持久精确重放不受 gate，新的 INSERT 严格受 gate。Text Worker 检查 PG text.provider_protocol，不读取 Image protocol 作为自己的模式，只有确认切换后新增 Text V2.4 callback attempts；新 callback router 按可信来源识别，PG 再核对真实 task source，实例不得自报绕过。
+幂等：browser create/ retry 原请求与稳定响应；dispatch revive/revoke CAS；claim 同实例重放；callback 事件 ledger 原子提交；终态与资产验收分离；已授权 unknown 或 receipt 缺失不能当作失败/释放。Worker lease 仅允许恢复执行记录处理，不能终止 provider 实际计算。过期**未授权** epoch 有界接管后撤销、重排不增加正式 attemptNo。既有后台清理不得触碰未知执行或活动依赖；Text prompt 在 PG，failed callback 不设媒体 input_expires_at，JobDetail 不返回 inputExpiresAt，Text phase 不可能是 uploading/upload_failed，不误删为视频文件。
 
 ### 6.3 Workshop Worker / Backend 异常
 | 情景 | 正确处理 |
@@ -928,7 +928,7 @@ flowchart LR
 
 ## 7. 迁移与联合验收（冻结前）
 ### 7.1 版本与切换
-保留 V2.3 文档和 legacy Text provider adapter。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。Image scope 不因 Text 切换任意改变。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
+保留 V2.3 文档和 legacy Text provider adapter。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
 
 ### 7.2 必测矩阵
 | 场景 | 验收 |
