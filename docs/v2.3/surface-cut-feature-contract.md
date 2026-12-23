@@ -128,3 +128,17 @@ tests as a synchronized deployment. Use a short, explicitly approved gateway
 compatibility window if needed, with canonical endpoint telemetry; remove it
 only after clients are upgraded. Do not duplicate API implementations or mix
 different route versions silently.
+
+Reconstructed Windows isolated candidate validation (same approved local pinned
+Python 3.12 dependencies, SQLAlchemy 2.0.59, FastAPI 0.168.4, Pillow 13.0.0):
+114 passed / 2 intentionally skipped external-service cases across the surface
+cut, private Render client, boundary/storage and display contract suites in
+8.28 seconds (59 surface-cut test cases). Ruff src/tests passed; 146 Image2CAD
+reference contract assertions passed. New ASGI HTTP tests use DB/storage doubles
+and demonstrate rejected paired preview does not issue receipt and rejected six
+preview set does not write storage or update the model. Existing real synthetic
+OSMesa before/after golden files from 441677b are preserved and accepted exactly.
+Six-view acceptance also uses fresh high-entropy RGBA Pillow capture-format
+fixtures; historical cloud EGL VTK six raster compatibility was observed before
+that cloud scratch environment reset, but its golden bytes were lost. No new real
+PG/MinIO/Render integration or production load tests were run in this review.
