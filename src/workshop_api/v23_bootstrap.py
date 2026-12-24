@@ -149,6 +149,7 @@ def make_generation(db, objects):
 def create_app():
     """Public HTTP app, with no legacy or insecure compatibility route registration."""
     from .v23_platform.editor import create_editor_router
+    from .v23_platform.surface_cut import create_surface_cut_router
 
     origin = required("WORKSHOP_ORIGIN")
     verifier = load_factory("WORKSHOP_IDENTITY_FACTORY")
@@ -194,9 +195,11 @@ def create_app():
         if callback_enabled
         else None
     )
+    surface_cut_enabled = os.getenv("WORKSHOP_SURFACE_EDIT") == "1"
     routers = [
         generation_v23_router(generation, identity_dependency(identity)),
-        create_metadata_router(db, identity, objects),
+        create_metadata_router(db, identity, objects, surface_cut_enabled=surface_cut_enabled),
+        create_surface_cut_router(db, identity, objects, renderer, enabled=surface_cut_enabled),
         create_editor_router(
             db,
             identity,

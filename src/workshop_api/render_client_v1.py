@@ -220,6 +220,33 @@ class PostRenderClient:
             raise ValueError("Render requires finite read and write deadlines.")
         self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
 
+    def surface_cut(self, action, raw, **options):
+        """No retry; reuse the same hard deadline and shared private IO admission."""
+        if not self._canonical:
+            raise ValueError("Surface cutting requires the canonical private Render endpoint.")
+        from .v23_platform.surface_cut_transport import call_surface_cut
+
+        started = monotonic()
+        deadline = started + 60
+        outer = render_deadline.get()
+        if outer is not None:
+            deadline = min(deadline, outer)
+        remaining = min(3, deadline - monotonic())
+        if remaining <= 0 or not self._slots.acquire(timeout=remaining):
+            raise unavailable()
+        try:
+            def stream(url, request_body):
+                return self._request("POST", url, request_body, action=action,
+                                     eligible=False, deadline=deadline)
+
+            value = call_surface_cut(self._client, self._origin, self._headers,
+                                     action, raw, options, stream=stream)
+            if self._hard_deadline and monotonic() > deadline:
+                raise unavailable()
+            return value
+        finally:
+            self._slots.release()
+
     @contextmanager
     def _stream_with_integrity_retry(self, method, url, request_body, *, eligible):
         started = monotonic()
@@ -258,7 +285,19 @@ class PostRenderClient:
 
     async def _read_async(self, response, action):
         kind = media_type(response)
-        if response.status_code == 503:
+        if action in {"surface-cut-capability", "surface-cut-preview", "surface-cut-derive"}:
+            # Only the surface preview pair (5MiB JSON) or derived private GLB
+            # requires custom response sizing. Error-422 envelopes are also
+            # meaningful to the cut contract. No status is retried.
+            if response.status_code not in (200, 422):
+                return httpx.Response(response.status_code, headers=response.headers, content=b"")
+            if response.status_code == 200 and action == "surface-cut-derive" and kind == "model/gltf-binary":
+                limit = _BINARY_LIMIT
+            elif kind == "application/json":
+                limit = 5 * _MIB if response.status_code == 200 and action == "surface-cut-preview" else _ERROR_LIMIT
+            else:
+                raise invalid_render()
+        elif response.status_code == 503:
             if (response.headers.get_list("x-render-reject-reason") != ["asset-integrity"]
                     or response.headers.get_list("retry-after") != ["1"]
                     or kind != "application/json"):

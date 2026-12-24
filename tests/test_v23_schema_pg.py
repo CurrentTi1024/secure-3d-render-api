@@ -964,3 +964,46 @@ def test_legacy_inventory_least_privilege_guard_only(dsn):
         finally:
             conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
             conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
+
+def test_surface_cut_intent_upgrade_from_v24_and_rollback_preserves_business_rows(dsn):
+    prior = "0007_v24_role_watermark"
+    alembic(dsn, "upgrade", prior)
+    workspace = uuid.uuid4()
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            """INSERT INTO workshop.team_workspaces
+          (id,official_team_id,team_name,member_nt,roster_revision) VALUES(%s,'CUT_MIG','old row',ARRAY['member'],1)
+        """,
+            (workspace,),
+        )
+        assert conn.execute(
+            "SELECT to_regclass('workshop.surface_cut_intents')"
+        ).fetchone() == (None,)
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
+            V23_REVISION,
+        )
+        assert conn.execute(
+            "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
+        ).fetchone() == (workspace,)
+        assert conn.execute("SELECT count(*) FROM workshop.surface_cut_intents").fetchone() == (
+            0,
+        )
+    alembic(dsn, "downgrade", prior)
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT to_regclass('workshop.surface_cut_intents')"
+        ).fetchone() == (None,)
+        assert conn.execute(
+            "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
+        ).fetchone() == (workspace,)
+        assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
+            prior,
+        )
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
+        ).fetchone() == (workspace,)

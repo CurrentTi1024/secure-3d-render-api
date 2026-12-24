@@ -1,0 +1,141 @@
+"""Synthetic identity and genuine Image→CAD job fixture for Chromium acceptance.
+
+Only explicitly disposable loopback PostgreSQL, MinIO and private Render.
+The caller owns the unique fixture services and removes them after testing.
+Never launch this as a production entrypoint.
+"""
+import asyncio
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+import psycopg
+import trimesh
+import uvicorn
+from sqlalchemy.engine import make_url
+
+from workshop_api.db import V23Database
+from workshop_api.render_client_v1 import PostRenderClient
+from workshop_api.v23_app import create_v23_app, identity_dependency
+from workshop_api.v23_bootstrap import SyncClientResource
+from workshop_api.v23_generation import GenerationV23Service
+from workshop_api.v23_generation_routes import generation_v23_router
+from workshop_api.v23_platform.editor import create_editor_router
+from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.v23_platform.metadata import create_metadata_router
+from workshop_api.v23_platform.surface_cut import create_surface_cut_router
+from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from surface_cut_fixture_helpers import create_generated_box  # noqa: E402
+
+
+async def main():
+    assert os.environ.get("WORKSHOP_CUT_DISPOSABLE") == "1"
+    dsn = os.environ["WORKSHOP_CUT_BROWSER_DSN"]
+    endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
+    render_url = os.environ["WORKSHOP_V23_TEST_RENDER_URL"]
+    assert make_url(dsn).host in ("127.0.0.1", "::1")
+    assert urlsplit(endpoint).hostname in ("127.0.0.1", "::1")
+    assert urlsplit(render_url).hostname in ("127.0.0.1", "::1")
+    destination = Path(os.environ["WORKSHOP_CUT_BROWSER_FIXTURE_JSON"])
+    assert not destination.exists(), "Fixture output must be new, never overwrite."
+    ws, suffix = uuid4(), uuid4().hex
+    bucket = "workshop-cut-browser-" + suffix
+    team, member = "CUT-" + suffix[:12], "member-" + suffix[:12]
+    admin, token = uuid4().hex, uuid4().hex
+    admin_nt = "cut-browser-admin"
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            "INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
+            "VALUES(%s,%s,'Disposable cut browser team',ARRAY[%s],1)",
+            (ws, team, member),
+        )
+    s3config = dict(
+        endpoint=endpoint,
+        access_key=os.environ["WORKSHOP_V23_TEST_S3_USER"],
+        secret_key=os.environ["WORKSHOP_V23_TEST_S3_PASSWORD"],
+        region="us-east-1", allow_loopback_http=True,
+    )
+    sdk = sdk_client(**s3config, limits=S3Limits())
+    try:
+        sdk.create_bucket(Bucket=bucket)
+    finally:
+        sdk.close()
+    db = V23Database(dsn, allow_local_plaintext=True)
+    store = V23ObjectStore.configure(**s3config, bucket=bucket)
+    transport = httpx.Client(timeout=45, trust_env=False)
+    render = PostRenderClient(
+        transport, origin=render_url, token=os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"],
+        canonical=True, strict=True, hard_deadline=True,
+    )
+
+    async def verify(value):
+        if value == admin:
+            return OfficialClaims(admin_nt, True, ())
+        if value == token:
+            return OfficialClaims(member, False, (team,), team)
+        return None
+
+    identity = OfficialIdentityAdapter(db, verify)
+    generation = GenerationV23Service(db, store, text_enabled=False)
+    with socket.socket() as api_socket:
+        api_socket.bind(("127.0.0.1", 0))
+        api_socket.listen()
+        api_port = api_socket.getsockname()[1]
+        with socket.socket() as web_socket:
+            web_socket.bind(("127.0.0.1", 0))
+            web_port = web_socket.getsockname()[1]
+        origin = f"http://127.0.0.1:{web_port}"
+        app = create_v23_app(
+            db, origin=origin, identity=identity,
+            routers=[
+                generation_v23_router(generation, identity_dependency(identity)),
+                create_metadata_router(db, identity, store, surface_cut_enabled=True),
+                create_editor_router(db, identity, store, render, seven_views=True),
+                create_surface_cut_router(db, identity, store, render, enabled=True),
+            ],
+            resources=(store, SyncClientResource(transport)),
+        )
+        source = trimesh.creation.box(extents=[.2,.1,.08]).export(file_type="glb")
+        owner_headers = {"Authorization": "Bearer " + token}
+        asset = await create_generated_box(app, db, generation, store, render, source,
+            owner_headers, name="Cut browser generated box")
+        headers = {"Authorization": "Bearer " + admin, "X-Workspace-Id": str(ws)}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
+            opened = await client.post("/api/v1/editor/open", headers=owner_headers,
+                                       json={"assetId":asset})
+            assert opened.status_code == 200 and opened.json()["code"] == 0, opened.text
+            scene = opened.json()["data"]["scene"]
+            scene["instances"][0]["dimensionsMm"] = [240,150,96]
+            saved = await client.post("/api/v1/editor/save", headers=owner_headers,
+                json={"kind":"single","id":asset,"expectedRevision":0,
+                      "requestId":str(uuid4()),"scene":scene})
+            assert saved.status_code == 200 and saved.json()["code"] == 0, saved.text
+            revision = saved.json()["data"]["revision"]
+            response = await client.post("/api/v1/editor/surface-cut-capability",
+                headers=headers, json={"assetId": asset, "expectedRevision": revision})
+            assert response.status_code == 200 and response.json()["code"] == 0, response.text
+            data = response.json()["data"]
+            assert data["enabled"], data
+        lo,hi = data["boundsMinM"], data["boundsMaxM"]
+        minimum = [(lo[0]+hi[0])/2-(hi[0]-lo[0])/8,
+                   (lo[1]+hi[1])/2-(hi[1]-lo[1])/8, hi[2]-(hi[2]-lo[2])/8]
+        maximum = [(lo[0]+hi[0])/2+(hi[0]-lo[0])/8,
+                   (lo[1]+hi[1])/2+(hi[1]-lo[1])/8, hi[2]+.005]
+        with destination.open("x", encoding="utf-8") as output:
+            json.dump({"disposable":True,"apiPort":api_port,"webPort":web_port,
+                       "token":admin,"team":str(ws),"asset":asset,"revision":revision,
+                       "box":{"min": minimum,"max":maximum},
+                       "expectedAdminNt":admin_nt}, output)
+        await uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=api_port,
+                                            log_level="warning")).serve(sockets=[api_socket])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
