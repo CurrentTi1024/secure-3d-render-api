@@ -858,3 +858,27 @@ def test_surface_cut_does_not_retry_integrity_rejection():
         client(handle).surface_cut("surface-cut-preview",source,**options)
     assert exc.value.status_code == 503 and exc.value.headers["Retry-After"] == "1"
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"scale_xyz": [1, 1.1, 1]},  # Dense logical scale must not misrepresent authored metres.
+    {"source": "upload", "attempt_id": None},
+    {"format": "urdf"},
+    {"kind": "assembly"},
+    {"published_ref": "published"},
+    {"editable": False},
+    {"extra_files": [{"role":"metadata"}]},
+])
+def test_unsupported_asset_fails_before_private_geometry(change):
+    from workshop_api.v23_platform.surface_cut import editable_asset
+    asset, attempt = uuid4(), uuid4()
+    key=f"robotic_workshop/3d_workbench/TEAM/2026/12/24/assets/{asset}/model.glb"
+    row={"id":asset,"attempt_id":attempt,"source":"ai","kind":"single","format":"glb",
+         "editable":True,"published_ref":None,"assembly_dependencies":[],"extra_files":[],
+         "joint_preset":{},"scale_xyz":[1,1,1],"model_key":key,
+         "file_manifest":{"model":{"key":key,"sha256":"a"*64}}}
+    principal=SimpleNamespace(team_id="TEAM")
+    assert editable_asset(row,principal)[1]["key"] == key
+    with pytest.raises(HTTPException) as exc:
+        editable_asset(row|change,principal)
+    assert exc.value.status_code == 422
