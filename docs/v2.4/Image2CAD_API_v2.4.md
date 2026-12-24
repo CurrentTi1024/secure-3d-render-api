@@ -912,6 +912,9 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 
 ### 4.2.1 · POST `/api/v1/job/create` · 确认生成，完整输入后才入队
 
+瀏覽器 FormData 可將 selection 以 application/json Blob 傳送（Content-Disposition 可帶 filename="blob"）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶 filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection 重複、錯誤 JSON、非 application/json 的命名 part、超限均拒絕，metadata 必須在 file 前。
+
+
 
 **通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token**
 

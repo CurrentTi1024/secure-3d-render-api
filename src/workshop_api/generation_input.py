@@ -547,9 +547,19 @@ class MultipartInput:
             self.field_name in self.fields
             or self.field_name
             not in {"requestId", "name", "sourceType", "mediaSha256", "selection"}
-            or b"filename" in params
+            or (
+                b"filename" in params
+                and not (
+                    self.field_name == "selection"
+                    and parse_options_header(self.headers.get(b"content-type", b""))[0]
+                    == b"application/json"
+                )
+            )
         ):
             raise bad("Duplicate or unsupported multipart field.")
+        # Browser FormData appends application/json Blob as selection with a filename
+        # (usually "blob"). It remains bounded metadata, never a second file or a path.
+        # Old clients that send selection as a plain field remain supported.
 
     def part_data(self, data, start, end):
         chunk = data[start:end]

@@ -252,7 +252,7 @@ def test_real_pg_http_generation_lifecycle():
                         ("name", (None, "LoadPort")),
                         ("sourceType", (None, "image")),
                         ("mediaSha256", (None, media_sha or hashlib.sha256(raw).hexdigest())),
-                        ("selection", (None, json.dumps(selection), "application/json")),
+                        ("selection", ("blob", json.dumps(selection), "application/json")),
                         ("file", ("source.png", raw, "image/png")),
                     ]
 

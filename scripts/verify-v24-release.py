@@ -34,6 +34,7 @@ TESTS = (
     "tests/test_v23_boundary_storage.py",
     "tests/test_v23_admin_policy.py",
     "tests/test_v23_generation_pg.py",
+    "tests/test_generation_selection_multipart.py",
     "tests/test_v23_worker_real_io.py",
     "tests/test_v23_platform.py",
     "tests/test_v23_composed_e2e.py",
