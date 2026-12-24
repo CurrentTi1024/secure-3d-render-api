@@ -58,6 +58,11 @@ def verify(local):
     assert api["environment"]["WORKSHOP_ORIGIN"] == web["environment"]["WORKSHOP_PUBLIC_ORIGIN"]
     assert api["environment"]["WORKSHOP_RENDER_V24_STRICT"] == "1"
     assert api["environment"]["WORKSHOP_SEVEN_VIEWS"] == "1"
+    assert api["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
+    assert web["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
+    assert not web["environment"]["WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS"]
+    assert not web["environment"]["WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS"]
+    assert api["stop_grace_period"] in {"420s", "7m0s", "7m"}
     assert api["environment"]["RENDER_URL"] == "http://render:8921"
     assert api["environment"]["WORKSHOP_COMPOSE_LOCAL_STORAGE"] == str(int(local))
     assert api["environment"]["WORKSHOP_FIXTURE_MODE"] == str(int(local))
