@@ -205,3 +205,57 @@ def test_watermark_backfill_and_pristine_downgrade(dsn):
     assert "Cannot downgrade while Text callback evidence or gate exists" in (
         result.stdout + result.stderr
     )
+
+
+def test_expected_workspace_guard_across_real_replicas(dsn):
+    alembic(dsn, "upgrade", "head")
+
+    async def scenario():
+        first = V23Database(dsn, allow_local_plaintext=True)
+        second = V23Database(dsn, allow_local_plaintext=True)
+        actor = "guard-member"
+        a_id, b_id = uuid4(), uuid4()
+        state = {"default": "A"}
+
+        async def verify(token):
+            if token == "guard-admin":
+                return OfficialClaims("guard-admin", True, (), None)
+            return OfficialClaims(actor, False, ("A", "B"), state["default"])
+
+        def expected(ident, token="guard-member"):
+            return Request({"type": "http", "headers": [
+                (b"authorization", b"Bearer " + token.encode()),
+                (b"x-expected-workspace-id", str(ident).encode()),
+            ]})
+
+        a = OfficialIdentityAdapter(first, verify)
+        b = OfficialIdentityAdapter(second, verify)
+        try:
+            async with first.transaction() as session:
+                for ident, team in ((a_id, "A"), (b_id, "B")):
+                    await session.execute(
+                        text("""INSERT INTO workshop.team_workspaces
+                        (id,official_team_id,team_name,member_nt,roster_revision)
+                        VALUES(:id,:team,:team,ARRAY[CAST(:nt AS text)],1)"""),
+                        {"id": ident, "team": team, "nt": actor},
+                    )
+            original = expected(a_id)
+            principal = await a.resolve(original)
+            assert principal.workspace_id == a_id and not principal.explicit_workspace
+            state["default"] = "B"
+            for verify_again in (lambda: a.resolve_fresh(original), lambda: b.resolve(expected(a_id))):
+                with pytest.raises(HTTPException) as caught:
+                    await verify_again()
+                assert caught.value.status_code == 409
+            assert (await b.resolve(expected(b_id))).workspace_id == b_id
+            with pytest.raises(HTTPException) as denied:
+                await b.resolve(expected(a_id, token="guard-admin"))
+            assert denied.value.status_code == 409
+            # Explicit administrator delegation still requires the real selector.
+            admin = await b.resolve(request("guard-admin", a_id))
+            assert admin.is_admin and admin.explicit_workspace and admin.can_edit
+        finally:
+            await first.dispose()
+            await second.dispose()
+
+    asyncio.run(scenario())
