@@ -63,3 +63,12 @@
 - [ ] 真實公司 SSO／兩套正式生成上游／目標 K8s、GPU、Ingress/RPS 與長測為獨立正式上線門檻。新 Text 必須同時配置 Prompt Checker 與 callback_v24；無法檢查或無新協定不得入列。GLB 表面裁切預設關閉，實體挖空仍是獨立可行性研究，未提供生產路由。不得將本機合成驗收冒充外部正式聯調。
 
 機器可讀完整整合證據：`Workshop_V2.4_Final_Integrated_Verification_20261224.json`。
+
+
+## V2.4 唯一版本整理驗收（2026-12-24）
+
+- [x] 移除過時 V2.3 與分段草稿，只保留 V2.4 設計、部署範例及一套 release workflow。舊資料的 Alembic revision、receipt mode、六圖資產保留；receipt schema 與 SQL 約束驗證移到測試 fixture，不作為現行設計。
+- [x] V2.4 主程式入口改為 `workshop_api.bootstrap`，公開／私有 route、PG schema head 0008、資料和必要相容行為不變。部署文件已更新命令與 exact-match ingress、Prompt Check／callback 切換條件。
+- [x] 當前 OpenAPI route union 對照實際掛載：30 個 POST（包含私網 callback 與 4 個 surface cut 路徑；readiness 不在應用 OpenAPI schema）。四份 OpenAPI schema／example verifier、Surface Cut OpenAPI validator、legacy receipt fixture 的完整 validator、Markdown 本地連結與 Ruff 均通過。
+- [x] 實機完整 release gate：此次 cleanup 實作（commit `7a7029b` 之工作樹，測試啟動時尚未提交）與 Render `4370415de0dfc72d3b7bf9735376f2a605ef4502`，獨立實際 PG16、MinIO、Linux CPU VTK（1CPU／2GiB），**291/291，227.15 秒，無失敗、錯誤、跳過**。新增 head SQL rollback-only fixture 驗證；三個暫時容器 OOM=false 並已清理。後續 `66b2dda` 只移除無引用的 staging-only Robot Library binding 及補上 README 保留理由；未修改任何可達執行路徑。
+- [ ] 正式外部服務、公司 SSO、部署環境與網路、長時間效能驗收仍是獨立門檻。這次分支整理不等同正式發佈；公司自行合併。
