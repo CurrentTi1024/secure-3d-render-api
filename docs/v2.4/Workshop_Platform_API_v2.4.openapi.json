@@ -2547,6 +2547,19 @@
           },
           "libraryAdmin": {
             "type": "boolean"
+          },
+          "features": {
+            "type": "object",
+            "properties": {
+              "surfaceCut": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "surfaceCut"
+            ],
+            "additionalProperties": false,
+            "description": "Additive optional surface-cut feature branch context; absent in older baseline clients."
           }
         },
         "required": [

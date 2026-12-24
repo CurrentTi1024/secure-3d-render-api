@@ -1,0 +1,50 @@
+{
+  "actualDelegatedAdminActor": true,
+  "actualTargetWorkspace": true,
+  "intentActorAndSourceMatched": true,
+  "revisionBefore": 1,
+  "revisionAfter": 2,
+  "committedLedger": true,
+  "sameRequestReplay": true,
+  "concurrentApplyOnce": true,
+  "previewSupersededAndCancelled": true,
+  "expiredCleanup": true,
+  "regrantStalePreviewRejected": true,
+  "failedWriteFenced": true,
+  "immutableAssemblyPins": true,
+  "sourceBytesRetained": true,
+  "savedSevenPngVerified": 7,
+  "imageJobSourceVerified": true,
+  "uploadRejected": true,
+  "textRejected": true,
+  "calibratedBakedGeometryVerified": true,
+  "foreignRegistrationDenied": true,
+  "apiRuntime": "6f618d76b0c7b2b978f236c440d4e0b0a0b108b6",
+  "renderRuntime": "fa6e616187effcacee8746c3da2709658aea3df1",
+  "releaseGate": {
+    "passed": 259,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 154.1
+  },
+  "browser": {
+    "canonicalPosts": 29,
+    "sourceRevision": 1,
+    "derivedRevision": 2,
+    "sourceFaces": 12,
+    "resultFaces": 20,
+    "sourcePngBytes": 16811,
+    "resultPngBytes": 16811,
+    "distinctPngs": true,
+    "browserErrors": 0,
+    "modelDownloads": 0,
+    "savedNativePreviewCount": 7
+  },
+  "containers": {
+    "oomKilled": false,
+    "cleaned": true,
+    "renderPeakBytes": 655417344
+  },
+  "syntheticProviderAndIdentity": true
+}
