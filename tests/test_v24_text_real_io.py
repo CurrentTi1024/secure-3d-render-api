@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -133,12 +134,25 @@ def test_text_callback_real_io():
                     )
                     state.setdefault("checks", []).append(body)
                     prompt = body["prompt"]
+                    if prompt == "Slow detail":
+                        time.sleep(12)
+                    if prompt == "Retry timeout" and not state.get("checker_recovered"):
+                        time.sleep(.3)
+                        # Deliberately late response after synthetic request cancellation.
+                        try:
+                            self.respond(200, {
+                                "code": 0, "message": "Success",
+                                "data": {"passed": True, "feedback": []},
+                            })
+                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                            pass
+                        return
                     if prompt == "Checker unavailable":
                         self.respond(
                             503, {"code": 503, "message": "Synthetic unavailable", "data": None}
                         )
                     else:
-                        passed = prompt != "Needs detail"
+                        passed = prompt not in {"Needs detail", "Slow detail"}
                         self.respond(
                             200,
                             {
@@ -275,6 +289,7 @@ def test_text_callback_real_io():
         assert api_server.started
         provider_http = httpx.AsyncClient(
             trust_env=False,
+            timeout=75,
             headers={
                 "Authorization": "injected-browser-token",
                 "Cookie": "test",
@@ -674,7 +689,34 @@ def test_text_callback_real_io():
                             prompt=prompt,
                             **extra,
                         ),
+                        timeout=90,
                     )
+
+                # A real 12-second checker uses production 75-second deadline, not fake progress.
+                # The API remains responsive and no PG connection or generation row is held.
+                slow_rid = uuid4()
+                started = time.monotonic()
+                slow_task = asyncio.create_task(submit("Slow detail", slow_rid, locale="zh-TW"))
+
+                async def wait_check_started():
+                    while not any(c["requestId"] == str(slow_rid) for c in state.get("checks", [])):
+                        assert not slow_task.done()
+                        await asyncio.sleep(.02)
+
+                await asyncio.wait_for(wait_check_started(), timeout=5)
+                assert not slow_task.done() and db.engine.pool.checkedout() == 0
+                listed = await http.post("/api/v1/job/list", json={"page": 1, "pageSize": 9})
+                assert listed.status_code == 200 and listed.json()["code"] == 0
+                async with db.transaction() as conn:
+                    assert await row(conn,
+                        "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                        id=slow_rid,
+                    ) is None
+                assert not slow_task.done()
+                slow_response = await slow_task
+                assert time.monotonic() - started >= 10
+                assert slow_response.status_code == 200
+                assert slow_response.json()["data"]["passed"] is False
 
                 rejected_rid = uuid4()
                 invalid = await submit("Needs detail", rejected_rid, locale="zh-TW")
@@ -707,15 +749,31 @@ def test_text_callback_real_io():
                     "code"
                 ] == 422
                 checked_rid = uuid4()
+                # Test-only short deadline: actual HTTP timeout leaves no record.
+                # Recover and retry the same request ID, now at the production deadline.
+                service.prompt_checker = PromptChecker(
+                    provider_origin, allow_loopback=True, client=provider_http, deadline_seconds=.08
+                )
+                timed_out = await submit("Retry timeout", checked_rid)
+                assert timed_out.status_code == 504 and timed_out.json()["code"] == 504
+                async with db.transaction() as conn:
+                    assert await row(conn,
+                        "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                        id=checked_rid,
+                    ) is None
+                state["checker_recovered"] = True
+                service.prompt_checker = PromptChecker(
+                    provider_origin, allow_loopback=True, client=provider_http
+                )
                 ok1, ok2 = await asyncio.gather(
-                    submit("Valid URDF", checked_rid, locale="zh-TW"),
-                    submit("Valid URDF", checked_rid, locale="zh-TW"),
+                    submit("Retry timeout", checked_rid, locale="zh-TW"),
+                    submit("Retry timeout", checked_rid, locale="zh-TW"),
                 )
                 assert ok1.status_code == ok2.status_code == 200
                 receipt = ok1.json()["data"]
                 assert receipt == ok2.json()["data"] and receipt["phase"] == "queued"
                 service.prompt_checker = None
-                assert (await submit("Valid URDF", checked_rid)).json()["data"] == receipt
+                assert (await submit("Retry timeout", checked_rid)).json()["data"] == receipt
                 assert (await submit("Mismatch", checked_rid)).json()["code"] == 409
                 assert (await submit("No checker configured")).status_code == 503
                 checked_id = UUID(receipt["jobId"])
@@ -737,7 +795,7 @@ def test_text_callback_real_io():
                 assert await tw.tick()
                 checked_payload = await payload_for(checked_id)
                 assert checked_payload["input"] == {
-                    "prompt": "Valid URDF",
+                    "prompt": "Retry timeout",
                     "options": {"format": "urdf"},
                 }
                 assert checked_payload["output"]["modelKey"].endswith("/robot.zip")

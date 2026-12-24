@@ -73,6 +73,7 @@ def run(env, *, v24=False):
             WORKSHOP_RENDER_V24_STRICT="1",
             WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST="1",
             WORKSHOP_V23_REQUIRE_RENDER_RETRY_TEST="1",
+            WORKSHOP_GLBCUT_E2E="1",
         )
 
     if (
@@ -129,8 +130,7 @@ def run(env, *, v24=False):
             tests = (
                 TESTS
                 + (V24_TESTS if v24 else ())
-                + (("tests/test_surface_cut_admin_audit_real.py",)
-                   if v24 and env.get("WORKSHOP_GLBCUT_E2E") == "1" else ())
+                + (("tests/test_surface_cut_admin_audit_real.py",) if v24 else ())
                 + (
                     ("tests/test_render_ingress_real.py",)
                     if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"

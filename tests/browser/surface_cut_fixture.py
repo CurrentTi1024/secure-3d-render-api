@@ -9,6 +9,9 @@ import json
 import os
 import socket
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -30,12 +33,13 @@ from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityA
 from workshop_api.v23_platform.metadata import create_metadata_router
 from workshop_api.v23_platform.surface_cut import create_surface_cut_router
 from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.v24_prompt_check import PromptChecker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from surface_cut_fixture_helpers import create_generated_box  # noqa: E402
 
 
-async def main():
+async def main(check_origin=None):
     assert os.environ.get("WORKSHOP_CUT_DISPOSABLE") == "1"
     dsn = os.environ["WORKSHOP_CUT_BROWSER_DSN"]
     endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
@@ -56,6 +60,11 @@ async def main():
             "VALUES(%s,%s,'Disposable cut browser team',ARRAY[%s],1)",
             (ws, team, member),
         )
+        if check_origin:
+            conn.execute(
+                "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24', "
+                "admission_open=true WHERE scope='text'"
+            )
     s3config = dict(
         endpoint=endpoint,
         access_key=os.environ["WORKSHOP_V23_TEST_S3_USER"],
@@ -83,7 +92,11 @@ async def main():
         return None
 
     identity = OfficialIdentityAdapter(db, verify)
-    generation = GenerationV23Service(db, store, text_enabled=False)
+    checker = PromptChecker(check_origin, allow_loopback=True) if check_origin else None
+    generation = GenerationV23Service(
+        db, store, text_enabled=bool(checker), text_callback_enabled=bool(checker),
+        prompt_check_required=bool(checker), prompt_checker=checker,
+    )
     with socket.socket() as api_socket:
         api_socket.bind(("127.0.0.1", 0))
         api_socket.listen()
@@ -100,7 +113,7 @@ async def main():
                 create_editor_router(db, identity, store, render, seven_views=True),
                 create_surface_cut_router(db, identity, store, render, enabled=True),
             ],
-            resources=(store, SyncClientResource(transport)),
+            resources=(store, SyncClientResource(transport), *([checker] if checker else [])),
         )
         source = trimesh.creation.box(extents=[.2,.1,.08]).export(file_type="glb")
         owner_headers = {"Authorization": "Bearer " + token}
@@ -130,12 +143,50 @@ async def main():
                    (lo[1]+hi[1])/2+(hi[1]-lo[1])/8, hi[2]+.005]
         with destination.open("x", encoding="utf-8") as output:
             json.dump({"disposable":True,"apiPort":api_port,"webPort":web_port,
-                       "token":admin,"team":str(ws),"asset":asset,"revision":revision,
+                       "token":admin,"memberToken":token,"team":str(ws),"asset":asset,"revision":revision,
                        "box":{"min": minimum,"max":maximum},
                        "expectedAdminNt":admin_nt}, output)
         await uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=api_port,
                                             log_level="warning")).serve(sockets=[api_socket])
 
 
+class SyntheticPromptHandler(BaseHTTPRequestHandler):
+    """Real private loopback HTTP checker for browser acceptance, never a deployed service."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        assert self.path == "/api/v1/generation/prompt-check"
+        assert self.headers.get("Authorization") is None and self.headers.get("Cookie") is None
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert {"requestId", "prompt"} <= set(body) <= {"requestId", "prompt", "locale"}
+        needs_revision = "needs detail" in body["prompt"].lower()
+        if needs_revision:
+            time.sleep(10)  # Genuine waiting state; no UI-side simulated progress.
+        raw = json.dumps({
+            "code": 0, "message": "Success", "data": {
+                "passed": not needs_revision,
+                "feedback": ["Describe the intended joint."] if needs_revision else [],
+            }
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    if os.getenv("WORKSHOP_PROMPT_BROWSER") == "1":
+        assert os.environ.get("WORKSHOP_CUT_DISPOSABLE") == "1"
+        with ThreadingHTTPServer(("127.0.0.1", 0), SyntheticPromptHandler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                asyncio.run(main(f"http://127.0.0.1:{server.server_port}"))
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+    else:
+        asyncio.run(main())
