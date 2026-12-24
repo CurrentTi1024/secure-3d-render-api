@@ -63,6 +63,7 @@ V24_TESTS = (
     "tests/test_v24_platform_stage4_e2e.py",
     "tests/test_v24_role_watermark_pg.py",
     "tests/test_surface_cut_contract.py",
+    "tests/test_surface_prism_v2_real.py",
 )
 
 

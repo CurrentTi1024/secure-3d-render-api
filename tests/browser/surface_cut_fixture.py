@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+import numpy as np
 import psycopg
 import trimesh
 import uvicorn
@@ -115,7 +116,34 @@ async def main(check_origin=None):
             ],
             resources=(store, SyncClientResource(transport), *([checker] if checker else [])),
         )
-        source = trimesh.creation.box(extents=[.2,.1,.08]).export(file_type="glb")
+        if os.getenv("WORKSHOP_CUT_BROWSER_PRISM") == "1":
+            mesh = trimesh.creation.box(extents=[0.2, 0.1, 0.08])
+            # Synthetic, visibly distinguishable panel faces: makes a shallow cut obvious
+            # even when the unrendered model interior is only a triangle shell.
+            palette = np.array(
+                [
+                    [100, 155, 210, 255],
+                    [55, 80, 120, 255],
+                    [180, 180, 184, 255],
+                    [214, 220, 227, 255],
+                    [92, 130, 174, 255],
+                    [160, 185, 208, 255],
+                ],
+                dtype=np.uint8,
+            )
+            axes = np.argmax(np.abs(mesh.face_normals), axis=1)
+            signs = (mesh.face_normals[np.arange(len(axes)), axes] < 0).astype(int)
+            colors = np.repeat(palette[axes * 2 + signs], 3, axis=0)
+            verts = mesh.vertices[mesh.faces].reshape(-1, 3)
+            mesh = trimesh.Trimesh(
+                vertices=verts,
+                faces=np.arange(len(verts)).reshape(-1, 3),
+                vertex_colors=colors,
+                process=False,
+            )
+            source = mesh.export(file_type="glb")
+        else:
+            source = trimesh.creation.box(extents=[0.2, 0.1, 0.08]).export(file_type="glb")
         owner_headers = {"Authorization": "Bearer " + token}
         asset = await create_generated_box(app, db, generation, store, render, source,
             owner_headers, name="Cut browser generated box")

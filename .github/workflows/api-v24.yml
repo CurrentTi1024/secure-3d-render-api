@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: 4203b0395da4cfd77d0b68c301ebdcf728cb8534
+          ref: d0718e3b1b7cdd03a90bab2205955af81e64bb3c
           path: .ci/render
           persist-credentials: false
       - uses: actions/setup-python@v5
