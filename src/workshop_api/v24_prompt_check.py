@@ -1,6 +1,7 @@
 """Private, bounded Text2CAD quality check transport (no generation admission)."""
 
 import asyncio
+import os
 import ssl
 from urllib.parse import urlsplit
 
@@ -32,6 +33,23 @@ LOCALES = frozenset(
     }
 )
 MAX_RESPONSE = 64 * 1024
+PROMPT_CHECK_DEADLINE_SECONDS = 300
+MAX_PROMPT_CHECK_DEADLINE_SECONDS = 900
+
+
+def configured_prompt_check_deadline():
+    raw = os.getenv("WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS", str(PROMPT_CHECK_DEADLINE_SECONDS))
+    if (
+        not raw.isascii()
+        or not raw.isdecimal()
+        or raw.startswith("0")
+        or len(raw) > 3
+        or not 1 <= int(raw) <= MAX_PROMPT_CHECK_DEADLINE_SECONDS
+    ):
+        raise ValueError(
+            "WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS must be an integer from 1 to 900."
+        )
+    return int(raw)
 
 
 def validate_verdict(data):
@@ -72,7 +90,7 @@ class PromptChecker:
         allow_compose_fixture=False,
         ca_file=None,
         client=None,
-        deadline_seconds=75,
+        deadline_seconds=PROMPT_CHECK_DEADLINE_SECONDS,
     ):
         p = urlsplit(origin)
         if (
@@ -90,14 +108,18 @@ class PromptChecker:
                 (allow_loopback and p.hostname in {"127.0.0.1", "localhost", "::1"})
                 or (allow_compose_fixture and p.hostname == "text-fixture" and p.port == 8080)
             )
-            or not 0 < deadline_seconds <= 75
+            or not 0 < deadline_seconds <= MAX_PROMPT_CHECK_DEADLINE_SECONDS
         ):
             raise ValueError("Invalid Text2CAD prompt-check private origin or deadline.")
         self.url = origin.rstrip("/") + "/api/v1/generation/prompt-check"
         self.deadline_seconds = deadline_seconds
         self._owned = client is None
         self.client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(75, connect=5, pool=1),
+            timeout=httpx.Timeout(
+                deadline_seconds,
+                connect=min(5, deadline_seconds),
+                pool=min(1, deadline_seconds),
+            ),
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
             trust_env=False,
             follow_redirects=False,

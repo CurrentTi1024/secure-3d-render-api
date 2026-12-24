@@ -366,3 +366,38 @@ def test_cancel_releases_quality_slot(monkeypatch):
         assert svc.prompt_check_slots.locked()
 
     asyncio.run(scenario())
+
+
+def test_prompt_check_default_five_minutes():
+    async def scenario():
+        from workshop_api.v24_prompt_check import PROMPT_CHECK_DEADLINE_SECONDS
+
+        checker = PromptChecker("https://private.invalid")
+        try:
+            assert PROMPT_CHECK_DEADLINE_SECONDS == checker.deadline_seconds == 300
+            assert checker.client.timeout.read == 300
+            assert checker.client.timeout.connect == 5
+            with pytest.raises(ValueError):
+                PromptChecker("https://private.invalid", deadline_seconds=901)
+        finally:
+            await checker.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("raw", ["", "0", "030", "901", "1.5", "abc", "-1", " 300", "9" * 1000])
+def test_prompt_check_invalid_deployment_timeout(monkeypatch, raw):
+    from workshop_api.v24_prompt_check import configured_prompt_check_deadline
+
+    monkeypatch.setenv("WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS", raw)
+    with pytest.raises(ValueError):
+        configured_prompt_check_deadline()
+
+
+def test_prompt_check_deployment_timeout_config(monkeypatch):
+    from workshop_api.v24_prompt_check import configured_prompt_check_deadline
+
+    monkeypatch.delenv("WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS", raising=False)
+    assert configured_prompt_check_deadline() == 300
+    monkeypatch.setenv("WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS", "420")
+    assert configured_prompt_check_deadline() == 420

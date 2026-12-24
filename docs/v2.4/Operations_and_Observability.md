@@ -56,7 +56,7 @@ The shared PG permit remains held for unknown granted compute. Aggregate replica
 snapshots using MAX (shared ledger), not SUM. Track source-scoped claim, BUSY, terminal
 callback and reconciliation outcomes; no request payloads, storage keys or IDs as
 metric labels. For safe recovery see the current Image2CAD and Text2CAD runbooks.
-Text Prompt Check has its own four-inflight limit, 75-second total deadline, and
+Text Prompt Check has its own four-inflight limit, 300-second total deadline, and
 no generation permit or PG connection while waiting. Instrument saturation,
 timeout and guidance rejection independently of generation queue metrics.
 

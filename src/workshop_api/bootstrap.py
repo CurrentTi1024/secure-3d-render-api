@@ -35,7 +35,7 @@ from .v24_generation_worker import (
     Image2CADCallbackProvider,
     Text2CADCallbackProvider,
 )
-from .v24_prompt_check import PromptChecker
+from .v24_prompt_check import PromptChecker, configured_prompt_check_deadline
 
 
 def required(name):
@@ -206,6 +206,7 @@ def create_app():
     prompt_checker = (
         PromptChecker(
             check_origin,
+            deadline_seconds=configured_prompt_check_deadline(),
             allow_loopback=local_test(),
             allow_compose_fixture=compose_fixture(),
             ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,

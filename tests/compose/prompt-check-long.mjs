@@ -19,27 +19,28 @@ try {
       await name.fill(`PromptContract-${seconds}`); await prompt.fill(input);
       let requests=0;
       p.on("request",r=>{ if(r.url().endsWith("/api/v1/job/text-create")) requests++; });
-      const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout:100_000});
+      const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout:390_000});
       const start=Date.now(); await submit.click();
       const checking=p.locator("[data-phase=checking]"); await checking.waitFor();
+      assert(await p.locator("[data-testid=prompt-check-no-refresh]").isVisible());
       assert(await submit.isDisabled());
       assert.notEqual(await p.locator(".prompt-check-bot").evaluate(e=>getComputedStyle(e).animationName),"none");
-      await p.waitForTimeout(55_000); assert(await checking.isVisible()); assert(await submit.isDisabled());
-      const result=await response; assert.equal(result.status(),seconds===60?200:504);
+      await p.waitForTimeout(280_000); assert(await checking.isVisible()); assert(await submit.isDisabled());
+      const result=await response; assert.equal(result.status(),seconds===295?200:504);
       const elapsed=Date.now()-start, body=await result.json();
       assert.equal(requests,1); assert(!body.data?.jobId);
       assert.equal(await prompt.inputValue(),input);
-      if(seconds===60){
-        assert(elapsed>=59_000 && elapsed<75_000); assert.equal(body.code,0); assert.equal(body.data.passed,false);
+      if(seconds===295){
+        assert(elapsed>=294_000 && elapsed<310_000); assert.equal(body.code,0); assert.equal(body.data.passed,false);
         await p.locator("[data-phase=rejected]").waitFor(); assert(await submit.isDisabled());
         await prompt.fill(input+" edited"); assert(await submit.isEnabled());
       } else {
-        assert(elapsed>=73_000 && elapsed<90_000); assert.equal(body.code,504);
+        assert(elapsed>=298_000 && elapsed<340_000); assert.equal(body.code,504);
         await p.waitForFunction(()=>!document.querySelector(".generation-panel fieldset")?.disabled);
         assert(await submit.isEnabled()); assert(p.url().includes("/generate/text"));
       }
       console.log(JSON.stringify({seconds,elapsed,code:body.code,requests,jobCreated:false,passed:true}));
     } finally { await p.close(); }
   };
-  await Promise.all([run(60),run(80)]);
+  await Promise.all([run(295),run(310)]);
 } finally { await browser.close(); }

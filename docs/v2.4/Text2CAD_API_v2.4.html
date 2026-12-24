@@ -33,7 +33,7 @@
 <h3 id="h45">1.5 初始资源与超时预算</h3>
 <table><thead><tr><th>项</th><th>初始约束</th></tr></thead><tbody>
 <tr><td>浏览器/execute JSON</td><td>≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后）</td></tr>
-<tr><td>Prompt Check</td><td>用户通常等待 10–60 秒；后端整体异步期限 75 秒（包含 connect/read），Gateway route ≥90 秒，前端 text-create 单独 100 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额</td></tr>
+<tr><td>Prompt Check</td><td>用户通常等待 10–60 秒；后端整体异步期限 300 秒（包含 connect/read），Gateway route ≥360 秒，前端 text-create 单独 390 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额</td></tr>
 <tr><td>execute ACK/callback/receipt JSON</td><td>≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时</td></tr>
 <tr><td>模型</td><td>新任务 32 MiB URDF ZIP，旧受理 GLB 兼容；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收</td></tr>
 <tr><td>视图</td><td>每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同</td></tr>
@@ -206,7 +206,7 @@
 <pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:true,&quot;feedback&quot;:[]}}</code></pre>
 <p>HTTP 200，品质需修改（正常结果，非错误）：</p>
 <pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:false,&quot;feedback&quot;:[&quot;請補充夾持物件尺寸與安裝介面。&quot;]}}</code></pre>
-<p><code>passed=true</code> 必须 feedback 空数组；<code>passed=false</code> 必须1..5条1..512字符的纯文字、可操作建议，不提供分数或未经用户确认自动改写。请求／响应严格 JSON，无未知字段、重复键、非法 Unicode，响应≤64KiB。检查只分析模型描述，<strong>不启动 CAD 生成，不占用 Worker 的生成配额，不创建 PG Job</strong>。固定私网服务自行控制模型 API Key 的实际并发，检查服务的短期 I/O 独立有界。真实服务通常10–60秒，平台候选整体期限75秒；错误、畸形回应或逾时均失败关闭（503/504/429等真实 HTTP 错误或明确非零业务 code），不得假称通过。</p>
+<p><code>passed=true</code> 必须 feedback 空数组；<code>passed=false</code> 必须1..5条1..512字符的纯文字、可操作建议，不提供分数或未经用户确认自动改写。请求／响应严格 JSON，无未知字段、重复键、非法 Unicode，响应≤64KiB。检查只分析模型描述，<strong>不启动 CAD 生成，不占用 Worker 的生成配额，不创建 PG Job</strong>。固定私网服务自行控制模型 API Key 的实际并发，检查服务的短期 I/O 独立有界。真实服务通常10–60秒，平台候选整体期限300秒；错误、畸形回应或逾时均失败关闭（503/504/429等真实 HTTP 错误或明确非零业务 code），不得假称通过。</p>
 <h2 id="h271">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 <table><thead><tr><th>ID</th><th>POST 路径</th><th>通道</th><th>作用</th></tr></thead><tbody>
 <tr><td>4.2.1</td><td>/api/v1/job/text-create</td><td>C</td><td>单次提交：先检查描述，品质通过才入队</td></tr>
@@ -252,7 +252,7 @@
   &quot;data&quot;: null
 }</code></pre>
 <p><strong>业务规则。</strong> 先验证身份、队伍、canonical name/prompt 和既有 requestId 收据。严格匹配已受理请求即返回原 Job 收据（即使 checker 暂不可用）；冲突409，不重复检查或创建任务。新请求释放 PG 连接后异步调用 B2，判定不通过时只返回反馈，无 generation_jobs、job_execute_log、assets 记录；错误或逾时失败关闭。若同一并发重放已经成功创建任务，优先返还已持久收据。品质通过后重新验证当前身份/队伍和 source admission，使用既有锁、唯一请求指纹及单次事务创建固定 URDF ZIP job、attempt、staging asset，分配九键，原子防重复。新任务私有资料记录最小品质检查证明（服务端检查时间／原文摘要／策略），不新增 PG 表，Worker execute 仅投影规范 prompt/options，固定 options.format=urdf。旧已受理 GLB 与原指纹、旧失败重试保持语义，不默默转 URDF；新检查通过的同 job 不变 prompt 可安全重试。停止新入口允许合法已持久收据重放，不允许新建。模型名系统 SINGLE- 前缀；prompt 不入日志、MinIO key 或直接执行。</p>
-<p><strong>前端交互。</strong> 保留一颗「提交生成」按钮；移除格式选项，等待期间小機器人追逐 CAD 方块、显示真实 10–60 秒提示（无假百分比），15秒后温和提示；拒绝品质时保留原文本并就地显示反馈，修改后以新 requestId 提交；未修改且回應不确定以同 requestId 重试。成功必须校验真实 jobId/attemptNo/phase 才转跳；等待区支持18语系、移动端和减少动态效果，路由/关闭页预警未确认提交。前端 text-create 100秒单独期限，Gateway ≥90秒；不能以客户端长等待替代后端限时。</p>
+<p><strong>前端交互。</strong> 保留一颗「提交生成」按钮；移除格式选项，等待期间小機器人追逐 CAD 方块、显示真实 10–60 秒提示（无假百分比），15秒后温和提示；拒绝品质时保留原文本并就地显示反馈，修改后以新 requestId 提交；未修改且回應不确定以同 requestId 重试。成功必须校验真实 jobId/attemptNo/phase 才转跳；等待区支持18语系、移动端和减少动态效果，路由/关闭页预警未确认提交。前端 text-create 390秒单独期限，Gateway ≥360秒；不能以客户端长等待替代后端限时。</p>
 <h3 id="h340">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。</p>
@@ -741,10 +741,10 @@
 </tbody></table>
 <h2 id="h982">7. 迁移与联合验收（冻结前）</h2>
 <h3 id="h983">7.1 版本与切换</h3>
-<p>保留必要的 legacy Text provider adapter 与历史数据相容；旧设计由 Git 历史提供。新增品质检查使用独立的 HTTP 容量，但新 Text 提交同时要求 <code>TEXT_CAD_PROTOCOL=callback_v24</code> 与已配置真实私网 <code>TEXT_CAD_PROMPT_CHECK_URL</code>，确保固定 URDF ZIP 和七张真实 PNG；缺失任一门槛、checker 不可用或协议仍为 receipt_v23，拒绝新 Text 提交，不可跳过质量检查。原已受理精确收据／历史重试按既有协议保留。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 75/90/100 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
+<p>保留必要的 legacy Text provider adapter 与历史数据相容；旧设计由 Git 历史提供。新增品质检查使用独立的 HTTP 容量，但新 Text 提交同时要求 <code>TEXT_CAD_PROTOCOL=callback_v24</code> 与已配置真实私网 <code>TEXT_CAD_PROMPT_CHECK_URL</code>，确保固定 URDF ZIP 和七张真实 PNG；缺失任一门槛、checker 不可用或协议仍为 receipt_v23，拒绝新 Text 提交，不可跳过质量检查。原已受理精确收据／历史重试按既有协议保留。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 300/360/390 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
 <h3 id="h986">7.2 必测矩阵</h3>
 <table><thead><tr><th>场景</th><th>验收</th></tr></thead><tbody>
-<tr><td>Prompt Check pass/needs revision/异常/超时10–60s／75+s、并发同 requestId、权限变更</td><td>仅通过建立固定 URDF Job；没有虚假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示</td></tr>
+<tr><td>Prompt Check pass/needs revision/异常/超时10–60s／300+s、并发同 requestId、权限变更</td><td>仅通过建立固定 URDF Job；没有虚假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示</td></tr>
 <tr><td>多 Worker/多 Text Pod、每个可并行多个任务，配置为2/4/其他</td><td>PG global+text active <strong>从不超发</strong>（合法降低上限仅 drain）；不按 pod=1 计数；同 worker 可处理多个 dispatch</td></tr>
 <tr><td>Image legacy/callback 与 Text legacy/callback 混合</td><td>所有来源在同 PG global rate 窗口计数，source各独立，无双重执行</td></tr>
 <tr><td>provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim</td><td>权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环</td></tr>

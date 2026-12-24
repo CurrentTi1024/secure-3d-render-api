@@ -1489,7 +1489,7 @@
           "Text2CAD"
         ],
         "summary": "Text2CAD 私网描述品质检查",
-        "description": "只检查描述，不生成，不预占 Job 生成配额；异步 HTTP 整体 75 秒候选期限。",
+        "description": "只检查描述，不生成，不预占 Job 生成配额；异步 HTTP 整体 300 秒候选期限。",
         "security": [],
         "requestBody": {
           "required": true,

@@ -22,4 +22,14 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 
 ## Prompt Check（V2.4 新增）
 
-新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，且新任務必須使用 TEXT_CAD_PROTOCOL=callback_v24；未配置、不可用或仍 receipt_v23 時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 75s、Gateway text-create route ≥90s、前端100s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。上游品質不符只回 code0 feedback，不建立 job。API 與前端同步發布、排空舊 Text 佇列後啟用；舊 GLB 受理資料保留原格式。正式聯調未完成不宣稱上線。
+新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，且新任務必須使用 TEXT_CAD_PROTOCOL=callback_v24；未配置、不可用或仍 receipt_v23 時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 300s、Gateway text-create route ≥360s、前端390s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。上游品質不符只回 code0 feedback，不建立 job。API 與前端同步發布、排空舊 Text 佇列後啟用；舊 GLB 受理資料保留原格式。正式聯調未完成不宣稱上線。
+
+### Prompt Check 超時環境變數（V2.4 現行）
+
+| 變數（秒） | 預設 | 可配置範圍 |
+|---|---:|---|
+| `WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS` | 300 | 1–900；API 單調硬期限，包含上游 connect/read |
+| `WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS` | API + 60 = 360 | 1–1200，至少 API + 30；僅 `POST /api/v1/job/text-create` |
+| `WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS` | Gateway + 30 = 390 | 1–1500，至少 Gateway + 15；Nginx runtime-config，無需重新建置 |
+
+在 Compose 的 `.env` 可只修改第一個值，另外兩個留空自動派生；`docker compose up -d --force-recreate api web` 讓更新值生效。公司 K8s 須同步變更 API/Web 環境變數及該路由外部 Ingress 等待設定，逐步排空現行請求再重啟。網站自行整合前端可使用 `VITE_WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS`（Vite build/dev fallback），正式 runtime config 優先。無全域放寬其他 route 的 HTTP deadline。等待中顯示不可重新整理或離開的提醒，並在瀏覽器 reload/close 前顯示原生離開確認，期間無 DB 連線或生成 permit 等待；超時仍 fail closed，不建立生成 job。
