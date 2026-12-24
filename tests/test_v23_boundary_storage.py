@@ -283,47 +283,65 @@ def test_actual_disposable_store():
 
 def test_timed_out_put_owns_stream_until_sdk_drains():
     import tempfile
-    import time
+    from threading import Event
 
     from workshop_api.object_store import S3Limits
 
+    entered, release, stored = Event(), Event(), Event()
+
     class SlowS3(FakeS3):
         def put_object(self, **kw):
-            # Caller receives timeout, closes original upload; executor must still read.
-            time.sleep(0.08)
-            return super().put_object(**kw)
+            # Prove the SDK owns the stream before forcing a timeout; otherwise
+            # overloaded CI may expire before the executor even enters the PUT.
+            entered.set()
+            assert release.wait(5), "Timed out waiting for test release"
+            result = super().put_object(**kw)
+            stored.set()
+            return result
 
     async def run():
         fake = SlowS3()
-        limits = S3Limits(
-            slots=1, operation_seconds=0.02, queue_seconds=0.1, shutdown_seconds=1
-        )
+        limits = S3Limits(slots=1, operation_seconds=1, queue_seconds=2, shutdown_seconds=3)
         store = V23ObjectStore(fake, bucket="test-bucket", limits=limits)
         key = "robotic_workshop/3d_workbench/T001/assets/test/timed/model.glb"
         value = b"late immutable test"
-        with tempfile.SpooledTemporaryFile(max_size=1) as upload:
-            upload.write(value)
-            upload.seek(0)
-            with pytest.raises(OSError):
-                await store.put_file(
-                    store.bucket,
-                    key,
-                    upload,
-                    "model/gltf-binary",
-                    hashlib.sha256(value).hexdigest(),
-                    len(value),
+        caller = None
+        try:
+            with tempfile.SpooledTemporaryFile(max_size=1) as upload:
+                upload.write(value)
+                upload.seek(0)
+                caller = asyncio.create_task(
+                    store.put_file(
+                        store.bucket,
+                        key,
+                        upload,
+                        "model/gltf-binary",
+                        hashlib.sha256(value).hexdigest(),
+                        len(value),
+                    )
                 )
-        await asyncio.sleep(0.12)
-        assert fake.objects[key][0] == value
-        # A late conditional object is not a published asset; same content readback is safe.
-        assert await store.verify(
-            store.bucket,
-            key,
-            hashlib.sha256(value).hexdigest(),
-            len(value),
-            "model/gltf-binary",
-        )
-        assert await store.aclose()
+                assert await asyncio.to_thread(entered.wait, 3)
+                with pytest.raises(OSError, match="not confirmed"):
+                    await caller
+            assert upload.closed
+            # SDK has not consumed the original; release only after caller timeout
+            # and original closure. Duplicated spool must survive until SDK drains.
+            release.set()
+            assert await asyncio.to_thread(stored.wait, 5)
+            assert fake.objects[key][0] == value
+            # Late conditional PUT is not a published asset. Exact readback is safe.
+            assert await store.verify(
+                store.bucket,
+                key,
+                hashlib.sha256(value).hexdigest(),
+                len(value),
+                "model/gltf-binary",
+            )
+        finally:
+            release.set()
+            if caller is not None:
+                await asyncio.gather(caller, return_exceptions=True)
+            assert await store.aclose()
 
     asyncio.run(run())
 
@@ -348,14 +366,16 @@ def test_composed_canonical_route_inventory_matches_current_contract():
         return set(spec["paths"])
 
     expected = {
-        p for p in (
-            paths("Image2CAD_API_v2.4.openapi.json")
-            | paths("Text2CAD_API_v2.4.openapi.json")
-        ) if p.startswith("/api/v1/job/")
+        p
+        for p in (
+            paths("Image2CAD_API_v2.4.openapi.json") | paths("Text2CAD_API_v2.4.openapi.json")
+        )
+        if p.startswith("/api/v1/job/")
     }
     expected |= paths("Workshop_Platform_API_v2.4.openapi.json") - {"/api/v1/system/ready"}
     expected |= {
-        p for p in paths("Render_Service_API_v2.4.openapi.json")
+        p
+        for p in paths("Render_Service_API_v2.4.openapi.json")
         if p.startswith("/api/v1/editor/")
     }
     expected |= paths("Surface_Cut_API.openapi.json")
@@ -414,6 +434,7 @@ def test_v23_static_glb_delivery_aligns_with_measured_display_source_budget():
 
 class _IdentityClockDB:
     """Test-only DB clock boundary for verifier failures before role resolution."""
+
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -452,7 +473,11 @@ def test_official_identity_deadline_and_cancellation_resistant_slot():
             return None
 
         adapter = OfficialIdentityAdapter(
-            _IdentityClockDB(), verifier, verify_timeout=0.02, queue_timeout=0.02, max_inflight=1
+            _IdentityClockDB(),
+            verifier,
+            verify_timeout=0.02,
+            queue_timeout=0.02,
+            max_inflight=1,
         )
 
         def request():
