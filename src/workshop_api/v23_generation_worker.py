@@ -103,6 +103,7 @@ class Image2CADProvider:
                     "Authorization",
                     "Cookie",
                     "X-Workspace-Id",
+                    "X-Expected-Workspace-Id",
                     "X-Workshop",
                     "Proxy-Authorization",
                 ):
