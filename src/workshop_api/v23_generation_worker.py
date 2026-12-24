@@ -333,7 +333,10 @@ class GenerationV23Worker:
             return {
                 "requestId": str(c["id"]),
                 "sourceType": "text",
-                "input": {key: c["input_payload"][key] for key in ("prompt", "options")},
+                "input": {
+                    "prompt": c["input_payload"]["prompt"],
+                    "options": c["input_payload"].get("options", {}),
+                },
                 "output": output,
             }
         input = {

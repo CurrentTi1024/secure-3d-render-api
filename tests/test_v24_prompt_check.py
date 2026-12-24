@@ -182,6 +182,7 @@ def fake_service(monkeypatch, checker):
         db,
         SimpleNamespace(bucket="test"),
         text_enabled=True,
+        text_callback_enabled=True,
         prompt_check_required=True,
         prompt_checker=checker,
     )
@@ -209,7 +210,10 @@ def fake_service(monkeypatch, checker):
 
     async def lock_source(_, source):
         assert source == "text"
-        return {"provider_protocol": "receipt_v23", "admission_open": True}
+        return {
+            "provider_protocol": "callback_v24" if svc.text_callback_enabled else "receipt_v23",
+            "admission_open": True,
+        }
 
     async def enqueue(c, scope, jid, number, rid, fingerprint, fmt, created, name):
         item = c.jobs[(scope.workspace_id, scope.actor, rid)]
@@ -256,6 +260,16 @@ def test_gate_no_db_connection_replay_and_legacy(monkeypatch):
         svc.prompt_checker = None
         assert await svc.create_text(sc, rid, "valid", "prompt", reauthorize=refresh) == result
         assert len(checker.calls) == 2
+        svc.prompt_checker = checker
+        svc.text_callback_enabled = False
+        with pytest.raises(HTTPException) as error:
+            await svc.create_text(sc, uuid4(), "valid", "new", reauthorize=refresh)
+        assert (
+            error.value.status_code == 503
+        )  # old receipt protocol cannot emit a new six-view job.
+        assert len(checker.calls) == 2
+        svc.text_callback_enabled = True
+        svc.prompt_checker = None
         for options, status in [(None, 503), ({"format": "glb"}, 422)]:
             with pytest.raises(HTTPException) as error:
                 await svc.create_text(

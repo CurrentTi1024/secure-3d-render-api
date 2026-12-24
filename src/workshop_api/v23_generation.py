@@ -523,7 +523,7 @@ class GenerationV23Service:
             if (
                 not self.text_enabled
                 or self.prompt_check_required
-                and self.prompt_checker is None
+                and (self.prompt_checker is None or not self.text_callback_enabled)
             ):
                 raise err(503, "Text generation is temporarily unavailable.")
             cfg = await self.lock_source_protocol(c, "text")
