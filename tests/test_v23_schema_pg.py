@@ -1007,3 +1007,41 @@ def test_surface_cut_intent_upgrade_from_v24_and_rollback_preserves_business_row
         assert conn.execute(
             "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
         ).fetchone() == (workspace,)
+
+
+def test_surface_cut_downgrade_refuses_active_cut_owned_write(dsn):
+    from test_v24_iso_schema_pg import _descriptors
+
+    from workshop_api.preview_views import ORTHOGONAL_VIEWS
+
+    alembic(dsn, "upgrade", "head")
+    model, keys, manifest = _descriptors(ORTHOGONAL_VIEWS)
+    asset, operation = uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(dsn) as conn:
+        workspace = conn.execute(
+            "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision) "
+            "VALUES ('CUT-ACTIVE','CUT-ACTIVE',0) RETURNING id"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO workshop.assets(id,workspace_id,created_by,name,source,kind,format,state,"
+            "bucket,model_key,preview_keys,file_manifest) "
+            "VALUES(%s,%s,'test','SINGLE-CUT','upload','single','glb','saved','bucket',%s,%s::jsonb,%s::jsonb)",
+            (asset, workspace, model, json.dumps(keys), json.dumps(manifest)),
+        )
+        conn.execute(
+            "INSERT INTO workshop.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,"
+            "state,previous_revision,previous_manifest,target_manifest,staging_map) "
+            "VALUES(%s,%s,%s,'test',%s,'writing',0,%s::jsonb,'{}',%s::jsonb)",
+            (operation, asset, uuid.uuid4(), "a"*64, json.dumps(manifest),
+             json.dumps({"operation":"surface-cut"})),
+        )
+    result = alembic(dsn, "downgrade", "0007_v24_role_watermark", ok=False)
+    assert result.returncode != 0
+    assert "Cannot downgrade while surface cut writes remain active" in result.stderr
+    with psycopg.connect(dsn) as conn:
+        conn.execute("UPDATE workshop.asset_write_ops SET state='failed',finished_at=clock_timestamp(),"
+                     "error_code='TEST',error_message='fixture drain' WHERE id=%s",(operation,))
+    alembic(dsn, "downgrade", "0007_v24_role_watermark")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT state FROM workshop.asset_write_ops WHERE id=%s",(operation,)).fetchone() == ("failed",)
+        assert conn.execute("SELECT id FROM workshop.assets WHERE id=%s",(asset,)).fetchone() == (asset,)

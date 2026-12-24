@@ -62,6 +62,6 @@ API 不跨 IO 鎖住 PG；不確定 commit-response 失敗不刪候選。Image W
 
 - WORKSHOP_SURFACE_EDIT 與 Render GLB_SURFACE_EDIT 預設 0，兩端 matching feature code 才能啟用。
 - 使用遷移角色執行 alembic upgrade head 到 0008。新增 API role SELECT/INSERT/UPDATE/DELETE、Image worker role SELECT/DELETE 到 workshop.surface_cut_intents；其餘授權不變。此 ephemeral 表不納入歷史業務 reconciliation，legacy cutover 報告的 migrationHeads 由部署方更新。
-- 降級先關閉兩端入口及 drain 所有 asset_write_ops；0008 downgrade 拒絕活躍 asset write，之後僅刪 ephemeral 表，已儲存模型不復原。
+- 降級先關閉兩端入口及 drain 所有 asset_write_ops；0008 downgrade 拒絕活躍 cut-owned asset write（其他舊 migration 防護保留），之後僅刪 ephemeral 表，已儲存模型不復原。
 - 正式啟用前需真實 Fab GLB corpus、資源/故障、目標 IAM/TLS/SSO/K8s，以及 native child 安全隔離（獨立容器、無 secret 掛載、唯讀、最小 capability、network deny 等）；不把相同 UID/RLIMIT 宣稱為完整安全邊界。
 - 現階段 73 cut contract cases（含 revoke/regrant、七視角嚴格 PNG、absolute ceiling、實際 loopback slow drip/no retry）通過。這不等於完整真實 E2E、密集模型或實體布林驗收；最後以實際完整測試紀錄為準。

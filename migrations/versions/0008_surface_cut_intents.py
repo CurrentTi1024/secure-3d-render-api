@@ -37,6 +37,7 @@ def downgrade():
     op.execute("LOCK TABLE workshop.asset_write_ops IN SHARE ROW EXCLUSIVE MODE")
     op.execute("""DO $$ BEGIN IF EXISTS(
         SELECT 1 FROM workshop.asset_write_ops WHERE finished_at IS NULL
-    ) THEN RAISE EXCEPTION 'Cannot downgrade while asset writes remain active';
+          AND staging_map->>'operation'='surface-cut'
+    ) THEN RAISE EXCEPTION 'Cannot downgrade while surface cut writes remain active';
     END IF; END $$""")
     op.execute("DROP TABLE workshop.surface_cut_intents RESTRICT")

@@ -477,7 +477,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                         "deps": jsonstr(current["assembly_dependencies"]),
                         "extras": jsonstr(current["extra_files"]),
                         "meta": jsonstr(current["dimensions"] or {}),
-                        "plan": jsonstr({"prefix": prefix}),
+                        "plan": jsonstr({"prefix": prefix, "operation": "surface-cut"}),
                         "owner": owner,
                     },
                 )
