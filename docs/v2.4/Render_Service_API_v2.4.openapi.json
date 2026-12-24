@@ -1470,7 +1470,35 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/editor/frame": {
@@ -1637,7 +1665,35 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/editor/save": {
@@ -1788,7 +1844,35 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/health": {
@@ -1948,7 +2032,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 100000
             },
             "minItems": 3,
@@ -2408,7 +2492,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2724,7 +2808,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2842,7 +2926,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3461,7 +3545,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3518,7 +3602,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3621,7 +3705,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3678,7 +3762,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,

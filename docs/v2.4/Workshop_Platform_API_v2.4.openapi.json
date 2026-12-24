@@ -135,8 +135,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/config/query": {
@@ -264,8 +295,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/config/upsert": {
@@ -388,8 +450,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/config/delete": {
@@ -503,8 +596,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/runtime/query": {
@@ -676,8 +800,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/runtime/update": {
@@ -810,8 +965,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/list": {
@@ -949,8 +1135,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/detail": {
@@ -1094,8 +1311,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/preview": {
@@ -1181,8 +1429,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/import": {
@@ -1297,8 +1576,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/rename": {
@@ -1412,8 +1722,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/asset/delete": {
@@ -1527,8 +1868,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/library/upload": {
@@ -1646,8 +2018,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/library/reference": {
@@ -1762,8 +2165,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/library/visibility": {
@@ -1880,8 +2314,39 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/system/ready": {

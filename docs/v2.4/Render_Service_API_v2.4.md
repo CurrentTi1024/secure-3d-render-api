@@ -444,3 +444,5 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 场景原始1,996,570 faces → 983,040显示，34.31MiB双源，4/4冷warmup 6.66–7.32s；各pod无OOM，真实容器停止并清理。cgroup peak最高1024.0MiB、process RSS峰837.36MiB，**1GiB触限无余量，不可作为生产安全配置**。2RPS有3个503（记录不含message/headers，不将其全部断言为busy subtype）。与旧同场景基线（1 RPS p95 1509ms、2 RPS 152/180）比较本次更少503，但只是一场有限短测，非长期SLA。建议申请1CPU保证与2GiB内存并于目标环境测量峰值/并发；2GiB主要增加headroom，未在同G5场景实测前不能宣称速度提升。
 
 实际native fault probe：dense工作注入50ms compute timeout / 200ms stall budget，约346ms返回HTTP503“Render compute timed out”，无asset-integrity标志；native仍执行时readiness503、新admission503，随后真实llvmpipe恢复，OOMKilled=false。没有在此次故障探针实测客户断线（已有unit cancellation tests），K8s supervisor真实重启仍需G6。以上是本机G1–G5有限证据，不虚构正式上游和生产结果。
+
+**V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
