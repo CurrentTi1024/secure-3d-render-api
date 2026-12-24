@@ -98,3 +98,13 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 2. 逐一確認 API、Render、兩 Worker readiness、正式 gateway 的圖片/影片代理，以及獨立 callback 私有 ingress；CIDR 最小權限、Image/Text 不重疊，禁止公網或給瀏覽器 callback/模型金鑰。注意 API readiness 只證明平台與 PG 協定設定就緒，不能當成上游 AI 或模型容量已正常的證明。
 3. 先做一筆合成照片分割、一筆合成影片（跨不同 Pod 的 session/revision）、一筆 Text 品質拒絕、一筆通過並生成 URDF；再測負載、BUSY、重複回呼與 Pod 停機後 receipt 恢復；七張 PNG、GLB/URDF 與 SHA/bytes 必須對上指定的 MinIO keys。連線失敗不自動釋放未確認的執行；正式驗收由實際服務提供可稽核證據。
 4. 真實服務的完整接口與時序以 Image2CAD_API_v2.4.md、Text2CAD_API_v2.4.md 及對應 OpenAPI JSON 為準。不得將 Mock 的 60s 或合成小模型測速當作真實生成 SLA。尚待提供實際公司測試端點、簽核的 ingress/憑證、模型輸出與容量資料。
+
+
+## 2026-12-25：Prompt Check 五分鐘可配置期限
+
+- API 預設 300s；指定 `job/text-create` Gateway 預設 360s；前端 runtime 預設 390s。三個環境變數各自可配置，後兩者留空自動派生 API+60、Gateway+30；依範圍及先後關係 fail closed。普通 route 180s 不變；API 啟動時限制 1–900s，API 關機 drain 預設 420s。
+- FE 59/59 單測，TypeScript、build、Text 品質/手機桌面介面與 18 實際瀏覽器語系通過；等待文字與 beforeunload 提醒僅檢查中有效。Nginx 實際啟動驗證 300/360/390、改 420 自動派生 420/480/510，以及錯誤順序拒絕啟動和私有路由仍不可達。
+- 第一次 295s/310s 故障注入：API 實際 295.058s HTTP200 與 300.041s HTTP504，但 Windows fixture-only LAN relay 固定 180s 導致 Nginx 499。修正 relay 讀已證實為合成站的 public runtime UI timeout+15s，最少180s、最多1515s，32 連線限制維持。這不是正式部署代理。
+- 第二次以真實 Chromium→修正 relay→Nginx→API→延遲合成 provider：295 秒指令 **295.489s HTTP200 code0**（品質不通過），310秒指令 **300.260s HTTP504 code504**，兩筆各只送一次且未建立 Job；描述保留、動畫持續、按鈕正確開關。 mock latency 不代表正式 AI 時間。
+- 修正後完整三倉瀏覽器 13/13 流程、93 同源 POST、24 額外 HTTP 檢查、23.401 秒，零 JS 錯誤或原始模型外洩。完整 API gate 311/311，173.53 秒，零失敗/跳過，隔離 PG/MinIO/VTK OOM=false；local/company Compose 模板均通過。
+- 先前提供的使用者合成測試站保持不動，兩組驗證資源皆已清理。公司正式外部 Ingress 仍需依配置同步等待與 drain。
