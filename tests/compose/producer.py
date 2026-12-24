@@ -437,7 +437,11 @@ def make_app(scope):
                 return JSONResponse(
                     failure(503, "Synthetic checker unavailable."), status_code=503
                 )
-            if body["prompt"].startswith("Slow"):
+            if body["prompt"].startswith("Slow60 "):
+                await asyncio.sleep(60)
+            elif body["prompt"].startswith("Slow80 "):
+                await asyncio.sleep(80)
+            elif body["prompt"].startswith("Slow"):
                 await asyncio.sleep(10)
             else:
                 await asyncio.sleep(1.5)
