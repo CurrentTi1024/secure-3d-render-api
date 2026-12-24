@@ -981,7 +981,7 @@ flowchart LR
 
 ## 7. 迁移与联合验收（冻结前）
 ### 7.1 版本与切换
-保留 V2.3 文档和 legacy Text provider adapter。新增品质检查独立于 callback 协议：上线前配置 `TEXT_CAD_PROMPT_CHECK_URL` 为私网验证后的固定 origin，缺失或 checker 不可用必须拒绝新 Text 提交，不可跳过质量检查；有效既有受理收据和历史重试不受破坏。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 75/90/100 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
+保留 V2.3 文档和 legacy Text provider adapter。新增品质检查使用独立的 HTTP 容量，但新 Text 提交同时要求 `TEXT_CAD_PROTOCOL=callback_v24` 与已配置真实私网 `TEXT_CAD_PROMPT_CHECK_URL`，确保固定 URDF ZIP 和七张真实 PNG；缺失任一门槛、checker 不可用或协议仍为 receipt_v23，拒绝新 Text 提交，不可跳过质量检查。原已受理精确收据／历史重试按既有协议保留。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 75/90/100 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
 
 ### 7.2 必测矩阵
 | 场景 | 验收 |
