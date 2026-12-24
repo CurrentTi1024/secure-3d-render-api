@@ -21,13 +21,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from test_v23_generation_pg import attempt, due_now, glb, png, seed
 
+from workshop_api.app import create_v23_app, identity_dependency
 from workshop_api.db import V23Database
-from workshop_api.v23_app import create_v23_app, identity_dependency
-from workshop_api.v23_generation import GenerationV23Service, row
-from workshop_api.v23_generation_routes import generation_v23_router
-from workshop_api.v23_generation_worker import GenerationV23Worker, Image2CADProvider
-from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.generation_routes import generation_v23_router
+from workshop_api.generation_service import GenerationV23Service, row
+from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.receipt_worker import GenerationV23Worker, Image2CADProvider
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV = (
@@ -324,7 +324,7 @@ def test_real_worker_http_and_storage():
                 assert len(state["ledgers"]) == 3
                 # Run the documented read-only monitoring queries against the actual
                 # current schema with populated job/attempt/asset states.
-                runbook = (ROOT / "docs/v2.3/operations-observability.md").read_text(encoding="utf-8")
+                runbook = (ROOT / "docs/v2.4/Operations_and_Observability.md").read_text(encoding="utf-8")
                 sql_block = runbook.split("```sql\n", 1)[1].split("```", 1)[0]
                 queries = [q.strip() for q in sql_block.split(";") if q.strip()]
                 assert len(queries) == 3

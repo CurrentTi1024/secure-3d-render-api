@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
 from workshop_api import v24_upload_boundary as boundary
-from workshop_api.v23_app import create_v23_app
+from workshop_api.app import create_v23_app
 
 
 class DB:

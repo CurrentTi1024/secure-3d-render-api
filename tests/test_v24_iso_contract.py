@@ -11,13 +11,13 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 
+from workshop_api.generation_service import make_summary
+from workshop_api.platform.editor import _views, _write_set
+from workshop_api.platform.metadata import Preview, _metadata
 from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import RenderRobotUploadValidator
-from workshop_api.v23_generation import make_summary
-from workshop_api.v23_platform.editor import _views, _write_set
-from workshop_api.v23_platform.metadata import Preview, _metadata
 
 
 def manifests(names):
@@ -173,7 +173,7 @@ def test_private_preview_uses_canonical_render_wire_contract():
 def test_legacy_iso_preview_404_before_object_read():
     from contextlib import asynccontextmanager
 
-    from workshop_api.v23_generation import GenerationV23Service
+    from workshop_api.generation_service import GenerationV23Service
 
     class DB:
         @asynccontextmanager

@@ -2,8 +2,10 @@
 
 设计原则：最小必要设计，生产级可靠性。按阶段推进；设计先行、审查落实、代码/测试证据与生产发布门槛分别记录。不凭测试数量宣称没有潜在缺陷。最终仅对经验证范围合并 main；正式部署另须环境验收。
 
+**最新狀態（2026-12-24）**：三倉 V2.4 已推送 main 並通過遠端 CI；API 5c4644e、Render 4370415、Frontend 31570cc。本機完整 API 290/290 通過。以下階段記錄為歷史驗收證據，不是未合併的最新狀態；正式 SSO、生成服務及目標環境仍待聯調。後續變更使用獨立分支交由使用者合併。
+
 ## 1. Image2CAD
-- [x] 保留 V2.3，提供完整 V2.4 MD、离线 HTML、OpenAPI。
+- [x] 维护唯一现行 V2.4 MD、离线 HTML、OpenAPI；旧设计由 Git 历史提供。
 - [x] 架构与资深后端五轮实质联合审查，逐项修订；见 review.md。
 - [x] OpenAPI 14 POST / 40 schemas / 46 examples / 10 negative cases，摘要与对象键验证通过。
 - [x] API：九表扩展 migration、共享 PG 配额/窗口、源/工作负载身份、dispatch/claim/callback、幂等、恢复、fail-closed、真实七视角、历史兼容。
@@ -47,9 +49,9 @@
 
 ## V2.4 增量：Prompt Check 和三倉獨立契約加固
 - [x] 固定 URDF／一鍵品質檢查契約、跑步機器人動效示意、OpenAPI 機器驗證。
-- [ ] Backend 75秒品質檢查、冪等／權限／逾時／無DB連線等待／新 URDF，Frontend100秒與18語系、Demo。正式 checker 缺失禁止新提交。
-- [ ] 獨立三倉 Review 確定性缺陷修復與完整實際驗收；GLB裁切獨立 feature 合併前驗證，實體挖空研究不開放。
-- [ ] 主分支最終CI及SHA核實。
+- [x] Backend 75秒品質檢查、冪等／權限／逾時／無DB連線等待／新 URDF，Frontend100秒與18語系、Demo。正式 checker 缺失禁止新提交。
+- [x] 獨立三倉 Review 確定性缺陷修復與完整實際驗收；GLB裁切獨立 feature 合併前驗證，實體挖空研究不開放。
+- [x] 主分支最終CI及SHA核實。
 
 ## 2026-12-24 最終整合驗收
 

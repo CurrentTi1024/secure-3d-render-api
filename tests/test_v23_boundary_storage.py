@@ -12,8 +12,8 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from workshop_api.v23_app import create_v23_app
-from workshop_api.v23_storage import V23ObjectStore
+from workshop_api.app import create_v23_app
+from workshop_api.object_store import V23ObjectStore
 
 
 class DB:
@@ -257,7 +257,7 @@ def test_actual_disposable_store():
     from urllib.parse import urlsplit
     from uuid import uuid4
 
-    from workshop_api.v23_storage import S3Limits, sdk_client
+    from workshop_api.object_store import S3Limits, sdk_client
 
     endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
     assert urlsplit(endpoint).hostname in ("127.0.0.1", "::1", "localhost")
@@ -285,7 +285,7 @@ def test_timed_out_put_owns_stream_until_sdk_drains():
     import tempfile
     import time
 
-    from workshop_api.v23_storage import S3Limits
+    from workshop_api.object_store import S3Limits
 
     class SlowS3(FakeS3):
         def put_object(self, **kw):
@@ -328,27 +328,37 @@ def test_timed_out_put_owns_stream_until_sdk_drains():
     asyncio.run(run())
 
 
-def test_composed_canonical_route_inventory_matches_frozen_contract():
-    import csv
+def test_composed_canonical_route_inventory_matches_current_contract():
     import json
     from pathlib import Path
 
-    from workshop_api.v23_app import identity_dependency
-    from workshop_api.v23_generation import GenerationV23Service
-    from workshop_api.v23_generation_routes import generation_v23_router
-    from workshop_api.v23_platform.editor import create_editor_router
-    from workshop_api.v23_platform.identity import OfficialIdentityAdapter
-    from workshop_api.v23_platform.metadata import create_metadata_router
+    from workshop_api.app import identity_dependency
+    from workshop_api.generation_routes import generation_v23_router
+    from workshop_api.generation_service import GenerationV23Service
+    from workshop_api.platform.editor import create_editor_router
+    from workshop_api.platform.identity import OfficialIdentityAdapter
+    from workshop_api.platform.metadata import create_metadata_router
+    from workshop_api.platform.surface_cut import create_surface_cut_router
+    from workshop_api.v24_callback import create_callback_router
 
-    docs = Path(__file__).resolve().parents[1] / "docs" / "v2.3"
-    spec = json.loads((docs / "Image2CAD_API_v2.3.openapi.json").read_text(encoding="utf-8"))
-    assert len(spec["paths"]) == 14
-    expected = {p for p in spec["paths"] if "/job/" in p}
-    assert len(expected) == 6
-    with (docs / "workshop-platform-routes-v2.3.csv").open(encoding="utf-8", newline="") as f:
-        matrix = list(csv.DictReader(f))
-    assert len(matrix) == 19 and all(row["method"] == "POST" for row in matrix)
-    expected.update(row["path"] for row in matrix)
+    docs = Path(__file__).resolve().parents[1] / "docs" / "v2.4"
+
+    def paths(name):
+        spec = json.loads((docs / name).read_text(encoding="utf-8"))
+        return set(spec["paths"])
+
+    expected = {
+        p for p in (
+            paths("Image2CAD_API_v2.4.openapi.json")
+            | paths("Text2CAD_API_v2.4.openapi.json")
+        ) if p.startswith("/api/v1/job/")
+    }
+    expected |= paths("Workshop_Platform_API_v2.4.openapi.json") - {"/api/v1/system/ready"}
+    expected |= {
+        p for p in paths("Render_Service_API_v2.4.openapi.json")
+        if p.startswith("/api/v1/editor/")
+    }
+    expected |= paths("Surface_Cut_API.openapi.json")
     db = DB()
     identity = OfficialIdentityAdapter(db, None)
     storage = SimpleNamespace(bucket="test-bucket")
@@ -361,14 +371,15 @@ def test_composed_canonical_route_inventory_matches_frozen_contract():
             generation_v23_router(generation, identity_dependency(identity)),
             create_metadata_router(db, identity, storage),
             create_editor_router(db, identity, storage, SimpleNamespace()),
+            create_surface_cut_router(db, identity, storage, SimpleNamespace()),
+            create_callback_router(generation),
         ],
     )
-    # FastAPI newer versions keep included routers nested; OpenAPI flattens the actual
-    # registered public endpoints (private readiness route is intentionally excluded).
-    public = app.openapi()["paths"]
-    assert len(public) == len(expected) == 25
-    assert set(public) == expected
-    assert all(set(methods) == {"post"} for methods in public.values())
+    # Schema inventory includes callback; ingress/middleware must keep it private.
+    routes = app.openapi()["paths"]
+    assert len(routes) == len(expected) == 30
+    assert set(routes) == expected
+    assert all(set(methods) == {"post"} for methods in routes.values())
 
 
 def test_v23_static_glb_delivery_aligns_with_measured_display_source_budget():
@@ -421,7 +432,7 @@ def test_official_identity_deadline_and_cancellation_resistant_slot():
 
     from fastapi import HTTPException, Request
 
-    from workshop_api.v23_platform.identity import OfficialIdentityAdapter
+    from workshop_api.platform.identity import OfficialIdentityAdapter
 
     async def exercise():
         release = asyncio.Event()
@@ -472,7 +483,7 @@ def test_official_identity_network_failure_is_sanitized():
     import httpx
     from fastapi import HTTPException, Request
 
-    from workshop_api.v23_platform.identity import OfficialIdentityAdapter
+    from workshop_api.platform.identity import OfficialIdentityAdapter
 
     async def broken(_token):
         raise httpx.ConnectError("private upstream diagnostic")
@@ -491,7 +502,7 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
     from fastapi import APIRouter, HTTPException
     from fastapi.testclient import TestClient
 
-    from workshop_api.v23_app import create_v23_app
+    from workshop_api.app import create_v23_app
 
     class Database:
         async def check_schema(self):

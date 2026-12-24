@@ -25,7 +25,7 @@ from workshop_api.db import (
     V23_WORKER_PROFILE,
     V23Database,
 )
-from workshop_api.v23_preflight import CHECKS, PHASE_ONE_TABLES
+from workshop_api.preflight import CHECKS, PHASE_ONE_TABLES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -526,7 +526,7 @@ def test_retired_creation_prefix_validation(dsn):
 
 
 def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
-    from workshop_api.v23_roster_sync import (
+    from workshop_api.roster_sync import (
         RosterSnapshot,
         audit_official_admin_observation,
         sync_verified_roster,
@@ -632,7 +632,7 @@ def test_historical_phase_one_empty_forward_upgrade(dsn):
         assert _phase_one_snapshot(conn) == before
 
     async def scenario():
-        from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+        from workshop_api.preflight import assert_legacy_cutover, legacy_inventory
 
         db = V23Database(dsn, allow_local_plaintext=True)
         try:
@@ -716,7 +716,7 @@ def test_historical_phase_one_populated_forward_preserves_every_row(dsn):
 
 
 def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, tmp_path):
-    from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+    from workshop_api.preflight import assert_legacy_cutover, legacy_inventory
 
     alembic(dsn, "upgrade", "head")
     report_path = tmp_path / "synthetic-reconciliation.json"
@@ -812,7 +812,7 @@ def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, t
 
 
 def test_legacy_preflight_modified_runtime_seed_is_not_empty(dsn):
-    from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+    from workshop_api.preflight import assert_legacy_cutover, legacy_inventory
 
     alembic(dsn, "upgrade", "head")
     with psycopg.connect(dsn) as conn:
@@ -862,7 +862,7 @@ def test_forward_guard_upgrade_from_original_rc_only_stamp(dsn):
 
 
 def test_legacy_inventory_least_privilege_guard_only(dsn):
-    from workshop_api.v23_preflight import assert_legacy_cutover, legacy_inventory
+    from workshop_api.preflight import assert_legacy_cutover, legacy_inventory
 
     alembic(dsn, "upgrade", "head")
     role = f"test_bridge_reader_{uuid.uuid4().hex}"
@@ -1045,3 +1045,12 @@ def test_surface_cut_downgrade_refuses_active_cut_owned_write(dsn):
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT state FROM workshop.asset_write_ops WHERE id=%s",(operation,)).fetchone() == ("failed",)
         assert conn.execute("SELECT id FROM workshop.assets WHERE id=%s",(asset,)).fetchone() == (asset,)
+
+
+def test_current_constraint_smoke_sql(dsn):
+    alembic(dsn, "upgrade", "head")
+    statement = (ROOT / "tests/fixtures/postgresql-constraints.sql").read_text(
+        encoding="utf-8"
+    )
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(statement)

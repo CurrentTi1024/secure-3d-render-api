@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from workshop_api.v23_platform.editor import Frame, _check_frame_input, _scene_check
+from workshop_api.platform.editor import Frame, _check_frame_input, _scene_check
 
 
 def frame(**changes):

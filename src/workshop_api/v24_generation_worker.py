@@ -8,10 +8,10 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
+from .generation_input import digest, strict_json
+from .generation_service import jsonstr, row, run
 from .generation_worker import InvalidDelivery
-from .v23_generation import jsonstr, row, run
-from .v23_generation_input import digest, strict_json
-from .v23_generation_worker import GenerationV23Worker, Image2CADProvider, ProviderUnavailable
+from .receipt_worker import GenerationV23Worker, Image2CADProvider, ProviderUnavailable
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
 LOG = logging.getLogger(__name__)

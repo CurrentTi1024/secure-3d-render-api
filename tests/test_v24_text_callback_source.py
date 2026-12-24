@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from starlette.datastructures import Headers
 
 from workshop_api import v24_callback, v24_reconcile
-from workshop_api.v23_app import V23Boundary
+from workshop_api.app import V23Boundary
 from workshop_api.v24_callback import CallbackNetwork, validate_event
 
 

@@ -18,9 +18,9 @@ from PIL import Image
 from sqlalchemy import text
 
 from workshop_api.db import V23Database
-from workshop_api.v23_generation import GenerationV23Service, ObjectData, Scope, row, run
-from workshop_api.v23_generation_routes import generation_v23_router
-from workshop_api.v23_generation_worker import GenerationV23Worker, ProviderUnavailable
+from workshop_api.generation_routes import generation_v23_router
+from workshop_api.generation_service import GenerationV23Service, ObjectData, Scope, row, run
+from workshop_api.receipt_worker import GenerationV23Worker, ProviderUnavailable
 
 DSN = os.environ.get("WORKSHOP_V23_GENERATION_TEST_DSN")
 pytestmark = pytest.mark.skipif(
@@ -317,7 +317,7 @@ def test_real_pg_http_generation_lifecycle():
                 async def revoked():
                     return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)
 
-                from workshop_api.v23_roster_sync import audit_official_admin_observation
+                from workshop_api.roster_sync import audit_official_admin_observation
 
                 async with db.transaction() as c:
                     _, grant_id = await audit_official_admin_observation(c, "NT-admin", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
@@ -403,7 +403,7 @@ def test_real_pg_admin_generation_delegation():
     async def scenario():
         from uuid import UUID
 
-        from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
+        from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
 
         db = V23Database(DSN, allow_local_plaintext=True)
         teams = [uuid4(), uuid4()]
@@ -637,8 +637,8 @@ def test_orphan_upload_gc_never_touches_current_or_future_fence():
     async def scenario():
         from datetime import datetime, timedelta, timezone
 
-        from workshop_api.v23_generation import prefix
-        from workshop_api.v23_generation_input import validate_metadata
+        from workshop_api.generation_input import validate_metadata
+        from workshop_api.generation_service import prefix
 
         db = V23Database(DSN, allow_local_plaintext=True)
         team = uuid4()
@@ -756,7 +756,7 @@ def test_confirmed_failed_delivery_gc_exact_keys():
 
 
 def test_http_image_provider_contract_paths_and_envelope():
-    from workshop_api.v23_generation_worker import Image2CADProvider, ProviderUnavailable
+    from workshop_api.receipt_worker import Image2CADProvider, ProviderUnavailable
 
     async def scenario():
         rid = str(uuid4())
@@ -794,7 +794,7 @@ def test_http_image_provider_contract_paths_and_envelope():
 
 
 def test_provider_rejects_huge_progress_slow_drip_and_injected_credentials():
-    from workshop_api.v23_generation_worker import Claim, Image2CADProvider
+    from workshop_api.receipt_worker import Claim, Image2CADProvider
 
     rid = uuid4()
     claim = Claim({"id": rid, "fence": 1}, 240, 30, 30)
@@ -850,7 +850,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
     The 60-second rate window is advanced by changing test admission timestamps,
     not a claim about measured production AI completion throughput.
     """
-    from workshop_api.v23_generation_input import validate_metadata
+    from workshop_api.generation_input import validate_metadata
 
     async def scenario():
         db = V23Database(DSN, allow_local_plaintext=True)
@@ -1114,7 +1114,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
 
 
 def test_v24_closed_admission_and_mixed_callback_text_rate():
-    from workshop_api.v23_generation_input import validate_metadata
+    from workshop_api.generation_input import validate_metadata
     from workshop_api.v24_generation_worker import GenerationV24Worker
 
     async def scenario():

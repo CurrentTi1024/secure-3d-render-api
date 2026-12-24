@@ -1,4 +1,4 @@
-# Workshop V2.3 production operations and observability
+# Workshop V2.4 production operations and observability
 
 This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, authorization, team names, source filenames, geometry, prompts or model storage keys in telemetry.
 
@@ -49,3 +49,19 @@ GROUP BY j.source_type;
 Use a dedicated monitoring database role with bounded query timeout; never let monitors alter queue state or application data. Monitor global/source permit configured values alongside live usage; PG transaction/connection-pool timeout and saturation, unknown submission age against runtime policy, input expiration/candidate cleanup errors, asset verification lag, worker restarts. Compare provider known duration (2–6 minutes is user planning assumption) with actual receipt timing; provider outage does not authorize permit release. The current 4 Pods × (API+two Worker pools) must fit corporate PG connection budget plus rollout surge. Alert on sustained queue age above agreed capacity, not on one ordinary six-minute task.
 
 Local TLS/HTTP synthetic integration and four-Pod render benchmark are documented separately. Actual central dashboards, enterprise alert routing, production ingress access-log policy, company PG roles and retention are release gates. No extra queue technology or observability service is required in the seven-AP architecture.
+
+## Callback mode and Prompt Check
+
+The shared PG permit remains held for unknown granted compute. Aggregate replica
+snapshots using MAX (shared ledger), not SUM. Track source-scoped claim, BUSY, terminal
+callback and reconciliation outcomes; no request payloads, storage keys or IDs as
+metric labels. For safe recovery see the current Image2CAD and Text2CAD runbooks.
+Text Prompt Check has its own four-inflight limit, 75-second total deadline, and
+no generation permit or PG connection while waiting. Instrument saturation,
+timeout and guidance rejection independently of generation queue metrics.
+
+A historical synthetic database benchmark (2026-12-23, PG16, 1CPU/512MiB,
+100,010 attempts, 10 active) measured a filtered active/window row query at
+0.074ms vs 55.882ms full aggregation. Those timings do **not** represent the
+current durable dispatch-window algorithm, or production RPS. Verify current
+query plans, row widths, locks and pool limits with the real deployment corpus.

@@ -10,8 +10,8 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from workshop_api import v23_generation as generation
-from workshop_api.v23_generation import GenerationV23Service, Scope
+from workshop_api import generation_service as generation
+from workshop_api.generation_service import GenerationV23Service, Scope
 from workshop_api.v24_prompt_check import PromptChecker, validate_verdict
 
 

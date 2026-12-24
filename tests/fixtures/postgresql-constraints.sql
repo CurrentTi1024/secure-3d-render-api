@@ -3,7 +3,7 @@ SET LOCAL search_path=workshop,pg_catalog;
 CREATE TEMP TABLE assertions(name text primary key);
 CREATE FUNCTION pg_temp.assert_true(n text, ok boolean) RETURNS void LANGUAGE plpgsql AS $$BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL %',n; END IF; INSERT INTO assertions VALUES(n); END$$;
 CREATE FUNCTION pg_temp.reject(n text, stmt text) RETURNS void LANGUAGE plpgsql AS $$BEGIN BEGIN EXECUTE stmt; RAISE EXCEPTION 'FAIL accepted %',n; EXCEPTION WHEN check_violation OR unique_violation OR foreign_key_violation OR not_null_violation THEN INSERT INTO assertions VALUES(n); END; END$$;
-SELECT pg_temp.assert_true('9 tables', (SELECT count(*)=9 FROM information_schema.tables WHERE table_schema='workshop' AND table_type='BASE TABLE'));
+SELECT pg_temp.assert_true('10 tables', (SELECT count(*)=10 FROM information_schema.tables WHERE table_schema='workshop' AND table_type='BASE TABLE'));
 SELECT pg_temp.assert_true('safe key',safe_key('robotic_workshop/3d_workbench/T001/2026/12/23/assets/a/model.glb'));
 SELECT pg_temp.assert_true('reject traversal',NOT safe_key('x/../secret'));
 SELECT pg_temp.assert_true('reject empty key',NOT safe_key(''));

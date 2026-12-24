@@ -11,14 +11,14 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from workshop_api.v23_generation import GenerationV23Service, Scope
-from workshop_api.v23_platform.identity import (
+from workshop_api.generation_service import GenerationV23Service, Scope
+from workshop_api.platform.identity import (
     OfficialClaims,
     OfficialIdentityAdapter,
     fresh_identity,
     recheck_workspace,
 )
-from workshop_api.v23_platform.metadata import create_metadata_router
+from workshop_api.platform.metadata import create_metadata_router
 
 
 class Result:

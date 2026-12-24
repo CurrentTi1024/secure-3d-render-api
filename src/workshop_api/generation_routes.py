@@ -10,8 +10,8 @@ from python_multipart.exceptions import MultipartParseError
 from sqlalchemy.exc import DBAPIError
 from starlette.requests import ClientDisconnect
 
-from .v23_generation import PHASES, VIEWS, GenerationV23Service, Scope
-from .v23_generation_input import MultipartInput, strict_json, strict_uuid
+from .generation_input import MultipartInput, strict_json, strict_uuid
+from .generation_service import PHASES, VIEWS, GenerationV23Service, Scope
 
 
 def ok(data):

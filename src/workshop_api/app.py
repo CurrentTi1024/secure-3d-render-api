@@ -23,7 +23,7 @@ from sqlalchemy.exc import TimeoutError as DBTimeout
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
-from .v23_generation_input import validate_unicode_scalars
+from .generation_input import validate_unicode_scalars
 from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
 from .v24_upload_boundary import boundary_from_type, spool_and_forward
 

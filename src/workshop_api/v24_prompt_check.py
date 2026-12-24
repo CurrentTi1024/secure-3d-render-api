@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
-from .v23_generation_input import strict_json
+from .generation_input import strict_json
 
 LOCALES = frozenset(
     {

@@ -1,5 +1,5 @@
-"""Independent schema + reference business checks. No network or production services.
-Run: python validate_contract.py [Image2CAD_API_v2.3.openapi.json]
+"""Receipt-adapter compatibility regression (not a current design contract). No network or production services.
+Run: python scripts/verify-receipt-compat-contract.py
 Dependencies: jsonschema, pillow.
 """
 from pathlib import Path
@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 import json,sys,base64,io,hashlib,struct,unicodedata
 from PIL import Image
 root=Path(__file__).parent
-spec=json.loads(Path(sys.argv[1] if len(sys.argv)>1 else root/"Image2CAD_API_v2.3.openapi.json").read_text(encoding="utf-8"))
+spec=json.loads(Path(sys.argv[1] if len(sys.argv)>1 else root.parent/"tests/fixtures/receipt-adapter-contract.openapi.json").read_text(encoding="utf-8"))
 S=spec["components"]["schemas"]
 F=FormatChecker()
 def check(schema,data):

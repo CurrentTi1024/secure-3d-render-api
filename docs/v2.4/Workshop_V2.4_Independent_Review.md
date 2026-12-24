@@ -33,7 +33,7 @@
 - GLB 專用 API runtime 6f618d7：完整259/259 零失敗零跳過（154.10s），CPU1/2GiB Render fa6e616、真 PG16/MinIO，容器無 OOM 已清理。實際校準後生成模型瀏覽器29次 POST、同 asset revision1→2，七視角512×360，無下載與瀏覽器錯誤。
 - API 獨立加固 5acc324：126 focused 及1個明確 S3 opt-in skip；實際追加驗收 24/24 零失敗、零跳過（19.92s），API 681b2f0 與 Render a425321 真 PostgreSQL/MinIO/CPU Render，RGB/RGBA、尾隨資料、兩 PG replica 權限、stage4、JSON deadline 均通過；無 OOM，已清理。Prompt API 7816fe2：23 focused +115 regression，本機單元通過，真上游合約未測；將實際 synthetic HTTP checker 與 PG/MinIO 端到端跑完才進 main。
 - Frontend 獨立加固 2fcefdfa：49單元、既有10套 canonical Chrome、重分割/過期 scope/錯誤回執等新增情境。Prompt Check 同 GLB 合併候選進行完整回歸與實際後端聯測。
-- 2GiB 實測 report：Render `docs/verification/v25-render-2g-capacity.md`；1 GiB 舊與2 GiB 新結果不可解讀為速度線性提升。混合負載仍受 CPU 限制；不擴大面數預算。
+- 2GiB 實測 report：Render `docs/verification/render-2g-capacity-20261224.md`；1 GiB 舊與2 GiB 新結果不可解讀為速度線性提升。混合負載仍受 CPU 限制；不擴大面數預算。
 
 最終依三倉確切 commit、全量不跳過、真實服務串接及遠程 CI 確認後更新，禁止把本機合成上游當成真實正式服務。
 

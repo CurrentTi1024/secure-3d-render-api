@@ -22,19 +22,19 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 from surface_cut_fixture_helpers import create_generated_box
 
+from workshop_api.app import create_v23_app, identity_dependency
+from workshop_api.bootstrap import SyncClientResource
 from workshop_api.db import V23Database
+from workshop_api.generation_routes import generation_v23_router
+from workshop_api.generation_service import GenerationV23Service
+from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.platform.editor import create_editor_router
+from workshop_api.platform.garbage import collect_expired_cut_intents
+from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.platform.metadata import create_metadata_router
+from workshop_api.platform.surface_cut import create_surface_cut_router
 from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
 from workshop_api.render_client_v1 import PostRenderClient
-from workshop_api.v23_app import create_v23_app, identity_dependency
-from workshop_api.v23_bootstrap import SyncClientResource
-from workshop_api.v23_generation import GenerationV23Service
-from workshop_api.v23_generation_routes import generation_v23_router
-from workshop_api.v23_platform.editor import create_editor_router
-from workshop_api.v23_platform.garbage import collect_expired_cut_intents
-from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v23_platform.metadata import create_metadata_router
-from workshop_api.v23_platform.surface_cut import create_surface_cut_router
-from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = (

@@ -11,12 +11,12 @@ import pytest
 from fastapi import APIRouter, HTTPException, Request
 from PIL import Image
 
-from workshop_api import v23_app
+from workshop_api import app as app_module
 from workshop_api.generation_worker import InvalidDelivery
+from workshop_api.platform.metadata import _png as gallery_png
 from workshop_api.protected_png import validate_provider_preview
+from workshop_api.receipt_worker import check_preview
 from workshop_api.render_response import _png as strict_render_png
-from workshop_api.v23_generation_worker import check_preview
-from workshop_api.v23_platform.metadata import _png as gallery_png
 
 
 def make_png(mode="RGB", size=(512, 360), color=None):
@@ -82,7 +82,7 @@ class Identity:
 
 
 def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monkeypatch):
-    monkeypatch.setattr(v23_app, "JSON_RECEIVE_TIMEOUT_SECONDS", 0.025)
+    monkeypatch.setattr(app_module, "JSON_RECEIVE_TIMEOUT_SECONDS", 0.025)
     calls = []
     router = APIRouter()
 
@@ -94,7 +94,7 @@ def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monke
             await asyncio.sleep(.05)
         return {"code": 0, "message": "Success", "data": {}}
 
-    app = v23_app.create_v23_app(
+    app = app_module.create_v23_app(
         DB(), origin="http://127.0.0.1", identity=Identity(), routers=[router]
     )
     headers = {"Authorization": "Bearer valid-test-token", "Content-Type": "application/json"}
@@ -150,7 +150,7 @@ def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monke
 
 
 def test_public_body_lane_cannot_starve_callback_lane(monkeypatch):
-    monkeypatch.setattr(v23_app, "JSON_RECEIVE_QUEUE_SECONDS", 0.01)
+    monkeypatch.setattr(app_module, "JSON_RECEIVE_QUEUE_SECONDS", 0.01)
 
     async def scenario():
         calls = []
@@ -163,7 +163,7 @@ def test_public_body_lane_cannot_starve_callback_lane(monkeypatch):
         network = SimpleNamespace(resolve=lambda *_: "text")
         callback = "/api/v1/job/callback"
         path = "/api/v1/job/detail"
-        boundary = v23_app.V23Boundary(
+        boundary = app_module.V23Boundary(
             downstream, origin="http://127.0.0.1", identity=Identity(),
             routes=[callback,path], callback_network=network
         )

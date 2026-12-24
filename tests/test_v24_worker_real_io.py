@@ -25,12 +25,12 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from test_v23_generation_pg import attempt, due_now, glb, png, seed
 
+from workshop_api.app import create_v23_app, identity_dependency
 from workshop_api.db import V23Database
-from workshop_api.v23_app import create_v23_app, identity_dependency
-from workshop_api.v23_generation import GenerationV23Service, row
-from workshop_api.v23_generation_routes import generation_v23_router
-from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.generation_routes import generation_v23_router
+from workshop_api.generation_service import GenerationV23Service, row
+from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
 from workshop_api.v24_callback import CallbackNetwork, create_callback_router
 from workshop_api.v24_generation_worker import GenerationV24Worker, Image2CADCallbackProvider
 

@@ -100,7 +100,7 @@ erDiagram
 | 真實資料庫及 MinIO | 來源 image job 成功、upload/text/assembly 皆拒絕；校準後 scale=[1,1,1] 與 authored 實測尺寸一致，兩軸非等比；preview cancel/superseded/expire、PG TTL GC、跨 actor、Administrator 撤銷後 grant 改變防護、precommit 503 fence、concurrent exact request apply 一次、相同 request 重播、獨立 assembly pins 皆驗證。 |
 | 失敗修正 | 初次全套 257 pass/1 fail：0008 的跨功能 downgrade guard 過廣，先於原有 ISO 0005 active-operation guard 觸發。改為由現行 cut durable staging_map marker 識別本功能，保留既有 ISO 防護；真實 PG 兩獨立 guard focused 2/2，7.38 秒，再完整重跑。未放寬實際資產安全。 |
 | 容器清理 | 三容器 OOM=false，Render full QA cgroup memory.peak 655,417,344 bytes（非 dense benchmark）；各自驗證 exact IDs/label 並清理，無臨時憑證留檔。 |
-| 獨立 Render 密集研究 | Render fa6e616 真實 HTTP1CPU/2GiB of 1M textured cylinder/plane、999,698 synthetic machine 提供實證。1M faces / 4M texture plane preview 4.52s、derive 2.64s、memory.peak 1,168,916,480 bytes；1GiB gate 禁用。完整數據位於 Render feature branch docs/glb-surface-edit-v25-results.json。API 端到端密集模型仍未測，不能宣稱正式 Fab 支援。 |
+| 獨立 Render 密集研究 | Render fa6e616 真實 HTTP1CPU/2GiB of 1M textured cylinder/plane、999,698 synthetic machine 提供實證。1M faces / 4M texture plane preview 4.52s、derive 2.64s、memory.peak 1,168,916,480 bytes；1GiB gate 禁用。完整數據位於 Render 主分支的 docs/verification/surface-cut-dense-results-20261224.json。API 端到端密集模型仍未測，不能宣稱正式 Fab 支援。 |
 | 實體挖空 | 僅 Render 獨立 Manifold 幾何研究、無 production route。此功能預設關閉。 |
 
 獨立分支本機 release gate 已完成。正式公司 SSO、真實 Image/Video→CAD 生成服務、權限/IAM/TLS、目標 K8s 與 Fab corpus/長時間負載，以及正式安全隔離仍須部署方驗收，不能以 synthetic E2E 代替。

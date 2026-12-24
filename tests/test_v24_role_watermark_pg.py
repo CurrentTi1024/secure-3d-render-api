@@ -12,14 +12,14 @@ from test_v23_schema_pg import alembic
 from test_v23_schema_pg import dsn as dsn  # disposable loopback fixture
 
 from workshop_api.db import V23Database
-from workshop_api.v23_generation import GenerationV23Service, Scope
-from workshop_api.v23_platform.identity import (
+from workshop_api.generation_service import GenerationV23Service, Scope
+from workshop_api.platform.identity import (
     OfficialClaims,
     OfficialIdentityAdapter,
     recheck_admin,
     recheck_workspace,
 )
-from workshop_api.v23_roster_sync import audit_official_admin_observation
+from workshop_api.roster_sync import audit_official_admin_observation
 
 
 def request(token, workspace=None):

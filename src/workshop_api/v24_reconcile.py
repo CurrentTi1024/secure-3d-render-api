@@ -9,9 +9,9 @@ import asyncio
 import re
 from uuid import UUID
 
-from .v23_bootstrap import database, storage
-from .v23_generation import row
-from .v23_generation_input import strict_json
+from .bootstrap import database, storage
+from .generation_input import strict_json
+from .generation_service import row
 from .v24_callback import SOURCE_SCOPES, TERMINAL, apply_callback, validate_event
 
 

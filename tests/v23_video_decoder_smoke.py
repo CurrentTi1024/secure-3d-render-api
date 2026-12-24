@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from PIL import Image
 
-from workshop_api.v23_generation_input import FFprobeDecoder
+from workshop_api.generation_input import FFprobeDecoder
 
 
 def check():

@@ -1,4 +1,4 @@
-# Production V2.3 worker/API image; configure official adapter factories at deployment.
+# Production V2.4 worker/API image; configure official adapter factories at deployment.
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/src \
     FFPROBE_PATH=/usr/bin/ffprobe WORKSHOP_SPOOL_DIR=/tmp
@@ -13,4 +13,4 @@ COPY migrations /app/migrations
 COPY alembic.ini /app/alembic.ini
 USER 10001:10001
 EXPOSE 8000
-CMD ["python","-m","uvicorn","workshop_api.v23_bootstrap:create_app","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","40","--no-access-log","--no-proxy-headers"]
+CMD ["python","-m","uvicorn","workshop_api.bootstrap:create_app","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","40","--no-access-log","--no-proxy-headers"]

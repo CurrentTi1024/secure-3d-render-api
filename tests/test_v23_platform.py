@@ -16,11 +16,11 @@ from PIL import Image
 from sqlalchemy import text
 
 from workshop_api.db import V23Database
-from workshop_api.v23_platform.editor import create_editor_router
-from workshop_api.v23_platform.garbage import collect_asset_garbage, expire_one_asset_write
-from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v23_platform.metadata import create_metadata_router
-from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.platform.editor import create_editor_router
+from workshop_api.platform.garbage import collect_asset_garbage, expire_one_asset_write
+from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.platform.metadata import create_metadata_router
 
 VIEWS = ("front", "back", "left", "right", "top", "bottom")
 
@@ -617,15 +617,15 @@ def test_v23_platform_disposable():
 
                 # Explicit lease expiration forces a new fence. Old owner cannot
                 # renew or finalize, even when its last native SDK write arrives.
-                from workshop_api.v23_platform.creation import (
+                from workshop_api.platform.creation import (
                     assert_creation,
                     claim_creation,
                     fail_creation,
                     heartbeat_creation,
                 )
-                from workshop_api.v23_platform.editor import ASSET_NS, _id
-                from workshop_api.v23_platform.identity import Principal
-                from workshop_api.v23_platform.metadata import jsonstr
+                from workshop_api.platform.editor import ASSET_NS, _id
+                from workshop_api.platform.identity import Principal
+                from workshop_api.platform.metadata import jsonstr
 
                 principal = Principal("alice", False, ids[0], ta, True, True, (ta,), ())
                 rid = uuid4()

@@ -10,7 +10,7 @@ import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import text
 
-from workshop_api.v23_roster_sync import audit_official_admin_observation
+from workshop_api.roster_sync import audit_official_admin_observation
 
 
 @dataclass(frozen=True)

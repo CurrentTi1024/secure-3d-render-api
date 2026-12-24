@@ -1,6 +1,6 @@
 # Robotic Workshop V2.4 系统架构与 PostgreSQL/MinIO契约
 
-**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。V2.3文档保留。七服务架构图（Mermaid/SVG）与PG九张domain表ERD见同目录。Stage4 migration0007在既有表增加观察水位；0008 增加裁切短期意图表（9 张核心表＋1 张辅助表），不新增队列/独立 dispatch 表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
+**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。此为唯一现行设计；旧设计保留于 Git 历史。七服务架构图（Mermaid/SVG）与PG九张核心表及一张辅助表ERD见同目录。Stage4 migration0007在既有表增加观察水位；0008 增加裁切短期意图表（9 张核心表＋1 张辅助表），不新增队列/独立 dispatch 表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
 
 ## 七个服务边界
 
@@ -12,7 +12,7 @@
 | Text2CAD Worker | PG global+text总capacity、短dispatch、callback/receipt | 无provider Pod=1限制，不占worker永久slot；LLM API key scheduler由Text provider负责 |
 | Render Service | VTK OpenGL offscreen native；GLB/URDF/ZIP/7z解析、FK、姿态/尺寸、精确pick/measure、展示LOD、6/7图 | 同步私网HTTP、有界准入；不连主资产PG/MinIO，不另建job queue。可选derived cache只在部署隔离 |
 | Image2CAD Service | 图片视频分割、真实一Pod一生成、claim后计算、生成真实GLB和7PNG | 无共享PG；多Pods经claim防重，provider本地资源门闩 |
-| Text2CAD Service | Prompt→GLB/URDF ZIP，多生成并发、API key预算、claim后真实计算/沙箱、7图 | 不设每Pod=1；key总预算由提供方控制，无依赖共享Workshop数据库 |
+| Text2CAD Service | Prompt Check、Prompt→URDF ZIP，多生成并发、API key预算、claim后真实计算/沙箱、7图 | 不设每Pod=1；key总预算由提供方控制，无依赖共享Workshop数据库 |
 
 **核心数据链路。** 官網Gateway公开精确批准的C和Image交互路由，只有同源已认证请求可进入。所有业务路径POST。两个生成worker以同一job_execute_log attempt为权威身份、固定源+global窗口短分发，provider通过认证私网callback claim获得实际开始权，终态权威stop后一次释放名额；MinIO已分配输出完整校验后进入pending_review；失联exception-only read精确receipt而非扫对象列表。Image与Text生成服务直接生成七真实图，不调用Workshop Render。Render仅为用户编辑、库素材入库验收提供同步渲染。
 
@@ -75,8 +75,10 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 ## 测试与部署
 具体证据请参阅 Workshop_V2.4_Execution_Plan.md 和各接口文档review / validation、Render实际G5 raw报告。真实机器4×1CPU/1GiB/inflight1 1RPS60/60及2RPS177/180（3受控HTTP503），峰值触1GiB，无已测生产余量，建议目标2GiB内存与保证CPU并重测。实际正式上游/身份/网关/TLS/IAM/K8s/GPU/长soak不是已完成的本机合成测试。源代码合并不等于正式环境发布；新callback及strict mode按部署review和开关独立启用。
 
+最新 2GiB 實測（2026-12-24，4 replica × 1CPU/2GiB）：兩個密集 GLB 1 RPS 60/60、p95 1460ms；2 RPS 167/180、p95 2256ms，最高 cgroup 峰值 1167.3MiB。混合真實廠商 URDF＋合成機台 GLB：0.5/1/2 RPS 分別 18/20、23/40、26/80 成功，其他為受控 busy。增加 RAM 提供餘裕但不證明速度提升；CPU 與 cold scope 仍是瓶頸，不放寬現行 exact 1M/場景 1.5M 與 display 3M→1M 面數上限。主機 GPU 未用於此回合；正式 Fab、目標 K8s 仍須壓測。完整數據見 Render repo docs/verification/render-2g-capacity-20261224.md。
+
 ### 部署配置与切换门槛
-- 延用现有 deploy/v2.3 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0007，备份/恢复与旧资料迁移 preflight 按该目录 README。
+- 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0008_surface_cut_intents，备份/恢复与旧资料迁移 preflight 按该目录 README。
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
 - Callback私网入口正确限制源CIDR：`IMAGE_CAD_CALLBACK_TRUSTED_CIDRS` / `TEXT_CAD_CALLBACK_TRUSTED_CIDRS`；`IMAGE_CAD_URL` / `TEXT_CAD_URL`采用真实上游地址；不得暴露到公共浏览器。官网 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY`对接，不得替换成测试SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。

@@ -2,7 +2,7 @@
 
 import logging
 
-from .v23_generation import rows
+from .generation_service import rows
 
 LOG = logging.getLogger(__name__)
 

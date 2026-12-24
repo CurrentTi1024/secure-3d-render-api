@@ -224,7 +224,7 @@ class PostRenderClient:
         """No retry; reuse the same hard deadline and shared private IO admission."""
         if not self._canonical:
             raise ValueError("Surface cutting requires the canonical private Render endpoint.")
-        from .v23_platform.surface_cut_transport import call_surface_cut
+        from .platform.surface_cut_transport import call_surface_cut
 
         started = monotonic()
         deadline = started + 60

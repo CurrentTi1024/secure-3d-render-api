@@ -23,15 +23,15 @@ from psycopg.rows import dict_row
 from sqlalchemy.engine import make_url
 from test_v24_render_stage3_e2e import NEEDED, ROOT
 
+from workshop_api.app import create_v23_app
+from workshop_api.bootstrap import SyncClientResource
 from workshop_api.db import V23Database
+from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.platform import metadata
+from workshop_api.platform.editor import create_editor_router
+from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+from workshop_api.platform.metadata import create_metadata_router
 from workshop_api.render_client_v1 import PostRenderClient
-from workshop_api.v23_app import create_v23_app
-from workshop_api.v23_bootstrap import SyncClientResource
-from workshop_api.v23_platform import metadata
-from workshop_api.v23_platform.editor import create_editor_router
-from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v23_platform.metadata import create_metadata_router
-from workshop_api.v23_storage import S3Limits, V23ObjectStore, sdk_client
 
 
 @pytest.mark.skipif(

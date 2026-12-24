@@ -1,7 +1,7 @@
-"""Deployment entry points for the explicitly configured Workshop V2.3 service.
+"""Deployment entry points for the explicitly configured Workshop V2.4 service.
 
-API: uvicorn workshop_api.v23_bootstrap:create_app --factory
-Worker: python -m workshop_api.v23_bootstrap --scope image_video|text
+API: uvicorn workshop_api.bootstrap:create_app --factory
+Worker: python -m workshop_api.bootstrap --scope image_video|text
 
 Official website and Text2CAD adapters are intentionally supplied by the deployment.
 Missing adapters fail closed instead of granting access or guessing an upstream contract.
@@ -18,17 +18,17 @@ import signal
 
 import httpx
 
+from .app import create_v23_app, identity_dependency
 from .db import V23_WORKER_PROFILE, V23Database
+from .generation_input import FFprobeDecoder
+from .generation_routes import generation_v23_router
+from .generation_service import GenerationV23Service, row
+from .object_store import V23ObjectStore
+from .platform.identity import OfficialIdentityAdapter
+from .platform.metadata import create_metadata_router
+from .preflight import assert_legacy_cutover
+from .receipt_worker import GenerationV23Worker, Image2CADProvider
 from .render_client_v1 import PostRenderClient
-from .v23_app import create_v23_app, identity_dependency
-from .v23_generation import GenerationV23Service, row
-from .v23_generation_input import FFprobeDecoder
-from .v23_generation_routes import generation_v23_router
-from .v23_generation_worker import GenerationV23Worker, Image2CADProvider
-from .v23_platform.identity import OfficialIdentityAdapter
-from .v23_platform.metadata import create_metadata_router
-from .v23_preflight import assert_legacy_cutover
-from .v23_storage import V23ObjectStore
 from .v24_callback import CallbackNetwork, create_callback_router
 from .v24_generation_worker import (
     GenerationV24Worker,
@@ -151,8 +151,8 @@ def make_generation(db, objects, *, prompt_checker=None):
 
 def create_app():
     """Public HTTP app, with no legacy or insecure compatibility route registration."""
-    from .v23_platform.editor import create_editor_router
-    from .v23_platform.surface_cut import create_surface_cut_router
+    from .platform.editor import create_editor_router
+    from .platform.surface_cut import create_surface_cut_router
 
     origin = required("WORKSHOP_ORIGIN")
     verifier = load_factory("WORKSHOP_IDENTITY_FACTORY")
@@ -281,7 +281,7 @@ async def run_worker(scope):
             raise RuntimeError("Invalid worker scope.")
 
         async def maintenance():
-            from .v23_platform.garbage import collect_asset_garbage
+            from .platform.garbage import collect_asset_garbage
 
             return await collect_asset_garbage(db, objects, limit=1)
 

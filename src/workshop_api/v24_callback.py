@@ -8,8 +8,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 
-from .v23_generation import jsonstr, row, run
-from .v23_generation_input import digest
+from .generation_input import digest
+from .generation_service import jsonstr, row, run
 
 PATH = "/api/v1/job/callback"
 IDS = {"requestId", "dispatchId", "executionId"}

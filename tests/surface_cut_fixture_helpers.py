@@ -10,7 +10,7 @@ from anyio import to_thread
 from sqlalchemy import text
 from test_v23_generation_pg import FakeProvider, due_now, png
 
-from workshop_api.v23_generation_worker import GenerationV23Worker
+from workshop_api.receipt_worker import GenerationV23Worker
 
 
 class BoxProvider(FakeProvider):

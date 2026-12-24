@@ -2,17 +2,17 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: workshop-api-v23
+  name: workshop-api
 spec:
   replicas: 4
   strategy:
     type: RollingUpdate
     rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
   selector:
-    matchLabels: {app: workshop-api-v23}
+    matchLabels: {app: workshop-api}
   template:
     metadata:
-      labels: {app: workshop-api-v23}
+      labels: {app: workshop-api}
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 90
@@ -24,10 +24,10 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
       - name: api
-        image: registry.invalid/workshop/api-v23:replace-before-release
+        image: registry.invalid/workshop/api:replace-before-release
         envFrom:
-        - configMapRef: {name: workshop-v23-runtime}
-        - secretRef: {name: workshop-v23-api}
+        - configMapRef: {name: workshop-runtime}
+        - secretRef: {name: workshop-api}
         ports:
         - {name: http, containerPort: 8000}
         resources:
@@ -53,11 +53,11 @@ spec:
           initialDelaySeconds: 15
           periodSeconds: 20
       - name: image-cad-worker
-        image: registry.invalid/workshop/api-v23:replace-before-release
-        command: ["python","-m","workshop_api.v23_bootstrap","--scope","image_video"]
+        image: registry.invalid/workshop/api:replace-before-release
+        command: ["python","-m","workshop_api.bootstrap","--scope","image_video"]
         envFrom:
-        - configMapRef: {name: workshop-v23-runtime}
-        - secretRef: {name: workshop-v23-image-worker}
+        - configMapRef: {name: workshop-runtime}
+        - secretRef: {name: workshop-image-worker}
         resources:
           requests: {cpu: 50m, memory: 256Mi}
           limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 1Gi}
@@ -69,11 +69,11 @@ spec:
         - {name: image-tmp, mountPath: /tmp}
         - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
       - name: text-cad-worker
-        image: registry.invalid/workshop/api-v23:replace-before-release
-        command: ["python","-m","workshop_api.v23_bootstrap","--scope","text"]
+        image: registry.invalid/workshop/api:replace-before-release
+        command: ["python","-m","workshop_api.bootstrap","--scope","text"]
         envFrom:
-        - configMapRef: {name: workshop-v23-runtime}
-        - secretRef: {name: workshop-v23-text-worker}
+        - configMapRef: {name: workshop-runtime}
+        - secretRef: {name: workshop-text-worker}
         resources:
           requests: {cpu: 50m, memory: 256Mi}
           limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 1Gi}
@@ -88,7 +88,7 @@ spec:
       # Optional for truly empty legacy source. For nonempty legacy data, mount an
       # operator-verified reconciliation.json and configure both evidence env keys.
       - name: legacy-cutover-report
-        secret: {secretName: workshop-v23-legacy-cutover-report, optional: true}
+        secret: {secretName: workshop-legacy-cutover-report, optional: true}
       - name: api-tmp
         emptyDir: {sizeLimit: 2Gi}
       - name: image-tmp
@@ -99,9 +99,9 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: workshop-api-v23
+  name: workshop-api
 spec:
   type: ClusterIP
-  selector: {app: workshop-api-v23}
+  selector: {app: workshop-api}
   ports:
   - {name: http, port: 8000, targetPort: http}

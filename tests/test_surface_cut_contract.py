@@ -22,8 +22,8 @@ from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 from pydantic import ValidationError
 
+from workshop_api.platform.surface_cut import CutPreview, native_call, require_stable_anchor
 from workshop_api.render_client_v1 import PostRenderClient
-from workshop_api.v23_platform.surface_cut import CutPreview, native_call, require_stable_anchor
 
 ALGORITHM = "surface-window-v1"
 
@@ -244,7 +244,7 @@ def test_iso_is_review_only_and_same_recipe():
 
 
 def test_pair_mandatory_and_combined_size_cap():
-    from workshop_api.v23_platform.surface_cut_transport import validate_cut_data
+    from workshop_api.platform.surface_cut_transport import validate_cut_data
 
     _, _, opts, data = fixture()
     incomplete = dict(data)
@@ -379,7 +379,7 @@ def test_pair_rejects_non_raster_payload(key, attack):
 
 
 def test_render_like_multichunk_rgba_and_ordinary_rgb_preserved():
-    from workshop_api.v23_platform.surface_cut_transport import decode_png
+    from workshop_api.platform.surface_cut_transport import decode_png
 
     size = (1000, 700)
     raw = _rgba_render_like(size)
@@ -391,8 +391,8 @@ def test_render_like_multichunk_rgba_and_ordinary_rgb_preserved():
 
 @pytest.mark.parametrize("attack", ["trailing", "text", "idat-trailing", "idat-inflate", "crc"])
 def test_derivative_six_rejects_invalid_preview_before_storage(attack):
-    from workshop_api.v23_platform.metadata import VIEWS
-    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+    from workshop_api.platform.metadata import VIEWS
+    from workshop_api.platform.surface_cut_transport import decode_surface_views
 
     size = (512, 360)
     raw = _rgba_render_like(size)
@@ -406,8 +406,8 @@ def test_derivative_six_rejects_invalid_preview_before_storage(attack):
 
 
 def test_derivative_six_rejects_extra_missing_wrong_dimension():
-    from workshop_api.v23_platform.metadata import VIEWS
-    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+    from workshop_api.platform.metadata import VIEWS
+    from workshop_api.platform.surface_cut_transport import decode_surface_views
 
     image = png("black", (512, 360))
     views = {name: image for name in VIEWS}
@@ -423,10 +423,10 @@ def test_derivative_six_rejects_extra_missing_wrong_dimension():
 @pytest.mark.parametrize("route", ["preview", "apply"])
 def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
     """Exercise the actual public ASGI route/envelope with synthetic DB/storage doubles."""
+    from workshop_api.app import create_v23_app
+    from workshop_api.platform import surface_cut as cut
+    from workshop_api.platform.identity import Principal
     from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
-    from workshop_api.v23_app import create_v23_app
-    from workshop_api.v23_platform import surface_cut as cut
-    from workshop_api.v23_platform.identity import Principal
 
     source, derived, opts, data = fixture()
     actor, team, workspace, asset = "tester", "T001", uuid4(), uuid4()
@@ -582,7 +582,7 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
 
 
 def test_noncanonical_base64_padding_bits_rejected():
-    from workshop_api.v23_platform.surface_cut_transport import decode_png
+    from workshop_api.platform.surface_cut_transport import decode_png
 
     value = next(v for v in (png("black"), png("red"), png("white")) if v.endswith("="))
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -595,7 +595,7 @@ def test_noncanonical_base64_padding_bits_rejected():
 
 
 def test_real_vtk_golden_pair_is_preserved():
-    from workshop_api.v23_platform.surface_cut_transport import decode_png
+    from workshop_api.platform.surface_cut_transport import decode_png
 
     root = Path(__file__).parent / "fixtures" / "surface-cut-png-golden"
     before, after = [
@@ -607,8 +607,8 @@ def test_real_vtk_golden_pair_is_preserved():
 
 
 def test_real_vtk_golden_six_images_are_preserved():
-    from workshop_api.v23_platform.metadata import VIEWS
-    from workshop_api.v23_platform.surface_cut_transport import decode_surface_views
+    from workshop_api.platform.metadata import VIEWS
+    from workshop_api.platform.surface_cut_transport import decode_surface_views
 
     root = Path(__file__).parent / "fixtures" / "surface-cut-png-golden"
     raw = {name: (root / f"{name}.png").read_bytes() for name in VIEWS}
@@ -635,10 +635,10 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
 
     from test_v23_admin_policy import Result, RosterDB
 
+    from workshop_api.app import create_v23_app
+    from workshop_api.platform import surface_cut as cut
+    from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
     from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
-    from workshop_api.v23_app import create_v23_app
-    from workshop_api.v23_platform import surface_cut as cut
-    from workshop_api.v23_platform.identity import OfficialClaims, OfficialIdentityAdapter
 
     source, derived, opts, data = fixture()
     asset = uuid4()
@@ -870,7 +870,7 @@ def test_surface_cut_does_not_retry_integrity_rejection():
     {"extra_files": [{"role":"metadata"}]},
 ])
 def test_unsupported_asset_fails_before_private_geometry(change):
-    from workshop_api.v23_platform.surface_cut import editable_asset
+    from workshop_api.platform.surface_cut import editable_asset
     asset, attempt = uuid4(), uuid4()
     key=f"robotic_workshop/3d_workbench/TEAM/2026/12/24/assets/{asset}/model.glb"
     row={"id":asset,"attempt_id":attempt,"source":"ai","kind":"single","format":"glb",

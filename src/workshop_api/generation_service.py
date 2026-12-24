@@ -11,10 +11,10 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
+from .platform.identity import has_current_admin_observation
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
-from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
-from .v23_platform.identity import has_current_admin_observation
 from .v24_prompt_check import LOCALES, validate_verdict
 
 VIEWS = PREVIEW_VIEWS

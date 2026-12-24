@@ -2,7 +2,7 @@ name: API V2.4 release gates
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
       - run: python -m ruff check src tests
       - name: Validate documented POST schema and business examples
         run: |
-          python docs/v2.3/validate_contract.py
+          python scripts/verify-receipt-compat-contract.py
           python scripts/verify-v24-contract.py
           python scripts/verify-v24-text-contract.py
           python scripts/verify-v24-render-contract.py
@@ -46,7 +46,7 @@ jobs:
         run: |
           docker build -t workshop-render-ci .ci/render
           docker build -t workshop-minio-ci -f .ci/render/benchmarks/minio-test.Dockerfile .ci/render
-      - name: Full V2.4 isolated release suite (includes V2.3 regression)
+      - name: Full V2.4 isolated release suite (includes receipt compatibility regression)
         shell: bash
         run: |
           set -euo pipefail

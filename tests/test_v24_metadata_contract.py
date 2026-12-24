@@ -8,8 +8,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
-from workshop_api.v23_platform.metadata import (
+from workshop_api.platform.metadata import (
     AssetAddress,
     AssetDetailAddress,
     ConfigUpsert,
@@ -22,6 +21,7 @@ from workshop_api.v23_platform.metadata import (
     _replay,
     _rig_meta,
 )
+from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
 
 
 def desc(key, mime):

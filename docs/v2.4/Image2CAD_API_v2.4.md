@@ -1,7 +1,7 @@
 # Image2CAD 开发接口规范 · V2.4
 2026-12-24 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
-**结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。V2.3 原稿保留；本稿仅是 V2.4 设计与联调契约，现有 V2.3 main 不代表已实现 V2.4。
+**结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
 
 ## 0. V2.3 → V2.4 变更总览
 
@@ -51,7 +51,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 
 ### 1.3 序列化／幂等／传输
 
-- JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（V2.3 实际 handler 仍返回业务422，V2.4 实现时须明确修正并测试），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
+- JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（现行实现应返回 HTTP 400），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
 - multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
 - 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
 - 文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。
@@ -1833,15 +1833,15 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 
 仅 source/phase/outcome 等低基数指标标签，attempt/dispatch/execution ID 仅在受限结构化日志。unknown 超过 reconcileAfter（初始15min）、持续 BUSY 超过 busyAlert（初始5min）、多次 receipt 错误触发告警但不自动释放；不符合当时配置上限的新 admission/grant 为配额不变量破坏，立即告警、暂停新分发；管理员降低上限后既有在途数暂时高于新限额属于合法 drain，不误报为超发。上线前验证真实内网身份隔离、PG 故障、被杀 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK 丢失、跨协议混合窗口、运维重复对账及有效 receipt 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。
 
-### 6.6 与 V2.3 代码对照（待实行）
+### 6.6 与旧代码的变更对照（已实施；历史迁移指引）
 
 | 现有位置（API main f6fc63e） | V2.4 工作 |
 |---|---|
 | migrations/versions/0002_workshop_v23.py、v23 PG schemas | 新 Alembic revision（不改历史）；扩字段/约束/索引，旧 attempt 保持兼容，不新增第十张表 |
-| src/workshop_api/v23_generation_worker.py 中 GenerationV23Worker.claim / tick / observe | 领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback & overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数 |
-| v23_generation.py: enqueue_attempt、_VIEW | 保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews |
-| v23_generation_routes.py / 私有 router | 新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图 |
-| v23_platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
+| src/workshop_api/receipt_worker.py 中 GenerationV23Worker.claim / tick / observe | 领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback & overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数 |
+| generation_service.py: enqueue_attempt、_VIEW | 保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews |
+| generation_routes.py / 私有 router | 新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图 |
+| platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
 | Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/v1/render/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
@@ -1852,7 +1852,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 ### 7.1 版本切换和历史资料
 
-- V2.3 文档、源码及已有9表历史保留。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop 新增显式部署模式 `IMAGE_CAD_PROTOCOL=callback_v24`；未完成同事上游联调的现有部署默认 `receipt_v23`，旧 receipt adapter 仅用于旧协议，V2.4 内部路径仍按本文。共享 `job_runtime_config` image_video 行新增 provider_protocol，默认 receipt_v23；先通过共享 PG admission_open=false 原子关闭该来源新建/重试入口（已有上传仍可收尾；新建/重试检查与 INSERT/ON CONFLICT 或重新认领写入使用同一配置锁；允许已持久成功的完全相同请求重放，但拒绝新的上传 owner、过期 owner 重新认领或失败新 attempt；既有合法 owner 可完成入队），保持旧协议正数 maxActive 以排空已有 uploading、queued、in-flight、verify；若已暂停仍有队列则恢复旧协议排空，不改写现有分配。同锁事务确认所有非终态任务、活跃 attempt、上传 owner 与待核验任务均清零后设 maxActive=0、停止旧实例，再经既有 runtime/update 审核原子切换 provider_protocol；就绪检查确认部署 env 与 PG 相符并等待限流窗口屏障，最后恢复容量与 admission_open=true。不同模式不能在同一 source 领任务。旧 receipt 不存在时不得继续使用旧 Worker。
+- 既有 migration、receipt 相容及历史资产必须保留。旧设计由 Git 历史提供。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop 新增显式部署模式 `IMAGE_CAD_PROTOCOL=callback_v24`；未完成同事上游联调的现有部署默认 `receipt_v23`，旧 receipt adapter 仅用于旧协议，V2.4 内部路径仍按本文。共享 `job_runtime_config` image_video 行新增 provider_protocol，默认 receipt_v23；先通过共享 PG admission_open=false 原子关闭该来源新建/重试入口（已有上传仍可收尾；新建/重试检查与 INSERT/ON CONFLICT 或重新认领写入使用同一配置锁；允许已持久成功的完全相同请求重放，但拒绝新的上传 owner、过期 owner 重新认领或失败新 attempt；既有合法 owner 可完成入队），保持旧协议正数 maxActive 以排空已有 uploading、queued、in-flight、verify；若已暂停仍有队列则恢复旧协议排空，不改写现有分配。同锁事务确认所有非终态任务、活跃 attempt、上传 owner 与待核验任务均清零后设 maxActive=0、停止旧实例，再经既有 runtime/update 审核原子切换 provider_protocol；就绪检查确认部署 env 与 PG 相符并等待限流窗口屏障，最后恢复容量与 admission_open=true。不同模式不能在同一 source 领任务。旧 receipt 不存在时不得继续使用旧 Worker。
 - Alembic 新 migration 先扩 fields/nullable/backfill 及约束、索引；旧终态仅从实际记录迁移，不伪造 dispatch_id/execution_id/receipt。PG migration downgrade/cutback 若仍有 callback 状态或需保留的限流历史必须拒绝破坏性回滚，保留扩展列；协议回退执行同一排空及窗口屏障。由于旧逻辑 admission 历史不能代表新 BUSY 重排窗口，协议切换初始按 global、source 各 rate 窗口等待旧记录排空或从可验证的持久历史重建；未证明无旧分发时保守不新增 admission。保留旧就绪资产六视角与原键。新 V2.4 Image/Video attempt 分配七视角＋回执，旧 V2.3已成功只有六图则合法显示六图；必要时通过受保护 Render 明确生成 iso 并核验/更新 manifest，不能填假图。
 - 旧 Text adapter、官方 SSO/roster、PG/MinIO TLS/IAM、K8s Gateway/NetworkPolicy 和实际模型服务由真实非生产环境联测；不在源代码中配置生产凭证，不能默认复用内部服务令牌。正式切换后禁止 V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4 活动执行，不能把已授权工作交给旧轮询逻辑。
 - 发布门槛：OpenAPI 语法和示例只是第一层；单元/PG竞争/MINIO实际读回/模拟真实 HTTP/Docker 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。
