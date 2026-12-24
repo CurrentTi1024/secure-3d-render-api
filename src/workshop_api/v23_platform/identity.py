@@ -154,16 +154,23 @@ class OfficialIdentityAdapter:
         if not token or not token.isascii() or any(not 33 <= ord(c) <= 126 for c in token):
             raise HTTPException(401, "Verified identity is required.")
         selectors = request.headers.getlist("x-workspace-id")
-        if len(selectors) > 1:
+        expected = request.headers.getlist("x-expected-workspace-id")
+        if len(selectors) + len(expected) > 1:
             raise HTTPException(403, "Workspace selection is invalid.")
-        selected = None
-        if selectors:
+
+        def canonical_workspace(values):
+            if not values:
+                return None
             try:
-                selected = UUID(selectors[0])
-                if selected.int == 0 or str(selected) != selectors[0]:
+                workspace = UUID(values[0])
+                if workspace.int == 0 or str(workspace) != values[0]:
                     raise ValueError
+                return workspace
             except (ValueError, AttributeError):
                 raise HTTPException(403, "Workspace selection is invalid.") from None
+
+        selected = canonical_workspace(selectors)
+        expected_workspace = canonical_workspace(expected)
 
         if self.verifier is None:
             raise HTTPException(503, "Official identity service is not configured.")
@@ -233,6 +240,10 @@ class OfficialIdentityAdapter:
             )
             if row is None and len(owned) == 1:
                 row = owned[0]
+            if expected_workspace is not None and (
+                row is None or row["id"] != expected_workspace
+            ):
+                raise HTTPException(409, "Workspace selection has changed. Refresh the workspace.")
         options = tuple(
             {
                 "id": str(r["id"]),

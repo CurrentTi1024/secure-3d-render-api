@@ -14,11 +14,11 @@ from zipfile import is_zipfile
 
 import httpx
 from fastapi import HTTPException
-from PIL import Image
 from sqlalchemy.exc import DBAPIError
 
 from .generated_delivery import _glb, _urdf_package
 from .generation_worker import InvalidDelivery
+from .protected_png import validate_provider_preview
 from .v23_generation import MIME, jsonstr, row, run
 from .v23_generation_input import digest, strict_json
 
@@ -743,22 +743,6 @@ class GenerationV23Worker:
 
 def check_preview(data, *, require_visible=False):
     try:
-        with Image.open(io.BytesIO(data)) as im:
-            if (
-                im.format != "PNG"
-                or im.size != (512, 360)
-                or im.mode not in {"RGB", "RGBA"}
-                or getattr(im, "n_frames", 1) != 1
-            ):
-                raise ValueError()
-            im.verify()
-        with Image.open(io.BytesIO(data)) as im:
-            im.load()
-            if (
-                require_visible
-                and im.mode == "RGBA"
-                and im.getchannel("A").getextrema()[1] == 0
-            ):
-                raise ValueError()
-    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+        validate_provider_preview(data, require_visible=require_visible)
+    except ValueError:
         raise InvalidDelivery("Invalid preview image.") from None

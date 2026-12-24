@@ -57,6 +57,7 @@ V24_TESTS = (
     "tests/test_v24_render_stage3_e2e.py",
     "tests/test_v24_metadata_contract.py",
     "tests/test_v24_upload_boundary.py",
+    "tests/test_v24_api_hardening.py",
     "tests/test_v24_platform_stage4_e2e.py",
     "tests/test_v24_role_watermark_pg.py",
 )

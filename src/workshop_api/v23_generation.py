@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
+from .protected_png import validate_provider_preview
 from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .v23_platform.identity import has_current_admin_observation
 
@@ -844,6 +845,14 @@ class GenerationV23Service:
             or stored.etag != obj["etag"]
         ):
             raise err(503, "Preview integrity could not be verified.")
+        try:
+            await asyncio.to_thread(
+                validate_provider_preview,
+                stored.data,
+                require_visible=len(v["preview_keys"]) == len(PREVIEW_VIEWS),
+            )
+        except ValueError:
+            raise err(502, "Stored preview is invalid.") from None
         if reauthorize is not None:
             scope = await verified_same(scope, reauthorize)
         async with self.db.transaction() as c:

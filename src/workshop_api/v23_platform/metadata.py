@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
+from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
 from ..render_response import valid_number, validate_render_data
 from ..robot_library_import import _detect
@@ -534,6 +535,7 @@ async def get_verified(storage, bucket, desc, *, content_type=None, limit=MODEL_
 
 def _png(data, thumbnail):
     try:
+        validate_png_container(data, limit=PNG_LIMIT)
         with Image.open(io.BytesIO(data), formats=["PNG"]) as im:
             if (
                 im.n_frames != 1
@@ -1152,8 +1154,14 @@ def create_metadata_router(db, identity, storage=None):
             storage, row["bucket"], desc, content_type="image/png", limit=PNG_LIMIT
         )
         def decode_preview():
-            if len(names) == 7:
-                verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
+            if len(names) == len(PREVIEW_VIEWS):
+                if body.source == "workspace" and row["source"] == "ai":
+                    try:
+                        validate_provider_preview(data, require_visible=True)
+                    except ValueError:
+                        failure(502, "Stored preview is invalid.")
+                else:
+                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
             return _png(data, body.thumbnail)
         image = await to_thread.run_sync(decode_preview, limiter=png_slots)
         p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)

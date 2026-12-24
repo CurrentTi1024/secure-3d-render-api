@@ -27,7 +27,7 @@ from .v23_generation_input import validate_unicode_scalars
 from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
 from .v24_upload_boundary import boundary_from_type, spool_and_forward
 
-_TRANSPORT = frozenset({400, 401, 405, 413, 415, 429, 500, 502, 503, 504})
+_TRANSPORT = frozenset({400, 401, 405, 408, 413, 415, 429, 500, 502, 503, 504})
 _SECURITY = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 _MULTIPART = {
     "/api/v1/job/create": 250_000_000,
@@ -35,6 +35,8 @@ _MULTIPART = {
     "/api/v1/library/upload": 32 * 1024**2 + 256 * 1024,
 }
 _MAX_JSON = 1024 * 1024
+JSON_RECEIVE_TIMEOUT_SECONDS = 20
+JSON_RECEIVE_QUEUE_SECONDS = 2
 _LOG = logging.getLogger("uvicorn.error")
 
 
@@ -92,6 +94,10 @@ class V23Boundary:
         self.callback_network = callback_network
         # Local per-process admission for large request spooling. No AI job quota here.
         self.spool_slots = asyncio.Semaphore(2)
+        # Body slots are released before handlers run (including long prompt checks).
+        # A busy public reader cannot starve the separate private callback body lane.
+        self.json_slots = asyncio.BoundedSemaphore(16)
+        self.callback_body_slots = asyncio.BoundedSemaphore(4)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -276,15 +282,24 @@ class V23Boundary:
                 self.spool_slots.release()
 
         body = bytearray()
+        body_slots = self.callback_body_slots if private_callback else self.json_slots
         try:
-            while True:
-                event = await limited_receive()
-                if event["type"] == "http.disconnect":
-                    return
-                body.extend(event.get("body", b""))
-                if not event.get("more_body", False):
-                    break
+            async with asyncio.timeout(JSON_RECEIVE_QUEUE_SECONDS):
+                await body_slots.acquire()
+        except TimeoutError:
+            return await reject(429, "Request body capacity is busy.", extra={"Retry-After": "2"})
+        try:
+            async with asyncio.timeout(JSON_RECEIVE_TIMEOUT_SECONDS):
+                while True:
+                    event = await limited_receive()
+                    if event["type"] == "http.disconnect":
+                        return
+                    body.extend(event.get("body", b""))
+                    if not event.get("more_body", False):
+                        break
             _strict_json(body)
+        except TimeoutError:
+            return await reject(408, "Request body timed out.")
         except HTTPException as exc:
             return await reject(exc.status_code, _message(exc))
         except (UnicodeError, json.JSONDecodeError):
@@ -295,6 +310,8 @@ class V23Boundary:
                 "Invalid request parameters. Check the format and value ranges.",
                 transport=False,
             )
+        finally:
+            body_slots.release()
 
         pending = True
 

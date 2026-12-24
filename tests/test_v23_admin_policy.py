@@ -315,3 +315,44 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
             await svc.check_scope(db, member, write=True)
 
     asyncio.run(scenario())
+
+
+def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
+    async def scenario():
+        db = RosterDB()
+        db.teams[1]["member_nt"].append("alice")
+        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "A")
+        adapter = OfficialIdentityAdapter(db, db.verify)
+
+        def guarded(value, extra=None, target=None, token="alice"):
+            return request(
+                token, target=target,
+                extra=[(b"x-expected-workspace-id", str(value).encode()), *(extra or [])],
+            )
+
+        req = guarded(db.a)
+        principal = await adapter.resolve(req)
+        assert principal.workspace_id == db.a and not principal.explicit_workspace
+        assert principal.can_edit and principal.owns_active_team
+        for invalid_req, code in (
+            (guarded(db.b), 409),
+            (guarded(uuid4()), 409),
+            (guarded("invalid"), 403),
+            (guarded(str(db.a).upper()), 403),
+            (guarded("00000000-0000-0000-0000-000000000000"), 403),
+            (guarded(db.a, extra=[(b"x-expected-workspace-id", str(db.a).encode())]), 403),
+            (guarded(db.a, target=db.a), 403),
+            (guarded(db.b, token="admin"), 409),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await adapter.resolve(invalid_req)
+            assert exc.value.status_code == code
+        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "B")
+        with pytest.raises(HTTPException) as exc:
+            await adapter.resolve_fresh(req)
+        assert exc.value.status_code == 409
+        assert (await adapter.resolve(request("alice"))).workspace_id == db.b
+        explicit = await adapter.resolve(request("admin", db.b))
+        assert explicit.explicit_workspace and explicit.can_edit
+
+    asyncio.run(scenario())

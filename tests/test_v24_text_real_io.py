@@ -316,13 +316,19 @@ def test_text_callback_real_io():
             rid = str((await attempt(db, jid))["id"])
             return next(req for req in reversed(state["requests"]) if req["requestId"] == rid)
 
-        async def terminal(jid, data, mime, *, publish=True):
+        async def terminal(jid, data, mime, *, publish=True, corrupt_preview=False):
             body = await payload_for(jid)
             owner, _ = state["owners"][body["requestId"]]
             out = body["output"]
             files = []
             items = [(out["modelKey"], mime, data)] + [
-                (key, "image/png", png((512, 360), "RGB")) for key in out["views"].values()
+                (
+                    key,
+                    "image/png",
+                    png((512, 360), "RGBA" if view == "iso" else "RGB")
+                    + (b"TRAILING_NON_PNG" if corrupt_preview and view == "front" else b""),
+                )
+                for view, key in out["views"].items()
             ]
 
             def put():
@@ -457,6 +463,63 @@ def test_text_callback_real_io():
                             json=dict(jobId=str(jid), attemptNo=1, view=view),
                         )
                         assert preview.content.startswith(b"\x89PNG")
+                    decision = (
+                        await http.post(
+                            "/api/v1/job/decide",
+                            json=dict(jobId=str(jid), attemptNo=1, requestId=str(uuid4()), action="save"),
+                        )
+                    ).json()
+                    assert decision["code"] == 0 and decision["data"]["state"] == "saved"
+                    asset_id = decision["data"]["assetId"]
+                    for view in VIEWS:
+                        saved_preview = await http.post(
+                            "/api/v1/asset/preview",
+                            json=dict(assetId=asset_id, expectedRevision=0, view=view),
+                        )
+                        assert saved_preview.status_code == 200, saved_preview.text[:400]
+                        assert saved_preview.headers["content-type"] == "image/png"
+                        assert saved_preview.content == png((512, 360), "RGBA" if view == "iso" else "RGB")
+                    # A legacy corrupted but re-hashed object cannot leak trailing bytes
+                    # through either protected endpoint; simulate matching stored metadata.
+                    if jid == first:
+                        async with db.transaction() as conn:
+                            meta = await row(
+                                conn,
+                                "SELECT file_manifest FROM workshop.assets WHERE id=:id",
+                                id=UUID(asset_id),
+                            )
+                        original = meta["file_manifest"]["front"]
+                        corrupt = png((512, 360), "RGB") + b"TRAILING_NON_PNG"
+                        upload = await asyncio.to_thread(
+                            s3.put_object,
+                            Bucket=bucket,
+                            Key=original["key"],
+                            Body=corrupt,
+                            ContentType="image/png",
+                        )
+                        async with db.transaction() as conn:
+                            await conn.execute(
+                                text("UPDATE workshop.assets SET file_manifest=CAST(:payload AS jsonb) WHERE id=:id"),
+                                {
+                                    "id": UUID(asset_id),
+                                    "payload": json.dumps({
+                                        **meta["file_manifest"],
+                                        "front": {
+                                            **original,
+                                            "bytes": len(corrupt),
+                                            "sha256": hashlib.sha256(corrupt).hexdigest(),
+                                            "etag": upload["ETag"],
+                                        },
+                                    }),
+                                },
+                            )
+                        for api_path, payload in (
+                            ("/api/v1/job/preview", dict(jobId=str(jid), attemptNo=1, view="front")),
+                            ("/api/v1/asset/preview", dict(assetId=asset_id, expectedRevision=0, view="front")),
+                        ):
+                            rejected = await http.post(api_path, json=payload)
+                            assert rejected.status_code == 502, rejected.text
+                            assert rejected.json()["code"] == 502
                 # Mixed rolling-window history survives completion.
                 assert not await tw.tick()
                 async with db.transaction() as conn:
@@ -556,23 +619,11 @@ def test_text_callback_real_io():
                         )
                     )
                 assert await tw.tick()
-                pending = await payload_for(third)
-                owner, _ = state["owners"][pending["requestId"]]
-                stopped = dict(
-                    **owner,
-                    event="failed",
-                    errorCode="GENERATION_FAILED",
-                    errorMessage="Confirmed synthetic stop.",
-                )
-                await asyncio.to_thread(
-                    s3.put_object,
-                    Bucket=bucket,
-                    Key=pending["output"]["receiptKey"],
-                    Body=json.dumps(stopped).encode(),
-                    ContentType="application/json",
-                    IfNoneMatch="*",
-                )
-                assert (await cb(stopped, "text"))["code"] == 0
+                corrupt = await terminal(third, robot_zip(), "application/zip", corrupt_preview=True)
+                assert (await cb(corrupt, "text"))["code"] == 0
+                rejected = await finish(tw, third)
+                assert rejected["state"] == "failed" and rejected["error_code"] == "DELIVERY_INVALID"
+                assert rejected["released_at"] is not None
                 assert (await update({"maxActive": 0}))["code"] == 0
                 rolled = await update({"providerProtocol": "receipt_v23"})
                 async with db.transaction() as conn:
