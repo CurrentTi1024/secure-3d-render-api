@@ -107,4 +107,4 @@
 - 修正範圍僅 config/query、asset/list 的 REPEATABLE READ 唯讀交易。並行官網 Admin observation 或 roster 更新可能使 SELECT FOR SHARE 遇到 SQLSTATE 40001。整個失敗交易 rollback 後才最多重試 2 次（10/20 毫秒）；沿用原 Principal、重新驗證相同 grant_id／workspace roster，維持一致 count/page/facets。其他 SQLSTATE、權限拒絕、mutation、逾時不重試；耗盡仍按原 503 規格失敗。
 - 不改動既有 watermark、stale positive 與 revoke/regrant 安全語意、不放寬 Admin 權限，也無 API 或資料庫 migration 異動。
 - 真實本機 PostgreSQL：既有 3 角色／watermark 測試與新增 3 組並行 read retry 全數通過。每組 4 個真實 ASGI 查詢先建立 REPEATABLE READ 快照，另連線更新角色後各取得實際 40001，重新檢查相同 grant。正常續期 4 筆 code 0；撤銷、撤銷再授權各 4 筆 code 403，data=null。另測 6 輪 ×4 筆正常官網 adapter 並行請求無 HTTP 503（舊觀察值仍可依設計 fail-closed code 403）。
-- 獨立本機重點回歸 100 passed、1 個既有 S3 opt-in skip（尚需完整 release gate）；真實 PG 6/6、獨立容器無 OOM 且已回收。非公司正式服務聯調。
+- 獨立本機重點回歸 100 passed、1 個既有 S3 opt-in skip；真實 PG 6/6。完整 release gate（API 2424262156d98c7d08c4e23ac1d886c1859c5299、Render 4203b0395da4cfd77d0b68c301ebdcf728cb8534）使用實際 disposable PG16/MinIO/Linux CPU VTK 1CPU/2GiB：332/332 通過（161.50 秒），零失敗、零錯誤、零跳過；三容器皆 OOM=false 且全部回收。非公司正式服務聯調。
