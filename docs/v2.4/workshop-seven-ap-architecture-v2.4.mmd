@@ -1,38 +1,38 @@
 flowchart LR
-  subgraph Browser["使用者 / 官網"]
-    F["01 FrontEnd<br/>React 18 · Axios · Canvas 2D<br/>僅 PNG / 數值 metadata"]
-    G["官網 Gateway / SSO<br/>身份、隊伍、報名"]
+  subgraph Browser["使用者／官網"]
+    F["01 前端 Frontend<br/>React 18 · Axios · Canvas 2D<br/>受保護 PNG／數值中繼資料"]
+    G["官網 Gateway／SSO<br/>身份、隊伍、復賽報名"]
   end
-  subgraph Pod["Workshop deployments · 副本可配置，不固定為4"]
-    B["02 Backend API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限 / Job / 資產 / Callback"]
-    IW["03 Image2CAD Worker<br/>PG 預占、短 HTTP dispatch<br/>異常 receipt recovery"]
-    TW["04 Text2CAD Worker<br/>PG source/global aggregate<br/>短 HTTP dispatch"]
+  subgraph Pod["Workshop 部署 · 副本數可配置，非固定為 4"]
+    B["02 後端 API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限／任務／資產／回呼"]
+    IW["03 Image2CAD Worker<br/>PG 預留配額／短連線分派<br/>例外收據核對"]
+    TW["04 Text2CAD Worker<br/>PG 來源／全域配額<br/>短連線分派"]
   end
   subgraph Private["受保護服務"]
-    R["05 Render Service<br/>VTK / Mesa llvmpipe CPU<br/>無 PG job queue · 6/7 PNG · exact"]
-    I["06 Image2CAD Service<br/>每個 Pod 1 真實生成<br/>分割 / 生成 / claim"]
-    T["07 Text2CAD Service<br/>多 job / Pod 可並發<br/>API key quota 自行治理"]
+    R["05 渲染服務 Render<br/>VTK／Mesa llvmpipe CPU<br/>無 PG 任務佇列 · 6/7 張 PNG · 精確渲染"]
+    I["06 Image2CAD 生成服務<br/>每 Pod 同時 1 個生成任務<br/>遮罩分割／生成／宣告執行"]
+    T["07 Text2CAD 生成服務<br/>每 Pod 可併發多項任務<br/>服務端管理 API Key 配額"]
   end
-  P[("PostgreSQL · 9 tables<br/>權威任務狀態、名額、epoch<br/>隊伍、資產、版本與配置")]
-  M[("Private MinIO<br/>GLB 或 URDF ZIP + 7 PNG<br/>attempt receipt、source pins")]
-  C[("Optional derivative cache<br/>HMAC / TTL / scope<br/>Default off")]
-  F -->|"all public POST"| G
-  G -->|"Bearer / authorized API"| B
-  G -.->|"A image/video segmentation only"| I
-  B <-->|"synchronous private render<br/>verified bytes and PNG"| R
-  B <-->|"short DB transactions"| P
-  IW <-->|"global/source slot + claim state"| P
-  TW <-->|"global/text aggregate slot"| P
-  IW -->|"short execute ACK only"| I
-  TW -->|"short execute ACK only"| T
-  I -->|"private source-bound claim + terminal callback"| B
-  T -->|"private source-bound claim + terminal callback"| B
-  I -->|"allocated GLB + 7 PNG + receipt"| M
-  T -->|"allocated GLB/ZIP + 7 PNG + receipt"| M
-  IW -.->|"exception-only exact receipt read"| M
-  TW -.->|"exception-only exact receipt read"| M
-  B <-->|"verified data / assembly pins / stored PNG"| M
-  R -.->|"private derivative-only optional"| C
+  P[("PostgreSQL · 9 張資料表<br/>原子配額／任務執行／分派世代<br/>隊伍、資產、修訂與權限")]
+  M[("私有 MinIO<br/>GLB／URDF ZIP + 7 張 PNG<br/>執行收據、來源引用")]
+  C[("選用衍生快取<br/>HMAC／TTL／範圍<br/>預設關閉")]
+  F -->|"所有公開 POST"| G
+  G -->|"Bearer／授權 API"| B
+  G -.->|"圖片／影片分割互動"| I
+  B <-->|"同步私有渲染<br/>已驗證模型檔與 PNG"| R
+  B <-->|"短資料庫交易"| P
+  IW <-->|"全域／來源配額＋宣告狀態"| P
+  TW <-->|"全域／文字總配額"| P
+  IW -->|"短連線分派 ACK"| I
+  TW -->|"短連線分派 ACK"| T
+  I -->|"私有來源綁定宣告＋終態回呼"| B
+  T -->|"私有來源綁定宣告＋終態回呼"| B
+  I -->|"指定 GLB + 7 張 PNG + 收據"| M
+  T -->|"指定 GLB/ZIP + 7 張 PNG + 收據"| M
+  IW -.->|"例外才讀取指定收據"| M
+  TW -.->|"例外才讀取指定收據"| M
+  B <-->|"已驗證資料／組裝引用／已存 PNG"| M
+  R -.->|"選用私有衍生資料"| C
   classDef ui fill:#e7f1ff,stroke:#2475d5,color:#18324b
   classDef worker fill:#f1edff,stroke:#7761c8,color:#262145
   classDef storage fill:#e8f5f1,stroke:#14856f,color:#163e36
