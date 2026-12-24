@@ -104,3 +104,7 @@ docker compose down
 ### Prompt Check 等待設定
 
 `.env` 中 `WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS=300`；Gateway 與前端環境變數留空時分別自動採用 API + 60 秒與 Gateway + 30 秒。可顯式設定 `WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS`、`WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS` 覆蓋，Web 將檢查範圍與先後順序，前端 runtime-config 只含公開數值、不含憑證。變更後以 `docker compose up -d --force-recreate api web`，不需重新 build。外部公司 Ingress 必須至少達到配置的 Gateway 值。詳細界限及安全回復見 [Text2CAD runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md)。
+
+### 每 AP PG 連線池
+
+在 `.env` 分別設定 `WORKSHOP_API_PG_POOL_SIZE`/`WORKSHOP_API_PG_MAX_OVERFLOW`、`WORKSHOP_IMAGE_WORKER_PG_POOL_SIZE`/`WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW`、`WORKSHOP_TEXT_WORKER_PG_POOL_SIZE`/`WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW`。預設 4/2、2/1、2/1，Compose 給各 process 統一鍵名 `WORKSHOP_PG_POOL_SIZE`（1–100）和 `WORKSHOP_PG_MAX_OVERFLOW`（0–100）。調整後 `docker compose up -d --force-recreate <api|image-worker|text-worker>`；不用 build。詳見 [容量估算與 K8s 部署](README.md)。

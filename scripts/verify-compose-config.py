@@ -10,7 +10,7 @@ CORE = {"web", "api", "image-worker", "text-worker", "render"}
 LOCAL = {"postgres", "minio", "local-prepare", "image-fixture", "text-fixture"}
 
 
-def config(template):
+def config(template, overrides=None):
     path = ROOT / template
     # Operator shell overrides must not alter acceptance of the shipped templates.
     names = {
@@ -23,6 +23,7 @@ def config(template):
         for k, v in os.environ.items()
         if k not in names and k not in {"COMPOSE_FILE", "COMPOSE_PROJECT_NAME"}
     }
+    env.update(overrides or {})
     result = subprocess.run(
         [
             "docker",
@@ -59,6 +60,8 @@ def verify(local):
     assert api["environment"]["WORKSHOP_RENDER_V24_STRICT"] == "1"
     assert api["environment"]["WORKSHOP_SEVEN_VIEWS"] == "1"
     assert api["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
+    assert api["environment"]["WORKSHOP_PG_POOL_SIZE"] == "4"
+    assert api["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "2"
     assert web["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
     assert not web["environment"]["WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS"]
     assert not web["environment"]["WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS"]
@@ -70,6 +73,8 @@ def verify(local):
     assert api["depends_on"]["local-prepare"]["required"] is False
     for name, scope in (("image-worker", "image_video"), ("text-worker", "text")):
         worker = services[name]
+        assert worker["environment"]["WORKSHOP_PG_POOL_SIZE"] == "2"
+        assert worker["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "1"
         assert worker["command"] == ["python", "-m", "workshop_api.bootstrap", "--scope", scope]
         assert worker["depends_on"]["api"]["condition"] == "service_healthy"
         assert (
@@ -121,6 +126,29 @@ def verify(local):
     )
 
 
+def verify_pool_overrides():
+    scope = {
+        "api": ("API", "5", "0"),
+        "image-worker": ("IMAGE_WORKER", "1", "1"),
+        "text-worker": ("TEXT_WORKER", "3", "2"),
+    }
+    overrides = {
+        f"WORKSHOP_{prefix}_PG_{key}": value
+        for prefix, size, overflow in scope.values()
+        for key, value in (("POOL_SIZE", size), ("MAX_OVERFLOW", overflow))
+    }
+    for template in (".env.local.example", ".env.company.example"):
+        services = config(template, overrides)["services"]
+        for role, (_, size, overflow) in scope.items():
+            environment = services[role]["environment"]
+            assert environment["WORKSHOP_PG_POOL_SIZE"] == size
+            assert environment["WORKSHOP_PG_MAX_OVERFLOW"] == overflow
+        for role in ("web", "render"):
+            assert "WORKSHOP_PG_POOL_SIZE" not in services[role]["environment"]
+    print("Independent API/image/text pool overrides resolved in both Compose profiles.")
+
+
 if __name__ == "__main__":
     verify(True)
     verify(False)
+    verify_pool_overrides()

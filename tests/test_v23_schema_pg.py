@@ -1054,3 +1054,87 @@ def test_current_constraint_smoke_sql(dsn):
     )
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(statement)
+
+
+def test_process_pool_configuration_defaults_and_overrides(monkeypatch):
+    from workshop_api.db import configured_database_profile
+
+    monkeypatch.delenv("WORKSHOP_PG_POOL_SIZE", raising=False)
+    monkeypatch.delenv("WORKSHOP_PG_MAX_OVERFLOW", raising=False)
+    assert configured_database_profile() == V23_API_PROFILE
+    assert configured_database_profile(worker=True) == V23_WORKER_PROFILE
+    monkeypatch.setenv("WORKSHOP_PG_POOL_SIZE", "1")
+    monkeypatch.setenv("WORKSHOP_PG_MAX_OVERFLOW", "0")
+    for worker in (False, True):
+        profile = configured_database_profile(worker=worker)
+        assert (profile.pool_size, profile.max_overflow) == (1, 0)
+        assert profile.statement_timeout_ms == 15000
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("WORKSHOP_PG_POOL_SIZE", "0"),
+        ("WORKSHOP_PG_POOL_SIZE", "101"),
+        ("WORKSHOP_PG_POOL_SIZE", "-1"),
+        ("WORKSHOP_PG_POOL_SIZE", "01"),
+        ("WORKSHOP_PG_MAX_OVERFLOW", "-1"),
+        ("WORKSHOP_PG_MAX_OVERFLOW", "101"),
+        ("WORKSHOP_PG_MAX_OVERFLOW", "abc"),
+        ("WORKSHOP_PG_MAX_OVERFLOW", "1.5"),
+        ("WORKSHOP_PG_MAX_OVERFLOW", ""),
+    ],
+)
+def test_process_pool_configuration_fails_closed(monkeypatch, name, value):
+    from workshop_api.db import configured_database_profile
+
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        configured_database_profile()
+
+
+def test_real_configured_pool_saturation_and_release(dsn, monkeypatch):
+    from dataclasses import replace
+
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    from workshop_api.db import configured_database_profile
+
+    monkeypatch.setenv("WORKSHOP_PG_POOL_SIZE", "1")
+    monkeypatch.setenv("WORKSHOP_PG_MAX_OVERFLOW", "1")
+
+    async def scenario():
+        # Short timeout is test-only, production pool wait remains unchanged.
+        profile = replace(configured_database_profile(), pool_timeout=0.2)
+        db = V23Database(dsn, profile, allow_local_plaintext=True)
+        release = asyncio.Event()
+        ready = [asyncio.Event(), asyncio.Event()]
+        backend_pids = []
+
+        async def hold(index):
+            async with db.transaction() as s:
+                backend_pids.append(await s.scalar(text("SELECT pg_backend_pid()")))
+                ready[index].set()
+                await release.wait()
+
+        tasks = [asyncio.create_task(hold(i)) for i in range(2)]
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in ready)), 5)
+            assert len(set(backend_pids)) == 2
+            assert db.engine.pool.checkedout() == 2
+            with pytest.raises(PoolTimeout):
+                async with db.transaction() as s:
+                    await s.scalar(text("SELECT 1"))
+            assert db.engine.pool.checkedout() == 2
+            release.set()
+            await asyncio.gather(*tasks)
+            assert db.engine.pool.checkedout() == 0
+            assert db.engine.pool.checkedin() == 1
+            async with db.transaction() as s:
+                assert await s.scalar(text("SELECT 1")) == 1
+        finally:
+            release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await db.dispose()
+
+    asyncio.run(scenario())

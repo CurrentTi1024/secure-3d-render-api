@@ -26,6 +26,9 @@ spec:
       containers:
       - name: api
         image: registry.invalid/workshop/api:replace-before-release
+        env:
+        - {name: WORKSHOP_PG_POOL_SIZE, value: "4"}
+        - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "2"}
         envFrom:
         - configMapRef: {name: workshop-runtime}
         - secretRef: {name: workshop-api}
@@ -56,6 +59,9 @@ spec:
       - name: image-cad-worker
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","image_video"]
+        env:
+        - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
+        - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:
         - configMapRef: {name: workshop-runtime}
         - secretRef: {name: workshop-image-worker}
@@ -72,6 +78,9 @@ spec:
       - name: text-cad-worker
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","text"]
+        env:
+        - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
+        - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:
         - configMapRef: {name: workshop-runtime}
         - secretRef: {name: workshop-text-worker}

@@ -75,3 +75,19 @@ each ID and parsed body (not SQL dumps). Use synthetic or approved isolated
 inputs only. This CLI never authorizes cutover: independently validate actual
 object digests, pinned history, official team/actor mapping and outstanding work.
 Never silently replace a missing historical pin with the current model.
+
+### PostgreSQL 連線池獨立設定（V2.4）
+
+三個 AP 直接使用 SQLAlchemy AsyncEngine + asyncpg，沒有自製池、Pgpool 或額外服務。每個 process 啟動時讀取 `WORKSHOP_PG_POOL_SIZE`（1–100）與 `WORKSHOP_PG_MAX_OVERFLOW`（0–100），未設定採角色預設；空值、負數、非整數與超界值拒絕啟動。SQLAlchemy 自己處理 lazy checkout/回收、pre-ping、溢出連線歸還，設定不影響生成並發。
+
+| AP | Compose `.env` | 預設 pool / overflow |
+|---|---|---:|
+| Backend API | `WORKSHOP_API_PG_POOL_SIZE` / `WORKSHOP_API_PG_MAX_OVERFLOW` | 4 / 2 |
+| Image Worker | `WORKSHOP_IMAGE_WORKER_PG_POOL_SIZE` / `WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW` | 2 / 1 |
+| Text Worker | `WORKSHOP_TEXT_WORKER_PG_POOL_SIZE` / `WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW` | 2 / 1 |
+
+K8s 每個 container 指定共同鍵名的獨立值，實例見 `deployment.example.yaml`。修改後重建對應 AP container/Pod，無需重建 image；不可在同一 process 建立第二個連線池。Render/Web 不連 PG，migration/read-only CLI 用各自短期設定。
+
+估算：平均 active connection ≈ transaction/s × 平均 transaction wall time(s)。例如單 Pod 60 tx/s × 20ms = 1.2 條平均在用連線（僅示例，不是正式測速）；以實際峰值/等待 P95 加安全餘裕選 pool size，overflow 只應對短暫突發。不能以生成的數分鐘時長直接換算 DB 連線。最大 session 預算 = Σ(每 AP 副本 × 每副本 process × (pool_size+max_overflow))；再加入 rollout maxSurge、migration/監控及其他服務。4 組 API+Image+Text、各一 process 時常用池容量 32、最大 48，rollout maxSurge1 最大 60；若獨立 deployment 或多 Uvicorn worker 則重新計算。
+
+驗收重點：應用端 pool checkout wait/timeout、PG `pg_stat_activity` active/idle/idle-in-transaction、鎖等待、SQL P95/P99、CPU 和 shared DB 連線剩餘；若等待主要來自長交易或鎖，增加 pool 反而可能放大競爭。以公司實測為準，初期 75 隊不需要 Pgpool。

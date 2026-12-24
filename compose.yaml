@@ -3,6 +3,8 @@
 x-api-env: &api-env
   DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
   PG_CA_FILE: ${PG_CA_FILE:-}
+  WORKSHOP_PG_POOL_SIZE: ${WORKSHOP_API_PG_POOL_SIZE:-4}
+  WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_API_PG_MAX_OVERFLOW:-2}
   MINIO_ENDPOINT_URL: ${MINIO_ENDPOINT_URL:?Set MINIO_ENDPOINT_URL in .env}
   MINIO_BUCKET: ${MINIO_BUCKET:?Set MINIO_BUCKET in .env}
   MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env}
@@ -104,6 +106,8 @@ services:
     <<: *api
     environment:
       <<: *api-env
+      WORKSHOP_PG_POOL_SIZE: ${WORKSHOP_IMAGE_WORKER_PG_POOL_SIZE:-2}
+      WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
       WORKER_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, image_video]
@@ -117,6 +121,8 @@ services:
     <<: *api
     environment:
       <<: *api-env
+      WORKSHOP_PG_POOL_SIZE: ${WORKSHOP_TEXT_WORKER_PG_POOL_SIZE:-2}
+      WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
       WORKER_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, text]

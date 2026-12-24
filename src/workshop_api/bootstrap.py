@@ -19,7 +19,7 @@ import signal
 import httpx
 
 from .app import create_v23_app, identity_dependency
-from .db import V23_WORKER_PROFILE, V23Database
+from .db import V23Database, configured_database_profile
 from .generation_input import FFprobeDecoder
 from .generation_routes import generation_v23_router
 from .generation_service import GenerationV23Service, row
@@ -92,8 +92,7 @@ def database(*, worker=False):
         "allow_local_plaintext": local_test(),
         "allow_compose_local": compose_local_storage(),
     }
-    if worker:
-        options["profile"] = V23_WORKER_PROFILE
+    options["profile"] = configured_database_profile(worker=worker)
     return V23Database(required("DATABASE_URL"), **options)
 
 

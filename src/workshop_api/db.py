@@ -1,9 +1,10 @@
 """Opt-in PostgreSQL connection manager for the new repository layer."""
 
 import asyncio
+import os
 import ssl
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import text
 from sqlalchemy.engine import URL, make_url
@@ -87,6 +88,31 @@ MIGRATION_PROFILE = DatabaseProfile(
     statement_timeout_ms=120_000,
     lock_timeout_ms=60_000,
 )
+
+
+def configured_database_profile(*, worker: bool = False) -> DatabaseProfile:
+    """Read process-local pool limits once. Defaults remain role-specific."""
+    base = V23_WORKER_PROFILE if worker else V23_API_PROFILE
+
+    def read_limit(name: str, default: int, minimum: int) -> int:
+        raw = os.getenv(name)
+        if raw is None:
+            return default
+        if (
+            not raw.isascii()
+            or not raw.isdecimal()
+            or len(raw) > 3
+            or (len(raw) > 1 and raw.startswith("0"))
+            or not minimum <= int(raw) <= 100
+        ):
+            raise ValueError(f"{name} must be an integer from {minimum} to 100.")
+        return int(raw)
+
+    return replace(
+        base,
+        pool_size=read_limit("WORKSHOP_PG_POOL_SIZE", base.pool_size, 1),
+        max_overflow=read_limit("WORKSHOP_PG_MAX_OVERFLOW", base.max_overflow, 0),
+    )
 
 
 def connection_options(
