@@ -1,0 +1,112 @@
+"""Validate the resolved local and company Compose service graph, without starting services."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = {"web", "api", "image-worker", "text-worker", "render"}
+LOCAL = {"postgres", "minio", "local-prepare", "image-fixture", "text-fixture"}
+
+
+def config(template):
+    path = ROOT / template
+    # Operator shell overrides must not alter acceptance of the shipped templates.
+    names = {
+        line.split("=", 1)[0]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in names and k not in {"COMPOSE_FILE", "COMPOSE_PROJECT_NAME"}
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-name",
+            "workshop-config-check",
+            "--env-file",
+            str(path),
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=ROOT,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(result.stdout)
+
+
+def verify(local):
+    cfg = config(".env.local.example" if local else ".env.company.example")
+    services = cfg["services"]
+    assert set(services) == CORE | (LOCAL if local else set())
+    for name, service in services.items():
+        assert bool(service.get("ports")) == (name == "web"), name
+    web = services["web"]
+    assert len(web["ports"]) == 1 and web["ports"][0]["target"] == 8080
+    assert web["ports"][0]["host_ip"] == "192.0.2.10"
+    assert web["environment"]["WORKSHOP_API_ORIGIN"] == "http://api:8000"
+    api = services["api"]
+    assert api["environment"]["WORKSHOP_ORIGIN"] == web["environment"]["WORKSHOP_PUBLIC_ORIGIN"]
+    assert api["environment"]["WORKSHOP_RENDER_V24_STRICT"] == "1"
+    assert api["environment"]["WORKSHOP_SEVEN_VIEWS"] == "1"
+    assert api["environment"]["RENDER_URL"] == "http://render:8921"
+    assert api["environment"]["WORKSHOP_COMPOSE_LOCAL_STORAGE"] == str(int(local))
+    assert api["environment"]["WORKSHOP_FIXTURE_MODE"] == str(int(local))
+    assert api["depends_on"]["render"]["condition"] == "service_healthy"
+    assert api["depends_on"]["local-prepare"]["required"] is False
+    for name, scope in (("image-worker", "image_video"), ("text-worker", "text")):
+        worker = services[name]
+        assert worker["command"] == ["python", "-m", "workshop_api.bootstrap", "--scope", scope]
+        assert worker["depends_on"]["api"]["condition"] == "service_healthy"
+        assert (
+            not worker["environment"]["WORKER_TOKEN"]
+            and not worker["environment"]["WORKSHOP_FIXTURE_TOKEN"]
+        )
+    render = services["render"]
+    assert int(render["mem_limit"]) >= 2 * 1024**3 and int(render["memswap_limit"]) == int(
+        render["mem_limit"]
+    )
+    assert render["environment"]["WORKER_MAX_INFLIGHT"] == "1"
+    assert render["environment"]["RENDER_REQUIRE_ASSET_INTEGRITY"] == "1"
+    assert (
+        render["environment"]["GLB_SURFACE_EDIT"] == api["environment"]["WORKSHOP_SURFACE_EDIT"]
+    )
+    assert render["environment"]["WORKER_TOKEN"] == api["environment"]["WORKER_TOKEN"]
+    if local:
+        assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/workshop_local")
+        assert api["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+        assert (
+            services["local-prepare"]["depends_on"]["postgres"]["condition"]
+            == "service_healthy"
+        )
+        for name, scope in (("image-fixture", "IMAGE"), ("text-fixture", "TEXT")):
+            fixture = services[name]
+            address = fixture["networks"]["backend"]["ipv4_address"]
+            assert api["environment"][f"{scope}_CAD_CALLBACK_TRUSTED_CIDRS"] == address + "/32"
+            assert (
+                fixture["environment"]["WORKSHOP_CALLBACK_URL"]
+                == "http://api-private:8000/api/v1/job/callback"
+            )
+            assert "WORKSHOP_FIXTURE_TOKEN" not in fixture["environment"]
+    else:
+        assert api["environment"]["MINIO_ENDPOINT_URL"].startswith("https://")
+        assert api["environment"]["WORKSHOP_ORIGIN"].startswith("https://")
+        assert api["environment"]["PG_CA_FILE"] and api["environment"]["MINIO_CA_BUNDLE"]
+        assert not web["environment"]["WORKSHOP_GATEWAY_SHARED_SECRET"]
+    print(
+        f"{'Local' if local else 'Company'}: {len(services)} services, only Web port, graph and security settings passed."
+    )
+
+
+if __name__ == "__main__":
+    verify(True)
+    verify(False)

@@ -216,7 +216,11 @@ async def run_sync():
     fetch = getattr(importlib.import_module(module), name)()
     if not callable(fetch):
         raise RuntimeError("Roster factory must return an async snapshot fetcher.")
-    db = V23Database(os.environ["DATABASE_URL"], ca_file=os.getenv("PG_CA_FILE") or None)
+    db = V23Database(
+        os.environ["DATABASE_URL"],
+        ca_file=os.getenv("PG_CA_FILE") or None,
+        allow_compose_local=os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1",
+    )
     try:
         await db.check_schema()
         async with asyncio.timeout(120):

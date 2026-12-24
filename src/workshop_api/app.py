@@ -6,6 +6,7 @@ The earlier phase-one application is not the production entry point.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import math
@@ -287,7 +288,9 @@ class V23Boundary:
             async with asyncio.timeout(JSON_RECEIVE_QUEUE_SECONDS):
                 await body_slots.acquire()
         except TimeoutError:
-            return await reject(429, "Request body capacity is busy.", extra={"Retry-After": "2"})
+            return await reject(
+                429, "Request body capacity is busy.", extra={"Retry-After": "2"}
+            )
         try:
             async with asyncio.timeout(JSON_RECEIVE_TIMEOUT_SECONDS):
                 while True:
@@ -334,6 +337,17 @@ def identity_dependency(identity):
     return resolve_identity
 
 
+def _fixture_lan_ipv4(host):
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ipaddress.AddressValueError:
+        return False
+    return any(
+        address in ipaddress.IPv4Network(network)
+        for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    )
+
+
 def create_v23_app(
     db,
     *,
@@ -343,6 +357,7 @@ def create_v23_app(
     resources=(),
     readiness_checker=None,
     callback_network=None,
+    allow_fixture_lan_http=False,
 ) -> FastAPI:
     """Build from injected identity, database and storage. Refuse mismatched DB at startup."""
     url = urlsplit(origin)
@@ -354,9 +369,10 @@ def create_v23_app(
         or url.scheme not in ("http", "https")
         or url.scheme == "http"
         and url.hostname not in ("127.0.0.1", "::1", "localhost")
+        and not (allow_fixture_lan_http and _fixture_lan_ipv4(url.hostname))
     ):
         raise ValueError(
-            "A trusted HTTPS website origin or isolated HTTP loopback is required."
+            "A trusted HTTPS website origin or explicitly isolated test HTTP origin is required."
         )
 
     @asynccontextmanager

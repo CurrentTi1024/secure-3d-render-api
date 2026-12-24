@@ -49,6 +49,30 @@ def local_test():
     return os.getenv("WORKSHOP_V23_LOCAL_TEST") == "1"
 
 
+def compose_local_storage():
+    return os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1"
+
+
+def compose_fixture():
+    if os.getenv("WORKSHOP_FIXTURE_MODE") != "1":
+        return False
+    if (
+        not compose_local_storage()
+        or os.getenv("WORKSHOP_IDENTITY_FACTORY") != "workshop_fixture_identity:factory"
+    ):
+        raise RuntimeError(
+            "Synthetic fixtures require isolated storage and synthetic identity."
+        )
+    expected = {
+        "IMAGE_CAD_URL": "http://image-fixture:8080",
+        "TEXT_CAD_URL": "http://text-fixture:8080",
+        "TEXT_CAD_PROMPT_CHECK_URL": "http://text-fixture:8080",
+    }
+    if any(os.getenv(name, "").rstrip("/") != origin for name, origin in expected.items()):
+        raise RuntimeError("Synthetic fixture mode cannot call external CAD providers.")
+    return True
+
+
 def load_factory(name, *, optional=False):
     target = os.getenv(name, "").strip()
     if not target and optional:
@@ -66,6 +90,7 @@ def database(*, worker=False):
     options = {
         "ca_file": os.getenv("PG_CA_FILE") or None,
         "allow_local_plaintext": local_test(),
+        "allow_compose_local": compose_local_storage(),
     }
     if worker:
         options["profile"] = V23_WORKER_PROFILE
@@ -81,6 +106,7 @@ def storage():
         region=os.getenv("MINIO_REGION", "us-east-1"),
         ca_file=os.getenv("MINIO_CA_BUNDLE") or None,
         allow_loopback_http=local_test(),
+        allow_compose_local=compose_local_storage(),
     )
 
 
@@ -178,7 +204,14 @@ def create_app():
     )
     check_origin = os.getenv("TEXT_CAD_PROMPT_CHECK_URL", "").strip()
     prompt_checker = (
-        PromptChecker(check_origin, allow_loopback=local_test()) if check_origin else None
+        PromptChecker(
+            check_origin,
+            allow_loopback=local_test(),
+            allow_compose_fixture=compose_fixture(),
+            ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
+        )
+        if check_origin
+        else None
     )
     generation = make_generation(db, objects, prompt_checker=prompt_checker)
     image_enabled = image_protocol() == "callback_v24"
@@ -240,6 +273,7 @@ def create_app():
         ),
         readiness_checker=readiness,
         callback_network=callback_network,
+        allow_fixture_lan_http=compose_fixture(),
     )
 
 
@@ -268,12 +302,17 @@ async def run_worker(scope):
                 required("IMAGE_CAD_URL"),
                 durable_exact_replay=os.getenv("IMAGE_CAD_DURABLE_REPLAY") == "1",
                 allow_loopback=local_test(),
+                allow_compose_fixture=compose_fixture(),
+                ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
             )
         elif scope == "text":
             if generation.text_callback_enabled:
                 worker_type = GenerationV24Worker
                 provider = Text2CADCallbackProvider(
-                    required("TEXT_CAD_URL"), allow_loopback=local_test()
+                    required("TEXT_CAD_URL"),
+                    allow_loopback=local_test(),
+                    allow_compose_fixture=compose_fixture(),
+                    ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
                 )
             else:
                 provider = load_factory("WORKSHOP_TEXT_PROVIDER_FACTORY")

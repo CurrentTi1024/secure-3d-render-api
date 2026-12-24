@@ -9,3 +9,8 @@ __pycache__/
 build/
 dist/
 .ruff_cache/
+
+# Operator settings and private credentials (example templates only are versioned)
+.env.*
+!.env.local.example
+!.env.company.example

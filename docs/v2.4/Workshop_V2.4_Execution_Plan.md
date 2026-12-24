@@ -72,3 +72,24 @@
 - [x] 當前 OpenAPI route union 對照實際掛載：30 個 POST（包含私網 callback 與 4 個 surface cut 路徑；readiness 不在應用 OpenAPI schema）。四份 OpenAPI schema／example verifier、Surface Cut OpenAPI validator、legacy receipt fixture 的完整 validator、Markdown 本地連結與 Ruff 均通過。
 - [x] 實機完整 release gate：此次 cleanup 實作（commit `7a7029b` 之工作樹，測試啟動時尚未提交）與 Render `4370415de0dfc72d3b7bf9735376f2a605ef4502`，獨立實際 PG16、MinIO、Linux CPU VTK（1CPU／2GiB），**291/291，227.15 秒，無失敗、錯誤、跳過**。新增 head SQL rollback-only fixture 驗證；三個暫時容器 OOM=false 並已清理。後續 `66b2dda` 只移除無引用的 staging-only Robot Library binding 及補上 README 保留理由；未修改任何可達執行路徑。
 - [ ] 正式外部服務、公司 SSO、部署環境與網路、長時間效能驗收仍是獨立門檻。這次分支整理不等同正式發佈；公司自行合併。
+
+
+## V2.4 一鍵 Compose 跨倉複核與驗收（2026-12-24）
+
+本次唯一版本仍為 V2.4；三倉同一功能分支 `feat/workshop-v24-compose`，以上既有 cleanup 分支為基準，不改 main、不重寫 migration 歷史。詳見 [Compose 操作與正式切換](../../deploy/v2.4/compose.md)。以下區分本輪實際測試與既有歷史驗收。
+
+### 第一輪：契約與實際路由
+
+- [x] V2.4 Image/Video、Text+Prompt Check、Render、Platform 四份 OpenAPI 及 surface-cut 現行驗證全部通過（14/9/12/16 POST，Render 私有 GET health 另計；不同合同間有共用路由）；API 現行組合 router 30 POST 與合約 union 完全相同；receipt-v23 146 斷言僅為在途相容回歸，不是新接口。
+- [x] 通過 39 項 API 安全邊界、現有 Prompt Check 和 callback unit、30 路由 inventory；Ruff clean。未修改 PG schema、MinIO key 或公開 request/response schema。七視角、URDF ZIP 固定輸出、公開 `POST job/text-create` 先檢查後建 Job 的設計仍不變。
+- [x] 保留必要 migration、舊 receipt recovery 及其回歸，不保留另一套 V2.3 設計；本次新增的合成 provider 僅從 `tests/compose` 掛載，不打入正式 API image。
+
+### 第二輪：部署、信任邊界與設定
+
+- [x] Docker Compose v5.3.1 解析兩個模板；local 10 服務（5 核心 + 2 storage + 1 init + 2 explicit fixture），company 僅 5 核心、無本機 PG/MinIO/init/provider；唯一 Web host port，Backend private、callback 源 `/32` 不重疊。API、workers 啟動不執行 migration，local-prepare 嚴格限定本機 service/DB/bucket。既有外部 schema 由 DBA controlled migration、preflight/roster 與兩源切換。
+- [x] 本機 Compose plaintext 例外精確限 `postgres:5432/workshop_local`、`minio:9000/workshop-local`；僅合成 fixture mode 許可明確 RFC1918 IPv4 HTTP browser origin，必須同時使用合成身份與兩個指定 fixture provider origins；禁止使用 fixture mode 呼叫真實外部服務。正常公司路徑必須 HTTPS/TLS、官方 identity adapter、外部 gateway 授權，Web 永不代理 callback/Render/receipt/private health。
+- [x] 配置初始化工具 `scripts/init-local-compose.py --host <LAN_IP>` 不掃描網路、不同 host 由運營者決定；產生隔離隨機憑證，拒絕覆寫已存在 `.env`；測試 5 core 同名分支即可由同一 compose 啟動。Node/Render image contexts 可切換；本機 MinIO source-built tag 已在本機可用，官方 registry pull 本機回應 401，未當作成功驗收。
+
+### 第三輪：最新三倉完整端到端
+
+見同次功能分支的最終實測記錄；公司 SSO/正式 AI handlers/外部 ingress、TLS 及目標容量仍是外部 qualification，合成資料不得推定正式 PROD 通過。

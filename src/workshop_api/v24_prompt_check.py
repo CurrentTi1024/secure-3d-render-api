@@ -1,6 +1,7 @@
 """Private, bounded Text2CAD quality check transport (no generation admission)."""
 
 import asyncio
+import ssl
 from urllib.parse import urlsplit
 
 import httpx
@@ -63,7 +64,16 @@ def validate_verdict(data):
 
 
 class PromptChecker:
-    def __init__(self, origin, *, allow_loopback=False, client=None, deadline_seconds=75):
+    def __init__(
+        self,
+        origin,
+        *,
+        allow_loopback=False,
+        allow_compose_fixture=False,
+        ca_file=None,
+        client=None,
+        deadline_seconds=75,
+    ):
         p = urlsplit(origin)
         if (
             p.scheme not in {"http", "https"}
@@ -76,7 +86,10 @@ class PromptChecker:
             or p.username
             or p.password
             or p.scheme == "http"
-            and (not allow_loopback or p.hostname not in {"127.0.0.1", "localhost", "::1"})
+            and not (
+                (allow_loopback and p.hostname in {"127.0.0.1", "localhost", "::1"})
+                or (allow_compose_fixture and p.hostname == "text-fixture" and p.port == 8080)
+            )
             or not 0 < deadline_seconds <= 75
         ):
             raise ValueError("Invalid Text2CAD prompt-check private origin or deadline.")
@@ -88,6 +101,7 @@ class PromptChecker:
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
             trust_env=False,
             follow_redirects=False,
+            verify=ssl.create_default_context(cafile=ca_file) if ca_file else True,
         )
 
     async def check(self, request_id, prompt, locale=None):

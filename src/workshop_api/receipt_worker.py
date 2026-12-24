@@ -5,6 +5,7 @@ import hashlib
 import io
 import math
 import re
+import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol
@@ -59,6 +60,8 @@ class Image2CADProvider:
         durable_exact_replay=False,
         replay_seconds=600,
         allow_loopback=False,
+        allow_compose_fixture=False,
+        ca_file=None,
         client=None,
         deadline_seconds: float = 45,
     ):
@@ -73,15 +76,20 @@ class Image2CADProvider:
             or p.password
         ):
             raise ValueError("Invalid Image2CAD private origin.")
-        if p.scheme == "http" and not allow_loopback:
-            raise ValueError("Image2CAD origin must use HTTPS.")
-        if p.scheme == "http" and p.hostname not in {"127.0.0.1", "localhost", "::1"}:
-            raise ValueError("HTTP is restricted to local tests.")
+        expected_host = "text-fixture" if self.module == "generation" else "image-fixture"
+        if p.scheme == "http" and not (
+            (allow_loopback and p.hostname in {"127.0.0.1", "localhost", "::1"})
+            or (allow_compose_fixture and p.hostname == expected_host and p.port == 8080)
+        ):
+            raise ValueError("HTTP is restricted to isolated local providers.")
         self.origin = origin.rstrip("/")
         self.durable_exact_replay = bool(durable_exact_replay)
         self.replay_seconds = min(max(int(replay_seconds), 1), 600)
         self.client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(30, connect=5), trust_env=False, follow_redirects=False
+            timeout=httpx.Timeout(30, connect=5),
+            trust_env=False,
+            follow_redirects=False,
+            verify=ssl.create_default_context(cafile=ca_file) if ca_file else True,
         )
         self._owned = client is None
         if not 0 < deadline_seconds <= 120:

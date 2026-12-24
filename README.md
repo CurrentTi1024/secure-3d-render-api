@@ -19,6 +19,15 @@ Do not treat successful local synthetic tests as production qualification.
 - [Execution and acceptance](docs/v2.4/Workshop_V2.4_Execution_Plan.md); [final independent review](docs/v2.4/Workshop_V2.4_Independent_Review.md); [machine evidence](docs/v2.4/Workshop_V2.4_Final_Integrated_Verification_20261224.json).
 - [Deployment and legacy reconciliation](deploy/v2.4/README.md), [Image callback rollout](docs/v2.4/Image2CAD_V24_Deployment_Runbook.md), [Text callback and Prompt Check rollout](docs/v2.4/Text2CAD_V24_Deployment_Runbook.md), [operations](docs/v2.4/Operations_and_Observability.md).
 
+## One-command local/company development
+
+The three repositories share the current V2.4 release and a single [Compose guide](deploy/v2.4/compose.md).
+For a disposable trusted LAN, run `python scripts/init-local-compose.py --host <LAN_IP>`,
+then `docker compose up -d --build`. The generated ignored `.env` owns the host and
+credentials. Do not use synthetic fixture identity or unencrypted HTTP with official/company data.
+For approved company PG/MinIO and official identity/providers, use `.env.company.example`
+and the reviewed external migration/preflight route; no local storage starts.
+
 ## Production commands
 
 Python 3.12; install pinned direct dependencies using `python -m pip install -r requirements.txt`.

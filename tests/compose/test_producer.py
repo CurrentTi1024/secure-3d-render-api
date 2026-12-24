@@ -1,0 +1,339 @@
+"""Unit/HTTP contract smoke for the isolated Compose synthetic producer.
+
+No network, no real credentials, no Docker services: MinIO and callback are test doubles.
+Full Compose acceptance separately exercises the concrete services.
+"""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+from zipfile import ZipFile
+
+import producer
+from fastapi.testclient import TestClient
+from PIL import Image
+
+ENV = {
+    "WORKSHOP_COMPOSE_FIXTURE": "1",
+    "MINIO_ENDPOINT_URL": "http://minio:9000",
+    "MINIO_BUCKET": "workshop-local",
+    "MINIO_ACCESS_KEY": "not-a-real-key",
+    "MINIO_SECRET_KEY": "not-a-real-secret",
+    "WORKSHOP_CALLBACK_URL": "http://api-private:8000/api/v1/job/callback",
+}
+PREFIX = "robotic_workshop/fixture/"
+
+
+class Store:
+    def __init__(self):
+        self.data = {}
+
+    def put_object(self, *, Bucket, Key, Body, ContentType, IfNoneMatch):
+        assert Bucket == ENV["MINIO_BUCKET"] and IfNoneMatch == "*"
+        if Key in self.data:
+            raise ValueError("Immutable object already exists")
+        self.data[Key] = (Body, ContentType)
+
+    def get_object(self, *, Bucket, Key):
+        assert Bucket == ENV["MINIO_BUCKET"]
+        return {"Body": io.BytesIO(self.data[Key][0])}
+
+
+class Callbacks:
+    def __init__(self):
+        self.events = []
+
+    def client(self, **kwargs):
+        assert kwargs["trust_env"] is False
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def post(self, url, *, json):
+        assert url == ENV["WORKSHOP_CALLBACK_URL"]
+        self.events.append(json)
+        return self
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        event = self.events[-1]
+        return producer.success(
+            {
+                **{k: event[k] for k in ("requestId", "dispatchId", "executionId")},
+                **(
+                    {"granted": True, "state": "accepted"}
+                    if event["event"] == "claim"
+                    else {"applied": True, "event": event["event"]}
+                ),
+            }
+        )
+
+
+def dispatch(source, prefix, text="Detailed robotic gripper"):
+    inp = (
+        {"prompt": text, "options": {"format": "urdf"}}
+        if source == "text"
+        else {
+            "bucket": ENV["MINIO_BUCKET"],
+            "mediaKey": PREFIX + "source.png",
+            "selectionKey": PREFIX + "selection.json",
+            "mediaSha256": producer.digest(b"media fixture"),
+            "selectionSha256": producer.digest(b"selection fixture"),
+        }
+    )
+    return {
+        "requestId": str(uuid4()),
+        "dispatchId": str(uuid4()),
+        "sourceType": source,
+        "input": inp,
+        "output": {
+            "bucket": ENV["MINIO_BUCKET"],
+            "modelKey": prefix + ("/model.zip" if source == "text" else "/model.glb"),
+            "views": {view: prefix + "/" + view + ".png" for view in sorted(producer.VIEWS)},
+            "receiptKey": prefix + "/receipt.json",
+        },
+    }
+
+
+class ProducerTests(unittest.TestCase):
+    def setup_app(self, scope):
+        self.store = Store()
+        self.callbacks = Callbacks()
+        env = patch.dict(os.environ, ENV)
+        env.start()
+        self.addCleanup(env.stop)
+        boto = patch.object(producer.boto3, "client", return_value=self.store)
+        boto.start()
+        self.addCleanup(boto.stop)
+        app = producer.make_app(scope)
+        client = TestClient(app)
+        callback = patch.object(producer.httpx, "Client", self.callbacks.client)
+        callback.start()
+        self.addCleanup(callback.stop)
+        return client
+
+    def test_host_and_bucket_are_fail_closed(self):
+        for key, value in (
+            ("WORKSHOP_COMPOSE_FIXTURE", "0"),
+            ("WORKSHOP_CALLBACK_URL", "http://api:8000/api/v1/job/callback"),
+            ("MINIO_ENDPOINT_URL", "http://example.org:9000"),
+            ("MINIO_BUCKET", "company-bucket"),
+        ):
+            with (
+                patch.dict(os.environ, {**ENV, key: value}),
+                patch.object(producer.boto3, "client") as client,
+            ):
+                with self.assertRaises(RuntimeError):
+                    producer.make_app("image")
+                client.assert_not_called()
+
+    def assert_delivery(self, body, mime):
+        out = body["output"]
+        self.assertEqual(self.store.data[out["modelKey"]][1], mime)
+        success = json.loads(self.store.data[out["receiptKey"]][0])
+        self.assertEqual(success["event"], "succeeded")
+        self.assertEqual(len(success["files"]), 8)
+        self.assertEqual(
+            {f["key"] for f in success["files"]}, {out["modelKey"], *out["views"].values()}
+        )
+        for f in success["files"]:
+            raw, typ = self.store.data[f["key"]]
+            self.assertEqual(
+                (len(raw), producer.digest(raw), typ),
+                (f["bytes"], f["sha256"], f["contentType"]),
+            )
+            if typ == "image/png":
+                with Image.open(io.BytesIO(raw)) as im:
+                    self.assertEqual((im.size, im.mode), ((512, 360), "RGB"))
+                    im.verify()
+        claim = self.callbacks.events[0]
+        self.assertEqual(claim["event"], "claim")
+        self.assertEqual(
+            claim["requestSha256"],
+            producer.digest(
+                producer.json_bytes(
+                    {k: body[k] for k in ("requestId", "sourceType", "input", "output")}
+                )
+            ),
+        )
+        self.assertEqual(self.callbacks.events[-1], success)
+
+    def test_image_blob_and_callback(self):
+        client = self.setup_app("image")
+        points = [{"x": 0.4, "y": 0.4, "positive": True}]
+        rid = str(uuid4())
+        image = producer.png(64, 64)
+        response = client.post(
+            "/api/v1/image/segment",
+            data={"requestId": rid},
+            files={
+                "file": ("photo.png", image, "image/png"),
+                "points": ("blob", json.dumps(points), "application/json"),
+            },
+        )
+        self.assertEqual(response.json()["code"], 0, response.text)
+        import base64
+
+        with Image.open(
+            io.BytesIO(base64.b64decode(response.json()["data"]["maskBase64"]))
+        ) as im:
+            self.assertEqual((im.mode, im.size), ("L", (64, 64)))
+            self.assertEqual(sum(im.histogram()[1:255]), 0)
+        response = client.post(
+            "/api/v1/image/segment",
+            data={"requestId": rid},
+            files={
+                "file": ("photo.png", image, "image/png"),
+                "points": ("blob", json.dumps(points), "application/json"),
+            },
+            headers={"Authorization": "Bearer never-forward"},
+        )
+        self.assertEqual(response.json()["code"], 422)
+        self.store.data[PREFIX + "source.png"] = (b"media fixture", "image/png")
+        self.store.data[PREFIX + "selection.json"] = (b"selection fixture", "application/json")
+        body = dispatch("image", PREFIX + "result-image")
+        response = client.post("/api/v1/reconstruction/execute", json=body)
+        self.assertEqual(response.json()["code"], 0, response.text)
+        self.assertEqual(response.json()["data"]["state"], "accepted")
+        self.assert_delivery(body, "model/gltf-binary")
+        self.assertTrue(self.store.data[body["output"]["modelKey"]][0].startswith(b"glTF"))
+        events = len(self.callbacks.events)
+        replay = client.post("/api/v1/reconstruction/execute", json=body)
+        self.assertEqual(response.json(), replay.json())
+        self.assertEqual(events, len(self.callbacks.events))
+
+    def test_text_fixed_urdf_prompt_check_and_replay(self):
+        client = self.setup_app("text")
+        rid = str(uuid4())
+        rejected = client.post(
+            "/api/v1/generation/prompt-check", json={"requestId": rid, "prompt": "Needs detail"}
+        )
+        self.assertEqual(rejected.json()["data"]["passed"], False)
+        passed = client.post(
+            "/api/v1/generation/prompt-check",
+            json={
+                "requestId": rid,
+                "prompt": "Gripper with one actuated hinge",
+                "locale": "zh-TW",
+            },
+        )
+        self.assertEqual(passed.json()["data"], {"passed": True, "feedback": []})
+        body = dispatch("text", PREFIX + "result-text")
+        result = client.post("/api/v1/generation/execute", json=body)
+        self.assertEqual(result.json()["code"], 0, result.text)
+        self.assert_delivery(body, "application/zip")
+        with ZipFile(io.BytesIO(self.store.data[body["output"]["modelKey"]][0])) as z:
+            self.assertEqual(set(z.namelist()), {"robot.urdf", "meshes/arm.glb"})
+            self.assertIn(b'joint name="hinge"', z.read("robot.urdf"))
+            self.assertTrue(z.read("meshes/arm.glb").startswith(b"glTF"))
+        body["input"]["prompt"] = "Tampered different prompt"
+        events = len(self.callbacks.events)
+        replay = client.post("/api/v1/generation/execute", json=body)
+        self.assertEqual(replay.json()["code"], 409)
+        self.assertEqual(len(self.callbacks.events), events)
+
+    def test_terminal_failure_then_retry(self):
+        client = self.setup_app("text")
+        body = dispatch("text", PREFIX + "failed", "Synthetic fail once")
+        first = client.post("/api/v1/generation/execute", json=body)
+        self.assertEqual(first.json()["data"]["state"], "accepted")
+        receipt = json.loads(self.store.data[body["output"]["receiptKey"]][0])
+        self.assertEqual(receipt["event"], "failed")
+        retry = dispatch("text", PREFIX + "retry", "Synthetic fail once")
+        second = client.post("/api/v1/generation/execute", json=retry)
+        self.assertEqual(second.json()["data"]["state"], "accepted")
+        receipt2 = json.loads(self.store.data[retry["output"]["receiptKey"]][0])
+        self.assertEqual(receipt2["event"], "succeeded")
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "FFmpeg/FFprobe required for real fixture timeline",
+    )
+    def test_video_timeline_revision_and_replay(self):
+        client = self.setup_app("image")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "clip.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=blue:s=64x64:r=25:d=0.64",
+                    "-c:v",
+                    "mpeg4",
+                    "-threads",
+                    "1",
+                    str(path),
+                ],
+                check=True,
+                timeout=15,
+            )
+            video = path.read_bytes()
+        rid = str(uuid4())
+
+        def upload():
+            return client.post(
+                "/api/v1/video/upload",
+                data={"requestId": rid},
+                files={"file": ("clip.mp4", video, "video/mp4")},
+            ).json()
+
+        result = upload()
+        self.assertEqual(result["code"], 0, result)
+        data = result["data"]
+        self.assertEqual(data["framePtsUs"], list(range(0, 640000, 40000)))
+        self.assertEqual(upload(), result)
+        point = [{"x": 0.5, "y": 0.5, "positive": True}]
+        segment = {
+            "requestId": str(uuid4()),
+            "videoId": data["videoId"],
+            "expectedRevision": 0,
+            "frameIndex": 0,
+            "points": point,
+        }
+        hit = client.post("/api/v1/video/segment", json=segment).json()
+        self.assertEqual(hit["code"], 0, hit)
+        self.assertEqual(client.post("/api/v1/video/segment", json=segment).json(), hit)
+        track = {
+            "requestId": str(uuid4()),
+            "videoId": data["videoId"],
+            "revision": 1,
+            "objectId": "O1",
+        }
+        output = client.post("/api/v1/video/propagate", json=track).json()
+        self.assertEqual(output["code"], 0, output)
+        self.assertEqual([m["ptsUs"] for m in output["data"]["selected"]], data["framePtsUs"])
+        batch = {k: track[k] for k in ("videoId", "revision", "objectId")}
+        batch.update(start=0, count=3)
+        result2 = client.post("/api/v1/video/masks", json=batch).json()
+        self.assertEqual(result2["data"]["nextStart"], 3)
+        self.assertEqual(len(result2["data"]["items"]), 3)
+        segment["requestId"] = str(uuid4())
+        segment["expectedRevision"] = 1
+        self.assertEqual(
+            client.post("/api/v1/video/segment", json=segment).json()["data"]["revision"], 2
+        )
+        self.assertEqual(client.post("/api/v1/video/propagate", json=track).json()["code"], 409)
+        close = client.post("/api/v1/video/close", json={"videoId": data["videoId"]})
+        self.assertEqual(close.json()["data"], {"done": True})
+        self.assertEqual(upload()["code"], 410)
+
+
+if __name__ == "__main__":
+    unittest.main()

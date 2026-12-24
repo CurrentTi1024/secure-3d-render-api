@@ -95,6 +95,7 @@ def connection_options(
     *,
     ca_file: str | None = None,
     allow_local_plaintext: bool = False,
+    allow_compose_local: bool = False,
 ) -> tuple[URL, dict]:
     try:
         url = make_url(dsn)
@@ -106,7 +107,18 @@ def connection_options(
         raise ValueError(
             "Use an explicit PostgreSQL host and database, without DSN query options."
         )
-    if allow_local_plaintext:
+    if allow_compose_local:
+        if (
+            ca_file
+            or url.host != "postgres"
+            or url.port not in (None, 5432)
+            or url.database != "workshop_local"
+        ):
+            raise ValueError(
+                "Compose plaintext is restricted to its isolated local PostgreSQL."
+            )
+        tls = False
+    elif allow_local_plaintext:
         if ca_file or url.host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError("Plain PostgreSQL connections are restricted to local tests.")
         tls = False
@@ -136,12 +148,14 @@ class AsyncDatabase:
         *,
         ca_file: str | None = None,
         allow_local_plaintext: bool = False,
+        allow_compose_local: bool = False,
     ):
         url, options = connection_options(
             dsn,
             profile,
             ca_file=ca_file,
             allow_local_plaintext=allow_local_plaintext,
+            allow_compose_local=allow_compose_local,
         )
         self.engine = create_async_engine(
             url,
@@ -200,9 +214,14 @@ class V23Database(AsyncDatabase):
         *,
         ca_file: str | None = None,
         allow_local_plaintext: bool = False,
+        allow_compose_local: bool = False,
     ):
         super().__init__(
-            dsn, profile, ca_file=ca_file, allow_local_plaintext=allow_local_plaintext
+            dsn,
+            profile,
+            ca_file=ca_file,
+            allow_local_plaintext=allow_local_plaintext,
+            allow_compose_local=allow_compose_local,
         )
 
     async def check_schema(self):

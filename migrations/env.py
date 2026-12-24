@@ -29,6 +29,7 @@ async def run():
         os.environ["WORKSHOP_MIGRATION_DATABASE_URL"], MIGRATION_PROFILE,
         ca_file=os.getenv("WORKSHOP_DATABASE_CA_FILE"),
         allow_local_plaintext=os.getenv("WORKSHOP_MIGRATION_LOCAL_PLAINTEXT") == "1",
+        allow_compose_local=os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1",
     )
     engine = create_async_engine(url, connect_args=options, poolclass=NullPool, hide_parameters=True)
     try:

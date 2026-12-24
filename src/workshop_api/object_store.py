@@ -51,7 +51,15 @@ class S3Limits:
 
 
 def sdk_client(
-    *, endpoint, access_key, secret_key, region, limits, ca_file=None, allow_loopback_http=False
+    *,
+    endpoint,
+    access_key,
+    secret_key,
+    region,
+    limits,
+    ca_file=None,
+    allow_loopback_http=False,
+    allow_compose_local=False,
 ):
     uri = urlsplit(endpoint)
     if (
@@ -67,10 +75,13 @@ def sdk_client(
         or not region
     ):
         raise ValueError("An explicit private S3 origin and credentials are required.")
-    if uri.scheme == "http" and (
-        not allow_loopback_http or uri.hostname not in ("127.0.0.1", "::1", "localhost")
+    if allow_compose_local and (ca_file or uri.hostname != "minio" or uri.port != 9000):
+        raise ValueError("Compose plaintext is restricted to its isolated local MinIO.")
+    if uri.scheme == "http" and not (
+        allow_compose_local
+        or (allow_loopback_http and uri.hostname in ("127.0.0.1", "::1", "localhost"))
     ):
-        raise ValueError("Plain storage HTTP is limited to isolated loopback tests.")
+        raise ValueError("Plain storage HTTP is limited to isolated local tests.")
     return boto3.session.Session().client(
         "s3",
         endpoint_url=endpoint,
@@ -136,7 +147,12 @@ class V23ObjectStore:
         region,
         ca_file=None,
         allow_loopback_http=False,
+        allow_compose_local=False,
     ):
+        if allow_compose_local and bucket != "workshop-local":
+            raise ValueError(
+                "Compose local storage requires the dedicated workshop-local bucket."
+            )
         limits = S3Limits(slots=4, operation_seconds=120, read_seconds=30)
         client = sdk_client(
             endpoint=endpoint,
@@ -146,6 +162,7 @@ class V23ObjectStore:
             ca_file=ca_file,
             limits=limits,
             allow_loopback_http=allow_loopback_http,
+            allow_compose_local=allow_compose_local,
         )
         return cls(client, bucket=bucket, limits=limits)
 

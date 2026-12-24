@@ -181,7 +181,9 @@ def _validate_report(report, current, *, strict_target):
         or type(recorded["legacyPhaseOnePresent"]) is not bool
         or type(recorded["legacyPhaseOneRuntimeBootstrapOnly"]) is not bool
         or not _valid_count_map(recorded["legacyPhaseOneCounts"], PHASE_ONE_TABLES)
-        or not _valid_count_map(recorded["normalizedCounts"], V23_SCHEMA_TABLES - {"surface_cut_intents"})
+        or not _valid_count_map(
+            recorded["normalizedCounts"], V23_SCHEMA_TABLES - {"surface_cut_intents"}
+        )
     ):
         raise ValueError("Invalid evidence counts.")
     # Legacy writes must be stopped and revoked before cutover. Counts alone
@@ -228,7 +230,11 @@ async def assert_legacy_cutover(db, evidence=None, *, report_path=None, strict_t
 
 
 async def _main():
-    db = V23Database(os.environ["DATABASE_URL"], ca_file=os.getenv("PG_CA_FILE") or None)
+    db = V23Database(
+        os.environ["DATABASE_URL"],
+        ca_file=os.getenv("PG_CA_FILE") or None,
+        allow_compose_local=os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1",
+    )
     try:
         await db.check_schema()
         print(json.dumps(await legacy_inventory(db), indent=2))
