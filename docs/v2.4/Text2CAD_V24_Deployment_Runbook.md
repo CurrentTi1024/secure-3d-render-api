@@ -1,6 +1,6 @@
 # Text2CAD V2.4 deployment (separate source; shared PG authority)
 
-Use the same nine Workshop PG domain tables as Image2CAD V2.4. The Stage2 Alembic migration 0006_text_callback_scope expands two existing source constraints only; no extra scheduler, table or external queue.
+Use the same nine Workshop PG domain tables as Image2CAD V2.4. The Stage2 Alembic migration 0006_text_callback_scope expands two existing source constraints only; no extra scheduler, table or external queue. Fresh V2.4 deployment uses `TEXT_CAD_PROTOCOL=callback_v24`, matching PG source configuration, and `TEXT_CAD_PROMPT_CHECK_URL` configured before admission. The steps below apply when migrating existing receipt-mode installations.
 
 ## Upgrade and activation
 
@@ -13,7 +13,7 @@ Use the same nine Workshop PG domain tables as Image2CAD V2.4. The Stage2 Alembi
 
 ## Verification and recovery
 
-Text generates GLB or actual standard URDF ZIP and seven valid PNG previews, with terminal receipt stored separately in MinIO; Workbench accepts no raw XML advertised as ZIP and never rewrites verified bytes. Text source and Image source callbacks are distinct wire schemas: only Text supports application/zip, and even Text must match the PG allocated model type. A structurally invalid callback cannot release a permit; a confirmed terminal but semantic artifact mismatch releases the compute permit and becomes DELIVERY_INVALID. No output reaches review until the independent exact-key integrity/format/decode checks pass.
+New Text jobs generate actual standard URDF ZIP (no format selector) and seven valid PNG previews; historical saved/retried GLB jobs retain their allocated format. The terminal receipt is stored separately in MinIO; Workbench accepts no raw XML advertised as ZIP and never rewrites verified bytes. Text source and Image source callbacks are distinct wire schemas: only Text supports application/zip, and even Text must match the PG allocated model type. A structurally invalid callback cannot release a permit; a confirmed terminal but semantic artifact mismatch releases the compute permit and becomes DELIVERY_INVALID. No output reaches review until the independent exact-key integrity/format/decode checks pass.
 
 Persist every accepted prompt/options in PG and retain for authorized retry; no media expiry applies to Text. Source callback retries use exact event identity; unknown granted jobs retain quota. On prolonged callback loss, the Text worker reads only the assigned receipt. Authorized operations recovery (verified stop of compute AND all writes, receipt first):
 python -m workshop_api.v24_reconcile --source-scope text --request-id <attempt-uuid> --dispatch-id <dispatch-uuid> --execution-id <execution-uuid> --operator <verified-id> --evidence-id <incident-reference> --confirmed-compute-and-writes-stopped

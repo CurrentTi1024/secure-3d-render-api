@@ -1,6 +1,6 @@
 # V2.4 Image/Video callback deployment and operational recovery
 
-This increment supports the existing V2.3 upstream receipt adapter by default (IMAGE_CAD_PROTOCOL=receipt_v23). The new callback adapter is opt-in only after provider integration. Do not run any old pre-V2.4 API or Worker binaries concurrently with the new durable PG rate ledger.
+For a fresh V2.4 deployment use `IMAGE_CAD_PROTOCOL=callback_v24` and initialize the PG source configuration to match during controlled setup. `receipt_v23` is only the backward-compatible binary default for existing legacy databases; never select it for a new colleague integration. The cutover procedure below is for existing receipt-mode deployments only. Do not run any pre-V2.4 API or Worker binaries concurrently with the durable PG rate ledger.
 
 ## Controlled rollout and rollback
 

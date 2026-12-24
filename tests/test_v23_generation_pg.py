@@ -1188,3 +1188,181 @@ def test_v24_closed_admission_and_mixed_callback_text_rate():
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
+    """Real PG contention; V2.4 callback grants on both sources, not legacy receipt mode."""
+    from workshop_api.generation_input import digest, validate_metadata
+    from workshop_api.v24_callback import apply_callback
+    from workshop_api.v24_generation_worker import GenerationV24Worker
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = []
+        storage = MemoryStore()
+        service = GenerationV23Service(
+            db, storage, text_enabled=True, callback_enabled=True, text_callback_enabled=True
+        )
+        # Each logical Worker has its own DB engine/pool. The only shared
+        # admission authority is PostgreSQL, not a process-local mutex or pool.
+        worker_dbs = [V23Database(DSN, allow_local_plaintext=True) for _ in range(8)]
+        workers = [
+            GenerationV24Worker(
+                GenerationV23Service(
+                    worker_db,
+                    storage,
+                    text_enabled=True,
+                    callback_enabled=True,
+                    text_callback_enabled=True,
+                ),
+                FakeProvider(storage),
+                scope=scope,
+            )
+            for worker_db, scope in zip(worker_dbs, ("image_video", "text") * 4)
+        ]
+        try:
+            raw = png((2, 2), "RGB")
+            mask = base64.b64encode(png((2, 2), "L")).decode()
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24' WHERE scope IN ('image_video','text')",
+                )
+            for i in range(75):
+                team = uuid4()
+                teams.append(team)
+                scope = await seed(db, team, f"CALLBACK_{i}")
+                if i % 2:
+                    await service.create_text(
+                        scope, uuid4(), f"Task {i}", "Robot gripper", {"format": "urdf"}
+                    )
+                else:
+                    meta = validate_metadata(
+                        {
+                            "requestId": str(uuid4()).encode(),
+                            "name": f"Task {i}".encode(),
+                            "sourceType": b"image",
+                            "mediaSha256": hashlib.sha256(raw).hexdigest().encode(),
+                            "selection": json.dumps(
+                                {"width": 2, "height": 2, "maskBase64": mask}
+                            ).encode(),
+                        }
+                    )
+                    reservation = await service.reserve_upload(scope, meta)
+                    await service.finish_upload(
+                        scope, reservation, meta, io.BytesIO(raw), len(raw)
+                    )
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    """UPDATE workshop.job_runtime_config SET
+                    max_active=CASE scope WHEN 'global' THEN 4 WHEN 'image_video' THEN 3 ELSE 2 END,
+                    max_starts=CASE WHEN scope='global' THEN 4 ELSE 100 END,
+                    window_seconds=60,worker_max_active=CASE WHEN scope='text' THEN 0 ELSE 1 END,
+                    rate_paused_until=NULL,admission_timestamps='[]'::jsonb""",
+                )
+                assert (
+                    await row(
+                        c,
+                        "SELECT count(*) AS n FROM workshop.job_execute_log WHERE workspace_id=ANY(CAST(:teams AS uuid[]))",
+                        teams=teams,
+                    )
+                )["n"] == 75
+
+            async def burst():
+                return [
+                    (w, claim)
+                    for w, claim in zip(
+                        workers, await asyncio.gather(*(w.claim() for w in workers))
+                    )
+                    if claim
+                ]
+
+            async def active():
+                async with db.transaction() as c:
+                    return await row(
+                        c,
+                        """SELECT count(*) AS n,
+                        count(*) FILTER(WHERE j.source_type='text') AS texts,
+                        count(*) FILTER(WHERE j.source_type<>'text') AS images
+                        FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                        WHERE e.workspace_id=ANY(CAST(:teams AS uuid[])) AND e.admitted_at IS NOT NULL AND e.released_at IS NULL""",
+                        teams=teams,
+                    )
+
+            async def grant(w, claim):
+                payload = w.payload(claim)
+                assert await w.mark_sent(claim, payload)
+                owner = {
+                    "requestId": payload["requestId"],
+                    "dispatchId": payload["dispatchId"],
+                    "executionId": str(uuid4()),
+                }
+                event = {
+                    **owner,
+                    "event": "claim",
+                    "requestSha256": digest(
+                        {k: v for k, v in payload.items() if k != "dispatchId"}
+                    ),
+                }
+                ack = await apply_callback(db, event, source_scope=w.scope)
+                assert ack["granted"] is True
+                assert await apply_callback(db, event, source_scope=w.scope) == ack
+                with pytest.raises(HTTPException) as conflict:
+                    await apply_callback(
+                        db, {**event, "executionId": str(uuid4())}, source_scope=w.scope
+                    )
+                assert conflict.value.status_code == 409
+                return w.scope, owner
+
+            async def finish(scope, owner):
+                event = {
+                    **owner,
+                    "event": "failed",
+                    "errorCode": "GENERATION_FAILED",
+                    "errorMessage": "Synthetic provider confirmed stop.",
+                }
+                result = await apply_callback(db, event, source_scope=scope)
+                assert result["applied"] is True
+                assert await apply_callback(db, event, source_scope=scope) == result
+
+            first = await burst()
+            assert len(first) == 4 and len({claim.id for _, claim in first}) == 4
+            assert not await burst()
+            counts = await active()
+            assert counts["n"] == 4 and 1 <= counts["texts"] <= 2 and 2 <= counts["images"] <= 3
+            owners = await asyncio.gather(*(grant(w, claim) for w, claim in first))
+            assert not await burst()  # grant does not release compute slots.
+            await asyncio.gather(*(finish(scope, owner) for scope, owner in owners[:2]))
+            assert (await active())["n"] == 2
+            assert (
+                not await burst()
+            )  # released slots still count as starts in the rolling window.
+            async with db.transaction() as c:
+                # Advance only this disposable test's durable ledger; no production SQL bypass.
+                await run(
+                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                )
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET max_active=2 WHERE scope='global'",
+                )
+            assert not await burst()  # cap shrink does not evict already granted work.
+            await finish(*owners[2])
+            second = await burst()
+            assert len(second) == 1 and second[0][1].id not in {claim.id for _, claim in first}
+            assert (await active())["n"] == 2
+            new_owner = await grant(*second[0])
+            await asyncio.gather(finish(*owners[3]), finish(*new_owner))
+            assert (await active())["n"] == 0
+        finally:
+            await cleanup(db, teams)
+            async with db.transaction() as c:
+                await run(
+                    c,
+                    "UPDATE workshop.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope IN ('image_video','text')",
+                )
+            await asyncio.gather(*(worker_db.dispose() for worker_db in worker_dbs))
+            await db.dispose()
+
+    asyncio.run(scenario())
