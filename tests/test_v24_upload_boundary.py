@@ -136,7 +136,8 @@ def test_slow_body_disconnect_and_slot_release(path, monkeypatch):
 
 async def check_slow_body_disconnect_and_slot_release(path, monkeypatch):
     app, calls = app_and_calls()
-    monkeypatch.setattr(boundary, "RECEIVE_TIMEOUT_SECONDS", 0.025)
+    # A scripted disconnect is immediate; do not race it against Windows scheduler jitter.
+    monkeypatch.setattr(boundary, "RECEIVE_TIMEOUT_SECONDS", 10)
     body = encode(fields(path))
 
     sent = []
@@ -176,6 +177,9 @@ async def check_slow_body_disconnect_and_slot_release(path, monkeypatch):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        # Test the actual timeout separately with a deadline shorter than the full stream.
+        monkeypatch.setattr(boundary, "RECEIVE_TIMEOUT_SECONDS", 0.025)
+
         # Feed a valid prefix, then stall (not an invalid preamble).
         async def stalled():
             for i in range(0, len(body), 3):
@@ -185,13 +189,23 @@ async def check_slow_body_disconnect_and_slot_release(path, monkeypatch):
         for _ in range(3):
             response = await client.post(path, content=stalled(), headers=headers())
             assert response.status_code == 504, response.text
-        # Cancellation before a body arrives also releases the true slot.
-        task = asyncio.create_task(client.post(path, content=stalled(), headers=headers()))
-        await asyncio.sleep(0.001)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        monkeypatch.setattr(boundary, "RECEIVE_TIMEOUT_SECONDS", 2)
+        # Wait until the body iterator is entered before cancelling. A fixed short sleep
+        # can race the timeout or cancel before the actual permit is acquired.
+        monkeypatch.setattr(boundary, "RECEIVE_TIMEOUT_SECONDS", 10)
+        entered = asyncio.Event()
+
+        async def blocked():
+            entered.set()
+            await asyncio.Event().wait()
+            yield b""  # pragma: no cover
+
+        task = asyncio.create_task(client.post(path, content=blocked(), headers=headers()))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
 
         async def split():
             for i in range(0, len(body), 3):

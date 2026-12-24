@@ -11,7 +11,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -215,6 +217,54 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(response.json(), replay.json())
         self.assertEqual(events, len(self.callbacks.events))
 
+    def test_image_single_generation_slot_busy_does_not_block_segmentation(self):
+        client = self.setup_app("image")
+        self.store.data[PREFIX + "source.png"] = (b"media fixture", "image/png")
+        self.store.data[PREFIX + "selection.json"] = (b"selection fixture", "application/json")
+        first = dispatch("image", PREFIX + "first")
+        second = dispatch("image", PREFIX + "second")
+        started, release = Event(), Event()
+        real_glb = producer.glb
+
+        def held_glb():
+            started.set()
+            assert release.wait(10), "Fixture generation deadlocked"
+            return real_glb()
+
+        with patch.object(producer, "glb", side_effect=held_glb), ThreadPoolExecutor(1) as pool:
+            active = pool.submit(client.post, "/api/v1/reconstruction/execute", json=first)
+            try:
+                self.assertTrue(started.wait(5))
+                busy = client.post("/api/v1/reconstruction/execute", json=second).json()
+                self.assertEqual(busy["code"], 0)
+                self.assertEqual(busy["data"]["state"], "busy")
+                self.assertNotIn("executionId", busy["data"])
+                self.assertFalse(
+                    any(e["requestId"] == second["requestId"] for e in self.callbacks.events)
+                )
+                image = client.post(
+                    "/api/v1/image/segment",
+                    data={"requestId": str(uuid4())},
+                    files={
+                        "file": ("photo.png", producer.png(64, 64), "image/png"),
+                        "points": (
+                            "blob",
+                            json.dumps([{"x": 0.4, "y": 0.4, "positive": True}]),
+                            "application/json",
+                        ),
+                    },
+                )
+                self.assertEqual(image.json()["code"], 0)
+                self.assertEqual(client.get("/health").status_code, 200)
+            finally:
+                release.set()
+            self.assertEqual(active.result(timeout=10).json()["data"]["state"], "accepted")
+        second["dispatchId"] = str(uuid4())
+        self.assertEqual(
+            client.post("/api/v1/reconstruction/execute", json=second).json()["data"]["state"],
+            "accepted",
+        )
+
     def test_text_fixed_urdf_prompt_check_and_replay(self):
         client = self.setup_app("text")
         rid = str(uuid4())
@@ -257,6 +307,24 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(second.json()["data"]["state"], "accepted")
         receipt2 = json.loads(self.store.data[retry["output"]["receiptKey"]][0])
         self.assertEqual(receipt2["event"], "succeeded")
+        # A second independent run on the same service still induces one failure.
+        other = dispatch("text", PREFIX + "other-failed", "Synthetic fail once:second-run")
+        self.assertEqual(
+            client.post("/api/v1/generation/execute", json=other).json()["data"]["state"],
+            "accepted",
+        )
+        self.assertEqual(
+            json.loads(self.store.data[other["output"]["receiptKey"]][0])["event"], "failed"
+        )
+        other_retry = dispatch("text", PREFIX + "other-retry", "Synthetic fail once:second-run")
+        self.assertEqual(
+            client.post("/api/v1/generation/execute", json=other_retry).json()["data"]["state"],
+            "accepted",
+        )
+        self.assertEqual(
+            json.loads(self.store.data[other_retry["output"]["receiptKey"]][0])["event"],
+            "succeeded",
+        )
 
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),

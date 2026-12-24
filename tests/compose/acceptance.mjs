@@ -268,7 +268,7 @@ try{
   await page.locator(".stage-assembly-canvas img[data-frame-bitmap=composite]").first().waitFor({timeout});
   record("Mixed GLB + URDF assembly saved and reopened with actual Render",{imageAsset,textAsset});
 
-  const rejectedExecution=await request("job/text-create",{requestId:randomUUID(),name:unique+"-Retry",prompt:"Synthetic fail once",locale:"zh-TW"});
+  const rejectedExecution=await request("job/text-create",{requestId:randomUUID(),name:unique+"-Retry",prompt:"Synthetic fail once:"+unique,locale:"zh-TW"});
   let failed;
   const retryDeadline=Date.now()+180_000;
   while(Date.now()<retryDeadline){

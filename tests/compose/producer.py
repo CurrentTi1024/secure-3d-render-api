@@ -210,8 +210,9 @@ def make_app(scope):
     uploads = {}
     executions = {}
     lock = threading.Lock()
-    slots = threading.BoundedSemaphore(2)
-    failed_once = False
+    # Image2CAD permits one GPU generation per pod; Text fixture caps only its own test resources.
+    slots = threading.BoundedSemaphore(1 if scope == "image" else 2)
+    failed_prompts: set[str] = set()
 
     def no_browser_credentials(request):
         return not any(
@@ -239,7 +240,6 @@ def make_app(scope):
         return {"key": key, "bytes": len(raw), "sha256": digest(raw), "contentType": mime}
 
     def finish(body, owner):
-        nonlocal failed_once
         output = body["output"]
         durable = False
         try:
@@ -254,11 +254,14 @@ def make_app(scope):
                         raw = stream.read(MAX_FIXTURE_BYTES + 1)
                     if len(raw) > MAX_FIXTURE_BYTES or digest(raw) != inp[role + "Sha256"]:
                         raise RuntimeError("Fixture input digest mismatch")
-            if scope == "text" and body["input"]["prompt"] == "Synthetic fail once":
-                # E2E-only deterministic terminal failure, then success on actual job retry.
+            if scope == "text" and re.fullmatch(
+                r"Synthetic fail once(?::[a-zA-Z0-9-]{1,64})?", body["input"]["prompt"]
+            ):
+                # An optional run nonce lets durable retry tests repeat without restarting the mock.
                 with lock:
-                    fail_now = not failed_once
-                    failed_once = True
+                    fail_prompt = body["input"]["prompt"]
+                    fail_now = fail_prompt not in failed_prompts
+                    failed_prompts.add(fail_prompt)
                 if fail_now:
                     raise RuntimeError("Synthetic requested first-attempt failure")
             time.sleep(0.2)
