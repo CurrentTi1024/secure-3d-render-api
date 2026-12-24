@@ -64,6 +64,8 @@ class CallbackNetwork:
                 "forwarded",
                 "x-forwarded-for",
                 "x-real-ip",
+                "x-workspace-id",
+                "x-expected-workspace-id",
                 "x-forwarded-host",
                 "x-forwarded-proto",
                 "x-forwarded-port",

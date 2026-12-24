@@ -812,7 +812,7 @@ def test_provider_rejects_huge_progress_slow_drip_and_injected_credentials():
     async def scenario():
         def handler(req):
             assert "authorization" not in req.headers and "cookie" not in req.headers
-            assert "x-workspace-id" not in req.headers
+            assert "x-workspace-id" not in req.headers and "x-expected-workspace-id" not in req.headers
             assert req.headers["accept-encoding"] == "identity"
             if req.url.path.endswith("execute"):
                 return httpx.Response(
@@ -830,6 +830,7 @@ def test_provider_rejects_huge_progress_slow_drip_and_injected_credentials():
                 "Authorization": "Bearer should-not-leak",
                 "Cookie": "session=private",
                 "X-Workspace-Id": "private-scope",
+                "X-Expected-Workspace-Id": "private-scope",
             },
         ) as client:
             provider = Image2CADProvider(
