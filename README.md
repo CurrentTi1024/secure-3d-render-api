@@ -90,3 +90,18 @@ tests/fixtures/               Test-only historical compatibility inputs
 
 Historical design files remain available through Git history, not as competing
 designs. See [AGENTS.md](AGENTS.md) for branch and documentation maintenance rules.
+
+### Preserved compatibility and regression code
+
+The current deployment imports the normalized bootstrap and current platform
+routes only. The earlier local demo/staged entrypoints (`main.py`, `stage_app.py`)
+are explicitly unmounted in that deployment. The Render repository's existing
+editor, vendor-model, taxonomy and workshop benchmark helpers still launch the
+local demo; staged PG/MinIO fixture tests exercise the historical route/data
+handlers. They cannot be removed without replacing that coverage. The isolated
+legacy inventory explains old data and assists a controlled cutover, and the
+receipt adapter is needed until accepted receipt-mode work is drained. Historical
+Alembic migrations remain immutable. An import-reachability check of the runtime,
+migration, benchmark entrypoints and tests identified and removed the unused
+staging-only Robot Library binding; no unattached alternate production service
+or old release workflow remains.
