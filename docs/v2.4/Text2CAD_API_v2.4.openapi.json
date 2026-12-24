@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Text2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 Text2CAD design: 8 POST paths, shared Workshop PG and callback, Text-specific global concurrency, seven verified PNG, GLB or URDF ZIP. Provider does not impose one generation per Pod. Inactive until external integration gates."
+    "description": "V2.4 Text2CAD：9 POST；固定 URDF ZIP 新任务、生成前品质检查、共享 PG 回呼／并发、七张实际 PNG；历史 GLB 兼容。正式上游门槛未完成前不得绕过品质检查。"
   },
   "servers": [
     {
@@ -196,8 +196,8 @@
         "tags": [
           "Workshop Jobs"
         ],
-        "summary": "建立文字生成任务",
-        "description": "Verified workspace and actor, JSON prompt/name/options, atomic PG job+attempt+staging asset, no media upload. Stable request ID and idempotency.",
+        "summary": "Text2CAD 单次提交（先检查描述，成功才建立任务）",
+        "description": "新任务固定 URDF ZIP；后端先向私网 Text2CAD prompt-check 检查，只有 passed=true 才原子建 Job。passed=false 是 code0 正常分支，不能导航任务中心、没有 Job。旧已受理精确重放先返回原 Job 收据。",
         "security": [
           {
             "WorkshopBearer": []
@@ -211,12 +211,10 @@
                 "$ref": "#/components/schemas/TextCreateRequest"
               },
               "example": {
-                "requestId": "f1e565c5-6c45-4e7c-a88c-76794c8ac71d",
-                "name": "Wafer Parallel Gripper",
-                "prompt": "設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。",
-                "options": {
-                  "format": "urdf"
-                }
+                "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
+                "name": "兩指夾爪",
+                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
+                "locale": "zh-TW"
               }
             }
           }
@@ -249,6 +247,26 @@
                       "additionalProperties": false
                     },
                     {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PromptNeedsRevision"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
                       "$ref": "#/components/schemas/BusinessError"
                     }
                   ]
@@ -270,6 +288,18 @@
                       "code": 422,
                       "message": "Enter a valid generation prompt.",
                       "data": null
+                    }
+                  },
+                  "needsRevision": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": false,
+                        "feedback": [
+                          "請補充夾持物件的尺寸與開合方式。"
+                        ]
+                      }
                     }
                   }
                 }
@@ -1448,6 +1478,150 @@
           {
             "url": "https://workshop.internal.example.invalid",
             "description": "D exclusive private callback service origin; never exposed to browser"
+          }
+        ]
+      }
+    },
+    "/api/v1/generation/prompt-check": {
+      "post": {
+        "operationId": "textPromptCheck",
+        "tags": [
+          "Text2CAD"
+        ],
+        "summary": "Text2CAD 私网描述品质检查",
+        "description": "只检查描述，不生成，不预占 Job 生成配额；异步 HTTP 整体 75 秒候选期限。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptCheckRequest"
+              },
+              "example": {
+                "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
+                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
+                "locale": "zh-TW"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PromptCheckResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "passed": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": true,
+                        "feedback": []
+                      }
+                    }
+                  },
+                  "needsRevision": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": false,
+                        "feedback": [
+                          "請補充夾持物件的尺寸與開合方式。"
+                        ]
+                      }
+                    }
+                  },
+                  "businessError": {
+                    "value": {
+                      "code": 422,
+                      "message": "Enter a valid generation prompt.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store",
+                    "private, no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "405": {
+            "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "413": {
+            "description": "Body exceeds limit; gateway may return non-JSON"
+          },
+          "415": {
+            "description": "Unsupported media type; gateway may return non-JSON"
+          },
+          "429": {
+            "description": "Gateway rate limit; gateway may return non-JSON"
+          },
+          "500": {
+            "description": "Unexpected transport/server error; gateway may return non-JSON"
+          },
+          "502": {
+            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
+          },
+          "503": {
+            "description": "Transport temporarily unavailable; gateway may return non-JSON"
+          },
+          "504": {
+            "description": "Gateway timeout; gateway may return non-JSON"
+          }
+        },
+        "servers": [
+          {
+            "url": "https://text2cad.internal.example.invalid",
+            "description": "B private Text2CAD service origin"
           }
         ]
       }
@@ -3269,7 +3443,8 @@
               "glb",
               "urdf"
             ],
-            "default": "glb"
+            "default": "glb",
+            "description": "新任务固定 urdf；glb 与缺省旧值只为已受理历史任务保留兼容。"
           }
         },
         "additionalProperties": false
@@ -3367,14 +3542,169 @@
             "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
             "pattern": "\\S"
           },
-          "options": {
-            "$ref": "#/components/schemas/TextOptions"
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "建議文案語言；不影響品質判定。"
           }
         },
         "required": [
           "requestId",
           "name",
           "prompt"
+        ],
+        "additionalProperties": false,
+        "description": "新提交固定 URDF，不接受 options.format。旧已受理请求仅允许严格匹配历史指纹的兼容重放。"
+      },
+      "PromptCheckRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "沿用平台提交的 UUIDv4 作為追蹤識別；不是權限憑證，不可只靠 requestId 跨隊快取。",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
+            "pattern": "\\S"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "建議文案語言；不影響品質判定。"
+          }
+        },
+        "required": [
+          "requestId",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "PromptCheckResult": {
+        "type": "object",
+        "properties": {
+          "passed": {
+            "type": "boolean"
+          },
+          "feedback": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+              }
+            }
+          }
+        },
+        "required": [
+          "passed",
+          "feedback"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "passed": {
+                  "const": true
+                }
+              },
+              "required": [
+                "passed"
+              ]
+            },
+            "then": {
+              "properties": {
+                "feedback": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "feedback": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PromptNeedsRevision": {
+        "type": "object",
+        "properties": {
+          "passed": {
+            "const": false
+          },
+          "feedback": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+              }
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "passed",
+          "feedback"
         ],
         "additionalProperties": false
       }

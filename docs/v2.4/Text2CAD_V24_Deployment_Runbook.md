@@ -19,3 +19,7 @@ Persist every accepted prompt/options in PG and retain for authorized retry; no 
 python -m workshop_api.v24_reconcile --source-scope text --request-id <attempt-uuid> --dispatch-id <dispatch-uuid> --execution-id <execution-uuid> --operator <verified-id> --evidence-id <incident-reference> --confirmed-compute-and-writes-stopped
 
 Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existing Image shutdown, monitoring, protected preview deployment order, and external production security gates remain applicable.
+
+## Prompt Check（V2.4 新增）
+
+新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，未配置或不可用時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 75s、Gateway text-create route ≥90s、前端100s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。上游品質不符只回 code0 feedback，不建立 job。API 與前端同步發布、排空舊 Text 佇列後啟用；舊 GLB 受理資料保留原格式。正式聯調未完成不宣稱上線。

@@ -29,7 +29,7 @@ for path,methods in doc["paths"].items():
             for ex in ([c["example"]] if "example" in c else [])+[x["value"] for x in c.get("examples",{}).values() if "value" in x]:
                 assert v.is_valid(ex),(path,mime,[x.message for x in v.iter_errors(ex)])
                 count+=1
-assert len(doc["paths"])==8
+assert len(doc["paths"])==9
 execute=doc["paths"]["/api/v1/generation/execute"]["post"]["requestBody"]["content"]["application/json"]["example"]
 callback=doc["paths"]["/api/v1/job/callback"]["post"]["requestBody"]["content"]["application/json"]["examples"]
 canon={k:v for k,v in execute.items() if k!="dispatchId"}
@@ -44,10 +44,16 @@ for prompt in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
 for prompt in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
     invalid("TextCreateRequest",{**create,"prompt":prompt})
 invalid("TextCreateRequest",{**create,"options":{"format":"stl"}})
+invalid("TextCreateRequest",{**create,"options":{"format":"urdf"}})
+invalid("TextCreateRequest",{**create,"passed":True})
+invalid("PromptCheckResult",{"passed":True,"feedback":["contradiction"]})
+invalid("PromptCheckResult",{"passed":False,"feedback":[]})
+invalid("PromptCheckResult",{"passed":False,"feedback":["x"*513]})
+invalid("PromptNeedsRevision",{"passed":False,"feedback":["fix"],"jobId":"J001"})
 invalid("TextExecuteRequest",{**execute,"sourceType":"image"})
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"].pop();invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["contentType"]="model/gltf-binary";invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["bytes"]=9*1024*1024;invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][2]=copy.deepcopy(bad["files"][1]);invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["claim"]["value"]);bad.pop("dispatchId");invalid("CallbackEvent",bad)
-print(f"PASS: {len(doc['paths'])} POST, {len(schemas)} schemas, {count} examples; 12 invalid payloads, Unicode checksum, 9 distinct keys, Unicode/32000 boundary.")
+print(f"PASS: {len(doc['paths'])} POST, {len(schemas)} schemas, {count} examples; 18 invalid payloads, Unicode checksum, 9 distinct keys, Unicode/32000 boundary.")

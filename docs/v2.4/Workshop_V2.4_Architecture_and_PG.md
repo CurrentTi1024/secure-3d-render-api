@@ -80,3 +80,5 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
 - Callback私网入口正确限制源CIDR：`IMAGE_CAD_CALLBACK_TRUSTED_CIDRS` / `TEXT_CAD_CALLBACK_TRUSTED_CIDRS`；`IMAGE_CAD_URL` / `TEXT_CAD_URL`采用真实上游地址；不得暴露到公共浏览器。官网 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY`对接，不得替换成测试SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
+### Text2CAD 描述品質檢查（V2.4 新增）
+前端單次提交後端先同步等待私網 Text2CAD prompt-check（非同步 HTTP，通常10–60秒），沒有 PG 連線及生成 permit 耗用。品質不符 code0 feedback，沒有 Job；通過重新授權與原子建固定 URDF Job，再由既有 Worker 異步分發。無新資料表／服務，7 AP 不變。新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。

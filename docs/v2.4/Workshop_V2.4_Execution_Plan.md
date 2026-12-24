@@ -44,3 +44,9 @@
 
 **流水线防退化：** API CI将Render固定到1255c56并运行旧V2.3契约及四份V2.4 machine verifier；在一次独立临时PG/MinIO/CPU VTK运行中执行全部release suite，JUnit必须无skipped/error/failure。第一轮173通过、3失败（Windows子进程读取UTF-8误用GBK两项、旧缓存测试少interactionProxy一项）；仅修正跨平台测试编码及测试请求（c650b92/f4a17ae），未放松生产协议及运行代码，完整重跑。历史local demo raw /internal/{op}测试并非当前生产canonical POST协议，不能代替现行端到端验收。
 **最终本机释放门槛（2026-12-24 03:21 UTC+8）：** 原样运行已更新的CI release verifier，176/176通过（122.11s），JUnit零failure、error、skip。实际API f4a17ae262904d9d3fdaa40b2d01c673ee2edbde，Render 1255c56a2345984a050f7ba7539eedf015aa86db；使用独立真实PG/MinIO/Linux CPU VTK（1CPU/2GiB，固定依赖镜像与真实源码绑定）、合成HTTP上游、原生7图、HTTP ingress/retry、dense及元数据、权限和并发。初次3项失败均为测试跨平台编码/请求契约问题，修正后针对性3/3（12.14s）再完整重测。所有测试容器OOM=false，且已清理；仅TestClient已知弃用警告。独立四API machine verifier及V2.3 146 assertions、完整Ruff均通过。真实浏览器合并门槛亦通过。CI定义已升级；尚未假称远端GitHub Actions运行成功。此版本符合本机代码交付门槛，正式上游/SSO/目标环境仍需G6。
+
+## V2.4 增量：Prompt Check 和三倉獨立契約加固
+- [x] 固定 URDF／一鍵品質檢查契約、跑步機器人動效示意、OpenAPI 機器驗證。
+- [ ] Backend 75秒品質檢查、冪等／權限／逾時／無DB連線等待／新 URDF，Frontend100秒與18語系、Demo。正式 checker 缺失禁止新提交。
+- [ ] 獨立三倉 Review 確定性缺陷修復與完整實際驗收；GLB裁切獨立 feature 合併前驗證，實體挖空研究不開放。
+- [ ] 主分支最終CI及SHA核實。
