@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from anyio import to_thread
+from sqlalchemy import text
 from test_v23_generation_pg import FakeProvider, due_now, png
 
 from workshop_api.v23_generation_worker import GenerationV23Worker
@@ -42,6 +43,13 @@ class BoxProvider(FakeProvider):
 
 async def create_generated_box(app, db, generation, store, renderer, source, headers, *,
                                source_type="image", name="Generated audit box"):
+    # This helper is only invoked by explicitly disposable isolated tests. The
+    # V2.4 additive migration initializes a production-safe admission pause; set
+    # synthetic fixture runtime to a known non-throttled profile as existing PG tests do.
+    async with db.transaction() as session:
+        await session.execute(text("""UPDATE workshop.job_runtime_config
+          SET max_active=10,max_starts=100,worker_max_active=10,
+              rate_paused_until=NULL,admission_timestamps='[]'::jsonb"""))
     provider = BoxProvider(store, renderer, source)
     worker = GenerationV23Worker(generation, provider,
         scope="text" if source_type == "text" else "image_video")
