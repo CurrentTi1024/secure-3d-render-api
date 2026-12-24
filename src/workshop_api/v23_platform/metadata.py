@@ -1162,6 +1162,9 @@ def create_metadata_router(db, identity, storage=None):
                         failure(502, "Stored preview is invalid.")
                 else:
                     verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
+                if not body.thumbnail:
+                    # The strict path already decoded and verified the original PNG.
+                    return data
             return _png(data, body.thumbnail)
         image = await to_thread.run_sync(decode_preview, limiter=png_slots)
         p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)
