@@ -1,11 +1,11 @@
 erDiagram
-  TEAM_WORKSPACES ||--o{ GENERATION_JOBS : owns
-  TEAM_WORKSPACES ||--o{ ASSETS : owns
-  GENERATION_JOBS ||--o{ JOB_EXECUTE_LOG : retries
-  JOB_EXECUTE_LOG o|--o| ASSETS : reserves
-  ASSETS ||--o{ ASSET_WRITE_OPS : protects_overwrite
-  COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : vendor
-  COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : category
+  TEAM_WORKSPACES ||--o{ GENERATION_JOBS : "所屬"
+  TEAM_WORKSPACES ||--o{ ASSETS : "所屬"
+  GENERATION_JOBS ||--o{ JOB_EXECUTE_LOG : "執行重試"
+  JOB_EXECUTE_LOG o|--o| ASSETS : "預留資產"
+  ASSETS ||--o{ ASSET_WRITE_OPS : "保護覆寫"
+  COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "廠商"
+  COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "分類"
   TEAM_WORKSPACES {
     uuid id PK
     text official_team_id UK
