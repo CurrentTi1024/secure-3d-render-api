@@ -52,7 +52,7 @@ def verify(local):
         assert bool(service.get("ports")) == (name == "web"), name
     web = services["web"]
     assert len(web["ports"]) == 1 and web["ports"][0]["target"] == 8080
-    assert web["ports"][0]["host_ip"] == "192.0.2.10"
+    assert web["ports"][0]["host_ip"] == ("0.0.0.0" if local else "192.0.2.10")
     assert web["environment"]["WORKSHOP_API_ORIGIN"] == "http://api:8000"
     api = services["api"]
     assert api["environment"]["WORKSHOP_ORIGIN"] == web["environment"]["WORKSHOP_PUBLIC_ORIGIN"]
@@ -84,6 +84,15 @@ def verify(local):
     if local:
         assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/workshop_local")
         assert api["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
+        assert (
+            services["minio"]["environment"]["MINIO_ROOT_USER"]
+            == api["environment"]["MINIO_ACCESS_KEY"]
+        )
+        assert (
+            services["minio"]["environment"]["MINIO_ROOT_PASSWORD"]
+            == api["environment"]["MINIO_SECRET_KEY"]
+        )
+        assert services["minio"]["entrypoint"] == ["/bin/sh", "-ec"]
         assert (
             services["local-prepare"]["depends_on"]["postgres"]["condition"]
             == "service_healthy"

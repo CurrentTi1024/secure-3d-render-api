@@ -167,10 +167,13 @@ services:
     profiles: [local]
     image: ${MINIO_IMAGE:-workshop-v2-minio:2025-10-15}
     pull_policy: missing
-    command: [server, /data]
+    # Never reuse company application credentials if an operator accidentally enables local.
+    # Empty local credentials fail closed, rather than falling back to minioadmin.
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['test "$${#MINIO_ROOT_USER}" -ge 3 && test "$${#MINIO_ROOT_PASSWORD}" -ge 16 || { echo "Local MinIO credentials required" >&2; exit 1; }; exec minio server /data']
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+      MINIO_ROOT_USER: ${LOCAL_MINIO_ACCESS_KEY:-}
+      MINIO_ROOT_PASSWORD: ${LOCAL_MINIO_SECRET_KEY:-}
       MINIO_BROWSER: 'off'
     volumes: [minio-data:/data]
     networks: [backend]

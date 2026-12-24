@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def prepare(root, host, port):
+def prepare(root, host, port, bind="0.0.0.0"):
     address = ipaddress.IPv4Address(host)
     if not any(
         address in ipaddress.IPv4Network(network)
@@ -18,6 +18,8 @@ def prepare(root, host, port):
         raise ValueError(
             "Use an explicit RFC1918 LAN IPv4 address, not loopback or a public IP."
         )
+    if bind not in {"0.0.0.0", str(address)}:
+        raise ValueError("Bind must be 0.0.0.0 or the advertised LAN IPv4.")
     if not 1024 <= port <= 65535:
         raise ValueError("Use an unprivileged Web port in 1024–65535.")
     target = root / ".env"
@@ -26,7 +28,7 @@ def prepare(root, host, port):
             ".env already exists; no changes made. Edit it deliberately or use another checkout."
         )
     env = (root / ".env.local.example").read_text(encoding="utf-8")
-    env = env.replace("HOST_BIND_IP=192.0.2.10", f"HOST_BIND_IP={address}")
+    env = env.replace("HOST_BIND_IP=0.0.0.0", f"HOST_BIND_IP={bind}")
     env = env.replace(
         "WORKSHOP_ORIGIN=http://192.0.2.10:8080", f"WORKSHOP_ORIGIN=http://{address}:{port}"
     )
@@ -51,9 +53,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Explicit local RFC1918 IPv4")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--bind", default="0.0.0.0", help="Listen on all interfaces or the explicit LAN IP"
+    )
     args = parser.parse_args()
     try:
-        origin = prepare(ROOT, args.host, args.port)
+        origin = prepare(ROOT, args.host, args.port, args.bind)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
     print("Created ignored .env with random disposable credentials (not displayed).")

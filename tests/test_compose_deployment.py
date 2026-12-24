@@ -163,6 +163,11 @@ def test_init_local_compose_refuses_overwrite_and_public_network(tmp_path):
     assert prepare(tmp_path, "192.168.1.10", 8090) == "http://192.168.1.10:8090"
     payload = (tmp_path / ".env").read_text(encoding="utf-8")
     assert "REPLACE_" not in payload and "WORKSHOP_ORIGIN=http://192.168.1.10:8090" in payload
+    assert "HOST_BIND_IP=0.0.0.0" in payload
+    assert (
+        "LOCAL_MINIO_ACCESS_KEY=" in payload
+        and "MINIO_ACCESS_KEY=${LOCAL_MINIO_ACCESS_KEY}" in payload
+    )
     assert "WORKSHOP_FIXTURE_TOKEN=" in payload
     with pytest.raises(FileExistsError):
         prepare(tmp_path, "192.168.1.11", 8080)

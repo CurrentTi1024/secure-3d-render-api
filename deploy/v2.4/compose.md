@@ -46,7 +46,7 @@ docker compose ps
 
 初始化工具只建立新 `.env`，用密碼學 RNG 產生 PG、MinIO、Render 和合成身份憑證，不輸出密鑰、不修改已存在的 `.env`。亦可手動複製 `.env.local.example` 到 `.env`，替換示例 IP 和所有 `REPLACE_...`，同時設定 `DATABASE_URL` 使用同一個 PG 密碼。以後啟動直接 `docker compose up -d`；程式碼有變才加 `--build`。若在不同名稱的 worktree，改 `.env` 的 `FRONTEND_CONTEXT` / `RENDER_CONTEXT`。
 
-- Web 使用 `WORKSHOP_ORIGIN`（例如 `http://192.168.1.10:8080`），必須與 `HOST_BIND_IP`、`WEB_PORT` 和分享的 URL 一致。前端所有業務 API 都是同源相對路徑，無須硬編譯 IP；要換機器就改 `.env` 三項、重建/重啟配置即可。主機容器以 `0.0.0.0` 監聽；容器內部健康檢查用 localhost，不是給同學連的網址。
+- Web 使用 `WORKSHOP_ORIGIN`（例如 `http://192.168.1.10:8080`），必須與 `WEB_PORT` 和分享的 URL 一致；`HOST_BIND_IP=0.0.0.0` 僅代表 Web 監聽全部主機介面，不是分享網址。若平台支援，可用 `--bind <同一 LAN_IP>` 只監聽指定網卡。前端所有業務 API 都是同源相對路徑，無須硬編譯 IP；要換機器就改 `.env` 三項、重建/重啟配置即可。主機容器以 `0.0.0.0` 監聽；容器內部健康檢查用 localhost，不是給同學連的網址。
 - 合成身份只接受自己 `.env` 內的隨機 `WORKSHOP_FIXTURE_TOKEN`，使用者手動輸入，前端只保留記憶體；非 admin，不會自動登入，也不使用官方帳密。只分享給可信同學及合成測試資料。HTTP LAN 不加密，勿放真實模型、公司 Token 或私密資料，不向 Internet 開防火牆或轉發。未授權使用者不能取得受保護模型；fixture 圖片/影片僅是合成示意，不是實際模型生成效果。
 - 本機預設使用本機已驗證的 `workshop-v2-minio:2025-10-15`（由 Render 的已定版 `benchmarks/minio-test.Dockerfile` 以 Go 1.24 與固定 source tag 建立）。官方 registry 拉取在此環境未成功；全新的機器若沒有此映像，先依可用網路建置一次，或設定 `MINIO_IMAGE` 為已驗證兼容映像：
 
@@ -54,12 +54,13 @@ docker compose ps
 docker build -t workshop-v2-minio:2025-10-15 -f ../secure-3d-render/benchmarks/minio-test.Dockerfile ../secure-3d-render
 ```
 
-- 本機 `local-prepare` 必須精確連到 Docker 內 `postgres:5432/workshop_local` 和 `minio:9000/workshop-local`，拒絕外部目標；先 migration 至 0008、只在空本機資料庫選新版 callback、建立私有 Bucket、seed 合成隊伍。V2.4 既有 DB 任務不自動重寫。合成測試的 poll/window 快速化只在無任務且 fixture mode；正式庫遷移速率 barrier 不會清除。PG/MinIO 未發布主機端口；具名 volume 保留，`docker compose down` 只停止服務（不要使用 `-v`，除非明确要刪除隔離本機資料）。
+- 本機 `local-prepare` 必須精確連到 Docker 內 `postgres:5432/workshop_local` 和 `minio:9000/workshop-local`，拒絕外部目標；先 migration 至 0008、只在空本機資料庫選新版 callback、建立私有 Bucket、seed 合成隊伍。V2.4 既有 DB 任務不自動重寫。合成測試的 poll/window 快速化只在無任務且 fixture mode；正式庫遷移速率 barrier 不會清除。PG/MinIO 未發布主機端口；local root 憑證獨立於公司 runtime credentials，未填 local MinIO 憑證直接停止而不使用預設密碼；具名 volume 保留，`docker compose down` 只停止服務（不要使用 `-v`，除非明确要刪除隔離本機資料）。
 - Render 1 CPU / 2GiB memory+swap limit，單 native admission，完整幾何完整性校驗和七視角；`WORKSHOP_SURFACE_EDIT=0` 預設關閉。僅有經資格確認的部署才改 `1`（API + Render 同步），閉合實體挖空不是功能。此配置不是正式容量 SLA。
+- 若 Windows Docker Desktop 在 `0.0.0.0` publish 健康但實體 LAN IP 仍無法連線，先檢查 Docker Desktop host listener、公司網路 ACL 和 Windows 防火牆（不自動變更）。本次驗收曾透過只綁指定 LAN IP 的臨時 TCP relay 轉到內部 Docker Web port，瀏覽器仍使用實際 LAN IP origin；此為 Windows 網路問題的測試 workaround，不是 Compose 必要服務、不適用於公司上線、也不表示其他 LAN 客戶端已核准通行。Linux 正常網路部署不需要 relay。
 
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
 
-複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins/CIDRs、Render token、真實公司 identity/roster factories。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
+複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins/CIDRs、Render token、真實公司 identity/roster factories。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
 
 `WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合真實 HTTPS gateway；啟用 A 區圖像/影片的公司入口需先驗證官方身分/ACL，由外部 gateway 清除使用者自帶 `X-Workshop-Gateway-Key` 再注入 approved `WORKSHOP_GATEWAY_SHARED_SECRET`（32+ base64url），Web 不轉發密鑰、Cookie 或 bearer 給 provider。未配置這個證明時 A routes fail closed；禁止直曝公司 Web 至不可信網路（包含未經 ACL 的機器本機 port），外部 provider TLS SNI/CA 驗證不可停用。公司 HTTPS 終結與 gateway 限流由部署端負責。若公司同事的 provider 與這五服務不同叢集，必須配置正式私有 callback ingress/網路及來源 CIDRs（Image 與 Text 不重疊）；Web 永遠不代理 callback，不為了方便把 API 或 Render 開成公開端口。公司既有 K8s 的私有服務規範參考 [正式部署](README.md)。
 
