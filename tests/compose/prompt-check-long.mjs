@@ -25,7 +25,7 @@ try {
       assert(await submit.isDisabled());
       assert.notEqual(await p.locator(".prompt-check-bot").evaluate(e=>getComputedStyle(e).animationName),"none");
       await p.waitForTimeout(55_000); assert(await checking.isVisible()); assert(await submit.isDisabled());
-      const result=await response; assert.equal(result.status(),200);
+      const result=await response; assert.equal(result.status(),seconds===60?200:504);
       const elapsed=Date.now()-start, body=await result.json();
       assert.equal(requests,1); assert(!body.data?.jobId);
       assert.equal(await prompt.inputValue(),input);
@@ -34,7 +34,7 @@ try {
         await p.locator("[data-phase=rejected]").waitFor(); assert(await submit.isDisabled());
         await prompt.fill(input+" edited"); assert(await submit.isEnabled());
       } else {
-        assert(elapsed>=73_000 && elapsed<90_000); assert.notEqual(body.code,0);
+        assert(elapsed>=73_000 && elapsed<90_000); assert.equal(body.code,504);
         await p.waitForFunction(()=>!document.querySelector(".generation-panel fieldset")?.disabled);
         assert(await submit.isEnabled()); assert(p.url().includes("/generate/text"));
       }
