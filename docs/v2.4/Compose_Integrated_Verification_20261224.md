@@ -75,3 +75,26 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 - Text Prompt Check 先判定 passed；不足回 feedback，絕不建立生成 job；通過後才生成 URDF。檢查較長時展示等待狀態，服務不可用可復原。真實 provider 延遲、公司 TLS/gateway、正式 SSO、K8s Pod 負載及實際 AI 生成結果仍須實機聯調，不能由 Mock 取代。
 
 **完整回歸最終驗收：299/299 通過，206.62 秒，零失敗／錯誤／跳過；三個隔離容器 OOM=false 並已清理。** 仍有既有 Starlette TestClient deprecation warning，不影響本次功能；獨立新 Mock 聯調堆疊已清理，給使用者驗證的原本合成測試站保留。
+
+
+## 2026-12-25：真實服務聯調前補強
+
+| 驗收 | 實測結果 |
+|---|---|
+| V2.4 Callback 配額競爭 | 75 隊／輪、Image/Text 各四個邏輯 Worker、八個獨立 PG engine/pool，10/10 輪通過；共建立 750 筆隔離合成工作 |
+| 全域及來源額度 | 全域 4、Image 3、Text 2，任何競爭次序均不超發；Text 不受每 Worker 額度所限 |
+| 縮容與回呼 | grant 不釋放額度、同 execution 回呼幂等、競爭 execution 被拒；釋放後仍計入 rolling starts；全域 4→2 不驅逐工作且限流正確 |
+| Prompt Check 長等待 | Mock 延遲 60 秒：實際 60.409s，HTTP 200 + code 0、品質不通過，動畫與防重仍有效，修改後才可重送 |
+| Prompt Check 逾時 | Mock 延遲 80 秒：實際 75.369s，HTTP 504 + code 504；保留描述、恢復按鈕、未建立生成工作 |
+| 完整 API 回歸 | 300/300，162.68s，零失敗／錯誤／跳過；隔離 PG16、MinIO、CPU VTK 容器 OOM=false 且已清理 |
+
+配額測試執行實際 PostgreSQL 與 V2.4 callback 狀態機，模型／儲存使用測試替身，並非四台實際 AI Pod 的推論效能測試。長等待由真實 Chromium、Nginx、API、兩 Worker、Render、PG、MinIO 的另一組隔離 Compose 與合成 provider 驗證，啟動後同時執行兩個檢查，兩個請求皆只送一次、無生成 job。原使用者測試站不受影響。
+
+重現長等待：在明確合成 fixture 環境中使用與 acceptance.mjs 相同的 `WORKSHOP_COMPOSE_FIXTURE`、`WORKSHOP_E2E_ORIGIN`、`WORKSHOP_E2E_FRONTEND`、`WORKSHOP_FIXTURE_TOKEN`，執行 `node tests/compose/prompt-check-long.mjs`。故障指令僅存在合成 provider，不是正式服務 prompt。
+
+### 同事聯調上線清單
+
+1. 在公司測試環境填寫 `.env.company.example` 所列的 `IMAGE_CAD_URL`、`TEXT_CAD_URL`、`TEXT_CAD_PROMPT_CHECK_URL` 為各自服務的核准 HTTPS origin（不附 API 路徑），兩個 `*_CAD_PROTOCOL=callback_v24`，確認 PG source 設定相同。根憑證與 MinIO/PG/身分憑證只在公司核准的 Secret 管理系統配置。新部署不使用 legacy receipt、不要開啟 fixture profile。遷移舊資料則按兩份 runbook drain/close/switch。
+2. 逐一確認 API、Render、兩 Worker readiness、正式 gateway 的圖片/影片代理，以及獨立 callback 私有 ingress；CIDR 最小權限、Image/Text 不重疊，禁止公網或給瀏覽器 callback/模型金鑰。注意 API readiness 只證明平台與 PG 協定設定就緒，不能當成上游 AI 或模型容量已正常的證明。
+3. 先做一筆合成照片分割、一筆合成影片（跨不同 Pod 的 session/revision）、一筆 Text 品質拒絕、一筆通過並生成 URDF；再測負載、BUSY、重複回呼與 Pod 停機後 receipt 恢復；七張 PNG、GLB/URDF 與 SHA/bytes 必須對上指定的 MinIO keys。連線失敗不自動釋放未確認的執行；正式驗收由實際服務提供可稽核證據。
+4. 真實服務的完整接口與時序以 Image2CAD_API_v2.4.md、Text2CAD_API_v2.4.md 及對應 OpenAPI JSON 為準。不得將 Mock 的 60s 或合成小模型測速當作真實生成 SLA。尚待提供實際公司測試端點、簽核的 ingress/憑證、模型輸出與容量資料。
