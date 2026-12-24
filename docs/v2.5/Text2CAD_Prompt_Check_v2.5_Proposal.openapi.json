@@ -1,0 +1,597 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Robotic Workshop Text2CAD Prompt Check 提案",
+    "version": "2.5.0-draft",
+    "description": "新任務固定 URDF ZIP；一鍵提交，後端先檢查才建立 Job。待聯審與上游驗證。"
+  },
+  "paths": {
+    "/api/v1/generation/prompt-check": {
+      "post": {
+        "summary": "私網 Text2CAD 品質檢查",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptCheckRequest"
+              },
+              "example": {
+                "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
+                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
+                "locale": "zh-TW"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "正常受理／品質分支／業務錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PromptCheckResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "passed": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": true,
+                        "feedback": []
+                      }
+                    }
+                  },
+                  "needsRevision": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": false,
+                        "feedback": [
+                          "請補充夾持物件的尺寸與開合方式。"
+                        ]
+                      }
+                    }
+                  },
+                  "businessError": {
+                    "value": {
+                      "code": 422,
+                      "message": "Enter a valid generation prompt.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服務暫時不可用，禁止生成"
+          },
+          "504": {
+            "description": "品質檢查逾時，禁止生成；已受理精確重放仍回既有收據"
+          }
+        }
+      }
+    },
+    "/api/v1/job/text-create": {
+      "post": {
+        "summary": "平台 Text2CAD 單次提交",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextCreateRequestV25"
+              },
+              "example": {
+                "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
+                "name": "兩指夾爪",
+                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
+                "locale": "zh-TW"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "正常受理／品質分支／業務錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/JobResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PromptNeedsRevision"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "queued": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "jobId": "J001",
+                        "attemptNo": 1,
+                        "phase": "queued"
+                      }
+                    }
+                  },
+                  "needsRevision": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "passed": false,
+                        "feedback": [
+                          "請補充夾持物件的尺寸與開合方式。"
+                        ]
+                      }
+                    }
+                  },
+                  "businessError": {
+                    "value": {
+                      "code": 422,
+                      "message": "Enter a valid generation prompt.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服務暫時不可用，禁止生成"
+          },
+          "504": {
+            "description": "品質檢查逾時，禁止生成；已受理精確重放仍回既有收據"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PromptCheckRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "沿用平台提交的 UUIDv4 作為追蹤識別；不是權限憑證，不可只靠 requestId 跨隊快取。",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
+            "pattern": "\\S"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "建議文案語言；不影響品質判定。"
+          }
+        },
+        "required": [
+          "requestId",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "PromptCheckResult": {
+        "type": "object",
+        "properties": {
+          "passed": {
+            "type": "boolean"
+          },
+          "feedback": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+              }
+            }
+          }
+        },
+        "required": [
+          "passed",
+          "feedback"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "passed": {
+                  "const": true
+                }
+              },
+              "required": [
+                "passed"
+              ]
+            },
+            "then": {
+              "properties": {
+                "feedback": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "feedback": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PromptNeedsRevision": {
+        "type": "object",
+        "properties": {
+          "passed": {
+            "const": false
+          },
+          "feedback": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+              }
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "passed",
+          "feedback"
+        ],
+        "additionalProperties": false
+      },
+      "TextCreateRequestV25": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
+            "pattern": "\\S"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "建議文案語言；不影響品質判定。"
+          }
+        },
+        "required": [
+          "requestId",
+          "name",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "JobResult": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "不透明 ID，区分大小写",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "attemptNo": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "upload_failed",
+              "queued",
+              "running",
+              "pending_review",
+              "failed",
+              "saved",
+              "discarded"
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "仅真实可知的进度；未知省略"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "稳定英文机器错误码",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "jobId",
+          "attemptNo",
+          "phase"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "properties": {
+                "attemptNo": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "attemptNo": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "failed",
+                    "upload_failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "required": [
+                "errorCode"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "errorCode"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "uploading",
+                    "upload_failed",
+                    "queued",
+                    "pending_review",
+                    "saved",
+                    "discarded",
+                    "failed"
+                  ]
+                }
+              },
+              "required": [
+                "phase"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "progress"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "BusinessError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              403,
+              404,
+              409,
+              410,
+              422,
+              429,
+              503
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "面向用户的简洁英文文案，无堆栈、凭证",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "data": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
