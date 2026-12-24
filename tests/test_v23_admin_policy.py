@@ -356,3 +356,73 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
         assert explicit.explicit_workspace and explicit.can_edit
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("states", "expected_calls", "success"), [
+    (["40001"], 2, True),
+    (["40001", "40001"], 3, True),
+    (["40001", "40001", "40001"], 3, False),
+    (["40P01"], 1, False),   # deadlock is not a snapshot retry
+    (["55P03"], 1, False),   # lock timeout is not a snapshot retry
+    (["08006"], 1, False),   # lost connection is not a snapshot retry
+])
+def test_read_snapshot_retry_is_bounded_and_40001_only(states, expected_calls, success):
+    from sqlalchemy.exc import DBAPIError
+
+    from workshop_api.platform.metadata import _retry_read_snapshot
+
+    class DriverError(Exception):
+        def __init__(self, state):
+            self.sqlstate = state
+            super().__init__(state)
+
+    calls = []
+    principal = object()
+
+    @_retry_read_snapshot
+    async def read(p):
+        assert p is principal
+        index = len(calls)
+        calls.append(index)
+        if index < len(states):
+            raise DBAPIError("read-only", {}, DriverError(states[index]))
+        return "consistent"
+
+    async def scenario():
+        if success:
+            assert await read(principal) == "consistent"
+        else:
+            with pytest.raises(DBAPIError):
+                await read(principal)
+        assert len(calls) == expected_calls
+
+    asyncio.run(scenario())
+
+
+def test_read_snapshot_retry_rechecks_original_principal_and_does_not_retry_denial():
+    from fastapi import HTTPException
+    from sqlalchemy.exc import DBAPIError
+
+    from workshop_api.platform.metadata import _retry_read_snapshot
+
+    class DriverError(Exception):
+        pgcode = "40001"
+
+    calls = []
+    principal = object()
+
+    @_retry_read_snapshot
+    async def read(p):
+        assert p is principal
+        calls.append(p)
+        if len(calls) == 1:
+            raise DBAPIError("read-only", {}, DriverError("serialization failure"))
+        raise HTTPException(403, "Administrator authorization has changed.")
+
+    async def scenario():
+        with pytest.raises(HTTPException) as exc:
+            await read(principal)
+        assert exc.value.status_code == 403
+        assert calls == [principal, principal]
+
+    asyncio.run(scenario())

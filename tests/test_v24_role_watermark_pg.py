@@ -259,3 +259,179 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
             await second.dispose()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("role_change", ["refresh", "revoke", "regrant"])
+def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
+    """Real PostgreSQL 40001 on four concurrent ASGI list/count/facet transactions.
+
+    Pin each read's actual REPEATABLE READ snapshot immediately before the
+    actual role SELECT FOR SHARE. Another connection commits a role UPDATE.
+    The old snapshots fail with real SQLSTATE 40001; the route must repeat the
+    *whole* read transaction with the same verified grant, never a newer one.
+    """
+    from contextlib import asynccontextmanager
+
+    import httpx
+    from sqlalchemy.exc import DBAPIError
+
+    from workshop_api.app import create_v23_app
+    from workshop_api.platform.metadata import create_metadata_router
+
+    alembic(dsn, "upgrade", "head")
+
+    async def scenario():
+        first = V23Database(dsn, allow_local_plaintext=True)
+        second = V23Database(dsn, allow_local_plaintext=True)
+        workspace, actor = uuid4(), "concurrent-read-admin"
+        requests = [
+            ("/api/v1/asset/list", {"scope": "single"}),
+            ("/api/v1/asset/list", {"scope": "assembly"}),
+            ("/api/v1/asset/list", {"scope": "library", "includeUnlisted": True}),
+            ("/api/v1/config/query", {"group": "vendor", "includeInactive": True}),
+        ]
+        arrived = asyncio.Event()
+        release = asyncio.Event()
+        snapshots, guard_attempts, failures = [], [], []
+        tasks = []
+
+        async def verify(token):
+            return OfficialClaims(actor, token != "deny", (), None)
+
+        try:
+            async with first.transaction() as s:
+                await s.execute(
+                    text("""INSERT INTO workshop.team_workspaces
+                        (id,official_team_id,team_name,member_nt,roster_revision)
+                        VALUES(:w,'foreign','foreign',ARRAY['other'],1)"""),
+                    {"w": workspace},
+                )
+            writer = OfficialIdentityAdapter(second, verify)
+            principal = await writer.resolve(request("admin", workspace))
+            assert principal.is_admin and principal.admin_grant_id
+            assert principal.explicit_workspace and not principal.owns_active_team
+
+            class VerifiedIdentity:
+                # The original Principal has already been verified above against
+                # actual PG; hold it through the forced transaction race.
+                async def resolve(self, req: Request):
+                    return principal
+
+            class GuardSession:
+                def __init__(self, session):
+                    self.session = session
+
+                def __getattr__(self, name):
+                    return getattr(self.session, name)
+
+                async def scalar(self, stmt, values=None, **kwargs):
+                    query = str(stmt)
+                    if "FROM workshop.workspace_role_grants" in query and "FOR SHARE" in query:
+                        assert values["grant"] == principal.admin_grant_id
+                        guard_attempts.append(values["grant"])
+                        if not release.is_set():
+                            # Establish the same database snapshot that the guard
+                            # will use, but do not lock the role row yet.
+                            snapshots.append(await self.session.scalar(
+                                text("SELECT pg_current_snapshot()::text")
+                            ))
+                            if len(snapshots) == len(requests):
+                                arrived.set()
+                            await asyncio.wait_for(release.wait(), 10)
+                        try:
+                            return await self.session.scalar(stmt, values, **kwargs)
+                        except DBAPIError as error:
+                            failures.append(getattr(error.orig, "sqlstate", None))
+                            raise
+                    return await self.session.scalar(stmt, values, **kwargs)
+
+            class ReadDB:
+                @asynccontextmanager
+                async def transaction(self):
+                    async with first.transaction() as s:
+                        yield GuardSession(s)
+
+                async def check_schema(self):
+                    await first.check_schema()
+
+                async def dispose(self):
+                    pass
+
+            db, identity = ReadDB(), VerifiedIdentity()
+            router = create_metadata_router(db, identity)
+            app = create_v23_app(db, origin="http://127.0.0.1", identity=identity, routers=[router])
+            headers = {"Authorization": "Bearer admin", "X-Workspace-Id": str(workspace)}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://127.0.0.1") as client:
+                tasks.extend(asyncio.create_task(client.post(path, json=body, headers=headers))
+                             for path, body in requests)
+                try:
+                    await asyncio.wait_for(arrived.wait(), 10)
+                except TimeoutError:
+                    early = [t.result().json() for t in tasks if t.done() and not t.cancelled()
+                             and t.exception() is None]
+                    raise AssertionError((len(snapshots), len(guard_attempts), early)) from None
+                if role_change == "refresh":
+                    renewed = await writer.resolve(request("admin", workspace))
+                    assert renewed.admin_grant_id == principal.admin_grant_id
+                else:
+                    denied = await writer.resolve(request("deny"))
+                    assert not denied.is_admin
+                    if role_change == "regrant":
+                        renewed = await writer.resolve(request("admin", workspace))
+                        assert renewed.admin_grant_id != principal.admin_grant_id
+                release.set()
+                results = await asyncio.wait_for(asyncio.gather(*tasks), 15)
+
+            # Four actual SQLSTATE 40001s; each handler reruns its guard once
+            # in a new transaction, preserving the original verified grant.
+            assert len(snapshots) == len(requests)
+            assert failures == ["40001"] * len(requests)
+            assert guard_attempts == [principal.admin_grant_id] * (2 * len(requests))
+            for result in results:
+                assert result.status_code == 200, result.text
+                if role_change == "refresh":
+                    assert result.json()["code"] == 0, result.text
+                    assert isinstance(result.json()["data"]["items"], list)
+                    assert result.json()["data"]["total"] >= 0
+                else:
+                    assert result.json()["code"] == 403, result.text
+                    assert result.json()["data"] is None
+
+            if role_change == "refresh":
+                # Exercise normal middleware/official-verifier path with
+                # genuinely concurrent requests as well. A stale official
+                # positive remains intentionally fail-closed (code 403);
+                # a database snapshot race must no longer surface HTTP 503.
+                live_identity = OfficialIdentityAdapter(first, verify)
+                live_app = create_v23_app(
+                    first, origin="http://127.0.0.1", identity=live_identity,
+                    routers=[create_metadata_router(first, live_identity)],
+                )
+                succeeded = 0
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=live_app),
+                                             base_url="http://127.0.0.1") as client:
+                    for _ in range(6):
+                        results = await asyncio.wait_for(asyncio.gather(*(
+                            client.post(path, json=body, headers=headers)
+                            for path, body in requests
+                        )), 15)
+                        for result in results:
+                            assert result.status_code == 200, result.text
+                            assert result.json()["code"] in (0, 403), result.text
+                            if result.json()["code"] == 0:
+                                succeeded += 1
+                            else:
+                                assert result.json()["data"] is None
+                assert succeeded > 0
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await first.dispose()
+            await second.dispose()
+
+    asyncio.run(scenario())

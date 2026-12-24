@@ -7,6 +7,7 @@ import io
 import json
 import re
 import unicodedata
+from functools import wraps
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -25,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
@@ -614,6 +615,29 @@ async def _check_asset_access(session, p, source, include_unlisted):
         await recheck_workspace(session, p, write=False)
 
 
+def _retry_read_snapshot(handler):
+    """Retry only a read-only REPEATABLE READ handler on PostgreSQL 40001.
+
+    A concurrent role watermark or roster UPDATE can invalidate an otherwise
+    authorized read's snapshot at SELECT FOR SHARE. Preserve both the locks
+    and snapshot consistency: the failed transaction has fully unwound before
+    retry, and the original Principal must pass the live authorization guard
+    again. Never wrap mutation handlers or retry an authorization denial.
+    """
+    @wraps(handler)
+    async def run(*args, **kwargs):
+        for attempt in range(3):
+            try:
+                return await handler(*args, **kwargs)
+            except DBAPIError as exc:
+                sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+                if sqlstate != "40001" or attempt == 2:
+                    raise
+                await asyncio.sleep(0.01 * (2 ** attempt))
+
+    return run
+
+
 def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=False):
     router = APIRouter(prefix="/api/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
@@ -650,6 +674,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         )
 
     @router.post("/config/query")
+    @_retry_read_snapshot
     async def config_query(body: ConfigQuery, p: Principal = Depends(reader)):
         if (
             body.includeInactive or (body.group is not None and body.group not in PUBLIC_GROUPS)
@@ -992,6 +1017,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         return success(values)
 
     @router.post("/asset/list")
+    @_retry_read_snapshot
     async def asset_list(body: AssetList, p: Principal = Depends(reader)):
         needle = body.keyword.strip()
         if body.includeUnlisted:
