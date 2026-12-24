@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import random
 import struct
 import threading
@@ -22,10 +23,19 @@ from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 from pydantic import ValidationError
 
-from workshop_api.platform.surface_cut import CutPreview, native_call, require_stable_anchor
+from workshop_api.platform.surface_cut import (
+    CutPreview,
+    CutPrismPreview,
+    CutSource,
+    make_recipe,
+    native_call,
+    require_stable_anchor,
+    valid_stored_recipe,
+)
 from workshop_api.render_client_v1 import PostRenderClient
 
 ALGORITHM = "surface-window-v1"
+PRISM_ALGORITHM = "surface-prism-v2"
 
 
 def glb(tag):
@@ -65,6 +75,49 @@ def fixture():
         "sourcePreviewPng": png("black"),
     }
     return source, derived, options, data
+
+
+def prism_fixture(selection=None, *, through=False):
+    source, derived, legacy, data = fixture()
+    opts = {
+        "algorithm": PRISM_ALGORITHM,
+        "sourceSha256": legacy["sourceSha256"],
+        "selectionView": "front",
+        "projectionId": "c" * 64,
+        "selection": selection or {"shape": "ellipse", "bbox": [0.1, 0.2, 0.8, 0.9]},
+        "depthMm": 500 if through else 25.0,
+        "through": through,
+        "view": "iso",
+    }
+    data = {k: v for k, v in data.items() if k not in ("cutterMinM", "cutterMaxM")}
+    return source, derived, opts, {**data, **opts}
+
+
+def projection_fixture(view="front"):
+    source = glb("source")
+    opts = {
+        "algorithm": PRISM_ALGORITHM,
+        "sourceSha256": hashlib.sha256(source).hexdigest(),
+        "view": view,
+    }
+    basis = {
+        "front": ([1, 0, 0], [0, 1, 0], 500),
+        "back": ([-1, 0, 0], [0, 1, 0], 500),
+        "right": ([0, 0, -1], [0, 1, 0], 800),
+        "left": ([0, 0, 1], [0, 1, 0], 800),
+        "top": ([1, 0, 0], [0, 0, -1], 200),
+        "bottom": ([-1, 0, 0], [0, 0, -1], 200),
+    }
+    right, up, depth = basis[view]
+    payload = {
+        **opts, "sourceFaces": 12, "projectionId": "c" * 64,
+        "boundsMinM": [-1.0, 0.2, -0.1], "boundsMaxM": [-0.2, 0.4, 0.4],
+        "width": 1000, "height": 700,
+        "spanM": 1.12 * math.hypot(0.8, 0.2, 0.5),
+        "centerM": [-0.6, 0.3, 0.15], "right": right, "up": up,
+        "depthMaxMm": depth, "imagePng": png(),
+    }
+    return source, opts, payload
 
 
 def client(handler):
@@ -615,6 +668,7 @@ def test_real_vtk_golden_six_images_are_preserved():
     encoded = {name: base64.b64encode(data).decode() for name, data in raw.items()}
     assert decode_surface_views({"views": encoded}) == raw
 
+@pytest.mark.parametrize("prism", [False, True], ids=["v1", "v2"])
 @pytest.mark.parametrize(
     "token,selected,revocation,expected",
     [
@@ -629,7 +683,7 @@ def test_real_vtk_golden_six_images_are_preserved():
         ("admin", "B", "regrant", 409),
     ],
 )
-def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, expected):
+def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, expected, prism):
     """Real ASGI routes + shared official adapter/recheck; SQL/objects/Render are doubles."""
     from datetime import datetime, timezone
 
@@ -640,7 +694,7 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
     from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
     from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
 
-    source, derived, opts, data = fixture()
+    source, derived, opts, data = prism_fixture() if prism else fixture()
     asset = uuid4()
     team = "A" if token == "alice" and selected is None else "B"
     calls = []
@@ -708,10 +762,15 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
             assert raw == source
             rendered.append(action)
             if action == "surface-cut-preview":
+                assert options == opts
                 if revocation == "preview":
                     db.claims[token] = OfficialClaims("operator", False, ())
                 return data
             assert action == "surface-cut-derive"
+            assert options == {
+                **{key: value for key, value in opts.items() if key != "view"},
+                "expectedDerivedSha256": data["derivedSha256"],
+            }
             return derived
 
         def call(self, action, files, **options):
@@ -747,12 +806,13 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
     if selected is not None:
         headers["X-Workspace-Id"] = str(db.b)
     body = {"assetId": str(asset), "expectedRevision": 0}
-    preview = {**body, **{k: opts[k] for k in ("view", "cutterMinM", "cutterMaxM")}}
+    preview = {**body, **{k: v for k, v in opts.items() if k not in ("algorithm", "sourceSha256")}}
     with TestClient(app) as http:
         result = http.post("/api/v1/editor/surface-cut-preview", json=preview, headers=headers)
         if result.status_code == 200 and result.json()["code"] == 0:
             assert result.json()["code"] == 0
             assert intent["nt"] == db.claims[token].nt and intent["w"] == workspace
+            assert intent["recipe"] == {k: v for k, v in opts.items() if k != "view"}
             if revocation == "regrant":
                 db.observations["operator"]["id"] = uuid4()
             target = {**body, "previewId": result.json()["data"]["previewId"], "requestId": str(uuid4())}
@@ -882,3 +942,276 @@ def test_unsupported_asset_fails_before_private_geometry(change):
     with pytest.raises(HTTPException) as exc:
         editable_asset(row|change,principal)
     assert exc.value.status_code == 422
+
+
+@pytest.mark.parametrize("view", ["front", "back", "left", "right", "top", "bottom"])
+def test_prism_private_source_projection_all_orthographic_directions(view):
+    src, opts, payload = projection_fixture(view)
+    assert client(lambda r: response(payload)).surface_cut("surface-cut-source", src, **opts) == payload
+    with pytest.raises(ValidationError):
+        CutSource(assetId=str(uuid4()), expectedRevision=0, view="iso")
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("algorithm", ALGORITHM), ("sourceSha256", "d"*64),
+    ("view", "iso"), ("projectionId", "C"*64), ("sourceFaces", True),
+    ("width", 1000.0), ("height", 701), ("spanM", 2), ("centerM", [0,0,0]),
+    ("right", [-1,0,0]), ("up", [0,True,0]), ("depthMaxMm", 1000),
+    ("boundsMinM", [1, 0.2, -0.1]), ("imagePng", "not a PNG"),
+    ("unexpected", "private"),
+])
+def test_prism_rejects_invalid_source_projection_metadata(field, value):
+    src, opts, payload = projection_fixture()
+    payload[field] = value
+    with pytest.raises(HTTPException) as exc:
+        client(lambda r: response(payload)).surface_cut("surface-cut-source", src, **opts)
+    assert exc.value.status_code == 502
+
+
+def test_prism_source_rejects_png_trailing_payload_and_full_size_json():
+    src, opts, payload = projection_fixture()
+    # Real PNG larger than the old 16KiB capability response limit.
+    import random
+
+    random_data = random.Random(42).randbytes(1000 * 700 * 3)
+    buf = io.BytesIO()
+    Image.frombytes("RGB", (1000, 700), random_data).save(buf, format="PNG")
+    payload["imagePng"] = base64.b64encode(buf.getvalue()).decode()
+    assert len(payload["imagePng"]) > 16_384
+    assert client(lambda r: response(payload)).surface_cut("surface-cut-source", src, **opts) == payload
+    payload["imagePng"] = base64.b64encode(buf.getvalue() + b"extra").decode()
+    with pytest.raises(HTTPException) as exc:
+        client(lambda r: response(payload)).surface_cut("surface-cut-source", src, **opts)
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("selection", [
+    {"shape": "rectangle", "bbox": [0, 0.2, 0.5, 1]},
+    {"shape": "ellipse", "bbox": [0.1, 0.2, 0.8, 0.9]},
+    {"shape": "polygon", "points": [[.1,.1],[.6,.1],[.6,.3],[.4,.3],[.4,.8],[.1,.8]]},
+    {"shape": "polygon", "points": [[.1,.8],[.4,.8],[.4,.3],[.6,.3],[.6,.1],[.1,.1]]},
+])
+def test_prism_public_body_private_echo_and_stored_recipe(selection):
+    src, _, opts, data = prism_fixture(selection)
+    body = {
+        "assetId": str(uuid4()), "expectedRevision": 13,
+        **{k: v for k, v in opts.items() if k not in ("algorithm", "sourceSha256")},
+    }
+    parsed = CutPrismPreview.model_validate(body)
+    recipe = make_recipe(parsed, opts["sourceSha256"])
+    assert recipe == {k: v for k, v in opts.items() if k != "view"}
+    assert valid_stored_recipe(recipe, opts["sourceSha256"])
+    assert not valid_stored_recipe({**recipe, "view": opts["view"]}, opts["sourceSha256"])
+    assert not valid_stored_recipe({**recipe, "through": 1}, opts["sourceSha256"])
+    assert client(lambda r: response(data)).surface_cut("surface-cut-preview", src, **opts) == data
+
+
+@pytest.mark.parametrize("changes", [
+    {"depthMm": True}, {"depthMm": "5"}, {"depthMm": 0.099}, {"depthMm": 40_001},
+    {"depthMm": float("inf")}, {"depthMm": float("nan")}, {"through": 1},
+    {"through": "true"}, {"projectionId": "bad"}, {"selectionView": "iso"},
+    {"selection": {"shape": "ellipse", "bbox": [0, 0, 1, 1], "radius": 1}},
+    {"selection": {"shape": "rectangle", "bbox": [False, 0, 1, 1]}},
+    {"selection": {"shape": "rectangle", "bbox": [0.7, 0.2, 0.3, 1]}},
+    {"selection": {"shape": "rectangle", "bbox": [0.2, 0.2, 0.2, 1]}},
+    {"selection": {"shape": "ellipse", "bbox": [-0.01, 0, 1, 1]}},
+    {"selection": {"shape": "ellipse", "bbox": [0, 0, 1, 1.01]}},
+    {"selection": {"shape": "rectangle", "bbox": ["0", 0, 1, 1]}},
+    {"selection": {"shape": "polygon", "points": [[0, 0], [1, 1], [0, 1], [1, 0]]}},
+    {"selection": {"shape": "polygon", "points": [[0, 0], [1, 0], [.5, 0]]}},
+    {"selection": {"shape": "polygon", "points": [[0, 0], [1, 0], [0, 0]]}},
+    {"selection": {"shape": "polygon", "points": [[0, 0], [1, 0], [0, 1]]*22}},
+    {"selection": {"shape": "polygon", "points": [[0, 0], [1, 0], [0, -0.01]]}},
+    {"clientMatrix": [1]}, {"cutterMinM": [0,0,0]},
+])
+def test_prism_request_rejects_noncanonical_input(changes):
+    _, _, opts, _ = prism_fixture()
+    body = {
+        "assetId": str(uuid4()), "expectedRevision": 0,
+        **{k: v for k, v in opts.items() if k not in ("algorithm", "sourceSha256")},
+        **changes,
+    }
+    with pytest.raises(ValidationError):
+        CutPrismPreview.model_validate(body)
+
+
+def test_prism_depth_minimum_is_inclusive_and_through_is_required():
+    _, _, opts, _ = prism_fixture()
+    body = {
+        "assetId": str(uuid4()), "expectedRevision": 0,
+        **{k: v for k, v in opts.items() if k not in ("algorithm", "sourceSha256")},
+        "depthMm": 0.1,
+    }
+    assert CutPrismPreview.model_validate(body).depthMm == 0.1
+    del body["through"]
+    with pytest.raises(ValidationError):
+        CutPrismPreview.model_validate(body)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("selectionView", "back"), ("projectionId", "d"*64), ("through", 0),
+    ("depthMm", 25.1), ("selection", {"shape": "rectangle", "bbox": [0.1,0.2,0.8,0.9]}),
+    ("view", "front"), ("algorithm", ALGORITHM), ("cutterMinM", [0,0,0]),
+])
+def test_prism_preview_rejects_wrong_echo(field, value):
+    src, _, opts, data = prism_fixture()
+    data[field] = value
+    with pytest.raises(HTTPException) as exc:
+        client(lambda r: response(data)).surface_cut("surface-cut-preview", src, **opts)
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize(("mode", "expected"), [
+    ("ok", 0), ("disabled", 404), ("foreign", 404), ("unauthorized", 403),
+    ("stale", 409), ("sha-race", 409), ("revision-race", 409),
+    ("revoked", 403), ("bad-png", 502),
+])
+def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mode, expected):
+    from test_v23_admin_policy import Result, RosterDB
+
+    from workshop_api.app import create_v23_app
+    from workshop_api.platform import surface_cut as cut
+    from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+
+    src, opts, payload = projection_fixture()
+    reads = []
+    calls = []
+    asset = uuid4()
+
+    class DB(RosterDB):
+        async def check_schema(self):
+            pass
+
+        async def dispose(self):
+            pass
+
+        async def execute(self, stmt, values=None):
+            sql = str(stmt)
+            calls.append((sql, dict(values or {})))
+            if "SELECT * FROM workshop.assets" in sql:
+                return Result([row] if mode != "foreign" else [])
+            assert "INSERT INTO workshop.surface_cut_intents" not in sql
+            assert "INSERT INTO workshop.asset_write_ops" not in sql
+            assert "UPDATE workshop.assets" not in sql
+            return await super().execute(stmt, values)
+
+        async def scalar(self, stmt, values=None):
+            sql = str(stmt)
+            calls.append((sql, dict(values or {})))
+            if "JOIN workshop.generation_jobs" in sql:
+                return True
+            assert "INSERT INTO workshop.surface_cut_intents" not in sql
+            return await super().scalar(stmt, values)
+
+    db = DB()
+    team = "B" if mode == "revoked" else "A"
+    row = {
+        "id": asset, "kind": "single", "format": "glb", "source": "ai", "attempt_id": uuid4(),
+        "editable": True, "published_ref": None, "assembly_dependencies": [],
+        "extra_files": [], "joint_preset": {}, "scale_xyz": [1, 1, 1],
+        "bucket": "test-bucket", "dimensions": {}, "revision": 1 if mode == "stale" else 0,
+        "model_key": f"robotic_workshop/3d_workbench/{team}/2026/12/23/assets/{asset}/model.glb",
+    }
+    row["file_manifest"] = {"model": {"key": row["model_key"], "sha256": opts["sourceSha256"]}}
+
+    class Renderer:
+        def surface_cut(self, action, raw, **options):
+            assert action == "surface-cut-source" and raw == src and options == opts
+            reads.append(action)
+            if mode == "revoked":
+                db.claims["admin"] = OfficialClaims("operator", False, ())
+            if mode == "sha-race":
+                row["file_manifest"]["model"]["sha256"] = "d"*64
+            if mode == "revision-race":
+                row["revision"] = 1
+            if mode == "bad-png":
+                return {**payload, "imagePng": "bad"}
+            return payload
+
+    async def get_source(*args, **kwargs):
+        return src
+
+    monkeypatch.setattr(cut, "get_verified", get_source)
+    adapter = OfficialIdentityAdapter(db, db.verify)
+    router = cut.create_surface_cut_router(
+        db, adapter, SimpleNamespace(bucket=row["bucket"]), Renderer(), enabled=mode != "disabled"
+    )
+    app = create_v23_app(db, origin="http://127.0.0.1", identity=adapter, routers=[router])
+    headers = {"Authorization": "Bearer admin" if mode == "revoked" else "Bearer alice"}
+    if mode in ("revoked", "unauthorized"):
+        headers["X-Workspace-Id"] = str(db.b)
+    body = {"assetId": str(asset), "expectedRevision": 0, "view": "front"}
+    with TestClient(app) as http:
+        result = http.post("/api/v1/editor/surface-cut-source", json=body, headers=headers)
+    assert result.status_code == (502 if expected == 502 else 200), result.text
+    assert result.json()["code"] == expected, result.text
+    assert result.headers["cache-control"] == "private, no-store"
+    assert "sourceSha256" not in result.text and "glTF" not in result.text
+    if expected == 0:
+        data = result.json()["data"]
+        assert data == {
+            "assetId": str(asset), "revision": 0,
+            **{k: v for k, v in payload.items()
+               if k not in ("algorithm", "sourceSha256", "sourceFaces")},
+        }
+    else:
+        assert result.json()["data"] is None
+    assert reads == ([] if mode in ("disabled", "foreign", "unauthorized", "stale")
+                     else ["surface-cut-source"])
+    assert all("INSERT INTO workshop.surface_cut_intents" not in sql for sql, _ in calls)
+
+
+def test_prism_source_actual_private_hard_deadline_large_png():
+    # Exercise the same hard-deadline streaming branch used by deployed API,
+    # not merely MockTransport's synchronous body path.
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    src, opts, payload = projection_fixture()
+    buf = io.BytesIO()
+    noise = random.Random(123).randbytes(1000 * 700 * 3)
+    Image.frombytes("RGB", (1000, 700), noise).save(buf, format="PNG")
+    payload["imagePng"] = base64.b64encode(buf.getvalue()).decode()
+    raw = json.dumps({"code": 0, "message": "Success", "data": payload}).encode()
+    assert 16_384 < len(raw) < 5 * 1024**2
+    calls = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append(self.path)
+            self.rfile.read(int(self.headers["content-length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(timeout=5, trust_env=False) as c:
+            render = PostRenderClient(
+                c, origin=f"http://127.0.0.1:{server.server_port}", token="x"*30,
+                canonical=True, strict=True, hard_deadline=True,
+            )
+            assert render.surface_cut("surface-cut-source", src, **opts) == payload
+            assert calls == ["/api/v1/render/surface-cut-source"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("changes", [
+    {"algorithm": "unknown"}, {"sourceSha256": "d"*64}, {"projectionId": None},
+    {"selection": {"shape": "polygon", "points": [[0,0],[1,1],[0,1],[1,0]]}},
+    {"selectionView": "iso"}, {"depthMm": float("nan")}, {"through": None},
+])
+def test_prism_stored_recipe_rejects_corruption(changes):
+    _, _, opts, _ = prism_fixture()
+    original = {k: value for k, value in opts.items() if k != "view"}
+    assert not valid_stored_recipe({**original, **changes}, opts["sourceSha256"])
+    assert not valid_stored_recipe(None, opts["sourceSha256"])

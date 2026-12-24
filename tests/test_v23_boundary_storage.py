@@ -397,7 +397,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
     )
     # Schema inventory includes callback; ingress/middleware must keep it private.
     routes = app.openapi()["paths"]
-    assert len(routes) == len(expected) == 30
+    assert len(routes) == len(expected) == 31
     assert set(routes) == expected
     assert all(set(methods) == {"post"} for methods in routes.values())
 

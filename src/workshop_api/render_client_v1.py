@@ -285,8 +285,8 @@ class PostRenderClient:
 
     async def _read_async(self, response, action):
         kind = media_type(response)
-        if action in {"surface-cut-capability", "surface-cut-preview", "surface-cut-derive"}:
-            # Only the surface preview pair (5MiB JSON) or derived private GLB
+        if action in {"surface-cut-capability", "surface-cut-source", "surface-cut-preview", "surface-cut-derive"}:
+            # Only the surface source/preview PNGs (5MiB JSON) or derived private GLB
             # requires custom response sizing. Error-422 envelopes are also
             # meaningful to the cut contract. No status is retried.
             if response.status_code not in (200, 422):
@@ -294,7 +294,7 @@ class PostRenderClient:
             if response.status_code == 200 and action == "surface-cut-derive" and kind == "model/gltf-binary":
                 limit = _BINARY_LIMIT
             elif kind == "application/json":
-                limit = 5 * _MIB if response.status_code == 200 and action == "surface-cut-preview" else _ERROR_LIMIT
+                limit = 5 * _MIB if response.status_code == 200 and action in ("surface-cut-preview", "surface-cut-source") else _ERROR_LIMIT
             else:
                 raise invalid_render()
         elif response.status_code == 503:

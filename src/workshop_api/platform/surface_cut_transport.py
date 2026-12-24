@@ -18,9 +18,21 @@ from workshop_api.render_request import verified_render_parts
 from workshop_api.render_response import invalid_render, media_type, validate_binary
 
 from .metadata import VIEWS
+from .surface_cut_selection import (
+    MAX_DEPTH_MM,
+    MIN_DEPTH_MM,
+    ORTHO,
+    PRISM_ALGORITHM,
+    PRISM_FIELDS,
+    finite_number,
+    sha256_string,
+    valid_prism_fields,
+)
 
 ALGORITHM = "surface-window-v1"
-ACTIONS = frozenset({"surface-cut-capability", "surface-cut-preview", "surface-cut-derive"})
+ACTIONS = frozenset({
+    "surface-cut-capability", "surface-cut-source", "surface-cut-preview", "surface-cut-derive",
+})
 MAX_PNG = 3 * 1024**2
 MAX_PAIRED_PNG = 7 * 1024**2 // 2
 MAX_JSON = 5 * 1024**2
@@ -149,50 +161,110 @@ def decode_surface_views(payload, view_names=VIEWS):
     return {name: decode_png(views[name], (512, 360)) for name in view_names}
 
 
+_SOURCE_PROJECTION_FIELDS = {
+    "view", "projectionId", "boundsMinM", "boundsMaxM", "width", "height",
+    "spanM", "centerM", "right", "up", "depthMaxMm", "imagePng",
+}
+_VIEW_BASIS = {
+    "front": ([1, 0, 0], [0, 1, 0], 2),
+    "back": ([-1, 0, 0], [0, 1, 0], 2),
+    "right": ([0, 0, -1], [0, 1, 0], 0),
+    "left": ([0, 0, 1], [0, 1, 0], 0),
+    "top": ([1, 0, 0], [0, 0, -1], 1),
+    "bottom": ([-1, 0, 0], [0, 0, -1], 1),
+}
+
+
+def _valid_bounds(lo, hi):
+    return vec(lo, 20) and vec(hi, 20) and all(a <= b for a, b in zip(lo, hi))
+
+
+def _source_projection(payload, options):
+    view = options.get("view")
+    if view not in ORTHO or payload["view"] != view:
+        raise invalid_render()
+    right, up, depth_axis = _VIEW_BASIS[view]
+    lo, hi = payload["boundsMinM"], payload["boundsMaxM"]
+    span, center, depth = payload["spanM"], payload["centerM"], payload["depthMaxMm"]
+    if (
+        not _valid_bounds(lo, hi)
+        or not sha256_string(payload["projectionId"])
+        or type(payload["width"]) is not int or payload["width"] != 1000
+        or type(payload["height"]) is not int or payload["height"] != 700
+        or not finite_number(span, 0.01, 80)
+        or not vec(center, 20)
+        or not vec(payload["right"], 1) or list(payload["right"]) != right
+        or not vec(payload["up"], 1) or list(payload["up"]) != up
+        or not finite_number(depth, MIN_DEPTH_MM, MAX_DEPTH_MM)
+    ):
+        raise invalid_render()
+    # Only the agreed canonical authored frame is forwarded. The capability ID
+    # is verified again in Render with immutable source bytes at preview/derive.
+    extent = [b - a for a, b in zip(lo, hi)]
+    if (
+        not math.isclose(span, max(1.12 * math.hypot(*extent), 0.01),
+                         rel_tol=1e-7, abs_tol=1e-9)
+        or not math.isclose(depth, extent[depth_axis] * 1000,
+                           rel_tol=1e-7, abs_tol=1e-7)
+        or any(not math.isclose(c, (a + b) / 2, rel_tol=1e-7, abs_tol=1e-8)
+               for c, a, b in zip(center, lo, hi))
+    ):
+        raise invalid_render()
+    validate_png(payload["imagePng"])
+
+
 def validate_cut_data(action, payload, options):
     base = {"algorithm", "sourceSha256", "sourceFaces"}
-    fields = (
-        base | {"boundsMinM", "boundsMaxM"}
-        if action == "surface-cut-capability"
-        else base
-        | {
-            "derivedSha256",
-            "resultFaces",
-            "anchorCompensationM",
-            "view",
-            "cutterMinM",
-            "cutterMaxM",
-            "previewPng",
-            "sourcePreviewPng",
+    algorithm = options.get("algorithm")
+    if action == "surface-cut-capability" and algorithm == ALGORITHM:
+        fields = base | {"boundsMinM", "boundsMaxM"}
+    elif action == "surface-cut-source" and algorithm == PRISM_ALGORITHM:
+        fields = base | _SOURCE_PROJECTION_FIELDS
+    elif action == "surface-cut-preview" and algorithm in (ALGORITHM, PRISM_ALGORITHM):
+        fields = base | {
+            "derivedSha256", "resultFaces", "anchorCompensationM", "view",
+            "previewPng", "sourcePreviewPng",
         }
-    )
+        fields |= PRISM_FIELDS if algorithm == PRISM_ALGORITHM else {
+            "cutterMinM", "cutterMaxM",
+        }
+    else:
+        raise invalid_render()
     if (
         type(payload) is not dict
         or set(payload) != fields
-        or payload["algorithm"] != ALGORITHM
+        or payload["algorithm"] != algorithm
+        or not sha256_string(payload["sourceSha256"])
         or payload["sourceSha256"] != options["sourceSha256"]
         or type(payload["sourceFaces"]) is not int
         or not 0 < payload["sourceFaces"] <= MAX_SURFACE_FACES
     ):
         raise invalid_render()
     if action == "surface-cut-capability":
-        lo, hi = payload["boundsMinM"], payload["boundsMaxM"]
-        if not vec(lo, 20) or not vec(hi, 20) or any(a > b for a, b in zip(lo, hi)):
+        if not _valid_bounds(payload["boundsMinM"], payload["boundsMaxM"]):
             raise invalid_render()
+    elif action == "surface-cut-source":
+        _source_projection(payload, options)
     else:
         digest = payload["derivedSha256"]
         if (
-            type(digest) is not str
-            or not SHA.fullmatch(digest)
+            not sha256_string(digest)
             or digest == options["sourceSha256"]
             or type(payload["resultFaces"]) is not int
             or not 0 < payload["resultFaces"] <= MAX_SURFACE_FACES
             or not vec(payload["anchorCompensationM"], 40)
             or payload["view"] != options["view"]
-            or any(
-                not vec(payload[key], 20) or list(payload[key]) != list(options[key])
-                for key in ("cutterMinM", "cutterMaxM")
-            )
+        ):
+            raise invalid_render()
+        if algorithm == PRISM_ALGORITHM:
+            echoed = {key: payload[key] for key in PRISM_FIELDS}
+            if not valid_prism_fields(echoed) or any(
+                echoed[key] != options[key] for key in PRISM_FIELDS
+            ):
+                raise invalid_render()
+        elif any(
+            not vec(payload[key], 20) or list(payload[key]) != list(options[key])
+            for key in ("cutterMinM", "cutterMaxM")
         ):
             raise invalid_render()
         if (
@@ -250,7 +322,9 @@ def call_surface_cut(client, origin, headers, action, raw, options, *, stream=No
             if kind != "application/json":
                 raise invalid_render()
             payload = _bounded_body(
-                response, MAX_JSON if action == "surface-cut-preview" else 16_384
+                response,
+                MAX_JSON if action in ("surface-cut-preview", "surface-cut-source")
+                and response.status_code == 200 else 16_384
             )
     except httpx.HTTPError:
         raise unavailable() from None
@@ -269,7 +343,7 @@ def call_surface_cut(client, origin, headers, action, raw, options, *, stream=No
         raise invalid_render()
     if envelope["code"] == 422 and envelope["data"] is None:
         raise HTTPException(
-            422, "This model or cut is unsupported. Check the cut box and try again."
+            422, "This model or cut is unsupported. Check the selection and try again."
         )
     if status != 200 or envelope["code"] or action == "surface-cut-derive":
         raise invalid_render()

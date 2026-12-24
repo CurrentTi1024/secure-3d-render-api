@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 from sqlalchemy import text
 
 from workshop_api.preview_views import PREVIEW_VIEWS
@@ -29,6 +29,16 @@ from .metadata import (
     lock_names,
     success,
 )
+from .surface_cut_selection import (
+    MAX_DEPTH_MM,
+    MIN_DEPTH_MM,
+    PRISM_ALGORITHM,
+    PRISM_FIELDS,
+    finite_number,
+    sha256_string,
+    valid_prism_fields,
+    valid_selection,
+)
 from .surface_cut_transport import (
     ALGORITHM,
     MAX_GLB,
@@ -44,10 +54,18 @@ class CutTarget(Body):
     expectedRevision: StrictInt = Field(ge=0, le=2**53 - 1)
 
 
+OrthoView = Literal["front", "back", "left", "right", "top", "bottom"]
+ReviewView = Literal["front", "back", "left", "right", "top", "bottom", "iso"]
+
+
+class CutSource(CutTarget):
+    view: OrthoView
+
+
 class CutPreview(CutTarget):
     cutterMinM: tuple[float, float, float]
     cutterMaxM: tuple[float, float, float]
-    view: Literal["front", "back", "left", "right", "top", "bottom", "iso"]
+    view: ReviewView
 
     @field_validator("cutterMinM", "cutterMaxM", mode="before")
     @classmethod
@@ -61,6 +79,73 @@ class CutPreview(CutTarget):
         if any(b - a < 0.0001 for a, b in zip(self.cutterMinM, self.cutterMaxM)):
             raise ValueError("The cut box must be at least 0.1 mm in every axis.")
         return self
+
+
+class BoxSelection(Body):
+    shape: Literal["rectangle", "ellipse"]
+    bbox: tuple[float, float, float, float]
+
+
+class PolygonSelection(Body):
+    shape: Literal["polygon"]
+    points: list[tuple[float, float]] = Field(min_length=3, max_length=64)
+
+
+class CutPrismPreview(CutTarget):
+    selectionView: OrthoView
+    projectionId: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    selection: Annotated[BoxSelection | PolygonSelection, Field(discriminator="shape")]
+    depthMm: float = Field(ge=MIN_DEPTH_MM, le=MAX_DEPTH_MM)
+    through: StrictBool
+    view: ReviewView
+
+    @field_validator("selection", mode="before")
+    @classmethod
+    def selection_values(cls, value):
+        if not valid_selection(value):
+            raise ValueError("Invalid surface selection.")
+        return value
+
+    @field_validator("depthMm", mode="before")
+    @classmethod
+    def depth_value(cls, value):
+        if not finite_number(value, MIN_DEPTH_MM, MAX_DEPTH_MM):
+            raise ValueError("Invalid cut depth.")
+        return value
+
+
+def make_recipe(body, source_sha):
+    if isinstance(body, CutPrismPreview):
+        return {
+            "algorithm": PRISM_ALGORITHM,
+            "sourceSha256": source_sha,
+            **body.model_dump(mode="json", include=PRISM_FIELDS),
+        }
+    return {
+        "algorithm": ALGORITHM,
+        "sourceSha256": source_sha,
+        "cutterMinM": list(body.cutterMinM),
+        "cutterMaxM": list(body.cutterMaxM),
+    }
+
+
+def valid_stored_recipe(recipe, source_sha):
+    if type(recipe) is not dict or recipe.get("sourceSha256") != source_sha:
+        return False
+    if not sha256_string(source_sha):
+        return False
+    if recipe.get("algorithm") == PRISM_ALGORITHM:
+        return (
+            set(recipe) == PRISM_FIELDS | {"algorithm", "sourceSha256"}
+            and valid_prism_fields({key: recipe[key] for key in PRISM_FIELDS})
+        )
+    return (
+        recipe.get("algorithm") == ALGORITHM
+        and set(recipe) == {"algorithm", "sourceSha256", "cutterMinM", "cutterMaxM"}
+        and vec(recipe["cutterMinM"], 20)
+        and vec(recipe["cutterMaxM"], 20)
+        and all(b - a >= 0.0001 for a, b in zip(recipe["cutterMinM"], recipe["cutterMaxM"]))
+    )
 
 
 class CutCancel(CutTarget):
@@ -261,8 +346,43 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 }
             )
 
+    @router.post("/surface-cut-source")
+    async def source(body: CutSource, request: Request, p: Principal = Depends(reader)):
+        """Load a revision-bound orthographic source image without creating an intent."""
+        gate()
+        require_workspace(p, write=True)
+        async with admitted():
+            async with db.transaction() as s:
+                await recheck_workspace(s, p)
+                row = await load_target(s, p, body)
+            raw = await read_source(row, p)
+            result = await cut(
+                "surface-cut-source",
+                raw,
+                algorithm=PRISM_ALGORITHM,
+                sourceSha256=hashlib.sha256(raw).hexdigest(),
+                view=body.view,
+            )
+            p = await fresh_identity(identity, request, p, write=True)
+            async with db.transaction() as s:
+                await recheck_workspace(s, p)
+                latest = await load_target(s, p, body)
+                if latest["file_manifest"]["model"]["sha256"] != result["sourceSha256"]:
+                    failure(409, "The model has changed. Refresh before editing.")
+            # Deliberately exclude internal digest/algorithm/triangle metadata.
+            return success({
+                "assetId": str(body.assetId),
+                "revision": body.expectedRevision,
+                **{key: result[key] for key in (
+                    "view", "projectionId", "width", "height", "spanM", "centerM",
+                    "right", "up", "depthMaxMm", "imagePng", "boundsMinM", "boundsMaxM",
+                )},
+            })
+
     @router.post("/surface-cut-preview")
-    async def preview(body: CutPreview, request: Request, p: Principal = Depends(reader)):
+    async def preview(
+        body: CutPreview | CutPrismPreview, request: Request, p: Principal = Depends(reader)
+    ):
         gate()
         workspace = require_workspace(p, write=True)
         async with admitted():
@@ -270,12 +390,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 await recheck_workspace(s, p)
                 row = await load_target(s, p, body)
             raw = await read_source(row, p)
-            recipe = {
-                "algorithm": ALGORITHM,
-                "sourceSha256": hashlib.sha256(raw).hexdigest(),
-                "cutterMinM": list(body.cutterMinM),
-                "cutterMaxM": list(body.cutterMaxM),
-            }
+            recipe = make_recipe(body, hashlib.sha256(raw).hexdigest())
             result = await cut("surface-cut-preview", raw, **recipe, view=body.view)
             require_stable_anchor(result)
             p = await fresh_identity(identity, request, p, write=True)
@@ -441,17 +556,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 if active:
                     failure(409, "This model is currently being saved.")
                 recipe = intent["recipe"]
-                if (
-                    set(recipe) != {"algorithm", "sourceSha256", "cutterMinM", "cutterMaxM"}
-                    or recipe["sourceSha256"] != intent["source_sha"]
-                    or recipe["algorithm"] != ALGORITHM
-                    or not vec(recipe["cutterMinM"], 20)
-                    or not vec(recipe["cutterMaxM"], 20)
-                    or any(
-                        b - a < 0.0001
-                        for a, b in zip(recipe["cutterMinM"], recipe["cutterMaxM"])
-                    )
-                ):
+                if not valid_stored_recipe(recipe, intent["source_sha"]):
                     failure(502, "Stored preview metadata is invalid.")
                 expected_sha = intent["derived_sha"]
                 faces = intent["result_faces"]

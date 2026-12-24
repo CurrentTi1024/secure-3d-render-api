@@ -11,7 +11,9 @@ POST /api/v1/access/context 加入 data.features.surfaceCut（boolean，預設 f
 | 路徑（相同前綴） | Request | data（成功） |
 |---|---|---|
 | surface-cut-capability | assetId, expectedRevision | {enabled:false}；或 {enabled:true,boundsMinM,boundsMaxM} |
-| surface-cut-preview | assetId, expectedRevision, cutterMinM, cutterMaxM, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
+| surface-cut-source（新） | assetId, expectedRevision, view（六向正交） | assetId, revision, view, projectionId, width, height, spanM, centerM, right, up, depthMaxMm, imagePng, boundsMinM, boundsMaxM |
+| surface-cut-preview（V2） | assetId, expectedRevision, selectionView, projectionId, selection, depthMm, through, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
+| surface-cut-preview（既有 V1） | assetId, expectedRevision, cutterMinM, cutterMaxM, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
 | surface-cut-cancel | assetId, expectedRevision, previewId | {cancelled:true}；僅取消自身、同工作區、同修訂的未消耗預覽，冪等 |
 | surface-cut-apply | assetId, expectedRevision, previewId, requestId | {id, revision}；同一 assetId 新修訂，原子替換 |
 
@@ -22,6 +24,17 @@ ID 為 UUID；revision 0…2^53-1、整數。AABB 三軸為原始 GLB authored c
 提交後重新產生七個原生 512×360 RGBA PNG（六正交+真正等角），確保 exact triangle count 非 display proxy，所有圖片、模型 bytes/sha/MIME 與寫入確認完成才原子更新。先前合法六視角模型也會升為七視角。已有儲存組裝使用獨立 immutable model pins，不受單模型替換影響。
 
 錯誤：HTTP 200 + code 404/409/422 業務錯誤；壅塞與時間逾時為 HTTP 503；私有 Render 回應或物件校驗無效為 502。舊/取消/過期/已替換預覽、權限改變、修訂衝突、進行中 requestId 不得新寫入。已成功提交的同 actor、asset、requestId、fingerprint 原樣重送回傳原 committed revision；不同 input 相同 requestId 拒絕。網路遺失回應先查詢模型或同一 requestId，不可盲重試新 ID。
+
+### V2 影像選取協定（獨立功能分支）
+
+- source 僅讀取，不建立 intent、不修改 asset、不提供 GLB 或 object storage 位置；需可編輯 workspace、同一資產 revision、可驗證的原始模型 SHA，且 Render 完成後重新驗證官網權限與 revision/SHA，才回傳 PNG。圖像長寬固定 1000×700，PNG base64 原始大小上限 3 MiB；與 preview 同樣嚴格檢查 PNG framing、CRC、色彩格式及禁止隱藏 metadata/trailing bytes。
+- view／selectionView 從 front/back/left/right/top/bottom 擇一；view 在預覽 request 則為 review angle，可另選 iso。source 傳回正交 authored frame：spanM 垂直跨度為 max(1.12 × bounding-box diagonal, 0.01 m)，centerM 是原始模型座標框中心，right/up 是正交單位向量，depthMaxMm 是該視向模型厚度（0.1~40000 mm）。projectionId 為 Render 對既定 source digest、演算法、相機參數與視向產生的 64 位小寫 hex SHA256；preview/derive 必須由 Render 重算確認。前端永不傳入相機矩陣或改寫 frame。
+- selection 為帶 shape 的 union：rectangle／ellipse 接受 bbox: [left, top, right, bottom]（四值均在 0~1，左<右、上<下）；polygon 接受 points: [[u,v], ...]，3~64 個有序、互異且不重複閉合點的頂點。拒絕自相交、退化輪廓、額外欄位、非有限值、數字字串及 boolean 數字替代；API 預先驗證基本輪廓，Render 再依物理尺度、容差、面數、拓撲與工作量判斷。V2 前端用真實正交 PNG 作指標映射，不能用 bbox 示意代替真實影像；圓形是橢圓工具的等物理半徑模式。
+- depthMm 是從近端模型平面朝視線內部的裁切深度，至少 0.1 mm、至多來源 depthMaxMm；through 必填 boolean，true 時 depthMm 必須等於 source depthMaxMm（Render 1e-6 mm 容差）。裁切為移除 prism 內表面，不是挖空實體或產生封閉新孔壁。
+- API 將 algorithm=surface-prism-v2、sourceSha256 與完整選取 recipe（selectionView、projectionId、selection、depthMm、through）保存在現有 intent JSONB，保留不變的 expiresAt、previewId、workspace、actor、grant、source/derived SHA 與 CAS 規範；review view 不屬於幾何 recipe。apply 重驗完整 recipe schema、來源 hash、版本、權限、預覽與衍生檔摘要，不需要新的資料表，也不重用客戶端提供的影像或矩陣。private Render transport 針對 surface-cut-source 的 PNG JSON 和 V2 preview 使用現有 hard deadline/no retry 與 5 MiB response limit，derive 仍為 private binary；API 對來源 frame 和 preview echo 嚴格校驗，錯誤 upstream payload 為 HTTP 502。
+- Private Render V2 wire：surface-cut-source request 僅 algorithm、sourceSha256、view；成功 data 回傳 algorithm、sourceSha256、sourceFaces、view、projectionId、boundsMinM、boundsMaxM、width、height、spanM、centerM、right、up、depthMaxMm、imagePng。surface-cut-preview request 為 algorithm、sourceSha256、selectionView、projectionId、selection、depthMm、through、view；data 精確 echo 全部 request fields，另 sourceFaces、resultFaces、derivedSha256、anchorCompensationM、sourcePreviewPng、previewPng。surface-cut-derive request 去除 review view，加入 expectedDerivedSha256，成功為原始 private GLB binary + source/derived SHA headers。Render 以原始 GLB bytes 重算 canonical projection，projectionId 不符或深度／選取無效由 Render 拒絕（code 422），不得寫入 intent 或資產。
+- 舊 surface-window-v1 AABB request 及短期持久化 recipe 相容保留；V2 不接受混用 V1 cutterMinM/cutterMaxM 與新 selection 欄位。現有 capability V1 API 仍可探測資格，新 FE 採 V2 source/preview。候選分支預設關閉；部署時需成套配對 API、Render、FE 版本，不對 main 或既有網站自動啟用。
+
 
 ## 2. 技術鏈路
 

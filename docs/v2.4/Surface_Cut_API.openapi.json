@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Robotic Workshop V2.4 surface cut feature addendum",
-    "version": "2.4-feature-cut",
-    "description": "Separate branch; default disabled. Only generated Image/Video GLB; server enforces workspace/revision/provenance and Render eligibility. Access/context features extension uses AccessContextFeatureExtension. Cross-field constraints and exact image pair sizes in Markdown; no public binary response."
+    "version": "2.5-feature-cut-tools",
+    "description": "Isolated feature branch, disabled by default. Workspaces, immutable source revisions, canonical orthographic projection and intent-bound surface clipping; no browser GLB. V1 compatibility retained during rollout, V2 uses rectangle/ellipse/polygon with physical depth. See Markdown cross-field and image constraints."
   },
   "paths": {
     "/api/v1/editor/surface-cut-capability": {
@@ -673,6 +673,173 @@
           }
         }
       }
+    },
+    "/api/v1/editor/surface-cut-source": {
+      "post": {
+        "operationId": "surfaceCutSource",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or business error (HTTP 200)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/Source"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Transport/private upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -703,58 +870,15 @@
         "additionalProperties": false
       },
       "PreviewRequest": {
-        "type": "object",
-        "properties": {
-          "assetId": {
-            "type": "string",
-            "format": "uuid"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PreviewRequestV1"
           },
-          "expectedRevision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "cutterMinM": {
-            "type": "array",
-            "minItems": 3,
-            "maxItems": 3,
-            "items": {
-              "type": "number",
-              "minimum": -20,
-              "maximum": 20
-            }
-          },
-          "cutterMaxM": {
-            "type": "array",
-            "minItems": 3,
-            "maxItems": 3,
-            "items": {
-              "type": "number",
-              "minimum": -20,
-              "maximum": 20
-            }
-          },
-          "view": {
-            "type": "string",
-            "enum": [
-              "front",
-              "back",
-              "left",
-              "right",
-              "top",
-              "bottom",
-              "iso"
-            ]
+          {
+            "$ref": "#/components/schemas/PreviewRequestV2"
           }
-        },
-        "required": [
-          "assetId",
-          "expectedRevision",
-          "cutterMinM",
-          "cutterMaxM",
-          "view"
         ],
-        "additionalProperties": false
+        "description": "V2 is the visual selection protocol. V1 compatibility preserves pre-existing rectangular recipes during isolated rollout."
       },
       "CancelRequest": {
         "type": "object",
@@ -1002,6 +1126,341 @@
         },
         "required": [
           "surfaceCut"
+        ],
+        "additionalProperties": false
+      },
+      "SourceRequest": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ]
+          }
+        },
+        "required": [
+          "assetId",
+          "expectedRevision",
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "Source": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ]
+          },
+          "projectionId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "width": {
+            "type": "integer",
+            "const": 1000
+          },
+          "height": {
+            "type": "integer",
+            "const": 700
+          },
+          "spanM": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 80
+          },
+          "centerM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          },
+          "right": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            }
+          },
+          "up": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            }
+          },
+          "depthMaxMm": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 40000
+          },
+          "imagePng": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "maxLength": 4194304,
+            "minLength": 20
+          },
+          "boundsMinM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          },
+          "boundsMaxM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        "required": [
+          "assetId",
+          "revision",
+          "view",
+          "projectionId",
+          "width",
+          "height",
+          "spanM",
+          "centerM",
+          "right",
+          "up",
+          "depthMaxMm",
+          "imagePng",
+          "boundsMinM",
+          "boundsMaxM"
+        ],
+        "additionalProperties": false
+      },
+      "CutSelection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "shape": {
+                "type": "string",
+                "enum": [
+                  "rectangle",
+                  "ellipse"
+                ]
+              },
+              "bbox": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "Left, top, right, bottom; strictly ordered normalized coordinates."
+              }
+            },
+            "required": [
+              "shape",
+              "bbox"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "shape": {
+                "const": "polygon"
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "description": "Simple ordered contour; no repeated closing node, no self-intersections or degenerate edges."
+              }
+            },
+            "required": [
+              "shape",
+              "points"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PreviewRequestV1": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cutterMinM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          },
+          "cutterMaxM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso"
+            ]
+          }
+        },
+        "required": [
+          "assetId",
+          "expectedRevision",
+          "cutterMinM",
+          "cutterMaxM",
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "PreviewRequestV2": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "selectionView": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ]
+          },
+          "projectionId": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/CutSelection"
+          },
+          "depthMm": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 40000
+          },
+          "through": {
+            "type": "boolean",
+            "description": "If true, pass depthMaxMm exactly as returned by source (Render 1e-6mm tolerance)."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "front",
+              "back",
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "iso"
+            ]
+          }
+        },
+        "required": [
+          "assetId",
+          "expectedRevision",
+          "selectionView",
+          "projectionId",
+          "selection",
+          "depthMm",
+          "through",
+          "view"
         ],
         "additionalProperties": false
       }
