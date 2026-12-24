@@ -1,0 +1,161 @@
+"""Private, bounded Text2CAD quality check transport (no generation admission)."""
+
+import asyncio
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import HTTPException
+
+from .v23_generation_input import strict_json
+
+LOCALES = frozenset(
+    {
+        "zh-TW",
+        "en-US",
+        "ja-JP",
+        "ko-KR",
+        "vi-VN",
+        "th-TH",
+        "id-ID",
+        "hi-IN",
+        "ar-SA",
+        "fr-FR",
+        "de-DE",
+        "es-ES",
+        "pt-BR",
+        "it-IT",
+        "nl-NL",
+        "pl-PL",
+        "tr-TR",
+        "ru-RU",
+    }
+)
+MAX_RESPONSE = 64 * 1024
+
+
+def validate_verdict(data):
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"passed", "feedback"}
+        or type(data["passed"]) is not bool
+        or not isinstance(data["feedback"], list)
+        or (
+            data["passed"]
+            and data["feedback"]
+            or not data["passed"]
+            and not 1 <= len(data["feedback"]) <= 5
+        )
+        or any(
+            not isinstance(s, str)
+            or not 1 <= len(s) <= 512
+            or not s.strip()
+            or any(
+                (ord(ch) < 32 and ch not in "\t\n\r")
+                or ord(ch) == 127
+                or 0xD800 <= ord(ch) <= 0xDFFF
+                for ch in s
+            )
+            for s in data["feedback"]
+        )
+    ):
+        raise HTTPException(503, "Description quality check returned an invalid result.")
+    return data
+
+
+class PromptChecker:
+    def __init__(self, origin, *, allow_loopback=False, client=None, deadline_seconds=75):
+        p = urlsplit(origin)
+        if (
+            p.scheme not in {"http", "https"}
+            or not p.hostname
+            or p.port is not None
+            and not 1 <= p.port <= 65535
+            or p.path not in {"", "/"}
+            or p.query
+            or p.fragment
+            or p.username
+            or p.password
+            or p.scheme == "http"
+            and (not allow_loopback or p.hostname not in {"127.0.0.1", "localhost", "::1"})
+            or not 0 < deadline_seconds <= 75
+        ):
+            raise ValueError("Invalid Text2CAD prompt-check private origin or deadline.")
+        self.url = origin.rstrip("/") + "/api/v1/generation/prompt-check"
+        self.deadline_seconds = deadline_seconds
+        self._owned = client is None
+        self.client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(75, connect=5, pool=1),
+            limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+            trust_env=False,
+            follow_redirects=False,
+        )
+
+    async def check(self, request_id, prompt, locale=None):
+        payload = {"requestId": str(request_id), "prompt": prompt}
+        if locale is not None:
+            payload["locale"] = locale
+        try:
+            async with asyncio.timeout(self.deadline_seconds):
+                request = self.client.build_request(
+                    "POST", self.url, json=payload, headers={"Accept-Encoding": "identity"}
+                )
+                for header in (
+                    "Authorization",
+                    "Cookie",
+                    "X-Workspace-Id",
+                    "X-Expected-Workspace-Id",
+                    "X-Workshop",
+                    "Proxy-Authorization",
+                ):
+                    request.headers.pop(header, None)
+                response = await self.client.send(
+                    request, stream=True, auth=None, follow_redirects=False
+                )
+                try:
+                    types = response.headers.get_list("content-type")
+                    lengths = response.headers.get_list("content-length")
+                    if (
+                        response.status_code != 200
+                        or len(types) != 1
+                        or types[0].split(";", 1)[0].strip().lower() != "application/json"
+                        or response.headers.get_list("content-encoding")
+                        not in ([], ["identity"])
+                        or lengths
+                        and (
+                            len(lengths) != 1
+                            or len(lengths[0]) > 9
+                            or not lengths[0].isascii()
+                            or not lengths[0].isdigit()
+                            or not 0 < int(lengths[0]) <= MAX_RESPONSE
+                        )
+                    ):
+                        raise ValueError("Unexpected upstream response.")
+                    body = bytearray()
+                    async for part in response.aiter_bytes():
+                        if len(part) > MAX_RESPONSE - len(body):
+                            raise ValueError("Oversize upstream response.")
+                        body.extend(part)
+                    if lengths and len(body) != int(lengths[0]):
+                        raise ValueError("Truncated upstream response.")
+                    result = strict_json(body)
+                finally:
+                    await response.aclose()
+            if (
+                not isinstance(result, dict)
+                or set(result) != {"code", "message", "data"}
+                or type(result["code"]) is not int
+                or result["code"] != 0
+                or result["message"] != "Success"
+            ):
+                raise ValueError("Unexpected upstream envelope.")
+            return validate_verdict(result["data"])
+        except (TimeoutError, httpx.TimeoutException):
+            raise HTTPException(504, "Description quality check timed out.") from None
+        except (httpx.HTTPError, HTTPException, ValueError, OverflowError, RecursionError):
+            raise HTTPException(
+                503, "Description quality check is temporarily unavailable."
+            ) from None
+
+    async def aclose(self):
+        if self._owned:
+            await self.client.aclose()

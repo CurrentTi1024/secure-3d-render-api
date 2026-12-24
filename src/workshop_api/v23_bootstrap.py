@@ -35,6 +35,7 @@ from .v24_generation_worker import (
     Image2CADCallbackProvider,
     Text2CADCallbackProvider,
 )
+from .v24_prompt_check import PromptChecker
 
 
 def required(name):
@@ -121,7 +122,7 @@ async def assert_image_protocol(db):
     await assert_source_protocol(db, "image_video")
 
 
-def make_generation(db, objects):
+def make_generation(db, objects, *, prompt_checker=None):
     ffprobe = required("FFPROBE_PATH")
     executable = shutil.which(ffprobe)
     if not executable:
@@ -143,6 +144,8 @@ def make_generation(db, objects):
         text_enabled=bool(text_factory) or text_protocol() == "callback_v24",
         text_callback_enabled=text_protocol() == "callback_v24",
         callback_enabled=image_protocol() == "callback_v24",
+        prompt_check_required=True,
+        prompt_checker=prompt_checker,
     )
 
 
@@ -172,7 +175,11 @@ def create_app():
         strict=os.getenv("WORKSHOP_RENDER_V24_STRICT", "0") == "1",
         hard_deadline=True,
     )
-    generation = make_generation(db, objects)
+    check_origin = os.getenv("TEXT_CAD_PROMPT_CHECK_URL", "").strip()
+    prompt_checker = (
+        PromptChecker(check_origin, allow_loopback=local_test()) if check_origin else None
+    )
+    generation = make_generation(db, objects, prompt_checker=prompt_checker)
     image_enabled = image_protocol() == "callback_v24"
     text_enabled = text_protocol() == "callback_v24"
     if text_enabled:
@@ -223,7 +230,11 @@ def create_app():
         origin=origin,
         identity=identity,
         routers=routers,
-        resources=(objects, SyncClientResource(render_http)),
+        resources=(
+            objects,
+            SyncClientResource(render_http),
+            *([prompt_checker] if prompt_checker else []),
+        ),
         readiness_checker=readiness,
         callback_network=callback_network,
     )

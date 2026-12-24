@@ -38,6 +38,7 @@ from workshop_api.v24_generation_worker import (
     Image2CADCallbackProvider,
     Text2CADCallbackProvider,
 )
+from workshop_api.v24_prompt_check import PromptChecker
 
 URDF = b"""<robot name="synthetic"><link name="base"><visual><geometry>
 <box size=".1 .1 .1"/></geometry></visual></link><link name="arm"><visual><geometry>
@@ -123,6 +124,35 @@ def test_text_callback_real_io():
         def do_POST(self):
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/v1/generation/prompt-check":
+                    assert set(body) <= {"requestId", "prompt", "locale"}
+                    assert {"requestId", "prompt"} <= set(body)
+                    assert not any(
+                        self.headers.get(h) is not None
+                        for h in ("Authorization", "Cookie", "X-Workspace-Id")
+                    )
+                    state.setdefault("checks", []).append(body)
+                    prompt = body["prompt"]
+                    if prompt == "Checker unavailable":
+                        self.respond(
+                            503, {"code": 503, "message": "Synthetic unavailable", "data": None}
+                        )
+                    else:
+                        passed = prompt != "Needs detail"
+                        self.respond(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "Success",
+                                "data": {
+                                    "passed": passed,
+                                    "feedback": []
+                                    if passed
+                                    else ["Describe the intended joint."],
+                                },
+                            },
+                        )
+                    return
                 source = body["sourceType"]
                 assert self.path == (
                     "/api/v1/generation/execute"
@@ -624,6 +654,98 @@ def test_text_callback_real_io():
                 rejected = await finish(tw, third)
                 assert rejected["state"] == "failed" and rejected["error_code"] == "DELIVERY_INVALID"
                 assert rejected["released_at"] is not None
+
+                # Prompt Check gate on the same real HTTP API, PostgreSQL and private MinIO.
+                # Preserve historical GLB/URDF jobs above; newly admitted URDF must pass the
+                # actual synthetic private checker before any durable reservation exists.
+                assert (await update({"admissionOpen": True}))["code"] == 0
+                service.prompt_check_required = True
+                service.prompt_checker = PromptChecker(
+                    provider_origin, allow_loopback=True, client=provider_http
+                )
+                gate_path = "/api/v1/job/text-create"
+
+                async def submit(prompt, rid=None, **extra):
+                    return await http.post(
+                        gate_path,
+                        json=dict(
+                            requestId=str(rid or uuid4()),
+                            name="CheckedURDF",
+                            prompt=prompt,
+                            **extra,
+                        ),
+                    )
+
+                rejected_rid = uuid4()
+                invalid = await submit("Needs detail", rejected_rid, locale="zh-TW")
+                assert invalid.status_code == 200
+                assert invalid.json()["data"] == {
+                    "passed": False,
+                    "feedback": ["Describe the intended joint."],
+                }
+                unavailable_rid = uuid4()
+                unavailable = await submit("Checker unavailable", unavailable_rid)
+                assert unavailable.status_code == 503
+                async with db.transaction() as conn:
+                    assert (
+                        await row(
+                            conn,
+                            "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                            id=rejected_rid,
+                        )
+                        is None
+                    )
+                    assert (
+                        await row(
+                            conn,
+                            "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                            id=unavailable_rid,
+                        )
+                        is None
+                    )
+                assert (await submit("New invalid format", options={"format": "glb"})).json()[
+                    "code"
+                ] == 422
+                checked_rid = uuid4()
+                ok1, ok2 = await asyncio.gather(
+                    submit("Valid URDF", checked_rid, locale="zh-TW"),
+                    submit("Valid URDF", checked_rid, locale="zh-TW"),
+                )
+                assert ok1.status_code == ok2.status_code == 200
+                receipt = ok1.json()["data"]
+                assert receipt == ok2.json()["data"] and receipt["phase"] == "queued"
+                service.prompt_checker = None
+                assert (await submit("Valid URDF", checked_rid)).json()["data"] == receipt
+                assert (await submit("Mismatch", checked_rid)).json()["code"] == 409
+                assert (await submit("No checker configured")).status_code == 503
+                checked_id = UUID(receipt["jobId"])
+                async with db.transaction() as conn:
+                    stored = await row(
+                        conn,
+                        "SELECT input_payload FROM workshop.generation_jobs WHERE id=:id",
+                        id=checked_id,
+                    )
+                    assert stored["input_payload"]["options"] == {"format": "urdf"}
+                    assert (
+                        stored["input_payload"]["promptCheck"]["policyRevision"] == "v24-urdf"
+                    )
+                    await conn.execute(
+                        text(
+                            "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                        )
+                    )
+                assert await tw.tick()
+                checked_payload = await payload_for(checked_id)
+                assert checked_payload["input"] == {
+                    "prompt": "Valid URDF",
+                    "options": {"format": "urdf"},
+                }
+                assert checked_payload["output"]["modelKey"].endswith("/robot.zip")
+                assert set(checked_payload["output"]["views"]) == VIEWS
+                checked_result = await terminal(checked_id, robot_zip(), "application/zip")
+                assert (await cb(checked_result, "text"))["code"] == 0
+                assert (await finish(tw, checked_id))["state"] == "succeeded"
+                assert (await update({"admissionOpen": False}))["code"] == 0
                 assert (await update({"maxActive": 0}))["code"] == 0
                 rolled = await update({"providerProtocol": "receipt_v23"})
                 async with db.transaction() as conn:

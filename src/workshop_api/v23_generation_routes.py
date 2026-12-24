@@ -154,14 +154,22 @@ def generation_v23_router(
     @router.post("/text-create")
     async def text_create(request: Request):
         member = await scope(request, True)
-        body = fields(await json_body(request), ("requestId", "name", "prompt"), ("options",))
+        body = fields(
+            await json_body(request), ("requestId", "name", "prompt"), ("options", "locale")
+        )
+        if ("options" in body and body["options"] is None) or (
+            "locale" in body and body["locale"] is None
+        ):
+            raise invalid()
         return ok(
             await service.create_text(
                 member,
                 strict_uuid(body["requestId"]),
                 body["name"],
                 body["prompt"],
-                body.get("options", {}),
+                body.get("options"),
+                locale=body.get("locale"),
+                reauthorize=lambda: refresh(request, True),
             )
         )
 

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import io
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import BinaryIO, Protocol
 from uuid import UUID, uuid4
 
@@ -15,6 +15,7 @@ from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
 from .v23_generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .v23_platform.identity import has_current_admin_observation
+from .v24_prompt_check import LOCALES, validate_verdict
 
 VIEWS = PREVIEW_VIEWS
 PHASES = (
@@ -183,6 +184,8 @@ class GenerationV23Service:
         text_enabled=False,
         callback_enabled=False,
         text_callback_enabled=False,
+        prompt_check_required=False,
+        prompt_checker=None,
     ):
         self.db, self.storage, self.video_decoder, self.spool_dir = (
             db,
@@ -194,6 +197,9 @@ class GenerationV23Service:
         self.text_enabled = text_enabled
         self.callback_enabled = callback_enabled
         self.text_callback_enabled = text_callback_enabled
+        self.prompt_check_required = prompt_check_required
+        self.prompt_checker = prompt_checker
+        self.prompt_check_slots = asyncio.Semaphore(4)
 
     async def lock_source_protocol(self, c, source_scope="image_video"):
         """Serialize new reservations with protocol cutover; lock global before scope."""
@@ -462,13 +468,14 @@ class GenerationV23Service:
         )
         return out
 
-    async def create_text(self, scope, request_id, name, prompt, options):
-        if not self.text_enabled:
-            raise err(503, "Text generation is temporarily unavailable.")
+    async def create_text(
+        self, scope, request_id, name, prompt, options=None, *, locale=None, reauthorize=None
+    ):
         suffix = name_suffix(name)
         if (
             not isinstance(prompt, str)
             or not 1 <= len(prompt.strip()) <= 32000
+            or len(prompt) > 32000
             or any(
                 ord(ch) < 32
                 and ch not in "\t\n\r"
@@ -478,6 +485,10 @@ class GenerationV23Service:
             )
         ):
             raise err(422, "Enter a valid generation prompt.")
+        supplied_options = options is not None
+        options = {} if options is None else options
+        if locale is not None and (not isinstance(locale, str) or locale not in LOCALES):
+            raise err(422, "Invalid generation locale.")
         if (
             not isinstance(options, dict)
             or set(options) - {"format"}
@@ -488,11 +499,75 @@ class GenerationV23Service:
         fmt = "zip" if options.get("format") == "urdf" else "glb"
         payload = {"prompt": prompt.strip(), "options": options}
         fingerprint = digest({"name": suffix, "sourceType": "text", **payload})
+        if self.prompt_check_required:
+            # Legacy options only identify an exactly matching previously accepted job.
+            # New requests always use fixed URDF and no options field.
+            old_fingerprint = fingerprint
+            payload = {"prompt": prompt.strip(), "options": {"format": "urdf"}}
+            fingerprint = digest({"name": suffix, "sourceType": "text", **payload})
+            fmt = "zip"
+            replay_fingerprints = (
+                {old_fingerprint} if supplied_options else {fingerprint, old_fingerprint}
+            )
+        else:
+            replay_fingerprints = {fingerprint}
+
+        # Check the durable receipt first, even if upstream is unavailable or admission paused.
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
+            if replay is not None:
+                return replay
+            if self.prompt_check_required and supplied_options:
+                raise err(422, "New text generation always produces URDF.")
+            if (
+                not self.text_enabled
+                or self.prompt_check_required
+                and self.prompt_checker is None
+            ):
+                raise err(503, "Text generation is temporarily unavailable.")
+            cfg = await self.lock_source_protocol(c, "text")
+            self.check_source_protocol(cfg, "text", new=True)
+
+        verdict = None
+        check_error = None
+        if self.prompt_check_required:
+            # Never hold a DB connection or generation reservation during the separate check.
+            try:
+                try:
+                    await asyncio.wait_for(self.prompt_check_slots.acquire(), timeout=1)
+                except TimeoutError:
+                    raise err(429, "Description quality check is busy.") from None
+                try:
+                    verdict = validate_verdict(
+                        await self.prompt_checker.check(request_id, payload["prompt"], locale)
+                    )
+                finally:
+                    self.prompt_check_slots.release()
+            except HTTPException as exc:
+                check_error = exc
+            if reauthorize is None:
+                raise err(503, "Workspace authorization could not be refreshed.")
+            scope = await verified_same(scope, reauthorize, write=True)
+
         jid = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            # Serializing this short transaction also resolves racing positive/negative checks.
             cfg = await self.lock_source_protocol(c, "text")
-            self.check_source_protocol(cfg, "text")
+            replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
+            if replay is not None:
+                return replay
+            if check_error is not None:
+                raise check_error
+            if verdict is not None and not verdict["passed"]:
+                return verdict
+            self.check_source_protocol(cfg, "text", new=True)
+            if verdict is not None:
+                payload["promptCheck"] = {
+                    "checkedAt": ts(datetime.now(timezone.utc)),
+                    "policyRevision": "v24-urdf",
+                }
             r = await row(
                 c,
                 """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
@@ -519,24 +594,29 @@ class GenerationV23Service:
                     r["created_at"],
                     "SINGLE-" + suffix,
                 )
-            exists = await row(
-                c,
-                """SELECT id,request_fingerprint FROM workshop.generation_jobs WHERE workspace_id=:w
-              AND created_by=:actor AND request_id=:rid FOR UPDATE""",
-                w=scope.workspace_id,
-                actor=scope.actor,
-                rid=request_id,
-            )
-            if exists is None:
+            replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
+            if replay is None:
                 raise err(503, "Generation is temporarily paused.")
-            if exists["request_fingerprint"] != fingerprint:
-                raise err(409, "Request ID is already associated with different input.")
-            e = await row(
-                c,
-                "SELECT accepted_snapshot FROM workshop.job_execute_log WHERE job_id=:jid AND attempt_no=1",
-                jid=exists["id"],
-            )
-            return e["accepted_snapshot"]
+            return replay
+
+    async def text_create_replay(self, c, scope, request_id, fingerprints):
+        exists = await row(
+            c,
+            """SELECT j.source_type,j.request_fingerprint,e.accepted_snapshot
+            FROM workshop.generation_jobs j LEFT JOIN workshop.job_execute_log e
+              ON e.job_id=j.id AND e.attempt_no=1
+            WHERE j.workspace_id=:w AND j.created_by=:actor AND j.request_id=:rid""",
+            w=scope.workspace_id,
+            actor=scope.actor,
+            rid=request_id,
+        )
+        if exists is None:
+            return None
+        if exists["source_type"] != "text" or exists["request_fingerprint"] not in fingerprints:
+            raise err(409, "Request ID is already associated with different input.")
+        if exists["accepted_snapshot"] is None:
+            raise err(503, "Generation receipt is temporarily unavailable.")
+        return exists["accepted_snapshot"]
 
     async def get_view(self, conn, scope, jid):
         v = await row(conn, _VIEW + " AND j.id=:id", workspace=scope.workspace_id, id=jid)
