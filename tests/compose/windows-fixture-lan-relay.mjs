@@ -23,7 +23,13 @@ const probe=await fetch(target+"/__workshop_health",{signal:AbortSignal.timeout(
 assert.equal(probe.status,204,"Target is not the Workshop Web liveness endpoint");
 const config=await fetch(target+"/runtime-config.js",{signal:AbortSignal.timeout(5000)});
 assert.equal(config.status,200);
-assert.match(await config.text(),/fixtureMode:\s*true/u,"Only synthetic Workshop gateway may use this relay");
+const runtime = await config.text();
+assert.match(runtime,/fixtureMode:\s*true/u,"Only synthetic Workshop gateway may use this relay");
+// Do not truncate a deliberately long Prompt Check while relaying the local
+// synthetic Web. Use the verified public runtime setting, bounded to 1500 s.
+const seconds = Number(runtime.match(/promptCheckTimeoutSeconds:\s*([0-9]+)(?:[, }])/u)?.[1] ?? 165);
+assert(Number.isInteger(seconds) && seconds >= 1 && seconds <= 1500, "Invalid fixture frontend timeout");
+const idleMs = Math.max(180000, (seconds + 15) * 1000);
 const clients=new Set();
 const server=net.createServer(client=>{
   if(clients.size>=32){client.destroy();return}
@@ -37,7 +43,7 @@ const server=net.createServer(client=>{
   client.pipe(upstream);upstream.pipe(client);
   client.on("error",close);upstream.on("error",close);
   client.on("close",close);upstream.on("close",close);
-  client.setTimeout(180000,close);upstream.setTimeout(180000,close);
+  client.setTimeout(idleMs,close);upstream.setTimeout(idleMs,close);
 });
 for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>{for(const c of clients)c.destroy();server.close()});
 server.on("error",error=>{console.error("Fixture relay failed:",error.code);process.exitCode=1});

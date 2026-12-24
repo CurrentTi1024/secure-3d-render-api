@@ -65,7 +65,7 @@ $env:WORKSHOP_COMPOSE_FIXTURE='1'
 node tests/compose/windows-fixture-lan-relay.mjs 192.168.1.10 52962 52960
 ```
 
-relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime marker、限 32 連線且 180 秒 idle timeout，不修改防火牆；按 Ctrl+C 結束。瀏覽器實際 URL 為 LAN IP:52962，內部 loopback 只作本機轉送。絕不以此 helper 代理正式 API、Render 或公司登入。若其他同學的機器仍無法連，需要運營者確認同一網段、ACL 和正式核准的 inbound rule，絕不隨意對全網開放。
+relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime marker、限 32 連線且 依 runtime-config 前端等待時間 +15 秒、最少 180 秒、上限 1515 秒的 idle timeout，不修改防火牆；按 Ctrl+C 結束。瀏覽器實際 URL 為 LAN IP:52962，內部 loopback 只作本機轉送。絕不以此 helper 代理正式 API、Render 或公司登入。若其他同學的機器仍無法連，需要運營者確認同一網段、ACL 和正式核准的 inbound rule，絕不隨意對全網開放。
 
 
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
