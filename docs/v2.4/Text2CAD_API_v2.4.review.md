@@ -11,3 +11,7 @@
 - 使用者決策：新 Text2CAD 固定 URDF，不顯示格式選擇；品質檢查 10–60 秒，單次提交、可愛機器人追逐 CAD 方塊動畫、未通過原地修改。
 - 獨立資深 API/Frontend 審查：不新增公開 check/token/table；後端 75 秒硬期限、前端100秒、Gateway≥90秒，無 PG/生成許可等候，原 Job 收據優先且只在通過後原子建立。既有 GLB 受理相容，新任務固定 URDF。
 - 機器驗證：9 POST、25 schemas、33 examples、18 個反向 payload，已驗證 Unicode 及既有 checksum。不代表正式生成／檢查服務已聯調。
+
+## 實際聯合驗收（2026-12-24）
+
+完整 API `4dadbb5d`／Render `a425321` 290/290 通過；真實私網 HTTP 合成 Checker 12 秒期間其他業務 API 可回應、PG pool checkout=0、未建立 Job，逾時後同 requestId 併發重放只建一個 URDF ZIP Job、七圖實際交付；失敗或無 Checker／無 callback_v24 均 fail closed。Frontend `a1023801` 以真實 Chromium 10 秒等待驗證動畫、低動態偏好、退回建議後修改、入列及遺失實際 Job 收據後同 ID 安全重試（6 POST）。正式 Checker／生成服務、SSO及目標部署尚待共同聯調。

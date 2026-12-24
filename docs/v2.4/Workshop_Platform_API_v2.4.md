@@ -320,3 +320,7 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 **最终本机释放门槛（2026-12-24 03:21 UTC+8）：** 原样运行已更新的CI release verifier，176/176通过（122.11s），JUnit零failure、error、skip。实际API f4a17ae262904d9d3fdaa40b2d01c673ee2edbde，Render 1255c56a2345984a050f7ba7539eedf015aa86db；使用独立真实PG/MinIO/Linux CPU VTK（1CPU/2GiB，固定依赖镜像与真实源码绑定）、合成HTTP上游、原生7图、HTTP ingress/retry、dense及元数据、权限和并发。初次3项失败均为测试跨平台编码/请求契约问题，修正后针对性3/3（12.14s）再完整重测。所有测试容器OOM=false，且已清理；仅TestClient已知弃用警告。独立四API machine verifier及V2.3 146 assertions、完整Ruff均通过。真实浏览器合并门槛亦通过。CI定义已升级；尚未假称远端GitHub Actions运行成功。此版本符合本机代码交付门槛，正式上游/SSO/目标环境仍需G6。
 
 **V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
+
+### GLB 編修功能查詢相容擴充
+
+`POST /api/v1/access/context` 的 `data.features.surfaceCut` 為選填布林功能旗標，表示後端是否已啟用表面裁切並且現行 workspace 可編輯。尚不代表任一資產都可裁切；仍須以 Surface Cut API 的 capability、資產來源、revision、授權及原生資源檢核為準。舊客戶端須將缺少旗標視為 false。原始模型不回傳瀏覽器；實體挖空不在本次生產契約。

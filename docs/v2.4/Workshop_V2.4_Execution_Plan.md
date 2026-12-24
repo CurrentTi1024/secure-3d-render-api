@@ -50,3 +50,14 @@
 - [ ] Backend 75秒品質檢查、冪等／權限／逾時／無DB連線等待／新 URDF，Frontend100秒與18語系、Demo。正式 checker 缺失禁止新提交。
 - [ ] 獨立三倉 Review 確定性缺陷修復與完整實際驗收；GLB裁切獨立 feature 合併前驗證，實體挖空研究不開放。
 - [ ] 主分支最終CI及SHA核實。
+
+## 2026-12-24 最終整合驗收
+
+- [x] 獨立三倉 Code Review 的已確認 P1/P2 修正、固定 URDF Prompt Check、GLB 表面裁切與 0008 短期意圖資料表均已整合；Prompt Check 不新增資料表。
+- [x] 實際完整 API Release Gate：API runtime `4dadbb5d192c4d9ca8bf8d0112c9b451fe7cd8d6`、Render runtime `a425321901549a9c835d73e09bbcb334d4dfab75`，本機 Linux Docker 1CPU／2GiB、真 PostgreSQL、MinIO、CPU VTK 與合成 HTTP 生成上游；**290/290，178.66 秒，零失敗、零錯誤、零跳過**。含實際 12 秒 Prompt Check 等待、其他 API 可用、PG pool checkout=0、未通過無 Job、實際短期限注入逾時後同 requestId 併發重試、固定 URDF ZIP 和七圖交付；保留獨立 RGB/RGBA、PNG 完整性、範圍及裁切 CAS 回歸。已知 TestClient 棄用警告不等於運行錯誤。
+- [x] 真實 built Chromium（Frontend `a1023801e22aa1e3cf194c9c43510fac64f73e32`）：Prompt Check 實際合成私網上游等待 10 秒、機器人動畫及減少動態效果、品質不足原文保留、修改後入列、人為遺失實際成功收據後同 ID 重放同一 Job、隱式隊伍範圍；6 次正式格式 POST。GLB 裁切聯合實際 API／PG／MinIO／VTK：28 次 POST、revision 1→2、12→20 面、七張實際畫面，無原始模型下載與瀏覽器錯誤。
+- [x] 精確整合 Render runtime 另行執行兩次 Linux 原生無網路實測：100 萬面、4M unique／8M expanded 紋理像素、CPU1／2GiB，平面 822,156 面（preview 4.475s／derive 2.422s；cgroup 峰值 1,109.8MiB）、曲柱 948,058 面（4.542s／2.428s；峰值 1,138.2MiB）；來源 SHA 與紋理／材質不變、輸出 digest 驗證、OOM=false。這是合成模型，不代表正式 Fab corpus 或量產 SLA。
+- [x] 五個此次隔離測試容器均 OOM=false、已按擁有者清理；介面合約檢核及 Ruff 通過。測試版本後僅整合文件與測試證據。
+- [ ] 真實公司 SSO／兩套正式生成上游／目標 K8s、GPU、Ingress/RPS 與長測為獨立正式上線門檻。新 Text 必須同時配置 Prompt Checker 與 callback_v24；無法檢查或無新協定不得入列。GLB 表面裁切預設關閉，實體挖空仍是獨立可行性研究，未提供生產路由。不得將本機合成驗收冒充外部正式聯調。
+
+機器可讀完整整合證據：`Workshop_V2.4_Final_Integrated_Verification_20261224.json`。

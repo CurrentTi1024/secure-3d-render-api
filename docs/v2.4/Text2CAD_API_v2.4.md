@@ -1001,3 +1001,7 @@ flowchart LR
 | 真 key/provider staging、容量+故障/强杀+外部安全验收 | 生成算法与资源实测、真实出图；未测不可宣称 PROD |
 
 **V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
+
+## 整合實測補充（2026-12-24）
+
+已在本機真 HTTP／PG／MinIO／Render 使用合成 Checker 完成 12 秒等待、品質不符與失敗不入列、實際逾時同 ID 重試、固定 URDF ZIP 與七圖驗收；完整 API Release Gate 290/290（零失敗／跳過）。真實 built Chromium 完成 10 秒檢查動畫、建議修正與遺失實際收據後安全重放。此證據不是正式生成上游、SSO 或 K8s 驗收，部署前仍須確認雙閘門、Ingress timeout 及容量。

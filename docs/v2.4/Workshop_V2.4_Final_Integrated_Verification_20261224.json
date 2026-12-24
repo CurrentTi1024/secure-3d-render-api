@@ -1,0 +1,123 @@
+{
+  "apiRuntimeCommit": "4dadbb5d192c4d9ca8bf8d0112c9b451fe7cd8d6",
+  "renderRuntimeCommit": "a425321901549a9c835d73e09bbcb334d4dfab75",
+  "frontendCommit": "a1023801e22aa1e3cf194c9c43510fac64f73e32",
+  "fixture": "synthetic dense GLB, real private Linux native rendering; local Docker CPU, not a real Fab model or production SLA",
+  "apiRelease": {
+    "passed": 290,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 178.66
+  },
+  "browser": {
+    "promptPlatformPost": 6,
+    "syntheticPromptWaitSeconds": 10,
+    "surfaceCutPost": 28,
+    "nativeGalleryViews": 7,
+    "cutRevisionBefore": 1,
+    "cutRevisionAfter": 2,
+    "rawModelDownloads": 0,
+    "browserErrors": 0
+  },
+  "denseNative": [
+    {
+      "shape": "planes",
+      "sourceFaces": 1000000,
+      "sourceBytes": 28082180,
+      "sourceSha256": "02eee4b6e7c316e0a14799f8e52518f3f7b022a53fadac15eefa74d8bb832745",
+      "configuredCap": 1000000,
+      "texturePixels": 4000000,
+      "memoryBefore": {
+        "memory.current": "218415104",
+        "memory.peak": "298590208",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "capabilitySeconds": 0.8900126209991868,
+      "capabilityStatus": 200,
+      "previewSeconds": 4.474701734994596,
+      "previewStatus": 200,
+      "resultFaces": 822156,
+      "derivedSha256": "19d8b6ccd81fbdfb520006c7aa612917ba9f8d1c130629a1f4ccb4192d79cfbe",
+      "beforePngBytes": 13710,
+      "beforePngSha256": "be9f8391b25a94c93b06fe196e2a380abd7848dcf59eed6d6fab67841f4440e1",
+      "afterPngBytes": 13895,
+      "afterPngSha256": "9d47d15a8e090063aff66cc334587305546ae4f2fd7b1f6c1cdf0d49804bc8c7",
+      "differentPixels": 31416,
+      "memoryAfterPreview": {
+        "memory.current": "228339712",
+        "memory.peak": "1163743232",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "deriveSeconds": 2.4221680789996753,
+      "deriveStatus": 200,
+      "derivedBytes": 23267988,
+      "materialsAndTexturesUnchanged": true,
+      "sourceUnchanged": true,
+      "memoryEnd": {
+        "memory.current": "269139968",
+        "memory.peak": "1163743232",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "serverConfig": {
+        "cpuLimit": 1,
+        "memoryLimitBytes": 2147483648,
+        "network": "none",
+        "assetIntegrityRequired": true
+      }
+    },
+    {
+      "shape": "cylinders",
+      "sourceFaces": 1000000,
+      "sourceBytes": 28082184,
+      "sourceSha256": "10de1d7b4d4a604f7f19495f841f3e02af3817d03e7eac65f5131f67d27c78a1",
+      "configuredCap": 1000000,
+      "texturePixels": 4000000,
+      "memoryBefore": {
+        "memory.current": "224837632",
+        "memory.peak": "305278976",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "capabilitySeconds": 0.9576154070018674,
+      "capabilityStatus": 200,
+      "previewSeconds": 4.541860896002618,
+      "previewStatus": 200,
+      "resultFaces": 948058,
+      "derivedSha256": "93868e78ffe45217fb2c41ded7a557333c9508969213e0ccb2387c69a5ec5f69",
+      "beforePngBytes": 14463,
+      "beforePngSha256": "6023ab19d03cea08122a544d62fc73de18288e9a8ad22a9cec16b3247c52003b",
+      "afterPngBytes": 15317,
+      "afterPngSha256": "e20f517e2aa325569a3fa69fb96c051e7e539ca840f704ee83cbe9ee93182645",
+      "differentPixels": 17258,
+      "memoryAfterPreview": {
+        "memory.current": "227758080",
+        "memory.peak": "1193500672",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "deriveSeconds": 2.4276245840010233,
+      "deriveStatus": 200,
+      "derivedBytes": 26727104,
+      "materialsAndTexturesUnchanged": true,
+      "sourceUnchanged": true,
+      "memoryEnd": {
+        "memory.current": "271478784",
+        "memory.peak": "1193500672",
+        "memory.max": "2147483648",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+      },
+      "serverConfig": {
+        "cpuLimit": 1,
+        "memoryLimitBytes": 2147483648,
+        "network": "none",
+        "assetIntegrityRequired": true
+      }
+    }
+  ],
+  "ownedContainersRemoved": 5,
+  "oomKilled": false
+}
