@@ -1,0 +1,191 @@
+{
+  "release": "V2.4",
+  "branch": "feat/workshop-v24-compose",
+  "date": "2026-12-24",
+  "testedSource": {
+    "api": "835eaf990617b1c381412788a5ed64d2aacae221",
+    "frontend": "1829b88137ad13d3b844f8ed2a07e248d149f84b",
+    "render": "4203b0395da4cfd77d0b68c301ebdcf728cb8534"
+  },
+  "environment": {
+    "host": "Windows Docker Desktop",
+    "renderCpu": 1,
+    "renderMemoryGiB": 2,
+    "renderNativeAdmission": 1,
+    "postgres": "16",
+    "minio": "workshop-v2-minio:2025-10-15 source-built from pinned RELEASE.2025-10-15T17-29-55Z; official registry pull on host returned 401",
+    "fixture": "Explicit synthetic identity, image/video and Text2CAD providers; real HTTP/PG/MinIO/Render/Chromium; not production AI/identity or company TLS"
+  },
+  "reviewRound1": {
+    "canonicalApiPostRoutes": 30,
+    "browserPublicPlatformPostRoutes": 29,
+    "browserImageVideoPostRoutes": 6,
+    "openApiValidators": "four current plus Surface Cut passed, receipt compatibility fixture 146 assertions passed",
+    "focusedApiUnitAndInventoryTests": 39,
+    "blobSelectionRegressionTests": 8,
+    "fixtureProducerTests": 5
+  },
+  "reviewRound2": {
+    "localResolvedComposeServices": 10,
+    "companyResolvedComposeServices": 5,
+    "onlyHostPort": "Web",
+    "externalStandInRuntimeServices": 7,
+    "externalStandInComposeManagedStorageServices": 0
+  },
+  "reviewRound3": {
+    "local": {
+      "passed": true,
+      "checkpoints": [
+        {
+          "name": "Official adapter fixture accepted as member",
+          "elapsedSeconds": 0.043
+        },
+        {
+          "name": "Authentication denied without token; private callback/provider/render routes not proxied",
+          "elapsedSeconds": 0.053
+        },
+        {
+          "name": "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+          "elapsedSeconds": 1.383
+        },
+        {
+          "name": "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+          "elapsedSeconds": 1.587
+        },
+        {
+          "name": "Actual Text Prompt Check rejected then accepted, fixed URDF job",
+          "elapsedSeconds": 5.407
+        },
+        {
+          "name": "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+          "elapsedSeconds": 10.766
+        },
+        {
+          "name": "Actual LAN image upload SHA + segmentation + Image2CAD job",
+          "elapsedSeconds": 11.091
+        },
+        {
+          "name": "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+          "elapsedSeconds": 15.457
+        },
+        {
+          "name": "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+          "elapsedSeconds": 20.017
+        },
+        {
+          "name": "Mixed GLB + URDF assembly saved and reopened with actual Render",
+          "elapsedSeconds": 22.72
+        },
+        {
+          "name": "Provider failure then durable same-job retry and exact replay",
+          "elapsedSeconds": 29.149
+        },
+        {
+          "name": "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors",
+          "elapsedSeconds": 29.149
+        }
+      ],
+      "browserCanonicalPostCount": 82,
+      "httpBoundaryCheckCount": 21,
+      "browserErrors": 0,
+      "browserRawModelLeaks": 0,
+      "durationSeconds": 29.149,
+      "origin": "Explicit private LAN IPv4 via temporary narrow fixture-only relay (actual private address redacted)"
+    },
+    "externalStandIn": {
+      "passed": true,
+      "checkpoints": [
+        {
+          "name": "Official adapter fixture accepted as member",
+          "elapsedSeconds": 0.042
+        },
+        {
+          "name": "Authentication denied without token; private callback/provider/render routes not proxied",
+          "elapsedSeconds": 0.053
+        },
+        {
+          "name": "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+          "elapsedSeconds": 1.216
+        },
+        {
+          "name": "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+          "elapsedSeconds": 1.436
+        },
+        {
+          "name": "Actual Text Prompt Check rejected then accepted, fixed URDF job",
+          "elapsedSeconds": 5.245
+        },
+        {
+          "name": "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+          "elapsedSeconds": 10.635
+        },
+        {
+          "name": "Actual LAN image upload SHA + segmentation + Image2CAD job",
+          "elapsedSeconds": 10.954
+        },
+        {
+          "name": "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+          "elapsedSeconds": 16.127
+        },
+        {
+          "name": "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+          "elapsedSeconds": 20.361
+        },
+        {
+          "name": "Mixed GLB + URDF assembly saved and reopened with actual Render",
+          "elapsedSeconds": 23.504
+        },
+        {
+          "name": "Provider failure then durable same-job retry and exact replay",
+          "elapsedSeconds": 29.908
+        },
+        {
+          "name": "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+          "elapsedSeconds": 30.775
+        },
+        {
+          "name": "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors",
+          "elapsedSeconds": 30.776
+        }
+      ],
+      "browserCanonicalPostCount": 93,
+      "httpBoundaryCheckCount": 26,
+      "browserErrors": 0,
+      "browserRawModelLeaks": 0,
+      "durationSeconds": 30.776,
+      "origin": "Explicit private LAN IPv4 via temporary narrow fixture-only relay (actual private address redacted)"
+    },
+    "acceptedBrowserTextReplay": {
+      "sameJobId": true,
+      "matchingJobs": 1,
+      "verifiedThrough": "actual gateway after accepted job; identifiers omitted"
+    }
+  },
+  "limitations": [
+    "External store runtime uses independently launched disposable local PG/MinIO with exact private Docker aliases, explicit fixture opt-in, no actual company services or TLS. Company template profile and TLS/security configuration validated statically; real company deploy must qualify official identity, TLS/permissions, private callbacks and capacity.",
+    "Docker Desktop direct LAN bind/publish on this host did not respond via physical IP; temporary fixture-only TCP relay allowed actual IP-origin browser acceptance. No firewall change; no independent second LAN computer verification.",
+    "Local first harness 12 passes; external revised harness additionally tests actual import/soft-delete/library facets. Both test the same current source."
+  ],
+  "releaseRegression": {
+    "passed": true,
+    "tests": 299,
+    "durationSeconds": 190.49,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "warnings": [
+      "Known Starlette TestClient httpx deprecation warning"
+    ],
+    "apiSource": "835eaf990617b1c381412788a5ed64d2aacae221",
+    "renderSource": "4203b0395da4cfd77d0b68c301ebdcf728cb8534",
+    "services": "Fresh disposable PG16, real source-built MinIO, Linux CPU VTK Render 1CPU/2GiB",
+    "oomKilled": false,
+    "ownedContainersRemoved": true
+  },
+  "cleanup": {
+    "localAndExternalAppContainers": "removed",
+    "independentDisposablePGMinIO": "removed",
+    "temporaryLanRelays": "stopped",
+    "unrelatedServices": "untouched"
+  }
+}

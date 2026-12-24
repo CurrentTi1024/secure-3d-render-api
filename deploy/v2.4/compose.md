@@ -58,6 +58,16 @@ docker build -t workshop-v2-minio:2025-10-15 -f ../secure-3d-render/benchmarks/m
 - Render 1 CPU / 2GiB memory+swap limit，單 native admission，完整幾何完整性校驗和七視角；`WORKSHOP_SURFACE_EDIT=0` 預設關閉。僅有經資格確認的部署才改 `1`（API + Render 同步），閉合實體挖空不是功能。此配置不是正式容量 SLA。
 - 若 Windows Docker Desktop 在 `0.0.0.0` publish 健康但實體 LAN IP 仍無法連線，先檢查 Docker Desktop host listener、公司網路 ACL 和 Windows 防火牆（不自動變更）。本次驗收曾透過只綁指定 LAN IP 的臨時 TCP relay 轉到內部 Docker Web port，瀏覽器仍使用實際 LAN IP origin；此為 Windows 網路問題的測試 workaround，不是 Compose 必要服務、不適用於公司上線、也不表示其他 LAN 客戶端已核准通行。Linux 正常網路部署不需要 relay。
 
+Windows **僅合成 fixture** 的可重現臨時 workaround：若 Docker 已確認 loopback Web 健康、直接 LAN port 仍失敗，可將 `.env` 的 `WEB_PORT=52960` 當作內部 Docker port、`WORKSHOP_ORIGIN=http://192.168.1.10:52962` 當作真正公開給同學的 URL（換成自己的 LAN IP）；重新執行 `docker compose up -d` 後，用已安裝 Node 執行：
+
+```powershell
+$env:WORKSHOP_COMPOSE_FIXTURE='1'
+node tests/compose/windows-fixture-lan-relay.mjs 192.168.1.10 52962 52960
+```
+
+relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime marker、限 32 連線且 180 秒 idle timeout，不修改防火牆；按 Ctrl+C 結束。瀏覽器實際 URL 為 LAN IP:52962，內部 loopback 只作本機轉送。絕不以此 helper 代理正式 API、Render 或公司登入。若其他同學的機器仍無法連，需要運營者確認同一網段、ACL 和正式核准的 inbound rule，絕不隨意對全網開放。
+
+
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
 
 複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins/CIDRs、Render token、真實公司 identity/roster factories。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
@@ -87,4 +97,6 @@ docker compose logs --tail=50 api render image-worker text-worker
 docker compose down
 ```
 
-`verify-compose-config.py` 解析兩個 env template：本機十個服務、公司五個、唯一 Web host port、worker scopes、Render budget、callback IP 分離、私有 token 不注入 worker、公司沒有 fixture/PG/MinIO 啟動。CI 亦跑此 gate 和新安全單測。真實外部 CAD/官方 SSO/公司 MinIO-PG TLS/實際 K8s 容量仍是外部資格驗收，不可把合成 provider 和本機測試當作已達 PROD。
+`verify-compose-config.py` 解析兩個 env template：本機十個服務、公司五個、唯一 Web host port、worker scopes、Render budget、callback IP 分離、Render bearer 與合成登入 token 均不供 worker/Web/producer（只供實際需要的 API/Render 與本機 initializer）、公司沒有 fixture/PG/MinIO 啟動。CI 亦跑此 gate 和新安全單測。真實外部 CAD/官方 SSO/公司 MinIO-PG TLS/實際 K8s 容量仍是外部資格驗收，不可把合成 provider 和本機測試當作已達 PROD。
+
+本次實際本機／外部 stand-in 驗收、跨倉缺陷修正與可重跑 Chromium harness：[完整實測記錄](../../docs/v2.4/Compose_Integrated_Verification_20261224.md) · [機器驗收摘要](../../docs/v2.4/Workshop_V2.4_Compose_Verification_20261224.json)。

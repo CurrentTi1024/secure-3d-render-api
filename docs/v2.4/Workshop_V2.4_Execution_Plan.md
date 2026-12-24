@@ -92,4 +92,11 @@
 
 ### 第三輪：最新三倉完整端到端
 
-見同次功能分支的最終實測記錄；公司 SSO/正式 AI handlers/外部 ingress、TLS 及目標容量仍是外部 qualification，合成資料不得推定正式 PROD 通過。
+- [x] 首次實際瀏覽器 Image/Video `job/create` 露出前端 application/json Blob 的 filename="blob" 被 API parser 當非法 metadata；已修正只接受 `selection` 且 MIME=application/json 的 filename，仍限大小、拒重複/非法 JSON/未知欄位、不得作路徑，兼容舊純欄位。8/8 wire 回歸通過，實際 PG-backed 流程改為 Blob，現行 MD/HTML/OpenAPI 同步。
+- [x] 最新 API runtime `835eaf990617b1c381412788a5ed64d2aacae221`、Frontend `1829b88137ad13d3b844f8ed2a07e248d149f84b`、Render `4203b0395da4cfd77d0b68c301ebdcf728cb8534`，本機 Docker Compose + 真實 Chromium，12 checkpoints / 82 canonical POST / 21 HTTP boundary checks，PASS、0 JS errors、0 原始模型下載。Text Prompt Check reject/accept 和 URDF 七視角關節覆寫；Image SHA/segment/create、GLB 七視角尺寸覆寫；實際 MP4/FFprobe PTS、20 frame、16 masks、七視角與廢棄；混合組裝保存/重開；provider fail、同 Job attempt 2 retry 與相同 requestId replay、私有路由與未授權請求 denied。
+- [x] 外部儲存模式以獨立啟動的 disposable PG/MinIO stand-in（不由 app Compose 啟動 PG/MinIO/local-prepare，app 7 容器含 2 synthetic providers；正常公司 profile 5 服務）跑相同完整鏈。13 checkpoints / 93 POST / 26 HTTP boundary checks PASS、0 JS errors/0 binary leaks；另有實際 GLB import/七向 preview/soft delete 與 library facets/unlisted 可見性；透過實際 gateway 重送已接受 Text requestId，回同一 Job 且 matchingJobs=1。測試 purposely 使用隔離 fixture plaintext aliases，**非公司真實 TLS/資料/AI service**。
+- [x] Docker Desktop 本機直接 LAN publish 未成功；實際 private IPv4 URL 通過只綁指定 IP 的短期 fixture TCP relay，內部 Web loopback health 成功。未改防火牆，未聲稱另一台同學電腦已連線。正式 LAN gateway 使用配置 IP/domain，Web origin 與容器 private DNS 分離。
+- [x] 最後一次完整 API release gate，實際 PG16/MinIO/Linux CPU VTK（1CPU/2GiB），API `835eaf990617b1c381412788a5ed64d2aacae221` 與 Render `4203b0395da4cfd77d0b68c301ebdcf728cb8534`，**299/299、190.49 秒、零失敗、零錯誤、零跳過**。唯一已知 TestClient httpx deprecation warning；8 個新 Blob parser 測試納入全量 gate，實際 PG-backed generation 使用 Blob。三容器 OOM=false，已清理。另有 39 項 focused 及 5 synthetic provider 測試與兩種 Compose 靜態配置 gate。遠端 CI 固定最新 Render SHΑ，測試用 loopback 僅隔離 regression，不是使用者啟動地址。
+- [ ] 公司 SSO/正式 AI handlers/外部 ingress、TLS 及目標容量仍是外部 qualification，合成資料不得推定正式 PROD 通過。
+
+可追溯機器驗收：[Compose 驗證 JSON](Workshop_V2.4_Compose_Verification_20261224.json)（已去除 private IP、生成 Job/Asset ID 和憑證）。

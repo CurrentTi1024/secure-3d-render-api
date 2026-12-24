@@ -26,7 +26,8 @@ For a disposable trusted LAN, run `python scripts/init-local-compose.py --host <
 then `docker compose up -d --build`. The generated ignored `.env` owns the host and
 credentials. Do not use synthetic fixture identity or unencrypted HTTP with official/company data.
 For approved company PG/MinIO and official identity/providers, use `.env.company.example`
-and the reviewed external migration/preflight route; no local storage starts.
+and the reviewed external migration/preflight route; no local storage starts. See the
+[actual integrated Compose acceptance](docs/v2.4/Compose_Integrated_Verification_20261224.md).
 
 ## Production commands
 
