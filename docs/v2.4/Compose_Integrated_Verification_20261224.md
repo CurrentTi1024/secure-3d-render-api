@@ -108,3 +108,12 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 - 第二次以真實 Chromium→修正 relay→Nginx→API→延遲合成 provider：295 秒指令 **295.489s HTTP200 code0**（品質不通過），310秒指令 **300.260s HTTP504 code504**，兩筆各只送一次且未建立 Job；描述保留、動畫持續、按鈕正確開關。 mock latency 不代表正式 AI 時間。
 - 修正後完整三倉瀏覽器 13/13 流程、93 同源 POST、24 額外 HTTP 檢查、23.401 秒，零 JS 錯誤或原始模型外洩。完整 API gate 311/311，173.53 秒，零失敗/跳過，隔離 PG/MinIO/VTK OOM=false；local/company Compose 模板均通過。
 - 先前提供的使用者合成測試站保持不動，兩組驗證資源皆已清理。公司正式外部 Ingress 仍需依配置同步等待與 drain。
+
+
+## 2026-12-25：PG 連線池各 AP 獨立環境變數
+
+- API/Worker 使用 SQLAlchemy AsyncEngine + asyncpg，無 Pgpool、自製池或 schema migration。預設 API 4+2、Image 2+1、Text 2+1 保持不變，三 AP 以獨立 env 配置，非法值拒絕啟動。兩種 Compose 服務圖的獨立覆蓋解析驗證通過，Web/Render 沒有 PG pool 欄位。K8s 範例每 container 有獨立 env。
+- 11/11 新測試實際通過。隔離 PostgreSQL 的 pool 1+1 持有兩個不同 backend PID，第三筆耗盡池時依測試 timeout 拒絕，兩個 checkout 歸還後 overflow 收回、常用池保持一條，後續 SELECT 正常，並在 finally dispose。
+- 真實 Compose AP 個別設置 API 3+1、Image Worker 1+1、Text Worker 2+0，從各自 container 建立 SQLAlchemy engine 讀實際 config，size/overflow 皆正確；原生 PostgreSQL/MinIO/Render/兩合成 provider 搭配 FE 的完整瀏覽器 13/13 流程、93 次 API POST、24 HTTP 檢查，22.464s 全通過，零 JS 錯誤/原始模型外洩。已清理本次資源。
+- 完整 API release gate **322/322 通過，168.25s**，零失敗、錯誤、跳過，隔離 PG/MinIO/Render OOM=false。既有 TestClient deprecation warning 非新錯誤。這是功能與設定回歸，不是正式公司 PG throughput/latency SLA。
+- 估算方法與 per-AP 配置參見 [部署指南](../../deploy/v2.4/README.md)；依實際 transaction RPS×耗時和池等待調整，容量總數為各 role 副本數×process數×(pool_size+overflow)，預留 rollout 與其他 DB clients。
