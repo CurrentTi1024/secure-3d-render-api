@@ -1,6 +1,6 @@
 # Robotic Workshop V2.4 系统架构与 PostgreSQL/MinIO契约
 
-**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。V2.3文档保留。七服务架构图（Mermaid/SVG）与PG九张domain表ERD见同目录。Stage4 migration0007在既有表增加观察水位；不新增队列/独立dispatch表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
+**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。V2.3文档保留。七服务架构图（Mermaid/SVG）与PG九张domain表ERD见同目录。Stage4 migration0007在既有表增加观察水位；0008 增加裁切短期意图表（9 张核心表＋1 张辅助表），不新增队列/独立 dispatch 表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
 
 ## 七个服务边界
 
@@ -17,7 +17,7 @@
 **核心数据链路。** 官網Gateway公开精确批准的C和Image交互路由，只有同源已认证请求可进入。所有业务路径POST。两个生成worker以同一job_execute_log attempt为权威身份、固定源+global窗口短分发，provider通过认证私网callback claim获得实际开始权，终态权威stop后一次释放名额；MinIO已分配输出完整校验后进入pending_review；失联exception-only read精确receipt而非扫对象列表。Image与Text生成服务直接生成七真实图，不调用Workshop Render。Render仅为用户编辑、库素材入库验收提供同步渲染。
 
 ## PG九表 / migration
-核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张domain表，不以额外队列表重复权威。
+核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张核心 domain 表；GLB 0008 仅新增 1 张短期裁切意图辅助表，不以额外队列表重复权威。
 | 表 | 权威职责 |
 |---|---|
 | team_workspaces | 正式team映射、active roster、成员和单调同步版本 |
@@ -82,3 +82,6 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
 ### Text2CAD 描述品質檢查（V2.4 新增）
 前端單次提交後端先同步等待私網 Text2CAD prompt-check（非同步 HTTP，通常10–60秒），沒有 PG 連線及生成 permit 耗用。品質不符 code0 feedback，沒有 Job；通過重新授權與原子建固定 URDF Job，再由既有 Worker 異步分發。無新資料表／服務，7 AP 不變。新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。
+
+### GLB 裁切短期意圖（0008）
+新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin grant 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心9表與生成併發不變，Prompt Check 不增加資料表。

@@ -6,6 +6,8 @@ erDiagram
   ASSETS ||--o{ ASSET_WRITE_OPS : "保護覆寫"
   COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "廠商"
   COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "分類"
+  TEAM_WORKSPACES ||--o{ SURFACE_CUT_INTENTS : "隊伍"
+  ASSETS ||--o{ SURFACE_CUT_INTENTS : "短期裁切意圖"
   TEAM_WORKSPACES {
     uuid id PK
     text official_team_id UK
@@ -108,4 +110,18 @@ erDiagram
     text creation_state
     bigint creation_fence
     timestamptz deleted_at
+  }
+  SURFACE_CUT_INTENTS {
+    uuid id PK
+    uuid asset_id FK
+    uuid workspace_id FK
+    text actor_nt
+    uuid admin_grant_id
+    bigint source_revision
+    text source_sha
+    text derived_sha
+    jsonb recipe
+    int result_faces
+    timestamptz created_at
+    timestamptz expires_at
   }
