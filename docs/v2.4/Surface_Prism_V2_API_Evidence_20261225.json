@@ -1,0 +1,132 @@
+{
+  "sixViews": [
+    {
+      "view": "front",
+      "removedPixels": 16820,
+      "pixelBounds": [
+        425,
+        281,
+        570,
+        397
+      ]
+    },
+    {
+      "view": "back",
+      "removedPixels": 16820,
+      "pixelBounds": [
+        425,
+        281,
+        570,
+        397
+      ]
+    },
+    {
+      "view": "left",
+      "removedPixels": 6728,
+      "pixelBounds": [
+        470,
+        281,
+        528,
+        397
+      ]
+    },
+    {
+      "view": "right",
+      "removedPixels": 6728,
+      "pixelBounds": [
+        470,
+        281,
+        528,
+        397
+      ]
+    },
+    {
+      "view": "top",
+      "removedPixels": 10730,
+      "pixelBounds": [
+        425,
+        306,
+        570,
+        380
+      ]
+    },
+    {
+      "view": "bottom",
+      "removedPixels": 10730,
+      "pixelBounds": [
+        425,
+        306,
+        570,
+        380
+      ]
+    }
+  ],
+  "savedShapes": [
+    {
+      "shape": "rectangle",
+      "through": false,
+      "oldRevision": 1,
+      "newRevision": 2,
+      "removedM2": 0.0038672503378583967,
+      "expectedM2": 0.0038672505909069332,
+      "sourceFaces": 12,
+      "resultFaces": 22,
+      "savedSevenPNG": 7,
+      "modelSHAChanged": true,
+      "pixelChanged": true
+    },
+    {
+      "shape": "ellipse",
+      "through": true,
+      "oldRevision": 0,
+      "newRevision": 1,
+      "removedM2": 0.0033510226851466707,
+      "expectedM2": 0.0033793124519055345,
+      "sourceFaces": 12,
+      "resultFaces": 112,
+      "savedSevenPNG": 7,
+      "modelSHAChanged": true,
+      "pixelChanged": true
+    },
+    {
+      "shape": "polygon",
+      "through": true,
+      "oldRevision": 0,
+      "newRevision": 1,
+      "removedM2": 0.003227005590047155,
+      "expectedM2": 0.0032270056858365592,
+      "sourceFaces": 12,
+      "resultFaces": 44,
+      "savedSevenPNG": 7,
+      "modelSHAChanged": true,
+      "pixelChanged": true
+    }
+  ],
+  "rejected": [
+    "outer extrema change anchor",
+    "wrong projection hash",
+    "projection mismatches selection view",
+    "stale revision",
+    "reversed rectangle",
+    "zero ellipse",
+    "bowtie",
+    "duplicate vertex",
+    ">64 vertices",
+    "zero depth",
+    "over-depth",
+    "through depth inconsistent",
+    "non-boolean through",
+    "client projection injection",
+    "no intersection",
+    "iso not source view",
+    "source pose injection",
+    "source stale",
+    "cross workspace",
+    "no token",
+    "no Admin workspace scope"
+  ],
+  "sourceNotMutated": true,
+  "immutableAssemblyPins": true,
+  "concurrentApplyOnce": true,
+  "featureFlagOff": true
+}

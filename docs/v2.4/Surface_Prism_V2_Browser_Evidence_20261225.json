@@ -1,0 +1,91 @@
+{
+  "proof": [
+    {
+      "shape": "rectangle",
+      "selection": {
+        "shape": "rectangle",
+        "bbox": [
+          0.3996,
+          0.3878571,
+          0.5753,
+          0.5672857
+        ]
+      },
+      "depthMm": 46,
+      "through": false,
+      "resultFaces": 20
+    },
+    {
+      "shape": "ellipse",
+      "selection": {
+        "shape": "ellipse",
+        "bbox": [
+          0.3996,
+          0.3878571,
+          0.5753,
+          0.5672857
+        ]
+      },
+      "depthMm": 96.00000083446503,
+      "through": true,
+      "resultFaces": 124
+    },
+    {
+      "shape": "ellipse",
+      "selection": {
+        "shape": "ellipse",
+        "bbox": [
+          0.3996,
+          0.3878571,
+          0.4938,
+          0.5224285
+        ]
+      },
+      "depthMm": 96.00000083446503,
+      "through": true,
+      "resultFaces": 82
+    },
+    {
+      "shape": "polygon",
+      "selection": {
+        "shape": "polygon",
+        "points": [
+          [
+            0.3996,
+            0.3878571
+          ],
+          [
+            0.5753,
+            0.3878571
+          ],
+          [
+            0.5753,
+            0.4775714
+          ],
+          [
+            0.48745,
+            0.4775714
+          ],
+          [
+            0.48745,
+            0.5672857
+          ],
+          [
+            0.3996,
+            0.5672857
+          ]
+        ]
+      },
+      "depthMm": 96.00000083446503,
+      "through": true,
+      "resultFaces": 46
+    }
+  ],
+  "assetRevisionBefore": 1,
+  "assetRevisionAfter": 2,
+  "apiRequests": 36,
+  "sevenNativePNGs": true,
+  "noDownloads": true,
+  "sourcePngOnly": true,
+  "browserErrors": 0
+}
