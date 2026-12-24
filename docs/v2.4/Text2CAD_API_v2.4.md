@@ -1,14 +1,15 @@
 # Text2CAD 开发接口规范 · V2.4
 2026-12-24 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）
 
-**结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。** 文档包含八个 POST 路径：Text2CAD Service 一个生成入口、Workshop Backend 六个浏览器入口与一个内部公共 callback。双方不需要新增数据库或独立分发表。
+**结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。** 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，单次提交先检查，未通过不建 Job。双方不需要新增数据库或独立分发表。
 
 ## 0. V2.3 → V2.4 变更总览
 
 | 项目 | V2.3 | V2.4 推荐 |
 |---|---|---|
 | 生成 | Text provider factory，旧 receipt adapter | 快速受理，原子 claim，异步 terminal callback；保留旧模式直到联调通过 |
-| 模型 | GLB 或 URDF ZIP（实际格式由 options 决定） | 同格式，真实七 PNG 视角与独立 receipt |
+| 模型 | GLB 或 URDF ZIP（历史格式由 options 决定） | 新任务固定 URDF ZIP，不让用户选择格式；真实七 PNG 视角，旧 GLB 资产／已受理任务保留相容 |
+| 描述品质 | 无强制检查 | 单次提交先调用 Prompt Check，失败原地修改建议，只有通过才建立 Job |
 | 容量 | PG 全局/来源/Worker 约束 | Text 仅以 PG 的来源总量为业务容量上限；保留平台 global 安全上限与分发速率，Worker 技术 I/O 有界但不绑定 provider Pod |
 | Provider | 独立同事服务；无确认的公开 API | 固定私网 POST contract；不要求 provider PG 或一 Pod 一任务 |
 | PG | 九张业务表 | 复用 Image2CAD V2.4 的同一 attempt/callback/配额字段，扩展 text scope 协议开关；无需新增表 |
@@ -17,17 +18,18 @@
 
 ## 1. 模块职责与公共规范
 ### 1.1 模块定位
-用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，选择 GLB 或 URDF。GLB 是静态模型，URDF ZIP 包含运动定义和依赖，可在编辑器调整关节。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。
+用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。平台后端先检查描述品质，失败显示修改建议而不创建任务。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。
 
 ### 1.2 HTTP、路径与调用通道
 
 | 通道 | 调用方 → 接收方 | API | 认证 |
 |---|---|---|---|
 | B | Text Worker → Text2CAD Service | POST /api/v1/generation/execute | 受控私网可信 workload；不转发浏览器 token |
+| B2 | Workshop API → Text2CAD Service | POST /api/v1/generation/prompt-check | 受控私网可信 workload，不公开、不转发浏览器 token |
 | C | Browser → Workshop API | POST /api/v1/job/text-create、list、detail、retry、preview、decide | 官网 Authorization: Bearer；可选 X-Workspace-Id |
 | D | Text2CAD → Workshop API | POST /api/v1/job/callback | 受保护私网真实 Text workload identity；非浏览器接口 |
 
-全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口首先从独立且不重叠的可信 Image/Text workload 身份解析来源（直接互斥可信 peer CIDR 或受保护代理验证的身份；拒绝重叠配置），按来源专有 wire schema 校验，之后在 PG 锁 global→该 source→job 并核对实际 attempt.source_type；不能通过 UUID/PG 推导或自报来源代替认证；对外网关精确拒绝 D/B，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。
+全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B、B2 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口首先从独立且不重叠的可信 Image/Text workload 身份解析来源（直接互斥可信 peer CIDR 或受保护代理验证的身份；拒绝重叠配置），按来源专有 wire schema 校验，之后在 PG 锁 global→该 source→job 并核对实际 attempt.source_type；不能通过 UUID/PG 推导或自报来源代替认证；对外网关精确拒绝 D/B/B2，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。
 
 ### 1.3 序列化／幂等／传输
 JSON UTF-8、lowerCamelCase、拒绝重复 key/未知字段/NaN/Infinity、无孤立 surrogate 或非法控制字符；语法错误 HTTP400，明确合法语法但业务字段无效 HTTP200/code422。时间 UTC RFC3339（Z）。所有公共操作 UUIDv4，重送同一操作保留 ID，不同操作才换；同 scope/actor/operation/requestId 不同规范输入为409。执行 requestId 等于 job_execute_log.id（一个正式 attempt 一行）；安全重分发换 dispatchId，相同 attempt/请求/输出绑定；provider 本地生成 executionId，授权后不可换。用户重试才产生新 attempt 和输出键。
@@ -45,8 +47,9 @@ Worker execute 不可变 SHA256：将 requestId、sourceType、input、output �
 | 项 | 初始约束 |
 |---|---|
 | 浏览器/execute JSON | ≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后） |
+| Prompt Check | 用户通常等待 10–60 秒；后端整体异步期限 75 秒（包含 connect/read），Gateway route ≥90 秒，前端 text-create 单独 100 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额 |
 | execute ACK/callback/receipt JSON | ≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时 |
-| 模型 | 32 MiB GLB 或 URDF ZIP；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收 |
+| 模型 | 新任务 32 MiB URDF ZIP，旧受理 GLB 兼容；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收 |
 | 视图 | 每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同 |
 | Text 并发 | text.maxActive 依据 API key 的实测并行生成能力，初值2仅联调建议；不以 Pod/worker 复制数推导 |
 | 分发 | maxStarts/windowSeconds 初值2/60s（非固定轮询间隔），所有来源用同一 PG 计量 |
@@ -69,29 +72,43 @@ sequenceDiagram
     participant S as Text2CAD Service
     participant L as LLM/API key pool
     participant M as MinIO
-    F->>P: POST job/text-create (name,prompt,format)
-    P->>DB: transaction job+attempt+asset staging
-    P-->>F: queued
-    W->>DB: reserve global+text permit / dispatchId
-    W->>S: POST generation/execute (immutable input and keys)
-    S->>P: callback claim (request/dispatch/execution/digest)
-    P->>DB: atomic current-epoch ownership
-    P-->>S: granted
-    S-->>W: accepted
-    S->>L: asynchronous generation (provider manages key capacity)
-    L-->>S: result
-    S->>S: validate GLB or URDF ZIP and render seven views
-    S->>P: optional delivering (actual generation stopped)
-    P->>DB: release once
-    S->>M: create 8 immutable outputs + terminal receipt
-    S->>P: callback succeeded or failed
-    P->>DB: durable terminal / release once
-    P-->>S: ACK
-    W->>M: exact assigned keys / integrity validation
-    W->>DB: pending_review only if all verified
-    F->>P: POST job/list or detail
-    F->>P: POST job/preview (7 actual views)
-    F->>P: POST job/decide (save or discard)
+    F->>P: POST job/text-create (name,prompt,locale)
+    P->>DB: 短交易，驗證身份／隊伍及既有 requestId
+    alt 原已受理且指紋一致
+        P-->>F: 原 Job 收據，不重複檢查
+    else 新提交
+        P->>S: POST generation/prompt-check
+        Note over F,S: 機器人動效，通常等待 10–60 秒；無假百分比
+        S-->>P: passed / feedback
+        alt 品質不足
+            P-->>F: code0 passed=false + feedback；不建 Job
+        else 品質通過
+            P->>DB: 重新授權＋原子建立固定 URDF job/attempt/asset
+            P-->>F: queued
+            W->>DB: reserve global+text permit / dispatchId
+            W->>S: POST generation/execute (immutable input and keys)
+            S->>P: callback claim (request/dispatch/execution/digest)
+            P->>DB: atomic current-epoch ownership
+            P-->>S: granted
+            S-->>W: accepted
+            S->>L: asynchronous generation (provider manages key capacity)
+            L-->>S: result
+            S->>S: validate URDF ZIP and render seven views
+            S->>P: optional delivering (actual generation stopped)
+            P->>DB: release once
+            S->>M: create 8 immutable outputs + terminal receipt
+            S->>P: callback succeeded or failed
+            P->>DB: durable terminal / release once
+            P-->>S: ACK
+            W->>M: exact assigned keys / integrity validation
+            W->>DB: pending_review only if all verified
+            F->>P: POST job/list or detail
+            F->>P: POST job/preview (7 actual views)
+            F->>P: POST job/decide (save or discard)
+        else 檢查服務錯誤／逾時
+            P-->>F: 503/504；不建 Job
+        end
+    end
 ```
 模型服务可在 claim 前返回明确 busy（例如 API key 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK 后释放短 HTTP 请求，但 PG Text permit 保持到真实停止；不能因 accepted 即释放 API-key 对应的生成容量。
 
@@ -123,11 +140,12 @@ Text 无媒体输入对象；PG input_payload 为 `{prompt,options}`，实际输
 
 URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（先 zipfile.is_zipfile 后深层 `_read_zip` 验证 exact bytes；不是仅 XML 声明 MIME=application/zip，不隐式包装/替换已验 hash 的对象；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
 
-## 3. Text2CAD Service：1 个接口
+## 3. Text2CAD Service：2 个接口
 
 | ID | Method & Path | 功能 | 调用者 |
 |---|---|---|---|
-| 3.2.1 | POST /api/v1/generation/execute | 快速分发一次文本生成 | Text Worker |
+| 3.2.1 | POST /api/v1/generation/execute | 快速分发一次固定 URDF 生成（历史 GLB 兼容） | Text Worker |
+| 3.2.2 | POST /api/v1/generation/prompt-check | 生成前描述品质检查 | Workshop Backend |
 
 ### 3.2.1 · POST `/api/v1/generation/execute` · 快速分发文本模型生成
 
@@ -222,11 +240,39 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 
 **业务执行规则。** Text Worker 先在 PG 预占 global、text permit 与共享速率窗口后才发短 HTTP；provider 不必有本地一任务限制，只需确认已接收、真实能以受控 API key 执行。provider 创建一次性 executionId，按请求计算摘要，然后调用 D claim；只在明确得到 grant 后启动一次生成。先收到 claim 后收到 execute ACK、ACK 丢失或重复请求均不能重启计算。如果未取得 grant 不得执行，即使本地仍有 payload。明确 preclaim BUSY、授予窗口超时且 PG 证明未授权才能退回队列，保留同 requestId/输入/输出，下一次换 dispatchId；其它情况永远不能只凭短超时或 429 释放已授权 permit。短 ACK 非最终结果，也不等所有 LLM 请求完成。真实长期任务由 D callback 更新。
 
+### 3.2.2 · POST `/api/v1/generation/prompt-check` · 描述品質檢查
+
+**通道 B2 | application/json | 私网 Text2CAD Service | 不接浏览器。**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| requestId | UUIDv4 | 是 | 沿用平台提交的追踪識別；不可當作授權／唯一快取鍵 |
+| prompt | string | 是 | 与实际生成相同的规范 Unicode 原文，1..32000，禁止非法控制字符 |
+| locale | string | 否 | 平台18语系之一（默认 zh-TW），仅供建议语言，不改变品质判定 |
+
+```json
+{"requestId":"45ba51f1-64f8-4c7d-a7db-ff5a271b2061","prompt":"設計用於晶圓搬運的平行夾爪，兩指開合行程 30 mm。","locale":"zh-TW"}
+```
+
+HTTP 200，品质符合：
+
+```json
+{"code":0,"message":"Success","data":{"passed":true,"feedback":[]}}
+```
+
+HTTP 200，品质需修改（正常结果，非错误）：
+
+```json
+{"code":0,"message":"Success","data":{"passed":false,"feedback":["請補充夾持物件尺寸與安裝介面。"]}}
+```
+
+`passed=true` 必须 feedback 空数组；`passed=false` 必须1..5条1..512字符的纯文字、可操作建议，不提供分数或未经用户确认自动改写。请求／响应严格 JSON，无未知字段、重复键、非法 Unicode，响应≤64KiB。检查只分析模型描述，**不启动 CAD 生成，不占用 Worker 的生成配额，不创建 PG Job**。固定私网服务自行控制模型 API Key 的实际并发，检查服务的短期 I/O 独立有界。真实服务通常10–60秒，平台候选整体期限75秒；错误、畸形回应或逾时均失败关闭（503/504/429等真实 HTTP 错误或明确非零业务 code），不得假称通过。
+
 ## 4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）
 
 | ID | POST 路径 | 通道 | 作用 |
 |---|---|---|---|
-| 4.2.1 | /api/v1/job/text-create | C | 文字任务入队 |
+| 4.2.1 | /api/v1/job/text-create | C | 单次提交：先检查描述，品质通过才入队 |
 | 4.2.2 | /api/v1/job/list | C | 公共分页/筛选/统计 |
 | 4.2.3 | /api/v1/job/detail | C | 公共详情 |
 | 4.2.4 | /api/v1/job/retry | C | 原任务安全重试 |
@@ -243,7 +289,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | requestId | UUIDv4 | 是 | 同一用户请求重放保持 ID |
 | name | string | 是 | 1..128，trim/NFC，禁止路径分隔符、控制字元、系统 SINGLE-/ASSEMBLY- 前缀 |
 | prompt | string | 是 | trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位 |
-| options | TextOptions | 否 | 仅允许 format=glb/urdf；缺省往 GLB；旧 options 为空可兼容，format 必须为字符串枚举，数组/对象等类型直接业务422 |
+| locale | string | 否 | 18语系之一，默认 zh-TW。新请求不接受 options/format，后端固定 URDF ZIP。旧已受理严格匹配指纹的重放保留兼容 |
 
 **请求示例**
 ```json
@@ -251,13 +297,11 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
   "requestId": "f1e565c5-6c45-4e7c-a88c-76794c8ac71d",
   "name": "Wafer Parallel Gripper",
   "prompt": "設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。",
-  "options": {
-    "format": "urdf"
-  }
+  "locale": "zh-TW"
 }
 ```
 
-**成功 data：JobResult：** jobId 不透明 ID、attemptNo=1、phase=queued（精确同请求重放原稳定接受快照）。限流/排队只控制 dispatch，不因一时无执行配额丢弃已接受任务。
+**通过品质检查并建立任务，成功 data：JobResult（保持既有成功结构）：** jobId 不透明 ID、attemptNo=1、phase=queued（精确同请求重放原稳定接受快照）。限流/排队只控制 dispatch，不因一时无执行配额丢弃已接受任务。
 **success**
 
 ```json
@@ -272,6 +316,12 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 }
 ```
 
+**品质不足（code0 正常分支、不创建 Job）**
+
+```json
+{"code":0,"message":"Success","data":{"passed":false,"feedback":["請補充夾爪的最大開口與夾持物件尺寸。"]}}
+```
+
 **failure**
 
 ```json
@@ -283,7 +333,9 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 ```
 
 
-**业务规则。** 真实验证队伍/角色及来源 admission_open，事务中创建 generation_jobs、job_execute_log、assets staging 并分配完整九键；无需先接触 MinIO、无需等待 Text2CAD。同一 scope actor requestId 按规范指纹返回原结果，冲突409；停新入口允许完全已持久的合法重放但不允许新建/重试。实际模型使用系统 SINGLE- 前缀。旧 V2.3 prompt/options 幂等指纹保持，不通过改变默认 `options` 编码破坏已存在重放。浏览器优先显式发送 format；实际 provider 请求的 options 必须与 PG 保存的不可变内容相符。保存的 prompt 不进日志、不进入 MinIO key，不直接执行。
+**业务规则。** 先验证身份、队伍、canonical name/prompt 和既有 requestId 收据。严格匹配已受理请求即返回原 Job 收据（即使 checker 暂不可用）；冲突409，不重复检查或创建任务。新请求释放 PG 连接后异步调用 B2，判定不通过时只返回反馈，无 generation_jobs、job_execute_log、assets 记录；错误或逾时失败关闭。若同一并发重放已经成功创建任务，优先返还已持久收据。品质通过后重新验证当前身份/队伍和 source admission，使用既有锁、唯一请求指纹及单次事务创建固定 URDF ZIP job、attempt、staging asset，分配九键，原子防重复。新任务私有资料记录最小品质检查证明（服务端检查时间／原文摘要／策略），不新增 PG 表，Worker execute 仅投影规范 prompt/options，固定 options.format=urdf。旧已受理 GLB 与原指纹、旧失败重试保持语义，不默默转 URDF；新检查通过的同 job 不变 prompt 可安全重试。停止新入口允许合法已持久收据重放，不允许新建。模型名系统 SINGLE- 前缀；prompt 不入日志、MinIO key 或直接执行。
+
+**前端交互。** 保留一颗「提交生成」按钮；移除格式选项，等待期间小機器人追逐 CAD 方块、显示真实 10–60 秒提示（无假百分比），15秒后温和提示；拒绝品质时保留原文本并就地显示反馈，修改后以新 requestId 提交；未修改且回應不确定以同 requestId 重试。成功必须校验真实 jobId/attemptNo/phase 才转跳；等待区支持18语系、移动端和减少动态效果，路由/关闭页预警未确认提交。前端 text-create 100秒单独期限，Gateway ≥90秒；不能以客户端长等待替代后端限时。
 
 ### 4.2.2 · POST `/api/v1/job/list` · 公共任务中心分页筛选与状态统计
 
@@ -784,13 +836,13 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 ### TextOptions
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| format | glb / urdf | 否 | 缺省 glb；urdf 实际最终文件为标准 ZIP，不能当作单体 GLB 交付 |
+| format | glb / urdf | 否（历史） | 新任务后端固定传 urdf，实际为标准 ZIP；glb 或缺省旧值只为已受理历史任务相容 |
 
 ### TextInput
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | prompt | string | 是 | PG 保存的规范原文，长度1..32000 |
-| options | TextOptions | 是 | 无指定时允许空对象；不要私自扩展未知字段 |
+| options | TextOptions | 是 | 新任务固定 {"format":"urdf"}；历史任务保留原受理规范 payload，不添加私有品质记录到上游 input |
 
 ### Output / OutputViews
 | 字段 | 类型 | 必填 | 说明 |
@@ -901,10 +953,11 @@ flowchart LR
 | 人工恢复 | 受限审计 runbook/CLI，receipt 优先，独立证明特定执行永不恢复计算/写入，操作留痕、同事务 CAS |
 
 ### 6.4 Text2CAD 同事实现清单
+- 提供私网 POST /api/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；检验质量只返 passed/feedback，真实失败不可伪造通过。
 - 提供约定私网 POST /api/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。
 - 未授权不调用模型/API key/执行工具；claim 前如确定受理不了返回明确 busy，取得授权后持久事件与真实停止证据。多个重复候选仅一个执行获得原子许可；任何旧 epoch 都不能启动。
 - 以 actual received payload 计算 checksum，遵循重复请求语义；SDK/LLM API-key 密钥由 provider 秘密配置和轮换，Workshop 不接触。
-- 真实生成 GLB 或标准 URDF ZIP（按格式）、完成尺寸/mesh/默认关节姿态检查，七视图真实渲染，不把生成过程调用平台 Render Service。严格按已分配 keys 条件创建，成功 receipt 后 callback；failed 在物理停止之后。
+- 新任务真实生成标准 URDF ZIP；旧已受理 GLB 按原格式兼容、完成尺寸/mesh/默认关节姿态检查，七视图真实渲染，不把生成过程调用平台 Render Service。严格按已分配 keys 条件创建，成功 receipt 后 callback；failed 在物理停止之后。
 - 安全运行生成过程：工具/脚本权限最小、限制资源及执行时间、禁止任意网络/主机读写；用户 prompt 不可越权。真实 provider 生成质量、并发、故障以及安全配置均是联合验收内容。
 - 无需共享 provider PG 或新队列表。provider 可以按自身能力选择现有持久执行系统；即便 provider 重启也不能用旧 executionId 重新执行已授予任务，必须依约定终态恢复或人工对账。
 
@@ -922,17 +975,18 @@ flowchart LR
 ### 6.6 三仓实施对照（待设计审查后实施）
 | 仓库 | 修改范围 |
 |---|---|
-| API | existing text-create；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试 |
-| Frontend | Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；选择 GLB/URDF、联动关节编辑，无下载；旧六兼容 |
+| API | text-create 新增强制描述品质检查和固定 URDF；同请求收据优先、异步等待与失败关闭；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试 |
+| Frontend | Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；不显示格式选择、单按钮检查并自动入队／原地建议、真实等待追逐机器人动画、联动关节编辑，无下载；旧六兼容 |
 | Render | 继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text 生成不依赖平台 Render；只在发现真实契约不一致时修复；第三阶段独立设计完整 Render API |
 
 ## 7. 迁移与联合验收（冻结前）
 ### 7.1 版本与切换
-保留 V2.3 文档和 legacy Text provider adapter。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
+保留 V2.3 文档和 legacy Text provider adapter。新增品质检查独立于 callback 协议：上线前配置 `TEXT_CAD_PROMPT_CHECK_URL` 为私网验证后的固定 origin，缺失或 checker 不可用必须拒绝新 Text 提交，不可跳过质量检查；有效既有受理收据和历史重试不受破坏。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 75/90/100 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，`TEXT_CAD_PROTOCOL=receipt_v23` 默认，`TEXT_CAD_URL` 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。
 
 ### 7.2 必测矩阵
 | 场景 | 验收 |
 |---|---|
+| Prompt Check pass/needs revision/异常/超时10–60s／75+s、并发同 requestId、权限变更 | 仅通过建立固定 URDF Job；没有虚假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示 |
 | 多 Worker/多 Text Pod、每个可并行多个任务，配置为2/4/其他 | PG global+text active **从不超发**（合法降低上限仅 drain）；不按 pod=1 计数；同 worker 可处理多个 dispatch |
 | Image legacy/callback 与 Text legacy/callback 混合 | 所有来源在同 PG global rate 窗口计数，source各独立，无双重执行 |
 | provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim | 权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环 |

@@ -1,31 +1,53 @@
-<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
-*{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main><div class="banner"><span class="tag">V2.4 联合设计评审通过</span> · 8 POST · 共用9 PG表 · GLB/URDF ZIP · 七视图 · Text 来源聚合并发<br><span class="small">真实 Provider、正式网关和 API key 容量联调仍是上线门槛；当前契约允许实施，非已部署证明。</span></div><nav><a href="#h6">0. V2.3 → V2.4 变更总览</a><a href="#h18">1. 模块职责与公共规范</a><a href="#h61">2. 完整状态与时序</a><a href="#h126">3. Text2CAD Service：1 个接口</a><a href="#h225">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</a><a href="#h783">5. 嵌套数据结构及验证边界</a><a href="#h843">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</a><a href="#h929">7. 迁移与联合验收（冻结前）</a></nav><h1 id="h1">Text2CAD 开发接口规范 · V2.4</h1><p><strong>V2.4 安全加固補充：</strong> 公開 Workshop API 可選擇 <code>X-Expected-Workspace-Id</code>（canonical、非 nil、全小寫 UUID），僅在不提供 <code>X-Workspace-Id</code> 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。</p>
+<!DOCTYPE html><html lang="zh-Hant-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
+*{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main>
+<h1 id="h1">Text2CAD 开发接口规范 · V2.4</h1>
 <p>2026-12-24 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）</p>
-<p><strong>结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。</strong> 文档包含八个 POST 路径：Text2CAD Service 一个生成入口、Workshop Backend 六个浏览器入口与一个内部公共 callback。双方不需要新增数据库或独立分发表。</p>
+<p><strong>结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。</strong> 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，单次提交先检查，未通过不建 Job。双方不需要新增数据库或独立分发表。</p>
 <h2 id="h6">0. V2.3 → V2.4 变更总览</h2>
-<table><thead><tr><th>项目</th><th>V2.3</th><th>V2.4 推荐</th></tr></thead><tbody><tr><td>生成</td><td>Text provider factory，旧 receipt adapter</td><td>快速受理，原子 claim，异步 terminal callback；保留旧模式直到联调通过</td></tr><tr><td>模型</td><td>GLB 或 URDF ZIP（实际格式由 options 决定）</td><td>同格式，真实七 PNG 视角与独立 receipt</td></tr><tr><td>容量</td><td>PG 全局/来源/Worker 约束</td><td>Text 仅以 PG 的来源总量为业务容量上限；保留平台 global 安全上限与分发速率，Worker 技术 I/O 有界但不绑定 provider Pod</td></tr><tr><td>Provider</td><td>独立同事服务；无确认的公开 API</td><td>固定私网 POST contract；不要求 provider PG 或一 Pod 一任务</td></tr><tr><td>PG</td><td>九张业务表</td><td>复用 Image2CAD V2.4 的同一 attempt/callback/配额字段，扩展 text scope 协议开关；无需新增表</td></tr></tbody></table>
+<table><thead><tr><th>项目</th><th>V2.3</th><th>V2.4 推荐</th></tr></thead><tbody>
+<tr><td>生成</td><td>Text provider factory，旧 receipt adapter</td><td>快速受理，原子 claim，异步 terminal callback；保留旧模式直到联调通过</td></tr>
+<tr><td>模型</td><td>GLB 或 URDF ZIP（历史格式由 options 决定）</td><td>新任务固定 URDF ZIP，不让用户选择格式；真实七 PNG 视角，旧 GLB 资产／已受理任务保留相容</td></tr>
+<tr><td>描述品质</td><td>无强制检查</td><td>单次提交先调用 Prompt Check，失败原地修改建议，只有通过才建立 Job</td></tr>
+<tr><td>容量</td><td>PG 全局/来源/Worker 约束</td><td>Text 仅以 PG 的来源总量为业务容量上限；保留平台 global 安全上限与分发速率，Worker 技术 I/O 有界但不绑定 provider Pod</td></tr>
+<tr><td>Provider</td><td>独立同事服务；无确认的公开 API</td><td>固定私网 POST contract；不要求 provider PG 或一 Pod 一任务</td></tr>
+<tr><td>PG</td><td>九张业务表</td><td>复用 Image2CAD V2.4 的同一 attempt/callback/配额字段，扩展 text scope 协议开关；无需新增表</td></tr>
+</tbody></table>
 <p>设计原则：最小必要设计，生产级可靠性。只新增对安全、一致性、故障恢复、真实业务有必要的接口或字段；代码与文档、真实测试必须保持一致。</p>
-<h2 id="h18">1. 模块职责与公共规范</h2>
-<h3 id="h19">1.1 模块定位</h3>
-<p>用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，选择 GLB 或 URDF。GLB 是静态模型，URDF ZIP 包含运动定义和依赖，可在编辑器调整关节。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。</p>
-<h3 id="h22">1.2 HTTP、路径与调用通道</h3>
-<table><thead><tr><th>通道</th><th>调用方 → 接收方</th><th>API</th><th>认证</th></tr></thead><tbody><tr><td>B</td><td>Text Worker → Text2CAD Service</td><td>POST /api/v1/generation/execute</td><td>受控私网可信 workload；不转发浏览器 token</td></tr><tr><td>C</td><td>Browser → Workshop API</td><td>POST /api/v1/job/text-create、list、detail、retry、preview、decide</td><td>官网 Authorization: Bearer；可选 X-Workspace-Id</td></tr><tr><td>D</td><td>Text2CAD → Workshop API</td><td>POST /api/v1/job/callback</td><td>受保护私网真实 Text workload identity；非浏览器接口</td></tr></tbody></table>
-<p>全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口首先从独立且不重叠的可信 Image/Text workload 身份解析来源（直接互斥可信 peer CIDR 或受保护代理验证的身份；拒绝重叠配置），按来源专有 wire schema 校验，之后在 PG 锁 global→该 source→job 并核对实际 attempt.source_type；不能通过 UUID/PG 推导或自报来源代替认证；对外网关精确拒绝 D/B，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。</p>
-<h3 id="h32">1.3 序列化／幂等／传输</h3>
+<h2 id="h19">1. 模块职责与公共规范</h2>
+<h3 id="h20">1.1 模块定位</h3>
+<p>用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。平台后端先检查描述品质，失败显示修改建议而不创建任务。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。</p>
+<h3 id="h23">1.2 HTTP、路径与调用通道</h3>
+<table><thead><tr><th>通道</th><th>调用方 → 接收方</th><th>API</th><th>认证</th></tr></thead><tbody>
+<tr><td>B</td><td>Text Worker → Text2CAD Service</td><td>POST /api/v1/generation/execute</td><td>受控私网可信 workload；不转发浏览器 token</td></tr>
+<tr><td>B2</td><td>Workshop API → Text2CAD Service</td><td>POST /api/v1/generation/prompt-check</td><td>受控私网可信 workload，不公开、不转发浏览器 token</td></tr>
+<tr><td>C</td><td>Browser → Workshop API</td><td>POST /api/v1/job/text-create、list、detail、retry、preview、decide</td><td>官网 Authorization: Bearer；可选 X-Workspace-Id</td></tr>
+<tr><td>D</td><td>Text2CAD → Workshop API</td><td>POST /api/v1/job/callback</td><td>受保护私网真实 Text workload identity；非浏览器接口</td></tr>
+</tbody></table>
+<p>全为 POST，路径 /api/v1/{feature}/{function}，请求参数在 body。C 按官网验证队伍归属、默认唯一队伍及 Admin 跨队权限；Admin 禁止替队伍报名。B、B2 与 D 用固定配置 HTTPS Origin、隔离的私网入口和真实可信来源；不能通过 UUID、Origin、源 IP 猜测或客户端自报 header 认证。共享 D 接口首先从独立且不重叠的可信 Image/Text workload 身份解析来源（直接互斥可信 peer CIDR 或受保护代理验证的身份；拒绝重叠配置），按来源专有 wire schema 校验，之后在 PG 锁 global→该 source→job 并核对实际 attempt.source_type；不能通过 UUID/PG 推导或自报来源代替认证；对外网关精确拒绝 D/B/B2，禁止 /api/v1/job/* 公共 wildcard。K8s L3/L4 NetworkPolicy 不检查 URI；由受保护 ingress/listener 或 mTLS 代理限制，剥除外部身份/转发头，仅接受真实可信代理/peer。不新增业务 token 字段；若隔离做不到禁止启用。</p>
+<h3 id="h34">1.3 序列化／幂等／传输</h3>
 <p>JSON UTF-8、lowerCamelCase、拒绝重复 key/未知字段/NaN/Infinity、无孤立 surrogate 或非法控制字符；语法错误 HTTP400，明确合法语法但业务字段无效 HTTP200/code422。时间 UTC RFC3339（Z）。所有公共操作 UUIDv4，重送同一操作保留 ID，不同操作才换；同 scope/actor/operation/requestId 不同规范输入为409。执行 requestId 等于 job_execute_log.id（一个正式 attempt 一行）；安全重分发换 dispatchId，相同 attempt/请求/输出绑定；provider 本地生成 executionId，授权后不可换。用户重试才产生新 attempt 和输出键。</p>
 <p>Worker execute 不可变 SHA256：将 requestId、sourceType、input、output 递归按 ASCII 字段名排序，用无额外空格 JSON，合法非 ASCII 码位直接 UTF-8，双引号/反斜杠/控制字符以 JSON 标准转义，不转义正斜杠，不做 Unicode 重新 normalization；去除 dispatchId。Provider 根据<strong>实际收到的规范 payload</strong>计算相同字节摘要，不再次 trim prompt。使用规范 JSON 的 UTF-8 SHA-256，小写十六进制。Text prompt 允许 Unicode/换行/tab；明确拒绝 DEL、NUL、其他 C0、surrogate；平台在初次请求时 trim 后保存原正文，不修改模型意图。</p>
-<h3 id="h36">1.4 统一响应、HTTP 和前端 Axios</h3>
-<pre><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{}}</code></pre>
+<h3 id="h38">1.4 统一响应、HTTP 和前端 Axios</h3>
+<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{}}</code></pre>
 <p>业务失败均 HTTP200 + 非0 code、英文 message、data:null（422 参数、409 冲突、403 scope、404 不存在、410 原输入失效、503 临时不可用）。真实 HTTP400/401/413/415/429/500/502/503/504 为 transport，前端 axios error；HTTP200 code非0 warning 返回英文原文。POST preview 成功 raw image/png，否则 JSON envelope，必须按 MIME 分流。所有响应 no-store，禁止原始模型/私密路径/凭据返回浏览器。后端日志不打印完整 prompt、key、秘密或模型文件。</p>
-<h3 id="h43">1.5 初始资源与超时预算</h3>
-<table><thead><tr><th>项</th><th>初始约束</th></tr></thead><tbody><tr><td>浏览器/execute JSON</td><td>≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后）</td></tr><tr><td>execute ACK/callback/receipt JSON</td><td>≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时</td></tr><tr><td>模型</td><td>32 MiB GLB 或 URDF ZIP；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收</td></tr><tr><td>视图</td><td>每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同</td></tr><tr><td>Text 并发</td><td>text.maxActive 依据 API key 的实测并行生成能力，初值2仅联调建议；不以 Pod/worker 复制数推导</td></tr><tr><td>分发</td><td>maxStarts/windowSeconds 初值2/60s（非固定轮询间隔），所有来源用同一 PG 计量</td></tr><tr><td>异常对账</td><td>默认900s无终态后每60s加 jitter 只读已分配的 receiptKey；继续保留未确认 permit</td></tr></tbody></table>
-<h3 id="h55">1.6 部署资源与发布门槛</h3>
+<h3 id="h45">1.5 初始资源与超时预算</h3>
+<table><thead><tr><th>项</th><th>初始约束</th></tr></thead><tbody>
+<tr><td>浏览器/execute JSON</td><td>≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后）</td></tr>
+<tr><td>Prompt Check</td><td>用户通常等待 10–60 秒；后端整体异步期限 75 秒（包含 connect/read），Gateway route ≥90 秒，前端 text-create 单独 100 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额</td></tr>
+<tr><td>execute ACK/callback/receipt JSON</td><td>≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时</td></tr>
+<tr><td>模型</td><td>新任务 32 MiB URDF ZIP，旧受理 GLB 兼容；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收</td></tr>
+<tr><td>视图</td><td>每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同</td></tr>
+<tr><td>Text 并发</td><td>text.maxActive 依据 API key 的实测并行生成能力，初值2仅联调建议；不以 Pod/worker 复制数推导</td></tr>
+<tr><td>分发</td><td>maxStarts/windowSeconds 初值2/60s（非固定轮询间隔），所有来源用同一 PG 计量</td></tr>
+<tr><td>异常对账</td><td>默认900s无终态后每60s加 jitter 只读已分配的 receiptKey；继续保留未确认 permit</td></tr>
+</tbody></table>
+<h3 id="h58">1.6 部署资源与发布门槛</h3>
 <p>API-key 限额和租户/API 调度由 Text2CAD Service 实现并负责。Workshop 的配置限制正在执行的 Text job 总量，不强制同一 Text Pod 只能生成一笔，也不要求 Worker 和 Pod 一一对应。一个 Text job 可能触发多个 LLM HTTP/Tool 请求，不能把 Workshop job 并发数当成 API-key 实际 RPM/TPM；同事需在 provider 内实现 key 并发、速率、退避及预算，提交实测能力和上游 429/超时处理证据。多个 Pod 共用同一 API key 时须使用 provider 已有共享额度控制，或严格划分互斥 key/预算以确保全域 RPM/TPM；不允许每 Pod 独立假设享有全部额度。此为 provider 职责，不要求 Workshop 新建表。Workshop 不共享/存储 API 密钥。所有用户任务不是无限制系统命令；生成脚本在隔离低权限沙箱执行，禁止网络/主机访问，限制 CPU、内存、磁盘和超时；模型与 ZIP 进行实际结构检查。禁止在模型文件内保留外部资源地址、路径逃逸或生成脚本。未完成同事端正式多副本联测和权限边界前保持 legacy。</p>
-<h3 id="h58">1.7 坐标及实际模型验收</h3>
+<h3 id="h61">1.7 坐标及实际模型验收</h3>
 <p>与 Image2CAD V2.4 一致：GLB Y-up 世界 +X右 +Y上 +Z前。URDF ROS Z-up 到 GLB 世界 (x,y,z)→(x,z,-y) 一次变换。六正交 front +Z/back -Z/left -X/right +X/top +Y/bottom -Y，top/bottom up -Z；iso 正交相机沿正 (+X,+Y,+Z)，同中心/尺寸边界/padding。URDF ZIP 默认姿态按合法中性姿态及 mimic 关系求正向运动学，七图必须对应同一默认姿势与真实模型，而非六图复制或 LLM 生成示意图。双方使用实际不对称手臂/夹爪验证视角、尺寸和关节；服务端不提供假几何。</p>
-<h2 id="h61">2. 完整状态与时序</h2>
-<h3 id="h62">2.1 端到端时序</h3>
-<figure class="diagram"><svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 1340 1618" font-family="Arial,Microsoft YaHei,sans-serif"><defs><marker id="txseq" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L7 3 Z" fill="#375e8a"/></marker><filter id="txseqs"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#163555" flood-opacity=".14"/></filter></defs><line x1="90" y1="60" x2="90" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="10" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="90" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Browser</text><line x1="283.33333333333337" y1="60" x2="283.33333333333337" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="203.33333333333337" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="283.33333333333337" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Workshop API</text><line x1="476.6666666666667" y1="60" x2="476.6666666666667" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="396.6666666666667" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="476.6666666666667" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">PostgreSQL</text><line x1="670" y1="60" x2="670" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="590" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="670" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Text Worker</text><line x1="863.3333333333334" y1="60" x2="863.3333333333334" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="783.3333333333334" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="863.3333333333334" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Text2CAD Service</text><line x1="1056.6666666666665" y1="60" x2="1056.6666666666665" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="976.6666666666665" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="1056.6666666666665" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">LLM/API key pool</text><line x1="1250" y1="60" x2="1250" y2="1603" stroke="#b7cadb" stroke-dasharray="4 5"/><rect x="1170" y="10" width="160" height="48" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txseqs)"/><text x="1250" y="38" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">MinIO</text><line x1="90" y1="111" x2="283.33333333333337" y2="111" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="186.66666666666669" y="104" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/text-create (name,prompt,format)</text><line x1="283.33333333333337" y1="177" x2="476.6666666666667" y2="177" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="380" y="170" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">transaction job+attempt+asset staging</text><line x1="283.33333333333337" y1="243" x2="90" y2="243" stroke="#375e8a" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#txseq)"/><text x="186.66666666666669" y="236" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">queued</text><line x1="670" y1="309" x2="476.6666666666667" y2="309" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="573.3333333333334" y="302" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">reserve global+text permit / dispatchId</text><line x1="670" y1="375" x2="863.3333333333334" y2="375" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="766.6666666666667" y="368" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST generation/execute (immutable input and keys)</text><line x1="863.3333333333334" y1="441" x2="283.33333333333337" y2="441" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="573.3333333333334" y="434" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">callback claim (request/dispatch/execution/digest)</text><line x1="283.33333333333337" y1="507" x2="476.6666666666667" y2="507" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="380" y="500" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">atomic current-epoch ownership</text><line x1="283.33333333333337" y1="573" x2="863.3333333333334" y2="573" stroke="#375e8a" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#txseq)"/><text x="573.3333333333334" y="566" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">granted</text><line x1="863.3333333333334" y1="639" x2="670" y2="639" stroke="#375e8a" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#txseq)"/><text x="766.6666666666667" y="632" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">accepted</text><line x1="863.3333333333334" y1="705" x2="1056.6666666666665" y2="705" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="960" y="698" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">asynchronous generation (provider manages key capacity)</text><line x1="1056.6666666666665" y1="771" x2="863.3333333333334" y2="771" stroke="#375e8a" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#txseq)"/><text x="960" y="764" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">result</text><path d="M 863.3333333333334 830 h 65 v 32 h -65" fill="none" stroke="#375e8a" marker-end="url(#txseq)"/><text x="875.3333333333334" y="820" text-anchor="start" font-size="12" fill="#183654">validate GLB or URDF ZIP and render seven views</text><line x1="863.3333333333334" y1="903" x2="283.33333333333337" y2="903" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="573.3333333333334" y="896" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">optional delivering (actual generation stopped)</text><line x1="283.33333333333337" y1="969" x2="476.6666666666667" y2="969" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="380" y="962" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">release once</text><line x1="863.3333333333334" y1="1035" x2="1250" y2="1035" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="1056.6666666666667" y="1028" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">create 8 immutable outputs + terminal receipt</text><line x1="863.3333333333334" y1="1101" x2="283.33333333333337" y2="1101" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="573.3333333333334" y="1094" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">callback succeeded or failed</text><line x1="283.33333333333337" y1="1167" x2="476.6666666666667" y2="1167" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="380" y="1160" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">durable terminal / release once</text><line x1="283.33333333333337" y1="1233" x2="863.3333333333334" y2="1233" stroke="#375e8a" stroke-width="1.7" stroke-dasharray="6 4" marker-end="url(#txseq)"/><text x="573.3333333333334" y="1226" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">ACK</text><line x1="670" y1="1299" x2="1250" y2="1299" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="960" y="1292" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">exact assigned keys / integrity validation</text><line x1="670" y1="1365" x2="476.6666666666667" y2="1365" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="573.3333333333334" y="1358" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">pending_review only if all verified</text><line x1="90" y1="1431" x2="283.33333333333337" y2="1431" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="186.66666666666669" y="1424" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/list or detail</text><line x1="90" y1="1497" x2="283.33333333333337" y2="1497" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="186.66666666666669" y="1490" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/preview (7 actual views)</text><line x1="90" y1="1563" x2="283.33333333333337" y2="1563" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txseq)"/><text x="186.66666666666669" y="1556" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST job/decide (save or discard)</text></svg><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">sequenceDiagram
+<h2 id="h64">2. 完整状态与时序</h2>
+<h3 id="h65">2.1 端到端时序</h3>
+<pre class="language-mermaid"><code>sequenceDiagram
     participant F as Browser
     participant P as Workshop API
     participant DB as PostgreSQL
@@ -33,32 +55,46 @@
     participant S as Text2CAD Service
     participant L as LLM/API key pool
     participant M as MinIO
-    F-&gt;&gt;P: POST job/text-create (name,prompt,format)
-    P-&gt;&gt;DB: transaction job+attempt+asset staging
-    P--&gt;&gt;F: queued
-    W-&gt;&gt;DB: reserve global+text permit / dispatchId
-    W-&gt;&gt;S: POST generation/execute (immutable input and keys)
-    S-&gt;&gt;P: callback claim (request/dispatch/execution/digest)
-    P-&gt;&gt;DB: atomic current-epoch ownership
-    P--&gt;&gt;S: granted
-    S--&gt;&gt;W: accepted
-    S-&gt;&gt;L: asynchronous generation (provider manages key capacity)
-    L--&gt;&gt;S: result
-    S-&gt;&gt;S: validate GLB or URDF ZIP and render seven views
-    S-&gt;&gt;P: optional delivering (actual generation stopped)
-    P-&gt;&gt;DB: release once
-    S-&gt;&gt;M: create 8 immutable outputs + terminal receipt
-    S-&gt;&gt;P: callback succeeded or failed
-    P-&gt;&gt;DB: durable terminal / release once
-    P--&gt;&gt;S: ACK
-    W-&gt;&gt;M: exact assigned keys / integrity validation
-    W-&gt;&gt;DB: pending_review only if all verified
-    F-&gt;&gt;P: POST job/list or detail
-    F-&gt;&gt;P: POST job/preview (7 actual views)
-    F-&gt;&gt;P: POST job/decide (save or discard)</pre></details></figure>
+    F-&gt;&gt;P: POST job/text-create (name,prompt,locale)
+    P-&gt;&gt;DB: 短交易，驗證身份／隊伍及既有 requestId
+    alt 原已受理且指紋一致
+        P--&gt;&gt;F: 原 Job 收據，不重複檢查
+    else 新提交
+        P-&gt;&gt;S: POST generation/prompt-check
+        Note over F,S: 機器人動效，通常等待 10–60 秒；無假百分比
+        S--&gt;&gt;P: passed / feedback
+        alt 品質不足
+            P--&gt;&gt;F: code0 passed=false + feedback；不建 Job
+        else 品質通過
+            P-&gt;&gt;DB: 重新授權＋原子建立固定 URDF job/attempt/asset
+            P--&gt;&gt;F: queued
+            W-&gt;&gt;DB: reserve global+text permit / dispatchId
+            W-&gt;&gt;S: POST generation/execute (immutable input and keys)
+            S-&gt;&gt;P: callback claim (request/dispatch/execution/digest)
+            P-&gt;&gt;DB: atomic current-epoch ownership
+            P--&gt;&gt;S: granted
+            S--&gt;&gt;W: accepted
+            S-&gt;&gt;L: asynchronous generation (provider manages key capacity)
+            L--&gt;&gt;S: result
+            S-&gt;&gt;S: validate URDF ZIP and render seven views
+            S-&gt;&gt;P: optional delivering (actual generation stopped)
+            P-&gt;&gt;DB: release once
+            S-&gt;&gt;M: create 8 immutable outputs + terminal receipt
+            S-&gt;&gt;P: callback succeeded or failed
+            P-&gt;&gt;DB: durable terminal / release once
+            P--&gt;&gt;S: ACK
+            W-&gt;&gt;M: exact assigned keys / integrity validation
+            W-&gt;&gt;DB: pending_review only if all verified
+            F-&gt;&gt;P: POST job/list or detail
+            F-&gt;&gt;P: POST job/preview (7 actual views)
+            F-&gt;&gt;P: POST job/decide (save or discard)
+        else 檢查服務錯誤／逾時
+            P--&gt;&gt;F: 503/504；不建 Job
+        end
+    end</code></pre>
 <p>模型服务可在 claim 前返回明确 busy（例如 API key 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK 后释放短 HTTP 请求，但 PG Text permit 保持到真实停止；不能因 accepted 即释放 API-key 对应的生成容量。</p>
-<h3 id="h98">2.2 状态与并发</h3>
-<figure class="diagram"><svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 1150 650" font-family="Arial,Microsoft YaHei,sans-serif"><defs><marker id="txstate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L7 3 Z" fill="#375e8a"/></marker><filter id="txstates"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#163555" flood-opacity=".14"/></filter></defs><line x1="181" y1="90" x2="224" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="202.5" y="83" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">reserve</text><line x1="376" y1="90" x2="454" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="415" y="83" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">claim</text><line x1="300" y1="114" x2="300" y2="236" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="300" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">ACK ambiguous</text><line x1="224" y1="260" x2="181" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="202.5" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">ungranted revoke</text><line x1="376" y1="260" x2="454" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="415" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">claim exists</text><line x1="530" y1="114" x2="530" y2="236" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="530" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">actual stop</text><line x1="606" y1="90" x2="679" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="642.5" y="83" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">terminal success</text><line x1="606" y1="260" x2="679" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="642.5" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">success</text><line x1="530" y1="114" x2="755" y2="296" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="642.5" y="198" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">terminal failed</text><line x1="606" y1="260" x2="679" y2="320" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="642.5" y="283" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">terminal failed</text><line x1="831" y1="90" x2="899" y2="90" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="865" y="83" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">8 verified</text><line x1="755" y1="114" x2="755" y2="296" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="755" y="198" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">invalid delivery</text><line x1="975" y1="114" x2="975" y2="236" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txstate)"/><text x="975" y="168" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">save</text><path d="M 1051 90 h 85 v 330 h -85" fill="none" stroke="#375e8a" marker-end="url(#txstate)"/><text x="1062" y="255" font-size="12">discard</text><path d="M 300 66 v -34 h -195 v 34" fill="none" stroke="#375e8a" marker-end="url(#txstate)"/><text x="202" y="25" text-anchor="middle" font-size="12" fill="#183654">BUSY / safe revoke</text><rect x="29" y="66" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="105" y="94" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">queued</text><rect x="224" y="66" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="300" y="94" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">submitting</text><rect x="224" y="236" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="300" y="264" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">reconciling</text><rect x="454" y="66" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="530" y="94" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">running</text><rect x="454" y="236" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="530" y="264" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">delivering</text><rect x="679" y="66" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="755" y="94" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">verifying</text><rect x="679" y="296" width="152" height="48" rx="9" fill="#ffefeb" stroke="#92afd0" filter="url(#txstates)"/><text x="755" y="324" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">failed</text><rect x="899" y="66" width="152" height="48" rx="9" fill="#e1f1fc" stroke="#92afd0" filter="url(#txstates)"/><text x="975" y="94" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">pending_review</text><rect x="899" y="236" width="152" height="48" rx="9" fill="#e0f6f0" stroke="#92afd0" filter="url(#txstates)"/><text x="975" y="264" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">saved</text><rect x="899" y="396" width="152" height="48" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txstates)"/><text x="975" y="424" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">discarded</text><text x="30" y="615" fill="#183654" font-size="14">PG attempt + provider state · delivery releases compute only after actual stop; user review is independent.</text></svg><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">stateDiagram-v2
+<h3 id="h115">2.2 状态与并发</h3>
+<pre class="language-mermaid"><code>stateDiagram-v2
     [*] --&gt; queued
     queued --&gt; submitting: PG atomic reserve
     submitting --&gt; queued: explicit busy or ungranted revoke
@@ -74,20 +110,29 @@
     verifying --&gt; pending_review: 8 objects verified
     verifying --&gt; failed: invalid delivery
     pending_review --&gt; saved
-    pending_review --&gt; discarded</pre></details></figure>
-<p>SQL attempt state retains submitting/running/reconciling/verifying/succeeded/failed; delivering is a provider_state; user phase remains running through verification. active = admitted_at present and released_at NULL. Effective new Text headroom = min(global cap - global active, text cap - Text active), max(0,...), plus shared source/global rolling rate windows. A Text job can use several LLM calls; provider owns its API-key scheduler. No per-Text-Pod &quot;one&quot; check, no worker per-task lifetime connection, no binding a job to a specific HTTP replica. Worker limits are I/O executor throughput safeguards only; Text business permits do not stay assigned to an arbitrary Worker process as capacity policy. Actual PG admission/release remains atomic independent of how many Worker replicas.</p>
-<h3 id="h119">2.3 业务 phase 与审核</h3>
+    pending_review --&gt; discarded</code></pre>
+<p>SQL attempt state retains submitting/running/reconciling/verifying/succeeded/failed; delivering is a provider_state; user phase remains running through verification. active = admitted_at present and released_at NULL. Effective new Text headroom = min(global cap - global active, text cap - Text active), max(0,...), plus shared source/global rolling rate windows. A Text job can use several LLM calls; provider owns its API-key scheduler. No per-Text-Pod "one" check, no worker per-task lifetime connection, no binding a job to a specific HTTP replica. Worker limits are I/O executor throughput safeguards only; Text business permits do not stay assigned to an arbitrary Worker process as capacity policy. Actual PG admission/release remains atomic independent of how many Worker replicas.</p>
+<h3 id="h136">2.3 业务 phase 与审核</h3>
 <p>新建 Text 无上传阶段（公共 list 仍可查询其它来源）。队列 queued；预占/生成/交付/核验 running；核验成功 pending_review；用户决定 saved/discarded；确定失败 failed。前端只按 Job API 查询 PG，在活跃任务时轮询；不打 provider 状态接口，不扫 MinIO。保存/废弃与计算并发无关。用户重试只在权威终态允许，旧 attempt 不可写新资产键。源任务 input_payload 已在 PG，不重复上传；不得将 prompt 当成 MinIO key。</p>
-<h3 id="h121">2.4 存储协议</h3>
+<h3 id="h138">2.4 存储协议</h3>
 <p>Text 无媒体输入对象；PG input_payload 为 <code>{prompt,options}</code>，实际输出路径由平台明确分配，私有 bucket 下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为 model.glb，URDF 为 robot.zip，7 个 views.*.png 与 attempt 专属 receiptKey 一共9个互不相同的 key。所有结果写入前验证权限、身份和当前执行上下文。条件创建 If-None-Match:*；同键已有必须 hash/bytes/MIME 完全相同，禁止覆盖冲突；模型服务无 Delete/List/非 AI 路径权限（部署支持时）。先写完整八文件，再写 ≤64 KiB 最终 receipt.json（等于终态 callback 无 envelope），随后 callback。失败时必须确认 computation 和 future writes 全部停止；若 MinIO 挂掉可直接发送权威 failed；两处都挂保留 permit，异常告警。平台只访问给定键，不自报 URL 或路径；校验真实字节/格式/解码/可引用资源，成功才显示。失败/废弃清理仅已确定停止、无引用且过安全期的分配对象，receipt独立保留≥30天。用户编辑保存仍按同 logical assetId 原子替换整套 manifest，不建立用户可见历史版本。</p>
 <p>URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（先 zipfile.is_zipfile 后深层 <code>_read_zip</code> 验证 exact bytes；不是仅 XML 声明 MIME=application/zip，不隐式包装/替换已验 hash 的对象；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。</p>
-<h2 id="h126">3. Text2CAD Service：1 个接口</h2>
-<table><thead><tr><th>ID</th><th>Method &amp; Path</th><th>功能</th><th>调用者</th></tr></thead><tbody><tr><td>3.2.1</td><td>POST /api/v1/generation/execute</td><td>快速分发一次文本生成</td><td>Text Worker</td></tr></tbody></table>
-<h3 id="h132">3.2.1 · POST <code>/api/v1/generation/execute</code> · 快速分发文本模型生成</h3>
+<h2 id="h143">3. Text2CAD Service：2 个接口</h2>
+<table><thead><tr><th>ID</th><th>Method &amp; Path</th><th>功能</th><th>调用者</th></tr></thead><tbody>
+<tr><td>3.2.1</td><td>POST /api/v1/generation/execute</td><td>快速分发一次固定 URDF 生成（历史 GLB 兼容）</td><td>Text Worker</td></tr>
+<tr><td>3.2.2</td><td>POST /api/v1/generation/prompt-check</td><td>生成前描述品质检查</td><td>Workshop Backend</td></tr>
+</tbody></table>
+<h3 id="h150">3.2.1 · POST <code>/api/v1/generation/execute</code> · 快速分发文本模型生成</h3>
 <p><strong>通道 B | application/json | 私网 Text2CAD Service</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>执行 attempt 的稳定 ID，不是浏览器 ID</td></tr><tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>此次预占 epoch，未授权撤销再分发更新</td></tr><tr><td>sourceType</td><td>const text</td><td>是</td><td>不可变实际业务来源</td></tr><tr><td>input</td><td>TextInput</td><td>是</td><td>已规范的 prompt、options</td></tr><tr><td>output</td><td>Output</td><td>是</td><td>bucket、modelKey、7 views、receiptKey，完整键均不同</td></tr></tbody></table>
-<p><strong>请求示例（URDF）</strong> </p>
-<pre><code>{
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>执行 attempt 的稳定 ID，不是浏览器 ID</td></tr>
+<tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>此次预占 epoch，未授权撤销再分发更新</td></tr>
+<tr><td>sourceType</td><td>const text</td><td>是</td><td>不可变实际业务来源</td></tr>
+<tr><td>input</td><td>TextInput</td><td>是</td><td>已规范的 prompt、options</td></tr>
+<tr><td>output</td><td>Output</td><td>是</td><td>bucket、modelKey、7 views、receiptKey，完整键均不同</td></tr>
+</tbody></table>
+<p><strong>请求示例（URDF）</strong></p>
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;sourceType&quot;: &quot;text&quot;,
   &quot;input&quot;: {
@@ -113,9 +158,15 @@
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;
 }</code></pre>
 <p><strong>成功 data：ExecuteResult</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>与请求一致</td></tr><tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>与请求一致</td></tr><tr><td>state</td><td>accepted / busy</td><td>是</td><td>accepted 仅在平台原子 grant 后；busy 明确未 claim、未开始</td></tr><tr><td>executionId</td><td>UUIDv4</td><td>accepted</td><td>原本地实例 ID</td></tr><tr><td>retryAfterSeconds</td><td>integer</td><td>busy</td><td>1..60 秒，仅建议最短退避</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束</th></tr></thead><tbody>
+<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>与请求一致</td></tr>
+<tr><td>dispatchId</td><td>UUIDv4</td><td>是</td><td>与请求一致</td></tr>
+<tr><td>state</td><td>accepted / busy</td><td>是</td><td>accepted 仅在平台原子 grant 后；busy 明确未 claim、未开始</td></tr>
+<tr><td>executionId</td><td>UUIDv4</td><td>accepted</td><td>原本地实例 ID</td></tr>
+<tr><td>retryAfterSeconds</td><td>integer</td><td>busy</td><td>1..60 秒，仅建议最短退避</td></tr>
+</tbody></table>
 <p><strong>accepted</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -126,7 +177,7 @@
   }
 }</code></pre>
 <p><strong>busy</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -137,29 +188,53 @@
   }
 }</code></pre>
 <p><strong>failure</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Dispatch is not granted.&quot;,
   &quot;data&quot;: null
 }</code></pre>
 <p><strong>业务执行规则。</strong> Text Worker 先在 PG 预占 global、text permit 与共享速率窗口后才发短 HTTP；provider 不必有本地一任务限制，只需确认已接收、真实能以受控 API key 执行。provider 创建一次性 executionId，按请求计算摘要，然后调用 D claim；只在明确得到 grant 后启动一次生成。先收到 claim 后收到 execute ACK、ACK 丢失或重复请求均不能重启计算。如果未取得 grant 不得执行，即使本地仍有 payload。明确 preclaim BUSY、授予窗口超时且 PG 证明未授权才能退回队列，保留同 requestId/输入/输出，下一次换 dispatchId；其它情况永远不能只凭短超时或 429 释放已授权 permit。短 ACK 非最终结果，也不等所有 LLM 请求完成。真实长期任务由 D callback 更新。</p>
-<h2 id="h225">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
-<table><thead><tr><th>ID</th><th>POST 路径</th><th>通道</th><th>作用</th></tr></thead><tbody><tr><td>4.2.1</td><td>/api/v1/job/text-create</td><td>C</td><td>文字任务入队</td></tr><tr><td>4.2.2</td><td>/api/v1/job/list</td><td>C</td><td>公共分页/筛选/统计</td></tr><tr><td>4.2.3</td><td>/api/v1/job/detail</td><td>C</td><td>公共详情</td></tr><tr><td>4.2.4</td><td>/api/v1/job/retry</td><td>C</td><td>原任务安全重试</td></tr><tr><td>4.2.5</td><td>/api/v1/job/preview</td><td>C</td><td>指定预览</td></tr><tr><td>4.2.6</td><td>/api/v1/job/decide</td><td>C</td><td>储存/废弃</td></tr><tr><td>4.2.7</td><td>/api/v1/job/callback</td><td>D</td><td>共享启动授权、执行状态和终态</td></tr></tbody></table>
-<h3 id="h237">4.2.1 · POST <code>/api/v1/job/text-create</code> · 建立文字生成任务</h3>
+<h3 id="h243">3.2.2 · POST <code>/api/v1/generation/prompt-check</code> · 描述品質檢查</h3>
+<p><strong>通道 B2 | application/json | 私网 Text2CAD Service | 不接浏览器。</strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>沿用平台提交的追踪識別；不可當作授權／唯一快取鍵</td></tr>
+<tr><td>prompt</td><td>string</td><td>是</td><td>与实际生成相同的规范 Unicode 原文，1..32000，禁止非法控制字符</td></tr>
+<tr><td>locale</td><td>string</td><td>否</td><td>平台18语系之一（默认 zh-TW），仅供建议语言，不改变品质判定</td></tr>
+</tbody></table>
+<pre class="language-json"><code>{&quot;requestId&quot;:&quot;45ba51f1-64f8-4c7d-a7db-ff5a271b2061&quot;,&quot;prompt&quot;:&quot;設計用於晶圓搬運的平行夾爪，兩指開合行程 30 mm。&quot;,&quot;locale&quot;:&quot;zh-TW&quot;}</code></pre>
+<p>HTTP 200，品质符合：</p>
+<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:true,&quot;feedback&quot;:[]}}</code></pre>
+<p>HTTP 200，品质需修改（正常结果，非错误）：</p>
+<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:false,&quot;feedback&quot;:[&quot;請補充夾持物件尺寸與安裝介面。&quot;]}}</code></pre>
+<p><code>passed=true</code> 必须 feedback 空数组；<code>passed=false</code> 必须1..5条1..512字符的纯文字、可操作建议，不提供分数或未经用户确认自动改写。请求／响应严格 JSON，无未知字段、重复键、非法 Unicode，响应≤64KiB。检查只分析模型描述，<strong>不启动 CAD 生成，不占用 Worker 的生成配额，不创建 PG Job</strong>。固定私网服务自行控制模型 API Key 的实际并发，检查服务的短期 I/O 独立有界。真实服务通常10–60秒，平台候选整体期限75秒；错误、畸形回应或逾时均失败关闭（503/504/429等真实 HTTP 错误或明确非零业务 code），不得假称通过。</p>
+<h2 id="h271">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
+<table><thead><tr><th>ID</th><th>POST 路径</th><th>通道</th><th>作用</th></tr></thead><tbody>
+<tr><td>4.2.1</td><td>/api/v1/job/text-create</td><td>C</td><td>单次提交：先检查描述，品质通过才入队</td></tr>
+<tr><td>4.2.2</td><td>/api/v1/job/list</td><td>C</td><td>公共分页/筛选/统计</td></tr>
+<tr><td>4.2.3</td><td>/api/v1/job/detail</td><td>C</td><td>公共详情</td></tr>
+<tr><td>4.2.4</td><td>/api/v1/job/retry</td><td>C</td><td>原任务安全重试</td></tr>
+<tr><td>4.2.5</td><td>/api/v1/job/preview</td><td>C</td><td>指定预览</td></tr>
+<tr><td>4.2.6</td><td>/api/v1/job/decide</td><td>C</td><td>储存/废弃</td></tr>
+<tr><td>4.2.7</td><td>/api/v1/job/callback</td><td>D</td><td>共享启动授权、执行状态和终态</td></tr>
+</tbody></table>
+<h3 id="h283">4.2.1 · POST <code>/api/v1/job/text-create</code> · 建立文字生成任务</h3>
 <p><strong>通道 C | application/json | Authorization: Bearer</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>同一用户请求重放保持 ID</td></tr><tr><td>name</td><td>string</td><td>是</td><td>1..128，trim/NFC，禁止路径分隔符、控制字元、系统 SINGLE-/ASSEMBLY- 前缀</td></tr><tr><td>prompt</td><td>string</td><td>是</td><td>trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位</td></tr><tr><td>options</td><td>TextOptions</td><td>否</td><td>仅允许 format=glb/urdf；缺省往 GLB；旧 options 为空可兼容，format 必须为字符串枚举，数组/对象等类型直接业务422</td></tr></tbody></table>
-<p><strong>请求示例</strong> </p>
-<pre><code>{
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>同一用户请求重放保持 ID</td></tr>
+<tr><td>name</td><td>string</td><td>是</td><td>1..128，trim/NFC，禁止路径分隔符、控制字元、系统 SINGLE-/ASSEMBLY- 前缀</td></tr>
+<tr><td>prompt</td><td>string</td><td>是</td><td>trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位</td></tr>
+<tr><td>locale</td><td>string</td><td>否</td><td>18语系之一，默认 zh-TW。新请求不接受 options/format，后端固定 URDF ZIP。旧已受理严格匹配指纹的重放保留兼容</td></tr>
+</tbody></table>
+<p><strong>请求示例</strong></p>
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;f1e565c5-6c45-4e7c-a88c-76794c8ac71d&quot;,
   &quot;name&quot;: &quot;Wafer Parallel Gripper&quot;,
   &quot;prompt&quot;: &quot;設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。&quot;,
-  &quot;options&quot;: {
-    &quot;format&quot;: &quot;urdf&quot;
-  }
+  &quot;locale&quot;: &quot;zh-TW&quot;
 }</code></pre>
-<p><strong>成功 data：JobResult：</strong> jobId 不透明 ID、attemptNo=1、phase=queued（精确同请求重放原稳定接受快照）。限流/排队只控制 dispatch，不因一时无执行配额丢弃已接受任务。</p>
+<p><strong>通过品质检查并建立任务，成功 data：JobResult（保持既有成功结构）：</strong> jobId 不透明 ID、attemptNo=1、phase=queued（精确同请求重放原稳定接受快照）。限流/排队只控制 dispatch，不因一时无执行配额丢弃已接受任务。</p>
 <p><strong>success</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -168,29 +243,42 @@
     &quot;phase&quot;: &quot;queued&quot;
   }
 }</code></pre>
+<p><strong>品质不足（code0 正常分支、不创建 Job）</strong></p>
+<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:false,&quot;feedback&quot;:[&quot;請補充夾爪的最大開口與夾持物件尺寸。&quot;]}}</code></pre>
 <p><strong>failure</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Enter a valid generation prompt.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<p><strong>业务规则。</strong> 真实验证队伍/角色及来源 admission_open，事务中创建 generation_jobs、job_execute_log、assets staging 并分配完整九键；无需先接触 MinIO、无需等待 Text2CAD。同一 scope actor requestId 按规范指纹返回原结果，冲突409；停新入口允许完全已持久的合法重放但不允许新建/重试。实际模型使用系统 SINGLE- 前缀。旧 V2.3 prompt/options 幂等指纹保持，不通过改变默认 <code>options</code> 编码破坏已存在重放。浏览器优先显式发送 format；实际 provider 请求的 options 必须与 PG 保存的不可变内容相符。保存的 prompt 不进日志、不进入 MinIO key，不直接执行。</p>
-<h3 id="h288">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
+<p><strong>业务规则。</strong> 先验证身份、队伍、canonical name/prompt 和既有 requestId 收据。严格匹配已受理请求即返回原 Job 收据（即使 checker 暂不可用）；冲突409，不重复检查或创建任务。新请求释放 PG 连接后异步调用 B2，判定不通过时只返回反馈，无 generation_jobs、job_execute_log、assets 记录；错误或逾时失败关闭。若同一并发重放已经成功创建任务，优先返还已持久收据。品质通过后重新验证当前身份/队伍和 source admission，使用既有锁、唯一请求指纹及单次事务创建固定 URDF ZIP job、attempt、staging asset，分配九键，原子防重复。新任务私有资料记录最小品质检查证明（服务端检查时间／原文摘要／策略），不新增 PG 表，Worker execute 仅投影规范 prompt/options，固定 options.format=urdf。旧已受理 GLB 与原指纹、旧失败重试保持语义，不默默转 URDF；新检查通过的同 job 不变 prompt 可安全重试。停止新入口允许合法已持久收据重放，不允许新建。模型名系统 SINGLE- 前缀；prompt 不入日志、MinIO key 或直接执行。</p>
+<p><strong>前端交互。</strong> 保留一颗「提交生成」按钮；移除格式选项，等待期间小機器人追逐 CAD 方块、显示真实 10–60 秒提示（无假百分比），15秒后温和提示；拒绝品质时保留原文本并就地显示反馈，修改后以新 requestId 提交；未修改且回應不确定以同 requestId 重试。成功必须校验真实 jobId/attemptNo/phase 才转跳；等待区支持18语系、移动端和减少动态效果，路由/关闭页预警未确认提交。前端 text-create 100秒单独期限，Gateway ≥90秒；不能以客户端长等待替代后端限时。</p>
+<h3 id="h340">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。</p>
 <p><strong>请求字段</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>page</code></td><td>integer</td><td>是</td><td>≥1；≤1000000</td></tr><tr><td><code>pageSize</code></td><td>9 / 18 / 36</td><td>是</td><td>见业务规则</td></tr><tr><td><code>keyword</code></td><td>string</td><td>条件/可选</td><td>按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128</td></tr><tr><td><code>sourceType</code></td><td>image / video / image_video / text</td><td>条件/可选</td><td>筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>条件/可选</td><td>见业务规则</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>page</code></td><td>integer</td><td>是</td><td>≥1；≤1000000</td></tr>
+<tr><td><code>pageSize</code></td><td>9 / 18 / 36</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>keyword</code></td><td>string</td><td>条件/可选</td><td>按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128</td></tr>
+<tr><td><code>sourceType</code></td><td>image / video / image_video / text</td><td>条件/可选</td><td>筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型</td></tr>
+<tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>条件/可选</td><td>见业务规则</td></tr>
+</tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;page&quot;: 1,
   &quot;pageSize&quot;: 9,
   &quot;keyword&quot;: &quot;Gripper&quot;,
   &quot;sourceType&quot;: &quot;text&quot;,
   &quot;phase&quot;: &quot;running&quot;
 }</code></pre>
-<p>**成功 data：<code>Jobs</code>**</p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>total</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>summary</code></td><td>PhaseSummary</td><td>是</td><td>见业务规则</td></tr><tr><td><code>items</code></td><td>JobSummary[]</td><td>是</td><td>项数≥0；项数≤36</td></tr></tbody></table>
-<pre><code>{
+<p><strong>成功 data：<code>Jobs</code></strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>total</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>summary</code></td><td>PhaseSummary</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>items</code></td><td>JobSummary[]</td><td>是</td><td>项数≥0；项数≤36</td></tr>
+</tbody></table>
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -236,23 +324,40 @@
   }
 }</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 422,
   &quot;message&quot;: &quot;Unsupported page size.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<h3 id="h385">4.2.3 · POST <code>/api/v1/job/detail</code> · 公共任务详情</h3>
+<h3 id="h437">4.2.3 · POST <code>/api/v1/job/detail</code> · 公共任务详情</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>读取最新执行与资产决定；不直接调用 AI、不启动任务。失败返回 code=0、phase=failed、errorCode/errorMessage；canRetry 由后台依当前权利、权威终态、输入有效且无活动 attempt 判断，列表与详情的提示来自同一 PG 状态和输入有效期快照，不对每行做外部 HEAD。真正 retry 时再次锁定验证输入存在/完整、上游终止和权限；Text 输入为已持久 PG prompt/options，不读取媒体对象或要求 inputExpiresAt。</p>
 <p><strong>请求字段</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+</tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;jobId&quot;: &quot;J001&quot;
 }</code></pre>
-<p>**成功 data：<code>JobDetail</code>**</p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr><tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；文字创建见本文件4.2.1</td></tr><tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr><tr><td><code>errorMessage</code></td><td>string</td><td>条件/可选</td><td>面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512</td></tr><tr><td><code>inputExpiresAt</code></td><td>string (date-time)</td><td>条件/可选</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>当前授权且已验证的可读视角；非 pending_review/saved 一律为空；saved 后资产软删除也为空；可读历史资产固定六项，新 V2.4 image/video/text 固定七项（front/back/left/right/top/bottom/iso），不能返回部分视角。JobSummary 与 JobDetail 均必填，列表仅使用 PG 中已核验的 manifest，不对每行访问 MinIO</td></tr></tbody></table>
-<pre><code>{
+<p><strong>成功 data：<code>JobDetail</code></strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr>
+<tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr>
+<tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；文字创建见本文件4.2.1</td></tr>
+<tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr>
+<tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr>
+<tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr>
+<tr><td><code>errorMessage</code></td><td>string</td><td>条件/可选</td><td>面向用户的简洁英文文案，无堆栈、凭证；长度≥1；长度≤512</td></tr>
+<tr><td><code>inputExpiresAt</code></td><td>string (date-time)</td><td>条件/可选</td><td>UTC RFC 3339，Z 结尾</td></tr>
+<tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>当前授权且已验证的可读视角；非 pending_review/saved 一律为空；saved 后资产软删除也为空；可读历史资产固定六项，新 V2.4 image/video/text 固定七项（front/back/left/right/top/bottom/iso），不能返回部分视角。JobSummary 与 JobDetail 均必填，列表仅使用 PG 中已核验的 manifest，不对每行访问 MinIO</td></tr>
+</tbody></table>
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -271,25 +376,35 @@
   }
 }</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 404,
   &quot;message&quot;: &quot;Job not found.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<h3 id="h458">4.2.4 · POST <code>/api/v1/job/retry</code> · 原任务安全重试</h3>
+<h3 id="h510">4.2.4 · POST <code>/api/v1/job/retry</code> · 原任务安全重试</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>只允许 canRetry 且 attemptNo 匹配的 confirmed failed，锁 job + active attempt，返回同 jobId、新 attemptNo 及新输出 asset/key；重复同 requestId 返回持久化的原执行号和原 acceptance（即使其后已开启更新的 attempt）；前端若收到小于已见 attemptNo 的响应必须忽略旧状态并刷新详情。上游未终止或 unknown 不自动开放重试。交付失败优先让 provider 在 delivering 内补交，不重新占用 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。</p>
 <p><strong>请求字段</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>expectedAttemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr>
+<tr><td><code>expectedAttemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr>
+</tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;expectedAttemptNo&quot;: 1
 }</code></pre>
-<p>**成功 data：<code>JobResult</code>**</p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr></tbody></table>
-<pre><code>{
+<p><strong>成功 data：<code>JobResult</code></strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr>
+<tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr>
+</tbody></table>
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -299,45 +414,59 @@
   }
 }</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 410,
   &quot;message&quot;: &quot;Generation input expired.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<h3 id="h517">4.2.5 · POST <code>/api/v1/job/preview</code> · 读取指定执行版本的单张预览</h3>
+<h3 id="h569">4.2.5 · POST <code>/api/v1/job/preview</code> · 读取指定执行版本的单张预览</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>仅当前 attempt、已验完整的 pending_review/saved、未软删除资产，由同队或授权管理员读取；读取开始时固定当前 PG manifest＋资产 revision 与 attempt，私有桶读取完成后，再次核对授权、同 revision/manifest、状态和未软删除，任一变化拒绝（HTTP 200 code=409 或不可见 404），前端刷新并重新请求。不得从旧 manifest 返回已替换字节。新 V2.4 image/video/text attempt 必须七视角齐全；V2.3 历史仅六视角的资产不伪造 iso，读取不存在的 iso 返回 code404 / Preview view not available.。读取授权线性化点为最终核验；不能承诺撤销已发出的 bytes。成功 HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON 业务错误。浏览器 POST Blob，Content-Type 分流，及时 revoke。</p>
 <p><strong>请求字段</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr><tr><td><code>view</code></td><td>front / back / left / right / top / bottom / iso</td><td>是</td><td>六个正交视角 + 一个等角视角</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr>
+<tr><td><code>view</code></td><td>front / back / left / right / top / bottom / iso</td><td>是</td><td>六个正交视角 + 一个等角视角</td></tr>
+</tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;attemptNo&quot;: 2,
   &quot;view&quot;: &quot;iso&quot;
 }</code></pre>
 <p><strong>成功返回</strong>：HTTP 200，Content-Type: image/png，Cache-Control: private, no-store，Body 为完整 PNG（无 JSON 包装）。</p>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Preview not ready or attempt changed.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<h3 id="h556">4.2.6 · POST <code>/api/v1/job/decide</code> · 保存或废弃指定执行</h3>
+<h3 id="h608">4.2.6 · POST <code>/api/v1/job/decide</code> · 保存或废弃指定执行</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>仅当前 pending_review；同一事务锁 job/asset，持久记录决定的 actor、requestId、规范化摘要和稳定响应；save 可传名称后缀，省略沿用任务名；系统统一 SINGLE-，不搬文件不造版本。discard 禁止 name，仅标记不可见。不允许并发 save/discard 双赢；同 requestId+同 payload 重放原决定快照（assetId、state、当时决定的名称），即使后续资产改名或软删；只有原决定的同 actor、同 workspace、同 requestId 且同 payload 可重放快照。决定已完成后不同 requestId 一律业务409（包括相同动作），UI 刷新；同 requestId 但 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。</p>
 <p><strong>请求字段</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr><tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr><tr><td><code>action</code></td><td>save / discard</td><td>是</td><td>见业务规则</td></tr><tr><td><code>name</code></td><td>string</td><td>条件/可选</td><td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥1；≤2147483647</td></tr>
+<tr><td><code>requestId</code></td><td>string (uuid)</td><td>是</td><td>调用方幂等 UUIDv4；重发同一操作保持不变</td></tr>
+<tr><td><code>action</code></td><td>save / discard</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>条件/可选</td><td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td></tr>
+</tbody></table>
 <p><strong>请求示例</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;jobId&quot;: &quot;J001&quot;,
   &quot;attemptNo&quot;: 2,
   &quot;requestId&quot;: &quot;e1d63076-5221-435e-8d44-883340712345&quot;,
   &quot;action&quot;: &quot;save&quot;,
   &quot;name&quot;: &quot;Wafer Gripper&quot;
 }</code></pre>
-<p>**成功 data：<code>AssetDecision</code>**</p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>assetId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>state</code></td><td>saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr></tbody></table>
-<pre><code>{
+<p><strong>成功 data：<code>AssetDecision</code></strong></p>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>assetId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>state</code></td><td>saved / discarded</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr>
+</tbody></table>
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -347,17 +476,27 @@
   }
 }</code></pre>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Asset already decided.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<h3 id="h617">4.2.7 · POST <code>/api/v1/job/callback</code> · 公共内部启动授权及执行结果回调</h3>
+<h3 id="h669">4.2.7 · POST <code>/api/v1/job/callback</code> · 公共内部启动授权及执行结果回调</h3>
 <p><strong>通道 D | application/json | 可信 Text workload → Workshop API</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束</th></tr></thead><tbody><tr><td>requestId</td><td>UUIDv4</td><td>全部</td><td>稳定 attempt ID</td></tr><tr><td>dispatchId</td><td>UUIDv4</td><td>全部</td><td>当前分发 epoch</td></tr><tr><td>executionId</td><td>UUIDv4</td><td>全部</td><td>provider 当前执行实例 ID</td></tr><tr><td>event</td><td>claim/running/delivering/succeeded/failed</td><td>全部</td><td>严格按允许状态迁移</td></tr><tr><td>requestSha256</td><td>string</td><td>claim</td><td>已规范的四字段不可变输入摘要</td></tr><tr><td>progress</td><td>number</td><td>可选 running</td><td>0..1，唯一可选快照，不是进度流</td></tr><tr><td>files</td><td>Artifact[8]</td><td>succeeded</td><td>一 GLB 或 URDF ZIP + 七 PNG，exact allocated keys；无 receipt</td></tr><tr><td>errorCode</td><td>string</td><td>failed</td><td>稳定英文机器码</td></tr><tr><td>errorMessage</td><td>string</td><td>failed</td><td>英文用户提示，1..512，无堆栈、密钥</td></tr></tbody></table>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束</th></tr></thead><tbody>
+<tr><td>requestId</td><td>UUIDv4</td><td>全部</td><td>稳定 attempt ID</td></tr>
+<tr><td>dispatchId</td><td>UUIDv4</td><td>全部</td><td>当前分发 epoch</td></tr>
+<tr><td>executionId</td><td>UUIDv4</td><td>全部</td><td>provider 当前执行实例 ID</td></tr>
+<tr><td>event</td><td>claim/running/delivering/succeeded/failed</td><td>全部</td><td>严格按允许状态迁移</td></tr>
+<tr><td>requestSha256</td><td>string</td><td>claim</td><td>已规范的四字段不可变输入摘要</td></tr>
+<tr><td>progress</td><td>number</td><td>可选 running</td><td>0..1，唯一可选快照，不是进度流</td></tr>
+<tr><td>files</td><td>Artifact[8]</td><td>succeeded</td><td>一 GLB 或 URDF ZIP + 七 PNG，exact allocated keys；无 receipt</td></tr>
+<tr><td>errorCode</td><td>string</td><td>failed</td><td>稳定英文机器码</td></tr>
+<tr><td>errorMessage</td><td>string</td><td>failed</td><td>英文用户提示，1..512，无堆栈、密钥</td></tr>
+</tbody></table>
 <p><strong>事件示例（输入/输出示例仅为结构校验，并非实测生成文件）</strong></p>
 <p><strong>claim</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
@@ -365,14 +504,14 @@
   &quot;requestSha256&quot;: &quot;a98b4a46f28778b726f5be21541458dd5d1ed9c44977df47e06b340a7bbcdfbd&quot;
 }</code></pre>
 <p><strong>delivering</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
   &quot;event&quot;: &quot;delivering&quot;
 }</code></pre>
 <p><strong>succeeded</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
@@ -429,7 +568,7 @@
   ]
 }</code></pre>
 <p><strong>failed</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;requestId&quot;: &quot;3f837f9a-de59-460d-a899-f66be787b366&quot;,
   &quot;dispatchId&quot;: &quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;,
   &quot;executionId&quot;: &quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;,
@@ -439,7 +578,7 @@
 }</code></pre>
 <p><strong>成功/失败 ACK</strong></p>
 <p><strong>grant</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -451,7 +590,7 @@
   }
 }</code></pre>
 <p><strong>ack</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
@@ -464,30 +603,71 @@
   }
 }</code></pre>
 <p><strong>failure</strong></p>
-<pre><code>{
+<pre class="language-json"><code>{
   &quot;code&quot;: 409,
   &quot;message&quot;: &quot;Dispatch is no longer eligible for execution.&quot;,
   &quot;data&quot;: null
 }</code></pre>
 <p><strong>最小必要的正确性机制。</strong> 所有来源共用一个 D 路由、一次原子 claim 和记账事务；无需新的 callback event 表。实际可信来源和 PG sourceType 匹配；单纯传对 UUID/摘要无法代替身份。不接受一 Text workload 对 image/video 任务的 claim 或 terminal；receipt recovery 同样按已分配对应来源键核验。</p>
-<ol><li>claim 仅当前未撤销 epoch、发送记录、摘要一致，首次需在 grant deadline 内；同活跃已授权且未释放实例完全相同重送可在原 deadline 后重放 grant；其它 409/禁止开跑。已授权计算未知，不得自动换 ID 或重新分发。</li><li>running 至多一个可选进度快照。delivering 只在真正结束计算且释放 provider 对应的生成资源后发送；如果还在使用 key、tool 或生成处理，不提前释放。真实 stop 可使 PG permit 一次释放，但用户仍看到 running 直至交付完成验收。</li><li>terminal 严格 wire schema 不合法→422/no release；身份与结构合法且当前执行真实停止→事务保存真实终态、release once、安排 verify 后立即 ACK。语义错误（例如分配键/角色不匹配、重复 key 不同元数据、实际 hash/MIME/模型内容不符）不能发布，进入 DELIVERY_INVALID；对任何未经分配的 key 不发 HEAD/GET。终态 callback ACK 仅说明状态已提交，不是八对象验收完成。</li><li>重送按 id+event+规范摘要（文件按 key 加规范内容 tie-breaker 排序），完全相同返回原持久 ACK。只允许同授权实例的迟到 running/delivering applied=false，不倒退状态。矛盾 terminal、不同 executionId 或旧 attempt 409；claim 不可在 terminal/delivering 后返回 grant。</li><li>transport、429/503 的同事件重送采用 5/10/20/40/60 秒+jitter；永久404/409/403停止重试并告警；422只修复可安全修复的原请求，确知已停止且无矛盾 receipt/既存 terminal 时可真实 failed/DELIVERY_INVALID，绝不新建 executionId。持久 terminal receipt 后可停止直接重送，由平台异常核对；否则只要上游活着持续有界退避直到有效终态，失败告警，不因计时虚报释放。</li></ol>
-<h2 id="h783">5. 嵌套数据结构及验证边界</h2>
-<h3 id="h784">TextOptions</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td>format</td><td>glb / urdf</td><td>否</td><td>缺省 glb；urdf 实际最终文件为标准 ZIP，不能当作单体 GLB 交付</td></tr></tbody></table>
-<h3 id="h789">TextInput</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td>prompt</td><td>string</td><td>是</td><td>PG 保存的规范原文，长度1..32000</td></tr><tr><td>options</td><td>TextOptions</td><td>是</td><td>无指定时允许空对象；不要私自扩展未知字段</td></tr></tbody></table>
-<h3 id="h795">Output / OutputViews</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td>bucket</td><td>string</td><td>是</td><td>私有 bucket，长度3..63</td></tr><tr><td>modelKey</td><td>string</td><td>是</td><td>分配的 GLB/ZIP 完整键，长度1..1024</td></tr><tr><td>views</td><td>OutputViews</td><td>是</td><td>front/back/left/right/top/bottom/iso，全部是指定完整键，互不相同</td></tr><tr><td>receiptKey</td><td>string</td><td>是</td><td>attempt 专属私有终态回执完整键，独立于模型/视图</td></tr></tbody></table>
-<h3 id="h802">Artifact</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td>key</td><td>string</td><td>是</td><td>分配对象键，非 URL，长度1..1024</td></tr><tr><td>bytes</td><td>integer</td><td>是</td><td>1..32MiB；PNG ≤8MiB</td></tr><tr><td>sha256</td><td>string</td><td>是</td><td>小写十六进制64</td></tr><tr><td>contentType</td><td>enum</td><td>是</td><td>model/gltf-binary / application/zip / image/png</td></tr></tbody></table>
+<p>1. claim 仅当前未撤销 epoch、发送记录、摘要一致，首次需在 grant deadline 内；同活跃已授权且未释放实例完全相同重送可在原 deadline 后重放 grant；其它 409/禁止开跑。已授权计算未知，不得自动换 ID 或重新分发。</p>
+<p>2. running 至多一个可选进度快照。delivering 只在真正结束计算且释放 provider 对应的生成资源后发送；如果还在使用 key、tool 或生成处理，不提前释放。真实 stop 可使 PG permit 一次释放，但用户仍看到 running 直至交付完成验收。</p>
+<p>3. terminal 严格 wire schema 不合法→422/no release；身份与结构合法且当前执行真实停止→事务保存真实终态、release once、安排 verify 后立即 ACK。语义错误（例如分配键/角色不匹配、重复 key 不同元数据、实际 hash/MIME/模型内容不符）不能发布，进入 DELIVERY_INVALID；对任何未经分配的 key 不发 HEAD/GET。终态 callback ACK 仅说明状态已提交，不是八对象验收完成。</p>
+<p>4. 重送按 id+event+规范摘要（文件按 key 加规范内容 tie-breaker 排序），完全相同返回原持久 ACK。只允许同授权实例的迟到 running/delivering applied=false，不倒退状态。矛盾 terminal、不同 executionId 或旧 attempt 409；claim 不可在 terminal/delivering 后返回 grant。</p>
+<p>5. transport、429/503 的同事件重送采用 5/10/20/40/60 秒+jitter；永久404/409/403停止重试并告警；422只修复可安全修复的原请求，确知已停止且无矛盾 receipt/既存 terminal 时可真实 failed/DELIVERY_INVALID，绝不新建 executionId。持久 terminal receipt 后可停止直接重送，由平台异常核对；否则只要上游活着持续有界退避直到有效终态，失败告警，不因计时虚报释放。</p>
+<h2 id="h835">5. 嵌套数据结构及验证边界</h2>
+<h3 id="h836">TextOptions</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>format</td><td>glb / urdf</td><td>否（历史）</td><td>新任务后端固定传 urdf，实际为标准 ZIP；glb 或缺省旧值只为已受理历史任务相容</td></tr>
+</tbody></table>
+<h3 id="h841">TextInput</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>prompt</td><td>string</td><td>是</td><td>PG 保存的规范原文，长度1..32000</td></tr>
+<tr><td>options</td><td>TextOptions</td><td>是</td><td>新任务固定 {"format":"urdf"}；历史任务保留原受理规范 payload，不添加私有品质记录到上游 input</td></tr>
+</tbody></table>
+<h3 id="h847">Output / OutputViews</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>bucket</td><td>string</td><td>是</td><td>私有 bucket，长度3..63</td></tr>
+<tr><td>modelKey</td><td>string</td><td>是</td><td>分配的 GLB/ZIP 完整键，长度1..1024</td></tr>
+<tr><td>views</td><td>OutputViews</td><td>是</td><td>front/back/left/right/top/bottom/iso，全部是指定完整键，互不相同</td></tr>
+<tr><td>receiptKey</td><td>string</td><td>是</td><td>attempt 专属私有终态回执完整键，独立于模型/视图</td></tr>
+</tbody></table>
+<h3 id="h854">Artifact</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td>key</td><td>string</td><td>是</td><td>分配对象键，非 URL，长度1..1024</td></tr>
+<tr><td>bytes</td><td>integer</td><td>是</td><td>1..32MiB；PNG ≤8MiB</td></tr>
+<tr><td>sha256</td><td>string</td><td>是</td><td>小写十六进制64</td></tr>
+<tr><td>contentType</td><td>enum</td><td>是</td><td>model/gltf-binary / application/zip / image/png</td></tr>
+</tbody></table>
 <p>回调规范要求恰好一个 model MIME（GLB 和 ZIP 二选一）以及7张 PNG，共8项。Text 真实 allocated format 与实际 MIME 一致才是语义验收；Image 来源 callback 继续严格使用 Image schema，ZIP 是来源级 wire-invalid，422且不释放；Text 允许 GLB/ZIP 二选一，若实际 allocated 格式不匹配则是已真实停止的语义交付失败，释放后 DELIVERY_INVALID。内部 receipt 对账函数同样必须由该来源的 Worker 传入可信来源，不绕过来源校验。</p>
-<h3 id="h812">JobSummary</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr><tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr><tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr><tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr><tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；文字创建见本文件4.2.1</td></tr><tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr><tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr><tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr><tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>与 JobDetail 相同：固定顺序、仅已核验的 6/7 视图或不可读时空数组</td></tr></tbody></table>
-<h3 id="h829">PhaseSummary</h3>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody><tr><td><code>uploading</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>upload_failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>queued</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>running</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>pending_review</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>saved</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr><tr><td><code>discarded</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr></tbody></table>
-<h2 id="h843">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
-<h3 id="h845">6.1 部署与并发配置</h3>
-<figure class="diagram"><svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 1200 510" font-family="Arial,Microsoft YaHei,sans-serif"><defs><marker id="txarch" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L7 3 Z" fill="#375e8a"/></marker><filter id="txarchs"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#163555" flood-opacity=".14"/></filter></defs><line x1="172" y1="77" x2="212" y2="77" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="192" y="70" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">POST</text><line x1="297" y1="104" x2="307" y2="225" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="302" y="157.5" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">jobs / states</text><line x1="465" y1="253" x2="402" y2="253" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="433.5" y="246" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">atomic permits</text><line x1="465" y1="378" x2="402" y2="253" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="433.5" y="308.5" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">shared limits</text><line x1="640" y1="253" x2="695" y2="253" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="667.5" y="246" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">execute POST</text><line x1="875" y1="253" x2="925" y2="203" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><line x1="875" y1="253" x2="925" y2="318" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><line x1="1020" y1="231" x2="1020" y2="400" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="1020" y="308.5" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">API quota</text><line x1="1020" y1="346" x2="1020" y2="400" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><line x1="925" y1="428" x2="875" y2="428" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><line x1="925" y1="203" x2="885" y2="78" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="905" y="133.5" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">8 files + receipt</text><line x1="1020" y1="290" x2="790" y2="106" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><line x1="382" y1="77" x2="695" y2="78" stroke="#375e8a" stroke-width="1.7"  marker-end="url(#txarch)"/><text x="538.5" y="70.5" text-anchor="middle" font-size="12" fill="#183654" paint-order="stroke" stroke="#f8fbff" stroke-width="4">verify / read</text><path d="M 1020 175 V 12 H 297 V 50" fill="none" stroke="#375e8a" stroke-width="1.7" marker-end="url(#txarch)"/><text x="655" y="25" font-size="12" text-anchor="middle" fill="#183654">trusted asynchronous callback · source bound</text><rect x="28" y="50" width="144" height="54" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="100" y="81" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Browser</text><rect x="212" y="50" width="170" height="54" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txarchs)"/><text x="297" y="81" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Workshop API</text><rect x="212" y="225" width="190" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="307" y="257" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">PG · 9 tables</text><rect x="465" y="225" width="175" height="56" rx="9" fill="#1e4c7c" stroke="#92afd0" filter="url(#txarchs)"/><text x="552.5" y="257" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">Text Workers (N)</text><rect x="465" y="350" width="175" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="552.5" y="382" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Image Workers (M)</text><rect x="695" y="225" width="180" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="785" y="257" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Text2CAD Service</text><rect x="925" y="175" width="190" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="1020" y="207" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Text Pod A · N jobs</text><rect x="925" y="290" width="190" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="1020" y="322" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Text Pod B · N jobs</text><rect x="925" y="400" width="190" height="56" rx="9" fill="#dff4f0" stroke="#92afd0" filter="url(#txarchs)"/><text x="1020" y="432" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Shared key quota</text><rect x="695" y="400" width="180" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="785" y="432" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">LLM API + tools</text><rect x="695" y="50" width="190" height="56" rx="9" fill="#eaf2fc" stroke="#92afd0" filter="url(#txarchs)"/><text x="790" y="82" text-anchor="middle" font-size="14" font-weight="bold" fill="#183654">Private MinIO</text></svg><details><summary>Mermaid 原始码（可编辑）</summary><pre class="mermaid-source">flowchart LR
+<h3 id="h864">JobSummary</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>jobId</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>attemptNo</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>phase</code></td><td>uploading / upload_failed / queued / running / pending_review / failed / saved / discarded</td><td>是</td><td>见业务规则</td></tr>
+<tr><td><code>progress</code></td><td>number</td><td>条件/可选</td><td>仅真实可知的进度；未知省略；≥0；≤1</td></tr>
+<tr><td><code>errorCode</code></td><td>string</td><td>条件/可选</td><td>稳定英文机器错误码；长度≥1；长度≤64</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>是</td><td>模型显示名称，系统加 SINGLE- 前缀（生成单体）；长度≥8；长度≤135</td></tr>
+<tr><td><code>sourceType</code></td><td>image / video / text</td><td>是</td><td>公共任务实际来源；文字创建见本文件4.2.1</td></tr>
+<tr><td><code>createdBy</code></td><td>string</td><td>是</td><td>不透明 ID，区分大小写；长度≥1；长度≤128</td></tr>
+<tr><td><code>createdAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr>
+<tr><td><code>updatedAt</code></td><td>string (date-time)</td><td>是</td><td>UTC RFC 3339，Z 结尾</td></tr>
+<tr><td><code>canRetry</code></td><td>boolean</td><td>是</td><td>后端给出的当前可重试操作权限与条件</td></tr>
+<tr><td><code>availableViews</code></td><td>View[]</td><td>是</td><td>与 JobDetail 相同：固定顺序、仅已核验的 6/7 视图或不可读时空数组</td></tr>
+</tbody></table>
+<h3 id="h881">PhaseSummary</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>约束与说明</th></tr></thead><tbody>
+<tr><td><code>uploading</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>upload_failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>queued</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>running</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>pending_review</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>failed</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>saved</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+<tr><td><code>discarded</code></td><td>integer</td><td>是</td><td>≥0；≤2147483647</td></tr>
+</tbody></table>
+<h2 id="h895">6. 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
+<h3 id="h897">6.1 部署与并发配置</h3>
+<pre class="language-mermaid"><code>flowchart LR
     B[Browser] --&gt; P[Workshop API]
     P &lt;--&gt; DB[(PG jobs / attempt / job_runtime_config)]
     W[Text Worker N replicas] &lt;--&gt; DB
@@ -502,24 +682,81 @@
     T2 --&gt; MIO
     T --&gt;|trusted callback D| P
     T2 --&gt;|trusted callback D| P
-    P &lt;--&gt; MIO</pre></details></figure>
-<table><thead><tr><th>PG scope</th><th>语义</th><th>初始建议/限制</th></tr></thead><tbody><tr><td>global.max_active</td><td>全平台实际未释放生成名额安全上界</td><td>按两类服务能力及 PG 资源共同配置</td></tr><tr><td>text.max_active</td><td>Text2CAD 所有正在生成的任务总数</td><td>初值2供联调，实测 key 容量后热调；不依赖 Text Pod数量</td></tr><tr><td>global/text.max_starts &amp; window_seconds</td><td>统一 PG 持久分发频率防风暴</td><td>初始2/60s，可配置；预占包括失败前 BUSY</td></tr><tr><td>worker_max_active</td><td>Image 兼容已有 Worker 上限；Text callback 不以它作为 provider 业务容量（legacy Text 保持兼容旧限制直到切换）</td><td>Text Worker HTTP I/O 有界技术 semaphore，不长期占用连接，不绑定 Pod</td></tr><tr><td>execute_deadline/grant_window</td><td>短分发&amp;授权</td><td>15/45s，前者&lt;后者</td></tr><tr><td>reconcile_after/interval</td><td>已授权无终态的异常对账</td><td>900/60s，告警并保持未知名额</td></tr><tr><td>admission_open, provider_protocol</td><td>新建/重试闸门及明确版本</td><td>text 独立配置，默认 receipt_v23，联合联调后切 callback_v24</td></tr></tbody></table>
+    P &lt;--&gt; MIO</code></pre>
+<table><thead><tr><th>PG scope</th><th>语义</th><th>初始建议/限制</th></tr></thead><tbody>
+<tr><td>global.max_active</td><td>全平台实际未释放生成名额安全上界</td><td>按两类服务能力及 PG 资源共同配置</td></tr>
+<tr><td>text.max_active</td><td>Text2CAD 所有正在生成的任务总数</td><td>初值2供联调，实测 key 容量后热调；不依赖 Text Pod数量</td></tr>
+<tr><td>global/text.max_starts &amp; window_seconds</td><td>统一 PG 持久分发频率防风暴</td><td>初始2/60s，可配置；预占包括失败前 BUSY</td></tr>
+<tr><td>worker_max_active</td><td>Image 兼容已有 Worker 上限；Text callback 不以它作为 provider 业务容量（legacy Text 保持兼容旧限制直到切换）</td><td>Text Worker HTTP I/O 有界技术 semaphore，不长期占用连接，不绑定 Pod</td></tr>
+<tr><td>execute_deadline/grant_window</td><td>短分发&amp;授权</td><td>15/45s，前者&lt;后者</td></tr>
+<tr><td>reconcile_after/interval</td><td>已授权无终态的异常对账</td><td>900/60s，告警并保持未知名额</td></tr>
+<tr><td>admission_open, provider_protocol</td><td>新建/重试闸门及明确版本</td><td>text 独立配置，默认 receipt_v23，联合联调后切 callback_v24</td></tr>
+</tbody></table>
 <p>用户下修总量时不终止在途任务，不超发新任务；提升不代表 provider key 能力提升，必须经其验证。按 PG 当前时刻、同 global/source 锁计量并共享持久滚动窗口，即使 Image 与 Text 暂时不同协议也不分开统计。窗口扩大持久暂停并完整观察，否则不能恢复已删除的历史。已知 429/busy 只有在<strong>未 grant</strong>时才可以释放预占并退回；若 claim 已成功后 LLM 429，由 provider 内部有界退避/降载、真正停止后权威 failed，不重复调用生成。Image2CAD 的 per-Pod slot=1 不适用于 Text2CAD，不依据 worker 个数推断 API key 容量。</p>
-<h3 id="h877">6.2 PG 设计：继续9张 domain 表</h3>
-<table><thead><tr><th>表</th><th>本次必要变化</th></tr></thead><tbody><tr><td>generation_jobs</td><td>既有 source_type=text、input_payload、workspace/actor/幂等保持；不用新增 prompt 表</td></tr><tr><td>job_execute_log</td><td>复用 V2.4 dispatch_id/deadline、execution_id/claimed_at、callback_state/history、receipt_key、lease/fence、admitted/released</td></tr><tr><td>job_runtime_config</td><td>复用 global/text 行、限额/窗口/回收配置；扩展 Image-only CHECK，使 text 可配置 provider_protocol 和 admission_open；不新增字段或表；text callback 已授权 compute 只用 global+source caps</td></tr><tr><td>assets</td><td>既有 format=glb/zip，staging 与 pending_review/saved/discarded，六/七视图 manifest 兼容；Text V2.4 分配七图</td></tr><tr><td>其余五表</td><td>保持，不重构 unrelated 业务</td></tr></tbody></table>
+<h3 id="h929">6.2 PG 设计：继续9张 domain 表</h3>
+<table><thead><tr><th>表</th><th>本次必要变化</th></tr></thead><tbody>
+<tr><td>generation_jobs</td><td>既有 source_type=text、input_payload、workspace/actor/幂等保持；不用新增 prompt 表</td></tr>
+<tr><td>job_execute_log</td><td>复用 V2.4 dispatch_id/deadline、execution_id/claimed_at、callback_state/history、receipt_key、lease/fence、admitted/released</td></tr>
+<tr><td>job_runtime_config</td><td>复用 global/text 行、限额/窗口/回收配置；扩展 Image-only CHECK，使 text 可配置 provider_protocol 和 admission_open；不新增字段或表；text callback 已授权 compute 只用 global+source caps</td></tr>
+<tr><td>assets</td><td>既有 format=glb/zip，staging 与 pending_review/saved/discarded，六/七视图 manifest 兼容；Text V2.4 分配七图</td></tr>
+<tr><td>其余五表</td><td>保持，不重构 unrelated 业务</td></tr>
+</tbody></table>
 <p>不会重复建立 dispatch 表或 execution log 表，不用 Redis 当作权威。事务固定 global config → 目标 source config → job → current attempt → asset（只读取必要键）。旧 Text 内部 legacy provider 继续使用统一窗口/配置 gate；Text create 在 global→text config 锁下检查新建闸门，retry 先读取实际来源再锁该来源 config、锁 job 后重新确认来源及权限；已持久精确重放不受 gate，新的 INSERT 严格受 gate。Text Worker 检查 PG text.provider_protocol，不读取 Image protocol 作为自己的模式，只有确认切换后新增 Text V2.4 callback attempts；新 callback router 按可信来源识别，PG 再核对真实 task source，实例不得自报绕过。</p>
 <p>幂等：browser create/ retry 原请求与稳定响应；dispatch revive/revoke CAS；claim 同实例重放；callback 事件 ledger 原子提交；终态与资产验收分离；已授权 unknown 或 receipt 缺失不能当作失败/释放。Worker lease 仅允许恢复执行记录处理，不能终止 provider 实际计算。过期<strong>未授权</strong> epoch 有界接管后撤销、重排不增加正式 attemptNo。既有后台清理不得触碰未知执行或活动依赖；Text prompt 在 PG，failed callback 不设媒体 input_expires_at，JobDetail 不返回 inputExpiresAt，Text phase 不可能是 uploading/upload_failed，不误删为视频文件。</p>
-<h3 id="h890">6.3 Workshop Worker / Backend 异常</h3>
-<table><thead><tr><th>情景</th><th>正确处理</th></tr></thead><tbody><tr><td>Text/global 配额不足</td><td>不调用 provider，短 jitter 空闲轮询；释放后主动竞争</td></tr><tr><td>明确未受理 busy（包括 key 暂无容量）</td><td>未授权 CAS 退回 queued，同 requestId/新 dispatchId；有界退避；窗口计数保留</td></tr><tr><td>API key 请求 429/耗尽</td><td>provider 内部处理/真实失败后 callback，已授权则 Workshop 不重复派发</td></tr><tr><td>ACK 丢失</td><td>PG grant 权威：未授权过窗口撤销，已授权保留</td></tr><tr><td>进程 crash、callback 失联</td><td>对账精确 receiptKey；存在有效标记走同一事务；缺失/损坏 unknown；禁止推断失败</td></tr><tr><td>真实 failed</td><td>停止 provider 全部实际生成与未来写入、一次释放；保留 PG 输入，用户可明确重试</td></tr><tr><td>文件验证失败</td><td>真实终态 permit 已释放；DELIVERY_INVALID，不发布，按安全条件后清理</td></tr><tr><td>拒绝跨 source 或 stale</td><td>可信来源 PG binding 拒绝；错误告警，不影响当前 attempt</td></tr><tr><td>人工恢复</td><td>受限审计 runbook/CLI，receipt 优先，独立证明特定执行永不恢复计算/写入，操作留痕、同事务 CAS</td></tr></tbody></table>
-<h3 id="h903">6.4 Text2CAD 同事实现清单</h3>
-<ul><li>提供约定私网 POST /api/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。</li><li>未授权不调用模型/API key/执行工具；claim 前如确定受理不了返回明确 busy，取得授权后持久事件与真实停止证据。多个重复候选仅一个执行获得原子许可；任何旧 epoch 都不能启动。</li><li>以 actual received payload 计算 checksum，遵循重复请求语义；SDK/LLM API-key 密钥由 provider 秘密配置和轮换，Workshop 不接触。</li><li>真实生成 GLB 或标准 URDF ZIP（按格式）、完成尺寸/mesh/默认关节姿态检查，七视图真实渲染，不把生成过程调用平台 Render Service。严格按已分配 keys 条件创建，成功 receipt 后 callback；failed 在物理停止之后。</li><li>安全运行生成过程：工具/脚本权限最小、限制资源及执行时间、禁止任意网络/主机读写；用户 prompt 不可越权。真实 provider 生成质量、并发、故障以及安全配置均是联合验收内容。</li><li>无需共享 provider PG 或新队列表。provider 可以按自身能力选择现有持久执行系统；即便 provider 重启也不能用旧 executionId 重新执行已授予任务，必须依约定终态恢复或人工对账。</li></ul>
-<h3 id="h911">6.5 可观测性及容量验收</h3>
-<table><thead><tr><th>Workshop</th><th>Text Provider</th></tr></thead><tbody><tr><td>global/text active/queued/unknown/delivering/verify</td><td>API key 容量及实际在途请求、调用 429/timeout</td></tr><tr><td>窗口计数、BUSY/claim/terminal、HTTP延迟</td><td>生成耗时、工具执行/沙箱资源、每 job LLM 调用数/TPM/RPM</td></tr><tr><td>receipt 缺失/无效、八对象验证错误、队列等待</td><td>格式拒绝、ZIP 依赖闭合、真实七视图生成耗时</td></tr><tr><td>PG 锁/连接池、异常告警与人工恢复</td><td>Pod/进程 CPU 内存/临时盘峰值、优雅下线</td></tr></tbody></table>
+<h3 id="h942">6.3 Workshop Worker / Backend 异常</h3>
+<table><thead><tr><th>情景</th><th>正确处理</th></tr></thead><tbody>
+<tr><td>Text/global 配额不足</td><td>不调用 provider，短 jitter 空闲轮询；释放后主动竞争</td></tr>
+<tr><td>明确未受理 busy（包括 key 暂无容量）</td><td>未授权 CAS 退回 queued，同 requestId/新 dispatchId；有界退避；窗口计数保留</td></tr>
+<tr><td>API key 请求 429/耗尽</td><td>provider 内部处理/真实失败后 callback，已授权则 Workshop 不重复派发</td></tr>
+<tr><td>ACK 丢失</td><td>PG grant 权威：未授权过窗口撤销，已授权保留</td></tr>
+<tr><td>进程 crash、callback 失联</td><td>对账精确 receiptKey；存在有效标记走同一事务；缺失/损坏 unknown；禁止推断失败</td></tr>
+<tr><td>真实 failed</td><td>停止 provider 全部实际生成与未来写入、一次释放；保留 PG 输入，用户可明确重试</td></tr>
+<tr><td>文件验证失败</td><td>真实终态 permit 已释放；DELIVERY_INVALID，不发布，按安全条件后清理</td></tr>
+<tr><td>拒绝跨 source 或 stale</td><td>可信来源 PG binding 拒绝；错误告警，不影响当前 attempt</td></tr>
+<tr><td>人工恢复</td><td>受限审计 runbook/CLI，receipt 优先，独立证明特定执行永不恢复计算/写入，操作留痕、同事务 CAS</td></tr>
+</tbody></table>
+<h3 id="h955">6.4 Text2CAD 同事实现清单</h3>
+<ul>
+<li>提供私网 POST /api/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；检验质量只返 passed/feedback，真实失败不可伪造通过。</li>
+<li>提供约定私网 POST /api/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。</li>
+<li>未授权不调用模型/API key/执行工具；claim 前如确定受理不了返回明确 busy，取得授权后持久事件与真实停止证据。多个重复候选仅一个执行获得原子许可；任何旧 epoch 都不能启动。</li>
+<li>以 actual received payload 计算 checksum，遵循重复请求语义；SDK/LLM API-key 密钥由 provider 秘密配置和轮换，Workshop 不接触。</li>
+<li>新任务真实生成标准 URDF ZIP；旧已受理 GLB 按原格式兼容、完成尺寸/mesh/默认关节姿态检查，七视图真实渲染，不把生成过程调用平台 Render Service。严格按已分配 keys 条件创建，成功 receipt 后 callback；failed 在物理停止之后。</li>
+<li>安全运行生成过程：工具/脚本权限最小、限制资源及执行时间、禁止任意网络/主机读写；用户 prompt 不可越权。真实 provider 生成质量、并发、故障以及安全配置均是联合验收内容。</li>
+<li>无需共享 provider PG 或新队列表。provider 可以按自身能力选择现有持久执行系统；即便 provider 重启也不能用旧 executionId 重新执行已授予任务，必须依约定终态恢复或人工对账。</li>
+</ul>
+<h3 id="h964">6.5 可观测性及容量验收</h3>
+<table><thead><tr><th>Workshop</th><th>Text Provider</th></tr></thead><tbody>
+<tr><td>global/text active/queued/unknown/delivering/verify</td><td>API key 容量及实际在途请求、调用 429/timeout</td></tr>
+<tr><td>窗口计数、BUSY/claim/terminal、HTTP延迟</td><td>生成耗时、工具执行/沙箱资源、每 job LLM 调用数/TPM/RPM</td></tr>
+<tr><td>receipt 缺失/无效、八对象验证错误、队列等待</td><td>格式拒绝、ZIP 依赖闭合、真实七视图生成耗时</td></tr>
+<tr><td>PG 锁/连接池、异常告警与人工恢复</td><td>Pod/进程 CPU 内存/临时盘峰值、优雅下线</td></tr>
+</tbody></table>
 <p>低基数 source/outcome/phase 指标和受限结构化日志，不报告 prompt、密钥、原始模型。没有真实 key/实际模型 provider 压测的数据不得宣称已达到特定 RPS/容量。等同 Image V2.4 外部安全 gate，正式启用须实际私网身份及故障恢复验收。</p>
-<h3 id="h922">6.6 三仓实施对照（待设计审查后实施）</h3>
-<table><thead><tr><th>仓库</th><th>修改范围</th></tr></thead><tbody><tr><td>API</td><td>existing text-create；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试</td></tr><tr><td>Frontend</td><td>Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；选择 GLB/URDF、联动关节编辑，无下载；旧六兼容</td></tr><tr><td>Render</td><td>继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text 生成不依赖平台 Render；只在发现真实契约不一致时修复；第三阶段独立设计完整 Render API</td></tr></tbody></table>
-<h2 id="h929">7. 迁移与联合验收（冻结前）</h2>
-<h3 id="h930">7.1 版本与切换</h3>
-<p>保留 V2.3 文档和 legacy Text provider adapter。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
-<h3 id="h933">7.2 必测矩阵</h3>
-<table><thead><tr><th>场景</th><th>验收</th></tr></thead><tbody><tr><td>多 Worker/多 Text Pod、每个可并行多个任务，配置为2/4/其他</td><td>PG global+text active <strong>从不超发</strong>（合法降低上限仅 drain）；不按 pod=1 计数；同 worker 可处理多个 dispatch</td></tr><tr><td>Image legacy/callback 与 Text legacy/callback 混合</td><td>所有来源在同 PG global rate 窗口计数，source各独立，无双重执行</td></tr><tr><td>provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim</td><td>权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环</td></tr><tr><td>已授权 LLM 429、工具失败、worker/provider 崩溃、强杀</td><td>非真实停止不得释放；receipt fallback 或审计恢复</td></tr><tr><td>中文/日文/英文 prompt，emoji（合法 Unicode astral）、组合附标、CR/LF/tab，32000边界，非法输入/重复 JSON</td><td>两端 checksum一致、精确幂等、无代码执行/日志泄露</td></tr><tr><td>GLB、URDF ZIP、有 mimic joint/GLB visual/STL collision、多关节</td><td>平台实际完整模型验证＋七图片、关节编辑与尺寸；错误 ZIP 和安全边界明确拒绝</td></tr><tr><td>ZIP错格式、缺 mesh/多 URDF根/路径穿越/超限、bad SHA/重复key</td><td>没有不完整资产、非法键不读取，真实停止许可只释放一次</td></tr><tr><td>callback source spoof、浏览器直接访问、旧 attempt/跨队、其他来源</td><td>明确拒绝，不泄露模型/IP，不改变 PG state</td></tr><tr><td>PG/MinIO断线、receipt race、重放、一致性</td><td>写入一次、真实状态不倒退、幂等保存/废弃</td></tr><tr><td>用户 UI 保存/废弃，真实六七兼容，滚轮、失败重试</td><td>指定最新 attempt/实际可读视角，原任务不新增记录</td></tr><tr><td>migration drain 和回滚，旧 text adapter</td><td>默认 legacy，生产功能开关、切换原子、混合版本不超发</td></tr><tr><td>真 key/provider staging、容量+故障/强杀+外部安全验收</td><td>生成算法与资源实测、真实出图；未测不可宣称 PROD</td></tr></tbody></table></main></body></html>
+<h3 id="h975">6.6 三仓实施对照（待设计审查后实施）</h3>
+<table><thead><tr><th>仓库</th><th>修改范围</th></tr></thead><tbody>
+<tr><td>API</td><td>text-create 新增强制描述品质检查和固定 URDF；同请求收据优先、异步等待与失败关闭；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试</td></tr>
+<tr><td>Frontend</td><td>Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；不显示格式选择、单按钮检查并自动入队／原地建议、真实等待追逐机器人动画、联动关节编辑，无下载；旧六兼容</td></tr>
+<tr><td>Render</td><td>继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text 生成不依赖平台 Render；只在发现真实契约不一致时修复；第三阶段独立设计完整 Render API</td></tr>
+</tbody></table>
+<h2 id="h982">7. 迁移与联合验收（冻结前）</h2>
+<h3 id="h983">7.1 版本与切换</h3>
+<p>保留 V2.3 文档和 legacy Text provider adapter。新增品质检查独立于 callback 协议：上线前配置 <code>TEXT_CAD_PROMPT_CHECK_URL</code> 为私网验证后的固定 origin，缺失或 checker 不可用必须拒绝新 Text 提交，不可跳过质量检查；有效既有受理收据和历史重试不受破坏。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 75/90/100 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
+<h3 id="h986">7.2 必测矩阵</h3>
+<table><thead><tr><th>场景</th><th>验收</th></tr></thead><tbody>
+<tr><td>Prompt Check pass/needs revision/异常/超时10–60s／75+s、并发同 requestId、权限变更</td><td>仅通过建立固定 URDF Job；没有虚假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示</td></tr>
+<tr><td>多 Worker/多 Text Pod、每个可并行多个任务，配置为2/4/其他</td><td>PG global+text active <strong>从不超发</strong>（合法降低上限仅 drain）；不按 pod=1 计数；同 worker 可处理多个 dispatch</td></tr>
+<tr><td>Image legacy/callback 与 Text legacy/callback 混合</td><td>所有来源在同 PG global rate 窗口计数，source各独立，无双重执行</td></tr>
+<tr><td>provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim</td><td>权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环</td></tr>
+<tr><td>已授权 LLM 429、工具失败、worker/provider 崩溃、强杀</td><td>非真实停止不得释放；receipt fallback 或审计恢复</td></tr>
+<tr><td>中文/日文/英文 prompt，emoji（合法 Unicode astral）、组合附标、CR/LF/tab，32000边界，非法输入/重复 JSON</td><td>两端 checksum一致、精确幂等、无代码执行/日志泄露</td></tr>
+<tr><td>GLB、URDF ZIP、有 mimic joint/GLB visual/STL collision、多关节</td><td>平台实际完整模型验证＋七图片、关节编辑与尺寸；错误 ZIP 和安全边界明确拒绝</td></tr>
+<tr><td>ZIP错格式、缺 mesh/多 URDF根/路径穿越/超限、bad SHA/重复key</td><td>没有不完整资产、非法键不读取，真实停止许可只释放一次</td></tr>
+<tr><td>callback source spoof、浏览器直接访问、旧 attempt/跨队、其他来源</td><td>明确拒绝，不泄露模型/IP，不改变 PG state</td></tr>
+<tr><td>PG/MinIO断线、receipt race、重放、一致性</td><td>写入一次、真实状态不倒退、幂等保存/废弃</td></tr>
+<tr><td>用户 UI 保存/废弃，真实六七兼容，滚轮、失败重试</td><td>指定最新 attempt/实际可读视角，原任务不新增记录</td></tr>
+<tr><td>migration drain 和回滚，旧 text adapter</td><td>默认 legacy，生产功能开关、切换原子、混合版本不超发</td></tr>
+<tr><td>真 key/provider staging、容量+故障/强杀+外部安全验收</td><td>生成算法与资源实测、真实出图；未测不可宣称 PROD</td></tr>
+</tbody></table>
+<p><strong>V2.4 安全加固補充：</strong> 公開 Workshop API 可選擇 <code>X-Expected-Workspace-Id</code>（canonical、非 nil、全小寫 UUID），僅在不提供 <code>X-Workspace-Id</code> 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。</p>
+</main></body></html>

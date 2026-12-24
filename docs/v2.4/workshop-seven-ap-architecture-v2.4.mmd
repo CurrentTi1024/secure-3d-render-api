@@ -4,14 +4,14 @@ flowchart LR
     G["官網 Gateway／SSO<br/>身份、隊伍、復賽報名"]
   end
   subgraph Pod["Workshop 部署 · 副本數可配置，非固定為 4"]
-    B["02 後端 API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限／任務／資產／回呼"]
+    B["02 後端 API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限／任務／資產／回呼<br/>品質檢查通過才建 Job"]
     IW["03 Image2CAD Worker<br/>PG 預留配額／短連線分派<br/>例外收據核對"]
     TW["04 Text2CAD Worker<br/>PG 來源／全域配額<br/>短連線分派"]
   end
   subgraph Private["受保護服務"]
     R["05 渲染服務 Render<br/>VTK／Mesa llvmpipe CPU<br/>無 PG 任務佇列 · 6/7 張 PNG · 精確渲染"]
     I["06 Image2CAD 生成服務<br/>每 Pod 同時 1 個生成任務<br/>遮罩分割／生成／宣告執行"]
-    T["07 Text2CAD 生成服務<br/>每 Pod 可併發多項任務<br/>服務端管理 API Key 配額"]
+    T["07 Text2CAD 生成服務<br/>每 Pod 可併發多項任務<br/>服務端管理 API Key 配額<br/>Prompt Check／固定 URDF 生成"]
   end
   P[("PostgreSQL · 9 張資料表<br/>原子配額／任務執行／分派世代<br/>隊伍、資產、修訂與權限")]
   M[("私有 MinIO<br/>GLB／URDF ZIP + 7 張 PNG<br/>執行收據、來源引用")]
@@ -25,6 +25,7 @@ flowchart LR
   TW <-->|"全域／文字總配額"| P
   IW -->|"短連線分派 ACK"| I
   TW -->|"短連線分派 ACK"| T
+  B -->|"生成前品質檢查（10–60 秒）"| T
   I -->|"私有來源綁定宣告＋終態回呼"| B
   T -->|"私有來源綁定宣告＋終態回呼"| B
   I -->|"指定 GLB + 7 張 PNG + 收據"| M
