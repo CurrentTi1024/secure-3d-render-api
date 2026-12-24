@@ -46,3 +46,32 @@ These timings represent small deterministic synthetic inputs and not provider la
 ### Final independent full API regression
 
 After both Compose projects/relays were removed, the exact API source `835eaf990617b1c381412788a5ed64d2aacae221` and Render `4203b0395da4cfd77d0b68c301ebdcf728cb8534` passed **299/299 in 190.49 seconds**, zero failures/errors/skips (one existing Starlette TestClient deprecation warning). The fresh disposable PG16/MinIO/Linux CPU VTK containers all had OOM=false and were removed. Eight new browser Blob metadata tests are included in the full gate. This is functional regression, not production capacity qualification. See [sanitized machine evidence](Workshop_V2.4_Compose_Verification_20261224.json).
+
+
+## 2026-12-24 晚間：Image2CAD / Text2CAD 專項 Mock 聯調
+
+### 實測結果
+
+- 以 V2.4 契約（非舊版規格）測試最新三倉：API `9125a7fadf23643cf15cf3a030b0398fa9c1ee99`（僅測試變動，正式執行程式與 `a5bf346` 相同）、Web `1829b881`、Render `4203b039`。
+- Windows 實機 Docker Compose：Web/Backend/兩個 Worker/Render/PG16/MinIO 皆為實際服務，僅兩個 AI provider 和官方身分驗證替身為合成 Mock；無公司私有資料、憑證、真實 AI 或 GPU 推論。
+- 初次獨立測試：13 個瀏覽器流程檢查、93 次同源 POST、24 條額外 HTTP 檢查，24.491 秒，全部通過。
+- 修正版 Mock 同一組服務連續重跑第 1 輪：13 個流程、93 次同源 POST、27 條 HTTP 檢查，30.078 秒，全數通過；無 JS 錯誤或原始模型外洩。
+- 修正版 Mock 同一組服務連續重跑第 2 輪：13 個流程、108 次同源 POST、26 條 HTTP 檢查，30.116 秒，全數通過；無 JS 錯誤或原始模型外洩。
+- Image：照片上傳、SHA/Mask、生成 callback/receipt、七視角、尺寸修改/覆蓋。Video：20 真實 FFprobe 幀、16 張 mask、revision fencing、七視角、廢棄。Text：檢查不合格不建 job；通過固定 URDF ZIP，七視角、關節調整和儲存；GLB/URDF 混合組裝與重新開啟、同 job 重試及重送冪等均通過。
+- 真實瀏覽器額外驗證 Prompt Check 10.368 秒：動畫持續、禁止重複提交、未通過須修改描述才可再送；模擬 HTTP 503 時回到可操作狀態，保留原文，無 job 建立。
+- Image2CAD 契約檢查：14 POST、40 schemas、46 examples、10 negative payloads；Text2CAD：9 POST、25 schemas、33 examples、18 negative payloads，均通過。
+
+### 發現與修正（僅測試程式，不改正式服務轉接契約）
+
+1. 原合成 Image2CAD mock 允許同 Pod 兩個生成任務。改為一個生成 slot，Text fixture 保留本身測試資源上限；確定性併發測試確認第二筆 BUSY（沒有 executionId/claim），原工作執行時分割及健康檢查仍可用，釋放後新 dispatch 被接受。
+2. 原 Text fixture 的 fail-once 為整個進程一次，第二次 E2E 無法重現。加上受限 run nonce，兩次獨立驗收均實際失敗後同 job attempt 2 成功，不需重啟 provider。
+3. 第一輪完整 API gate 298/299：Windows 負載下立即 disconnect 與 25ms 測試 deadline 競爭。分離立即 disconnect、真正超時、事件同步取消，不調整正式 timeout；上傳邊界測試連續 10 輪共 40/40 通過。Fixture 測試在含 FFmpeg/FFprobe 的 Docker 環境 6/6 全通過。
+
+### 對接同事時的必要驗收
+
+- 先測 Image segment / Video upload、segment、propagate、masks、close；多 Pod 的 videoId/revision 是否能路由回正確 session，不能把單機記憶體狀態視為 K8s 全服務共用。
+- 同一個 Image2CAD Pod 只接一筆生成；忙碌回 `code=0,state=busy`、正確 requestId/dispatchId、不產生 executionId 或 claim；已 claim 的 transport error 不得假裝 BUSY。實際 Pod 與 API key 容量依 PG runtime config 調整，不寫死 4 個。
+- claim 必須在模型生成開始前獲授權；callback 包含相同 requestId/dispatchId/executionId，標準 canonical JSON hash；模型與七張 PNG 上傳至指定 MinIO key，receipt 含 bytes、contentType、SHA-256，最後才回呼完成；確認晚到、重複、遺失、錯誤 manifest 都受控。
+- Text Prompt Check 先判定 passed；不足回 feedback，絕不建立生成 job；通過後才生成 URDF。檢查較長時展示等待狀態，服務不可用可復原。真實 provider 延遲、公司 TLS/gateway、正式 SSO、K8s Pod 負載及實際 AI 生成結果仍須實機聯調，不能由 Mock 取代。
+
+**完整回歸最終驗收：299/299 通過，206.62 秒，零失敗／錯誤／跳過；三個隔離容器 OOM=false 並已清理。** 仍有既有 Starlette TestClient deprecation warning，不影響本次功能；獨立新 Mock 聯調堆疊已清理，給使用者驗證的原本合成測試站保留。
