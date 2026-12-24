@@ -15,7 +15,8 @@ spec:
       labels: {app: workshop-api}
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 90
+      # Keep greater than the configured Prompt Check + post-check/connection budget.
+      terminationGracePeriodSeconds: 420
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

@@ -82,6 +82,8 @@ services:
 
   api:
     <<: *api
+    # Permit in-flight Prompt Check requests to drain on graceful shutdown.
+    stop_grace_period: ${WORKSHOP_API_STOP_GRACE_PERIOD:-420s}
     networks:
       edge: {}
       backend:

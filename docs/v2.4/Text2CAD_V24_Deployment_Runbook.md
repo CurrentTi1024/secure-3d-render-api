@@ -33,3 +33,5 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 | `WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS` | Gateway + 30 = 390 | 1–1500，至少 Gateway + 15；Nginx runtime-config，無需重新建置 |
 
 在 Compose 的 `.env` 可只修改第一個值，另外兩個留空自動派生；`docker compose up -d --force-recreate api web` 讓更新值生效。公司 K8s 須同步變更 API/Web 環境變數及該路由外部 Ingress 等待設定，逐步排空現行請求再重啟。網站自行整合前端可使用 `VITE_WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS`（Vite build/dev fallback），正式 runtime config 優先。無全域放寬其他 route 的 HTTP deadline。等待中顯示不可重新整理或離開的提醒，並在瀏覽器 reload/close 前顯示原生離開確認，期間無 DB 連線或生成 permit 等待；超時仍 fail closed，不建立生成 job。
+
+API 的 Docker `WORKSHOP_API_STOP_GRACE_PERIOD` 預設 `420s`；K8s 範例 `terminationGracePeriodSeconds: 420`。如調高 300s provider deadline，請同步保留 API 關機緩衝，且先停止接新請求再 drain；意外斷線仍只能以同 requestId 重試或查既有 Job，不可繞過 Prompt Check。
