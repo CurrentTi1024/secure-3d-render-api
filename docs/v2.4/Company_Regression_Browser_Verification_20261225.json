@@ -134,5 +134,41 @@
       "includesActualHttpPromptTimeoutConcurrentRetry": true,
       "cleanup": "all fresh disposable fixtures removed"
     }
+  },
+  "saveCapacityFollowup": {
+    "apiRuntimeCommit": "b75e7dc03fd327ad6f63192d11aa9c4c0730b573",
+    "renderRuntimeCommit": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "actualLocalReleaseGate": {
+      "passed": 428,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 207.88,
+      "isolatedPgMinioRender": true,
+      "renderCpu": 1,
+      "renderMemoryMiB": 2048,
+      "renderNativeInflight": 1,
+      "oom": false,
+      "cleaned": true
+    },
+    "actualStage4": {
+      "seconds": 13.33,
+      "twoApiReplicasConcurrentSave": "passed",
+      "persistentSaturationFiveConcurrentRequests": "five bounded 503; no saved asset; exact request replay succeeds after release",
+      "authenticNativeAdmissionBusy": true,
+      "publicMutationAutoRetry": false
+    },
+    "privateWireTests": {
+      "passed": 49,
+      "foregroundExplicitBusyMaxRetries": 3,
+      "arbitrary503NoRetry": true,
+      "backgroundNoBusyRetry": true,
+      "malformedBusyNoRetry": true
+    },
+    "logicalScale": {
+      "test": "injected explicit derived export limit with actual native preview + real PG/MinIO; preserved original source SHA, scale and assembly dependency pin; unknown unsupported error still rejects and revision unchanged",
+      "actualCompanyAsset": "not supplied"
+    },
+    "limits": "No new company-provider or target K8s acceptance. Capacity can still be exhausted. Existing real browser verification above used previous API runtime; final private save regression tested through actual API router with real isolated services."
   }
 }
