@@ -106,13 +106,20 @@ def test_render_and_editor_require_exact_seven():
     assert set(_views(bad)) == set(ORTHOGONAL_VIEWS)
 
     class FakeRenderer:
-        def call(self, action, _parts, **_options):
+        options = []
+
+        def call(self, action, _parts, **opts):
             assert action == "preview-views"
+            self.options.append(opts)
             return data
 
+    renderer = FakeRenderer()
     source = b"glTF\x02\x00\x00\x00\x14\x00\x00\x00" + b" " * 8
-    validator = RenderRobotUploadValidator(FakeRenderer(), display_proxy=True, seven_views=True)
+    validator = RenderRobotUploadValidator(renderer, display_proxy=True, seven_views=True)
     assert set(asyncio.run(validator.validate(source)).png_previews) == set(PREVIEW_VIEWS)
+    assert "catalogQuality" not in renderer.options[-1]
+    assert set(asyncio.run(validator.validate(source, catalog_quality=True)).png_previews) == set(PREVIEW_VIEWS)
+    assert renderer.options[-1]["catalogQuality"] is True
 
 
 def test_write_set_seven_distinct_objects():

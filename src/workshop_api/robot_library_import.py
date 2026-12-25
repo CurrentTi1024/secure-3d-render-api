@@ -128,13 +128,15 @@ class RenderRobotUploadValidator:
         self.capacity = CapacityLimiter(concurrent)
 
     async def validate(
-        self, upload: bytes, *, cache_scope: str | None = None
+        self, upload: bytes, *, cache_scope: str | None = None, catalog_quality: bool = False
     ) -> ValidatedRobot:
         return await to_thread.run_sync(
-            self._validate, upload, cache_scope, limiter=self.capacity
+            self._validate, upload, cache_scope, catalog_quality, limiter=self.capacity
         )
 
-    def _validate(self, upload: bytes, cache_scope: str | None = None) -> ValidatedRobot:
+    def _validate(
+        self, upload: bytes, cache_scope: str | None = None, catalog_quality: bool = False
+    ) -> ValidatedRobot:
         fmt = _detect(upload)
         try:
             if fmt == "glb":
@@ -145,7 +147,7 @@ class RenderRobotUploadValidator:
                 rendered = self.client.call("urdf", {"file": upload})
                 rig = _rig(self.client.call("rig", {"file": upload}))
             options = {"nodes": [_NODE]}
-            if self.preview_action == "preview-views":
+            if catalog_quality and self.preview_action == "preview-views":
                 options["catalogQuality"] = True
             if rig is not None:
                 options["rigs"] = [_ALIAS]

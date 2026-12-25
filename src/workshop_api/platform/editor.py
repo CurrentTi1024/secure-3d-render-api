@@ -382,11 +382,11 @@ def create_editor_router(
         _check_render_deadline()
         return result
 
-    async def validate_upload(data, cache_scope=None):
+    async def validate_upload(data, cache_scope=None, *, catalog_quality=False):
         if validator is None:
             failure(503, "Rendering service is not configured.")
         try:
-            return await validator.validate(data, cache_scope=cache_scope)
+            return await validator.validate(data, cache_scope=cache_scope, catalog_quality=catalog_quality)
         except InvalidRobotUpload as e:
             failure(422, str(e))
 
@@ -436,7 +436,7 @@ def create_editor_router(
 
         try:
             await guard()
-            v = await validate_upload(data)
+            v = await validate_upload(data, catalog_quality=True)
             validated_meta = _meta(v)
             if v.file_format != fmt:
                 failure(422, "The model format has changed.")
