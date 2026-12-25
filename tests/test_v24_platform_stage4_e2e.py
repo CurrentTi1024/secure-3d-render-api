@@ -332,7 +332,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 )
                 with Image.open(io.BytesIO(r.content), formats=["PNG"]) as im:
                     im.load()
-                    assert im.size == (512, 360) and im.mode == "RGBA"
+                    assert im.size == (768, 540) and im.mode == "RGBA"
                 call(a, "asset/preview", preview, expected=403)
                 scene = {
                     "schemaVersion": 1,
