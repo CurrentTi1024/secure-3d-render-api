@@ -5,9 +5,11 @@ import hashlib
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from urllib.parse import urlsplit
@@ -111,6 +113,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     token=os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"],
                     canonical=True,
                     strict=True,
+                    hard_deadline=True,
                 )
                 identity = OfficialIdentityAdapter(db, verify)
                 return create_v23_app(
@@ -444,6 +447,130 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 )
                 assert reopened["imageBase64"] == frame["imageBase64"]
                 assert stock()["file_manifest"] == before["file_manifest"]
+
+                # Real native worker with one compute slot: hold an incomplete
+                # authenticated request at native admission, never actual compute.
+                # Both API replicas must survive the same genuine precompute busy
+                # response without retrying the public save or creating extra assets.
+                native_url = urlsplit(render_url)
+                native_token = os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"]
+                def hold_native():
+                    sock = socket.create_connection((native_url.hostname, native_url.port), timeout=3)
+                    sock.sendall(
+                        ("POST /api/v1/render/frame HTTP/1.1\r\n"
+                         f"Host: {native_url.netloc}\r\nAuthorization: Bearer {native_token}\r\n"
+                         "Content-Type: multipart/form-data; boundary=hold\r\nContent-Length: 100\r\n\r\n--hold\r\n").encode()
+                    )
+                    try:
+                        with httpx.Client(timeout=3, trust_env=False) as probe:
+                            end = time.monotonic() + 3
+                            while time.monotonic() < end:
+                                r = probe.post(render_url + "/api/v1/render/frame",
+                                               headers={"Authorization":"Bearer " + native_token}, json={})
+                                if r.status_code == 503 and r.json().get("message") == "Render worker busy":
+                                    return sock
+                                time.sleep(0.05)
+                        raise AssertionError("The actual native worker was not saturated")
+                    except BaseException:
+                        sock.close()
+                        raise
+
+                def assembly_body(name):
+                    return {"kind":"assembly", "name":name, "requestId":str(uuid4()), "scene":pinned}
+
+                # Simultaneous save through two API replicas, separate DB pools.
+                first, second = assembly_body("Concurrent one"), assembly_body("Concurrent two")
+                with ThreadPoolExecutor(max_workers=5) as parallel:
+                    holder = hold_native()
+                    try:
+                        f1 = parallel.submit(request, a, "editor/save", first)
+                        f2 = parallel.submit(request, b, "editor/save", second)
+                        time.sleep(0.7)
+                        assert not f1.done() and not f2.done()
+                    finally:
+                        holder.close()
+                    receipts = [future.result(timeout=30).json() for future in (f1,f2)]
+                    assert [r["code"] for r in receipts] == [0,0], receipts
+                    assert call(a,"editor/save",first) == receipts[0]["data"]
+                    assert call(b,"editor/save",second) == receipts[1]["data"]
+                    assert receipts[0]["data"]["id"] != receipts[1]["data"]["id"]
+
+                    # Complete exhaustion in one API replica: active=2, waiting=2,
+                    # fifth request rejects promptly, native retries are finite.
+                    cases = [assembly_body(f"Saturated {i}") for i in range(5)]
+                    holder = hold_native()
+                    try:
+                        started = time.monotonic()
+                        futures = [parallel.submit(request, a, "editor/save", body) for body in cases]
+                        # Capacity must stay bounded under adversarial overlapping saves.
+                        outcomes = [f.result(timeout=20).json() for f in futures]
+                        assert all(r["code"] == 503 for r in outcomes), outcomes
+                        assert time.monotonic() - started < 15
+                        with psycopg.connect(dsn) as conn:
+                            assert conn.execute(
+                                "SELECT count(*) FROM workshop.assets WHERE name LIKE 'ASSEMBLY-Saturated %' AND state='saved'"
+                            ).fetchone()[0] == 0
+                    finally:
+                        holder.close()
+                    # Same requestId is safe even after partial admission, and
+                    # a rejected operation never produces the empty saved draft.
+                    replay = call(a, "editor/save", cases[0])
+                    assert call(a, "editor/save", cases[0]) == replay
+                    assert call(a, "editor/open", {"assetId":replay["id"]})["scene"]["instances"]
+
+                # A valid GLB may render within its display budget, while
+                # exact mesh export exceeds an independent byte/vertex/texture limit.
+                # Inject only that precise private error, then use actual native
+                # preview generation and verify persisted source, scale and pins.
+                imported = a.post("/api/v1/asset/import", headers=headers(),
+                    data={"name":"Exact capacity", "kind":"single",
+                          "requestId":str(uuid4()), "mediaSha256":hashlib.sha256(raw).hexdigest()},
+                    files={"file":("box.glb",raw,"model/gltf-binary")}).json()
+                assert imported["code"] == 0, imported
+                model = imported["data"]
+                opened = call(a,"editor/open",{"assetId":model["id"]})
+                model_scene = opened["scene"]
+                dims = [float(v) * 1.2 for v in opened["asset"]["dimensionsMm"]]
+                model_scene["instances"][0]["dimensionsMm"] = dims
+                edit = {"kind":"single","id":model["id"],"expectedRevision":model["revision"],
+                        "requestId":str(uuid4()),"scene":model_scene}
+                from workshop_api.render_client_v1 import error_payload
+                real_render_call = PostRenderClient.call
+                def export_budget(self, action, files=None, **options):
+                    if action == "resize":
+                        raise error_payload(422, "Derived GLB exceeds 32 MiB limit")
+                    return real_render_call(self,action,files,**options)
+                with monkeypatch.context() as patch:
+                    patch.setattr(PostRenderClient,"call",export_budget)
+                    result = call(a,"editor/save",edit)
+                assert result["revision"] == model["revision"] + 1
+                with psycopg.connect(dsn) as conn:
+                    manifest, scale = conn.execute(
+                        "SELECT file_manifest,scale_xyz FROM workshop.assets WHERE id=%s",
+                        (model["id"],)).fetchone()
+                assert manifest["model"]["sha256"] == hashlib.sha256(raw).hexdigest()
+                assert scale == pytest.approx([1.2]*3)
+                current = call(a,"editor/open",{"assetId":model["id"]})
+                assert current["asset"]["dimensionsMm"] == pytest.approx(dims)
+                pin = call(a,"editor/save",{"kind":"assembly","name":"Capacity calibrated pin",
+                    "requestId":str(uuid4()),"scene":current["scene"]})
+                with psycopg.connect(dsn) as conn:
+                    dependencies = conn.execute(
+                        "SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                        (pin["id"],)).fetchone()[0]
+                assert dependencies[0]["sha256"] == hashlib.sha256(raw).hexdigest()
+                assert dependencies[0]["scale"] == pytest.approx([1.2]*3)
+                rejected = {"kind":"single","id":model["id"],"expectedRevision":result["revision"],
+                            "requestId":str(uuid4()),"scene":current["scene"]}
+                rejected["scene"]["instances"][0]["dimensionsMm"] = dims
+                def unsupported(self, action, files=None, **options):
+                    if action == "resize":
+                        raise error_payload(422, "Invalid or unsupported GLB")
+                    return real_render_call(self,action,files,**options)
+                with monkeypatch.context() as patch:
+                    patch.setattr(PostRenderClient,"call",unsupported)
+                    call(a,"editor/save",rejected,expected=422)
+                assert call(a,"editor/open",{"assetId":model["id"]})["asset"]["revision"] == result["revision"]
 
                 # Runtime protocol cannot be flipped until its independent scope is drained.
                 rows = call(a, "runtime/query", {}, "admin")["items"]

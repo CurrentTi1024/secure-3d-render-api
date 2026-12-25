@@ -159,3 +159,65 @@ def test_catalog_hq_is_opt_in_and_stored_png_is_bounded():
         verify_catalog_png(base64.b64decode(png((769, 540))))
     with pytest.raises(ValueError):
         validate_provider_preview(base64.b64decode(hq))
+
+
+@pytest.mark.parametrize("mode,expected_calls,expected_code", [
+    ("busy", 2, 0),
+    ("busy_forever", 4, 503),
+    ("ordinary_503", 1, 503),
+    ("malformed_busy", 1, 503),
+    ("background_busy", 1, 503),
+])
+def test_foreground_only_retries_explicit_native_precompute_busy(mode, expected_calls, expected_code, monkeypatch):
+    from workshop_api import render_client_v1 as transport
+
+    # Real HTTP exercises the production hard-deadline transport, not MockTransport.
+    calls = []
+    busy = {"code": 503, "message": "Render worker busy", "data": None}
+    class Native(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append(self.path)
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            if mode == "busy" and len(calls) > 1:
+                status, data = 200, {"code":0, "message":"OK", "data":frame()}
+            else:
+                status, data = 503, dict(busy)
+                if mode == "ordinary_503":
+                    data["message"] = "Render compute timed out"
+                if mode == "malformed_busy":
+                    data["data"] = {}
+            raw = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            if status == 503:
+                self.send_header("Retry-After", "1")
+            self.end_headers()
+            self.wfile.write(raw)
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Native)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    # Short deterministic delays for this wire-contract test alone.
+    monkeypatch.setattr(transport, "_BUSY_DELAYS", (0.05, 0.05, 0.05))
+    monkeypatch.setattr(transport.random, "uniform", lambda *_: 0.0)
+    token = transport.render_foreground.set(mode != "background_busy")
+    try:
+        with httpx.Client(timeout=5, trust_env=False) as client:
+            render = PostRenderClient(client, origin=f"http://127.0.0.1:{server.server_port}",
+                token="test-token-at-least-24-characters", canonical=True, strict=True,
+                hard_deadline=True)
+            if expected_code:
+                with pytest.raises(HTTPException) as error:
+                    render.call("frame", {"asset": b"glTF"}, nodes=[{"id":"box"}])
+                assert error.value.status_code == expected_code
+            else:
+                assert render.call("frame", {"asset": b"glTF"}, nodes=[{"id":"box"}])["image"]
+        assert len(calls) == expected_calls
+    finally:
+        transport.render_foreground.reset(token)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

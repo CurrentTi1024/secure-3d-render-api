@@ -12,13 +12,13 @@ from time import monotonic
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from anyio import CapacityLimiter, WouldBlock, to_thread
+from anyio import CapacityLimiter, WouldBlock, move_on_after, to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import Field, StrictBool, StrictFloat, StrictInt
 from sqlalchemy import text
 
 from workshop_api.preview_views import PREVIEW_VIEWS
-from workshop_api.render_client_v1 import RenderPickMiss, render_deadline
+from workshop_api.render_client_v1 import RenderPickMiss, render_deadline, render_foreground
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import (
     InvalidRobotUpload,
@@ -322,6 +322,7 @@ def create_editor_router(
     # Bound source downloads/metadata/render calls together, not just the final
     # private HTTP call. Dependencies hold the slot for the entire route.
     render_io_slots = CapacityLimiter(2)
+    foreground_waiters = CapacityLimiter(2)
     strict_wire = (
         bool(getattr(renderer, "strict", False)) if strict_render is None else strict_render
     )
@@ -337,27 +338,41 @@ def create_editor_router(
 
     async def acquire_render_io(request: Request, _principal: Principal = Depends(reader)):
         # Save/import use a bounded longer budget than interactive frame/open.
-        deadline = monotonic() + (
-            save_budget
-            if request.url.path.endswith(("/save", "/import", "/upload"))
-            else frame_budget
-        )
+        foreground = request.url.path.endswith(("/save", "/import", "/upload"))
+        deadline = monotonic() + (save_budget if foreground else frame_budget)
         token = render_deadline.set(deadline)
+        priority_token = render_foreground.set(foreground)
         acquired = False
         try:
             try:
                 render_io_slots.acquire_nowait()
+                acquired = True
             except WouldBlock:
-                raise HTTPException(
-                    503,
-                    "Rendering service busy. Try again later.",
-                    headers={"Retry-After": "1"},
-                )
-            acquired = True
+                if foreground:
+                    # Bound both queued request bodies and wall time. No DB
+                    # transaction, source loading, or object writes have started.
+                    try:
+                        foreground_waiters.acquire_nowait()
+                    except WouldBlock:
+                        pass
+                    else:
+                        try:
+                            with move_on_after(2):
+                                await render_io_slots.acquire()
+                                acquired = True
+                        finally:
+                            foreground_waiters.release()
+                if not acquired:
+                    raise HTTPException(
+                        503,
+                        "Rendering service busy. Try again later.",
+                        headers={"Retry-After": "1"},
+                    )
             yield
         finally:
             if acquired:
                 render_io_slots.release()
+            render_foreground.reset(priority_token)
             render_deadline.reset(token)
 
     async def load_verified(*args, **kwargs):
@@ -1136,20 +1151,24 @@ def create_editor_router(
         validate_render_data(preview_action, result, interaction_proxy=True, strict=strict_wire)
         return result
 
+    exact_export_limits = {
+        "Scene triangle budget exceeded",
+        "Triangle budget exceeded",
+        "Scene texture pixel budget exceeded",
+        "Scene vertex or visual budget exceeded",
+        "GLB texture budget exceeded",
+        "Derived GLB exceeds 32 MiB limit",
+    }
+
+    def exact_capacity(exc):
+        return exc.status_code == 422 and isinstance(exc.detail, str) and exc.detail in exact_export_limits
+
     async def optional_derived(files, opts):
         """Only an optional private acceleration artifact, not assembly authority."""
         try:
             return await render("export", files, **opts)
         except HTTPException as exc:
-            if exc.status_code == 413 or (
-                exc.status_code == 422
-                and exc.detail
-                in {
-                    "Scene triangle budget exceeded",
-                    "Triangle budget exceeded",
-                    "Derived GLB exceeds 32 MiB limit",
-                }
-            ):
+            if exc.status_code == 413 or exact_capacity(exc):
                 # Preview verified the same inputs; capacity is explicit. Retain
                 # originals/pins, never substitute a low-poly artifact for geometry.
                 return None
@@ -1186,9 +1205,20 @@ def create_editor_router(
                     meta.update(display_stats(original))
                 dense = meta["originalTriangles"] > 1_000_000
                 if n.dimensionsMm and not dense:
-                    raw = await render(
-                        "resize", {"asset": raw}, dimensions=list(n.dimensionsMm)
-                    )
+                    try:
+                        resized = await render(
+                            "resize", {"asset": raw}, dimensions=list(n.dimensionsMm)
+                        )
+                    except HTTPException as exc:
+                        # A verified model can exceed exact export budgets even
+                        # below 1M faces (textures, vertices, derived file bytes).
+                        # Keep source bytes and use the same authoritative logical
+                        # scaling as dense files, only for explicit budget errors.
+                        if not exact_capacity(exc):
+                            raise
+                        dense = True
+                if n.dimensionsMm and not dense:
+                    raw = resized
                     scale = [1, 1, 1]
                     node = {
                         "id": "asset",
