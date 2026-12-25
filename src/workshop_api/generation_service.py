@@ -518,9 +518,14 @@ class GenerationV23Service:
         else:
             replay_fingerprints = {fingerprint}
 
-        # Check the durable receipt first, even if upstream is unavailable or admission paused.
+        # Replay and name admission belong to the same short transaction and
+        # workspace lock; otherwise an exact concurrent request can commit
+        # between the receipt miss and duplicate-name check. Keep name ->
+        # source-protocol lock order consistent with the final enqueue.
+        # Release both before the external prompt quality check below.
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
                 return replay

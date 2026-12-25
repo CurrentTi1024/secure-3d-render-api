@@ -1412,3 +1412,80 @@ def test_workspace_model_name_atomic_admission():
             await db.dispose()
 
     asyncio.run(scenario())
+
+def test_concurrent_same_request_replay_precedes_late_name_conflict(monkeypatch):
+    """Force the precise old read-replay / name-check interleaving on real PG."""
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        other_db = V23Database(DSN, allow_local_plaintext=True)
+        workspace = uuid4()
+        scope = await seed(db, workspace, "NT1")
+        first = GenerationV23Service(db, MemoryStore(), text_enabled=True)
+        second = GenerationV23Service(other_db, MemoryStore(), text_enabled=True)
+        request_id = uuid4()
+        preflight_read = asyncio.Event()
+        release = asyncio.Event()
+        tasks = []
+        original = first.text_create_replay
+
+        async def paused_replay(c, *args):
+            result = await original(c, *args)
+            if not preflight_read.is_set():
+                assert result is None
+                preflight_read.set()
+                await asyncio.wait_for(release.wait(), 5)
+            return result
+
+        monkeypatch.setattr(first, "text_create_replay", paused_replay)
+        try:
+            tasks.append(asyncio.create_task(first.create_text(
+                scope, request_id, "Same model", "A gripper body",
+            )))
+            await asyncio.wait_for(preflight_read.wait(), 5)
+            # Without the fixed preflight lock, another API pod can insert the
+            # receipt between the first request's replay read and name check.
+            # With the lock, the first short transaction must finish before
+            # the competing pod can inspect or commit the same receipt.
+            async with other_db.transaction() as c:
+                unlocked = await c.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key,0))"),
+                    {"key": f"workshop-name:{workspace}"},
+                )
+            tasks.append(asyncio.create_task(second.create_text(
+                scope, request_id, "Same model", "A gripper body",
+            )))
+            if unlocked:
+                # Deterministically reproduce the stale replay miss on the old
+                # implementation: second commits before first checks name.
+                await asyncio.wait_for(asyncio.shield(tasks[-1]), 5)
+            release.set()
+            one, two = await asyncio.wait_for(asyncio.gather(*tasks), 5)
+            assert one == two and one["phase"] == "queued"
+            assert not unlocked, "The preflight name lock must guard the replay read."
+            async with db.transaction() as c:
+                count = await c.scalar(
+                    text("SELECT count(*) FROM workshop.generation_jobs "
+                         "WHERE workspace_id=:w AND request_id=:rid"),
+                    {"w": workspace, "rid": request_id},
+                )
+            assert count == 1
+            # A different ID must still be rejected for this occupied name.
+            with pytest.raises(HTTPException) as conflict:
+                await second.create_text(scope, uuid4(), "Same model", "A gripper body")
+            assert conflict.value.status_code == 409
+            with pytest.raises(HTTPException) as mismatch:
+                await second.create_text(scope, request_id, "Same model", "Changed prompt")
+            assert mismatch.value.status_code == 409
+            assert "different input" in mismatch.value.detail
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await cleanup(db, [workspace])
+            await asyncio.gather(db.dispose(), other_db.dispose())
+
+    asyncio.run(scenario())
