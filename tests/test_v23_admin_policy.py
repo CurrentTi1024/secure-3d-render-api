@@ -361,7 +361,9 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
 @pytest.mark.parametrize(("states", "expected_calls", "success"), [
     (["40001"], 2, True),
     (["40001", "40001"], 3, True),
-    (["40001", "40001", "40001"], 3, False),
+    (["40001"] * 3, 4, True),
+    (["40001"] * 5, 6, True),
+    (["40001"] * 6, 6, False),
     (["40P01"], 1, False),   # deadlock is not a snapshot retry
     (["55P03"], 1, False),   # lock timeout is not a snapshot retry
     (["08006"], 1, False),   # lost connection is not a snapshot retry
