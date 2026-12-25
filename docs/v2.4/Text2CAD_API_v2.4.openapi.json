@@ -197,7 +197,7 @@
           "Workshop Jobs"
         ],
         "summary": "Text2CAD 单次提交（先检查描述，成功才建立任务）",
-        "description": "新任务固定 URDF ZIP；后端先向私网 Text2CAD prompt-check 检查，只有 passed=true 才原子建 Job。passed=false 是 code0 正常分支，不能导航任务中心、没有 Job。旧已受理精确重放先返回原 Job 收据。",
+        "description": "新任务固定 URDF ZIP；后端先向私网 Text2CAD prompt-check 检查，只有 passed=true 才原子建 Job。passed=false 是 code0 正常分支，不能导航任务中心、没有 Job。旧已受理精确重放先返回原 Job 收据。 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。promptCheck 前檢查，通過後排程交易再檢查。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。",
         "security": [
           {
             "WorkshopBearer": []

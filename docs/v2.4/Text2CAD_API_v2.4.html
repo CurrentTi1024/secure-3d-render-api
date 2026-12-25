@@ -218,6 +218,7 @@
 <tr><td>4.2.7</td><td>/api/v1/job/callback</td><td>D</td><td>共享启动授权、执行状态和终态</td></tr>
 </tbody></table>
 <h3 id="h283">4.2.1 · POST <code>/api/v1/job/text-create</code> · 建立文字生成任务</h3>
+<p>建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。promptCheck 前檢查，通過後排程交易再檢查。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。</p>
 <p><strong>通道 C | application/json | Authorization: Bearer</strong></p>
 <table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
 <tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>同一用户请求重放保持 ID</td></tr>

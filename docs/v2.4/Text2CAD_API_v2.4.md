@@ -282,6 +282,9 @@ HTTP 200，品质需修改（正常结果，非错误）：
 
 ### 4.2.1 · POST `/api/v1/job/text-create` · 建立文字生成任务
 
+建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。promptCheck 前檢查，通過後排程交易再檢查。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。
+
+
 **通道 C | application/json | Authorization: Bearer**
 
 | 字段 | 类型 | 必填 | 说明 |
