@@ -42,6 +42,11 @@ assert len(doc["paths"])==14
 def negative(schema_name, val):
     v=validator({"$ref":"#/components/schemas/"+schema_name})
     assert not v.is_valid(val), schema_name
+# The current producer expects a text form field, not a filename-bearing Blob.
+segment=doc["paths"]["/api/v1/image/segment"]["post"]["requestBody"]["content"]["multipart/form-data"]["example"]
+parsed_points=json.loads(segment["points"])
+assert validator(schemas["ImageSegmentRequest"]["properties"]["points"]["contentSchema"]).is_valid(parsed_points)
+negative("ImageSegmentRequest", {**segment, "points": parsed_points})
 success=copy.deepcopy(callback["succeeded"]["value"])
 bad=copy.deepcopy(success); bad["files"][1]["bytes"]=9*1024*1024; negative("CallbackEvent",bad)
 bad=copy.deepcopy(success); bad["files"][2]=copy.deepcopy(bad["files"][1]); negative("CallbackEvent",bad)
@@ -54,4 +59,4 @@ bad=copy.deepcopy(summary); bad["availableViews"]=["front","back","left","right"
 bad=copy.deepcopy(summary); bad.pop("availableViews"); negative("JobSummary",bad)
 ack={k:success[k] for k in ("requestId","dispatchId","executionId","event")}; ack.update(applied=True,state="running"); negative("CallbackAck",ack)
 ack.update(applied=False,state="succeeded"); negative("CallbackAck",ack)
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 10 negative schema cases; exact claim digest and 9 distinct object keys verified.")
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 11 negative schema cases; exact claim digest and 9 distinct object keys verified.")

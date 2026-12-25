@@ -1382,3 +1382,33 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def test_workspace_model_name_atomic_admission():
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = [uuid4(), uuid4()]
+        first = await seed(db, teams[0], "NT1")
+        second = await seed(db, teams[1], "NT2")
+        service = GenerationV23Service(db, MemoryStore(), text_enabled=True)
+        try:
+            async def create(scope, name, request=None):
+                return await service.create_text(
+                    scope, request or uuid4(), name, "A gripper body",
+                )
+
+            # Independent request IDs race on case-normalized names.
+            outcomes = await asyncio.gather(
+                create(first, "Gripper"), create(first, "Ｇｒｉｐｐｅｒ"),
+                return_exceptions=True,
+            )
+            assert sum(isinstance(x, dict) for x in outcomes) == 1
+            clashes = [x for x in outcomes if isinstance(x, HTTPException)]
+            assert [x.status_code for x in clashes] == [409]
+            # Same name is allowed in another workspace.
+            assert (await create(second, "Gripper"))["phase"] == "queued"
+        finally:
+            await cleanup(db, teams)
+            await db.dispose()
+
+    asyncio.run(scenario())
