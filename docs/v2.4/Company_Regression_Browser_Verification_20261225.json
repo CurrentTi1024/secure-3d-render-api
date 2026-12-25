@@ -1,0 +1,97 @@
+{
+  "date": "2026-12-25",
+  "source": "local disposable synthetic fixture; no production upstream or company SSO accessed",
+  "revisions": {
+    "api_runtime": "d3c2f75",
+    "render": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "frontend": "025864b5ae09298944c1b2c540bc1c7f4e679e00",
+    "api_admin_role_repair": "7b891c65fb65f7529e7deaf0dae7ff767bb7a38c"
+  },
+  "browser": {
+    "steps": [
+      {
+        "name": "Official adapter fixture accepted as member",
+        "elapsedSeconds": 0.028
+      },
+      {
+        "name": "Authentication denied without token; private callback/provider/render routes not proxied",
+        "elapsedSeconds": 0.038
+      },
+      {
+        "name": "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+        "elapsedSeconds": 1.037
+      },
+      {
+        "name": "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+        "elapsedSeconds": 1.205
+      },
+      {
+        "name": "Actual Text Prompt Check rejected then accepted, fixed URDF job",
+        "elapsedSeconds": 4.983
+      },
+      {
+        "name": "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+        "elapsedSeconds": 8.97
+      },
+      {
+        "name": "Actual LAN image upload SHA + segmentation + Image2CAD job",
+        "elapsedSeconds": 9.26
+      },
+      {
+        "name": "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+        "elapsedSeconds": 15.451
+      },
+      {
+        "name": "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+        "elapsedSeconds": 19.561
+      },
+      {
+        "name": "Mixed GLB + URDF assembly saved and reopened with actual Render",
+        "elapsedSeconds": 22.219
+      },
+      {
+        "name": "Provider failure then durable same-job retry and exact replay",
+        "elapsedSeconds": 27.255
+      },
+      {
+        "name": "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+        "elapsedSeconds": 28.076
+      },
+      {
+        "name": "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors",
+        "elapsedSeconds": 28.076
+      }
+    ],
+    "count": 13,
+    "canonicalPostRequests": 102,
+    "sameOrigin": true,
+    "browserErrors": [],
+    "browserBinaryLeak": []
+  },
+  "targetedPgGenerationAndProducer": {
+    "passed": 18,
+    "skipped": 1,
+    "skipReason": "Existing optional host ffmpeg/ffprobe test; actual video browser path independently passed in container"
+  },
+  "strictEditorAndMetadata": 36,
+  "promptCheck": 34,
+  "renderTransportAndIsoContract": 27,
+  "actualNativeAndCatalog": {
+    "passed": 3,
+    "seconds": 18.63,
+    "catalogResolution": [
+      768,
+      540
+    ],
+    "workspaceResolution": [
+      512,
+      360
+    ]
+  },
+  "notes": [
+    "Image segment points is JSON-encoded multipart text (no Blob/filename).",
+    "Browser camera orbit on generated GLB followed by size 150 and save, validates pose remains zero in native asset request.",
+    "Workspace name reservation is atomic, pre-prompt check and committed enqueue; no duplicate jobs created.",
+    "The browser runtime includes all functional regression changes; independent admin read-race fix validated separately and combined final release gate records it."
+  ]
+}
