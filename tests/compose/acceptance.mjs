@@ -136,6 +136,17 @@ async function reviewAndEdit(job, joint=false){
     await slider.press("End");
     assert((await frame).ok());
   } else {
+    // Regression: inspecting a newly generated GLB must orbit the camera,
+    // not persist an instance transform which single-model save prohibits.
+    const canvas=page.locator(".stage-assembly-canvas");
+    const beforeOrbit=await canvas.getAttribute("data-frame");
+    const bitmap=await canvas.locator('[data-frame-bitmap="composite"]').boundingBox();
+    assert(bitmap);
+    await page.mouse.move(bitmap.x+bitmap.width/2,bitmap.y+bitmap.height/2);
+    await page.mouse.down();
+    await page.mouse.move(bitmap.x+bitmap.width/2+45,bitmap.y+bitmap.height/2+16,{steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(before=>document.querySelector(".stage-assembly-canvas").getAttribute("data-frame")!==before,beforeOrbit,{timeout});
     const dimension=page.locator(".stage-assembly-editor .axes input").first();
     await dimension.waitFor({timeout});
     await dimension.fill("150"); await dimension.press("Tab");
@@ -144,7 +155,13 @@ async function reviewAndEdit(job, joint=false){
   await page.waitForFunction(()=>!document.querySelector(".stage-assembly-editor footer button:last-child")?.disabled,{},{timeout});
   const update=page.waitForResponse(r=>r.url().endsWith("/api/v1/editor/save"),{timeout});
   await saveButton.click();
-  const saved=await (await update).json();
+  const saveReceipt=await update;
+  const singleSave=saveReceipt.request().postDataJSON();
+  assert.equal(singleSave.kind,"single");
+  assert.deepEqual(singleSave.scene.instances[0].positionMm,[0,0,0]);
+  assert.deepEqual(singleSave.scene.instances[0].rotationDeg,[0,0,0]);
+  if(!joint) assert.equal(singleSave.scene.instances[0].dimensionsMm[0],150);
+  const saved=await saveReceipt.json();
   assert.equal(saved.code,0,JSON.stringify(saved).slice(0,500));
   await page.waitForURL(/\/models(?:\?|$)/u,{timeout});
   record(joint?"Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite":"Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",{jobId:job.jobId,assetId});
