@@ -151,8 +151,8 @@ async function reviewAndEdit(job, joint=false){
     await dimension.waitFor({timeout});
     await dimension.fill("150"); await dimension.press("Tab");
   }
-  const saveButton=page.locator(".stage-assembly-editor footer button").last();
-  await page.waitForFunction(()=>!document.querySelector(".stage-assembly-editor footer button:last-child")?.disabled,{},{timeout});
+  const saveButton=page.locator(".stage-editor-footer button").last();
+  await page.waitForFunction(()=>!document.querySelector(".stage-editor-footer button:last-child")?.disabled,{},{timeout});
   const update=page.waitForResponse(r=>r.url().endsWith("/api/v1/editor/save"),{timeout});
   await saveButton.click();
   const saveReceipt=await update;
@@ -272,9 +272,9 @@ try{
     await page.getByRole("button",{name:"加入到場景",exact:true}).click({timeout});
     await page.locator(".stage-assembly-canvas img[data-frame-bitmap=composite]").first().waitFor({timeout});
   }
-  await page.locator(".stage-assembly-editor footer input").fill(unique+"-Assembly");
+  await page.locator(".stage-editor-footer input").fill(unique+"-Assembly");
   const sceneSave=page.waitForResponse(r=>r.url().endsWith("/api/v1/editor/save"),{timeout});
-  await page.locator(".stage-assembly-editor footer button").last().click({timeout});
+  await page.locator(".stage-editor-footer button").last().click({timeout});
   const scene=await (await sceneSave).json();
   assert.equal(scene.code,0,JSON.stringify(scene).slice(0,500));
   await page.waitForURL(/\/models\/assemblies(?:\?|$)/u,{timeout});
