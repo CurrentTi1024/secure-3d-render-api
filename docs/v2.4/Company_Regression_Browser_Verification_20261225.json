@@ -109,5 +109,30 @@
     "database": "fresh isolated PostgreSQL 16",
     "storage": "fresh isolated MinIO",
     "cleanup": "all three release-test containers removed"
+  },
+  "concurrentReplayFollowup": {
+    "observedRemoteCi": {
+      "workflowRunId": 51771333277,
+      "failure": "tests/test_v24_text_real_io.py:774, concurrent same requestId retry after prompt timeout produced name conflict instead of receipt replay"
+    },
+    "deterministicReproduction": {
+      "test": "tests/test_v23_generation_pg.py::test_concurrent_same_request_replay_precedes_late_name_conflict",
+      "beforeFix": "actual PostgreSQL: first request paused after replay miss, second committed receipt before name check; first HTTPException 409 duplicate name",
+      "afterFix": "same ID both exact queued receipts, one persisted job, different ID same name conflicts, same ID different payload conflicts"
+    },
+    "lockOrder": "scope authorization → workspace name advisory transaction lock → global/source protocol → job; preflight releases all locks before HTTP Prompt Check; callback/worker never acquire name lock; decisions acquire name then decision/asset, no protocol",
+    "testedRevision": "660e1937a8888dc16f28137654985b77f8af586d",
+    "realPgGenerationTests": 14,
+    "promptCheckTests": 34,
+    "fullReleaseGate": {
+      "passed": 423,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 194.93,
+      "oomKilled": false,
+      "includesActualHttpPromptTimeoutConcurrentRetry": true,
+      "cleanup": "all fresh disposable fixtures removed"
+    }
   }
 }
