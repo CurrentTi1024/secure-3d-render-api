@@ -134,8 +134,8 @@ def test_rollback_exact_display_accepts_new_stats_but_never_proxy_or_pick_stats(
 
 
 def test_catalog_hq_is_opt_in_and_stored_png_is_bounded():
-    from workshop_api.robot_library_import import verify_catalog_png
     from workshop_api.protected_png import validate_provider_preview
+    from workshop_api.robot_library_import import verify_catalog_png
 
     names = ('front', 'back', 'left', 'right', 'top', 'bottom', 'iso')
     hq = png((768, 540))
