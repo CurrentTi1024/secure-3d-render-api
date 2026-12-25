@@ -2159,6 +2159,10 @@
             "not": {
               "const": "00000000-0000-0000-0000-000000000000"
             }
+          },
+          "catalogQuality": {
+            "type": "boolean",
+            "description": "Optional private catalog preview only. True requires exactly one node; outputs 768x540 RGBA or bounded 512x360 fallback."
           }
         },
         "required": [
@@ -2179,6 +2183,25 @@
               "properties": {
                 "interactionProxy": {
                   "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "catalogQuality"
+              ],
+              "properties": {
+                "catalogQuality": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "nodes": {
+                  "maxItems": 1
                 }
               }
             }

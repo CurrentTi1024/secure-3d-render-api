@@ -220,6 +220,9 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 ### 3.2.6 · POST `/api/v1/render/preview-six` · 旧六向预览
 multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span/selected/空 points=[]；view=orbit 仍需有限 azimuth+elevation，非零span仍需center，selected若非空仍需真实scene ID；不接受非空 points），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
 ### 3.2.7 · POST `/api/v1/render/preview-views` · 七向
+
+> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/v1/render/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動 1000×700 不變。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
+
 请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
 {"code":0,"message":"OK","data":{"views":{"front":"<PNG>","back":"<PNG>","left":"<PNG>","right":"<PNG>","top":"<PNG>","bottom":"<PNG>","iso":"<PNG>"},"approximate":false,"originalTriangles":12000,"renderedTriangles":12000,"dimensionsMm":[1000,1800,800]}}

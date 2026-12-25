@@ -127,7 +127,7 @@ def _alias(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
 
 
-def _png(value, size, *, visible=True):
+def _png(value, size, *, visible=True, catalog_quality=False):
     if not isinstance(value, str) or not 0 < len(value) <= 4 * ((4 * 1024**2 + 2) // 3):
         raise invalid_render()
     try:
@@ -150,7 +150,7 @@ def _png(value, size, *, visible=True):
             raise ValueError
         # Verify CRC and load pixels separately. Dimensions checked before decoding.
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
-            if im.size != size or im.n_frames != 1 or im.mode != "RGBA":
+            if (im.size != size and not (catalog_quality and im.size == (768, 540))) or im.n_frames != 1 or im.mode != "RGBA":
                 raise ValueError
             im.verify()
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
@@ -220,7 +220,9 @@ def _strict_result(op, p, *, interaction_proxy, point_count, options):
             reject(not _vector(p.get("dimensionsMm"), 1e-6, 1e10))
         reject(set(p) != allowed)
         for value in p["views"].values():
-            _png(value, (512,360))
+            _png(value, (512,360), catalog_quality=(
+                op == "preview-views" and bool(options and options.get("catalogQuality") is True)
+            ))
     elif op == "inspect":
         reject(not _vector(p.get("dimensions"), 1e-6, 1e10))
         allowed = {"dimensions"}

@@ -1195,7 +1195,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     except ValueError:
                         failure(502, "Stored preview is invalid.")
                 else:
-                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
+                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=body.source == "library")
                 if not body.thumbnail:
                     # The strict path already decoded and verified the original PNG.
                     return data
@@ -1367,7 +1367,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 if role == "model":
                     _model_format(data, row["format"])
                 elif len(views) == 7:
-                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360)), limiter=png_slots)
+                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=True), limiter=png_slots)
                 else:
                     await to_thread.run_sync(_png, data, False, limiter=png_slots)
             for role, desc in extras.items():

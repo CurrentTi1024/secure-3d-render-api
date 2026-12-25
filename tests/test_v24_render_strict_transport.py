@@ -131,3 +131,31 @@ def test_rollback_exact_display_accepts_new_stats_but_never_proxy_or_pick_stats(
             validate_render_data("frame", payload, point_count=point_count)
     with pytest.raises(HTTPException):
         validate_render_data("preview-six", {"views": {}} | exact, point_count=0)
+
+
+def test_catalog_hq_is_opt_in_and_stored_png_is_bounded():
+    from workshop_api.robot_library_import import verify_catalog_png
+    from workshop_api.protected_png import validate_provider_preview
+
+    names = ('front', 'back', 'left', 'right', 'top', 'bottom', 'iso')
+    hq = png((768, 540))
+    legacy = png((512, 360))
+    opts = {"catalogQuality": True}
+    assert validate_render_data("preview-views", {"views": dict.fromkeys(names, hq)},
+                                strict=True, options=opts)
+    assert validate_render_data("preview-views", {"views": dict.fromkeys(names, legacy)},
+                                strict=True, options=opts)
+    with pytest.raises(HTTPException):
+        validate_render_data("preview-views", {"views": dict.fromkeys(names, hq)}, strict=True)
+    with pytest.raises(HTTPException):
+        validate_render_data("preview-six", {"views": dict.fromkeys(names[:-1], hq)},
+                             strict=True, options=opts)
+    with pytest.raises(HTTPException):
+        validate_render_data("preview-views", {"views": dict.fromkeys(names, png((769, 540)))},
+                             strict=True, options=opts)
+    verify_catalog_png(base64.b64decode(hq))
+    verify_catalog_png(base64.b64decode(legacy))
+    with pytest.raises(ValueError):
+        verify_catalog_png(base64.b64decode(png((769, 540))))
+    with pytest.raises(ValueError):
+        validate_provider_preview(base64.b64decode(hq))
