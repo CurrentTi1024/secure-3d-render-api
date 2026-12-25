@@ -524,7 +524,6 @@ class GenerationV23Service:
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
                 return replay
-            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
             if self.prompt_check_required and supplied_options:
                 raise err(422, "New text generation always produces URDF.")
             if (
@@ -535,6 +534,7 @@ class GenerationV23Service:
                 raise err(503, "Text generation is temporarily unavailable.")
             cfg = await self.lock_source_protocol(c, "text")
             self.check_source_protocol(cfg, "text", new=True)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
 
         verdict = None
         check_error = None

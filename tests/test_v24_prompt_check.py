@@ -224,6 +224,17 @@ def fake_service(monkeypatch, checker):
     async def refresh():
         return sc
 
+    # The fake DB isolates Prompt Check scheduling, not the SQL name lock.
+    # Real duplicate-name and concurrency checks live in test_v23_generation_pg.
+    async def name_lock(c, workspace):
+        assert asyncio.current_task() in c.in_tx and workspace == sc.workspace_id
+
+    async def name_available(c, workspace, name):
+        assert asyncio.current_task() in c.in_tx and workspace == sc.workspace_id
+        assert name.startswith("SINGLE-")
+
+    monkeypatch.setattr(generation, "lock_names", name_lock)
+    monkeypatch.setattr(generation, "assert_name_available", name_available)
     monkeypatch.setattr(generation, "row", row)
     monkeypatch.setattr(svc, "check_scope", check_scope)
     monkeypatch.setattr(svc, "lock_source_protocol", lock_source)
