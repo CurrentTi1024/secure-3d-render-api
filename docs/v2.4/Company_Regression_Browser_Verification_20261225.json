@@ -92,6 +92,22 @@
     "Image segment points is JSON-encoded multipart text (no Blob/filename).",
     "Browser camera orbit on generated GLB followed by size 150 and save, validates pose remains zero in native asset request.",
     "Workspace name reservation is atomic, pre-prompt check and committed enqueue; no duplicate jobs created.",
-    "The browser runtime includes all functional regression changes; independent admin read-race fix validated separately and combined final release gate records it."
-  ]
+    "Independent admin read-race fix and expanded retry bound are validated by the full release gate."
+  ],
+  "fullReleaseGate": {
+    "testedRevision": "36aca7538d1ccf64a6a6565553d7752b51898a8b",
+    "renderRevision": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "passed": 422,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 207.9,
+    "renderCpu": 1,
+    "renderMemoryGiB": 2,
+    "oomKilled": false,
+    "warning": "Starlette test client deprecation only; no failure",
+    "database": "fresh isolated PostgreSQL 16",
+    "storage": "fresh isolated MinIO",
+    "cleanup": "all three release-test containers removed"
+  }
 }
