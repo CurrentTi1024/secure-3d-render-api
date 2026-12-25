@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import random
 import re
 import unicodedata
 from functools import wraps
@@ -630,17 +631,19 @@ def _retry_read_snapshot(handler):
     and snapshot consistency: the failed transaction has fully unwound before
     retry, and the original Principal must pass the live authorization guard
     again. Never wrap mutation handlers or retry an authorization denial.
+    Up to five jittered retries (maximum 465ms total backoff) accommodate
+    consecutive concurrent official identity watermark refreshes.
     """
     @wraps(handler)
     async def run(*args, **kwargs):
-        for attempt in range(3):
+        for attempt in range(6):
             try:
                 return await handler(*args, **kwargs)
             except DBAPIError as exc:
                 sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
-                if sqlstate != "40001" or attempt == 2:
+                if sqlstate != "40001" or attempt == 5:
                     raise
-                await asyncio.sleep(0.01 * (2 ** attempt))
+                await asyncio.sleep(0.01 * (2 ** attempt) * random.uniform(0.5, 1.5))
 
     return run
 
