@@ -174,7 +174,7 @@ try{
   record("Chromium accessed actual LAN HTTP through production gateway (insecure context)");
   const name=page.locator(".model-name-control input");
   const prompt=page.locator(".generation-panel textarea");
-  const submit=page.locator(".generation-panel button.primary");
+  const submit=page.locator(".generation-submit");
   await name.waitFor({timeout});
   assert.equal(await page.getByRole("radio",{name:"GLB"}).count(),0);
   assert.equal(await page.getByRole("radio",{name:"URDF"}).count(),0);
@@ -208,14 +208,14 @@ try{
   await page.locator('input[type=file]').setInputFiles({name:"synthetic-machine.png",mimeType:"image/png",buffer:png});
   await page.locator(".generation-photo").click({timeout});
   let mask=page.waitForResponse(r=>r.url().endsWith("/api/v1/image/segment"),{timeout});
-  await page.locator(".generation-controls button").last().click();
+  await page.locator(".generation-segment").click();
   const segmented=await (await mask).json();
   assert.equal(segmented.code,0,JSON.stringify(segmented));
   assert.equal(segmented.data.width,64);
   await page.locator(".generation-mask img").last().waitFor({timeout});
   await page.locator(".model-name-control input").fill(unique+"-Image");
   result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/create"),{timeout});
-  await page.locator(".generation-panel button.primary").click();
+  await page.locator(".generation-submit").click();
   const imageReceipt=await (await result).json();
   assert.equal(imageReceipt.code,0,JSON.stringify(imageReceipt));
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
@@ -253,8 +253,8 @@ try{
   assert.equal(batch.items.length,4);
   await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},false,409);
   result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/create"),{timeout});
-  await page.locator(".generation-panel button.primary:enabled").waitFor({timeout});
-  await page.locator(".generation-panel button.primary").click({timeout});
+  await page.locator(".generation-submit:enabled").waitFor({timeout});
+  await page.locator(".generation-submit").click({timeout});
   const videoResponse=await (await result).json();
   assert.equal(videoResponse.code,0,JSON.stringify(videoResponse));
   const videoReceipt=videoResponse.data;
