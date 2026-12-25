@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .platform.identity import has_current_admin_observation
+from .platform.metadata import assert_name_available, lock_names
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
 from .v24_prompt_check import LOCALES, validate_verdict
@@ -257,6 +258,7 @@ class GenerationV23Service:
         job = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             cfg = await self.lock_source_protocol(c)
             self.check_source_protocol(cfg)
             await run(
@@ -289,11 +291,13 @@ class GenerationV23Service:
                 raise err(409, "Request ID is already associated with different input.")
             jid = r["id"]
             if r["upload_owner"] == owner:
+                await assert_name_available(c, scope.workspace_id, r["name"], skip_job=jid)
                 return Reservation(jid, owner, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] == "uploading" and r["lease_valid"]:
                 return Reservation(jid, None, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] in {"uploading", "upload_failed"}:
                 self.check_source_protocol(cfg, new=True)
+                await assert_name_available(c, scope.workspace_id, r["name"], skip_job=jid)
                 rr = await row(
                     c,
                     """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
@@ -385,6 +389,8 @@ class GenerationV23Service:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + meta.name, skip_job=reservation.job_id)
             self.check_source_protocol(await self.lock_source_protocol(c))
             result = await run(
                 c,
@@ -518,6 +524,7 @@ class GenerationV23Service:
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
                 return replay
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
             if self.prompt_check_required and supplied_options:
                 raise err(422, "New text generation always produces URDF.")
             if (
@@ -554,6 +561,7 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
             # Serializing this short transaction also resolves racing positive/negative checks.
+            await lock_names(c, scope.workspace_id)
             cfg = await self.lock_source_protocol(c, "text")
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
@@ -563,6 +571,7 @@ class GenerationV23Service:
             if verdict is not None and not verdict["passed"]:
                 return verdict
             self.check_source_protocol(cfg, "text", new=True)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
             if verdict is not None:
                 payload["promptCheck"] = {
                     "checkedAt": ts(datetime.now(timezone.utc)),
@@ -743,6 +752,7 @@ class GenerationV23Service:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             protocol = await self.lock_source_protocol(c, source_scope)
             # Scope-wide request lock serializes different jobs using same retry ID.
             await run(
@@ -777,6 +787,7 @@ class GenerationV23Service:
                 rid=rid,
             ):
                 raise err(409, "Use a new request ID for retry.")
+            await assert_name_available(c, scope.workspace_id, latest["name"], skip_job=jid)
             if expected >= 2147483647:
                 raise err(409, "Attempt limit reached.")
             fmt = (
@@ -872,18 +883,7 @@ class GenerationV23Service:
             final = a["name"] if suffix is None else "SINGLE-" + suffix
             state = "saved" if action == "save" else "discarded"
             if state == "saved":
-                import unicodedata
-
-                folded = unicodedata.normalize("NFKC", final).casefold()
-                names = await rows(
-                    c,
-                    "SELECT name FROM workshop.assets WHERE workspace_id=:w AND state='saved' AND deleted_at IS NULL",
-                    w=scope.workspace_id,
-                )
-                if any(
-                    unicodedata.normalize("NFKC", n["name"]).casefold() == folded for n in names
-                ):
-                    raise err(409, "Model name already exists.")
+                await assert_name_available(c, scope.workspace_id, final, skip=a["id"])
             await run(
                 c,
                 """UPDATE workshop.assets SET state=:state,name=:name,decided_by=:actor,decided_at=clock_timestamp(),

@@ -271,6 +271,18 @@ def test_real_pg_http_generation_lifecycle():
                 assert created["attemptNo"] == 1 and created["phase"] == "queued"
                 duplicate = await client.post("/api/v1/job/create", files=files())
                 assert duplicate.json()["data"]["jobId"] == str(jid)
+                # New request ID cannot reuse the name reserved by the queued job.
+                old_rid = rid
+                rid = str(uuid4())
+                clash = await client.post("/api/v1/job/create", files=files())
+                assert clash.json()["code"] == 409
+                assert "model name" in clash.json()["message"].lower()
+                rid = old_rid
+                # Text and image share the same name namespace.
+                clash_text = await call("text-create", {
+                    "requestId": str(uuid4()), "name": "loadport", "prompt": "A clamp",
+                })
+                assert clash_text["code"] == 409
                 assert (await call("detail", {"jobId": str(jid)}, True))["code"] == 404
                 assert (
                     await call("list", {"page": 1, "pageSize": 9, "sourceType": "image_video"})
@@ -313,6 +325,10 @@ def test_real_pg_http_generation_lifecycle():
                     "code"
                 ] == 409
                 assert (await call("detail", {"jobId": str(jid)}))["data"]["phase"] == "saved"
+                saved_clash = await call("text-create", {
+                    "requestId": str(uuid4()), "name": "Ｃｈｅｃｋｅｄ", "prompt": "A clamp",
+                })
+                assert saved_clash["code"] == 409
 
                 async def revoked():
                     return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)

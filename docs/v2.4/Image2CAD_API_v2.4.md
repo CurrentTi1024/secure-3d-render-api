@@ -52,7 +52,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 ### 1.3 序列化／幂等／传输
 
 - JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（现行实现应返回 HTTP 400），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
-- multipart/form-data 的 file 传真实二进制，不是路径字符串；points/selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
+- multipart/form-data 的 file 传真实二进制，不是路径字符串；selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
 - 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。A 的状态修改在 videoId/操作范围内去重，首次 upload 按随机 UUID 和实际媒体 SHA 去重，并限缓存期限；相同 UUID 不同字节不得返回已存在 videoId。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
 - 文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。
 
@@ -281,7 +281,7 @@ stateDiagram-v2
 | 字段 | 类型 | 必填 | 约束与说明 |
 |---|---|---|---|
 | `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
-| `points` | Point[] | 是 | 项数≥1；项数≤64 |
+| `points` | string (JSON-encoded Point[]) | 是 | 项数≥1；项数≤64 |
 | `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
 
 **请求示例**
@@ -289,16 +289,12 @@ stateDiagram-v2
 ```json
 {
   "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
-  "points": [
-    {
-      "x": 0.2,
-      "y": 0.2,
-      "positive": true
-    }
-  ],
+  "points": "[{\"x\":0.2,\"y\":0.2,\"positive\":true}]",
   "file": "@part.png"
 }
 ```
+
+发送方式：form.append("points", JSON.stringify(points))，不可用 Blob 或带 filename 的文件 part。视频 JSON 接口不变。
 
 **成功 data：`ImageMask`**
 

@@ -180,11 +180,8 @@ class ProducerTests(unittest.TestCase):
         image = producer.png(64, 64)
         response = client.post(
             "/api/v1/image/segment",
-            data={"requestId": rid},
-            files={
-                "file": ("photo.png", image, "image/png"),
-                "points": ("blob", json.dumps(points), "application/json"),
-            },
+            data={"requestId": rid, "points": json.dumps(points)},
+            files={"file": ("photo.png", image, "image/png")},
         )
         self.assertEqual(response.json()["code"], 0, response.text)
         import base64
@@ -201,6 +198,12 @@ class ProducerTests(unittest.TestCase):
                 "file": ("photo.png", image, "image/png"),
                 "points": ("blob", json.dumps(points), "application/json"),
             },
+        )
+        self.assertEqual(response.json()["code"], 422)
+        response = client.post(
+            "/api/v1/image/segment",
+            data={"requestId": rid, "points": json.dumps(points)},
+            files={"file": ("photo.png", image, "image/png")},
             headers={"Authorization": "Bearer never-forward"},
         )
         self.assertEqual(response.json()["code"], 422)
@@ -244,15 +247,8 @@ class ProducerTests(unittest.TestCase):
                 )
                 image = client.post(
                     "/api/v1/image/segment",
-                    data={"requestId": str(uuid4())},
-                    files={
-                        "file": ("photo.png", producer.png(64, 64), "image/png"),
-                        "points": (
-                            "blob",
-                            json.dumps([{"x": 0.4, "y": 0.4, "positive": True}]),
-                            "application/json",
-                        ),
-                    },
+                    data={"requestId": str(uuid4()), "points": json.dumps([{"x": 0.4, "y": 0.4, "positive": True}])},
+                    files={"file": ("photo.png", producer.png(64, 64), "image/png")},
                 )
                 self.assertEqual(image.json()["code"], 0)
                 self.assertEqual(client.get("/health").status_code, 200)

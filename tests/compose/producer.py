@@ -468,7 +468,7 @@ def make_app(scope):
     app.post("/api/v1/reconstruction/execute")(execute)
 
     async def form_input(request, fields):
-        # Browser uses an application/json Blob for points; manual clients may send a text part.
+        # Image2CAD expects points as a JSON-encoded multipart text field.
         async with request.form(max_files=2, max_fields=3, max_part_size=65536) as form:
             if set(form) != set(fields) or len(form.multi_items()) != len(fields):
                 raise ValueError("Invalid multipart fields")
@@ -484,10 +484,8 @@ def make_app(scope):
             points = None
             if "points" in fields:
                 part = form["points"]
-                if isinstance(part, UploadFile):
-                    part = await part.read(65537)
-                    if len(part) > 65536:
-                        raise ValueError("Points too large")
+                if not isinstance(part, str) or len(part.encode("utf-8")) > 65536:
+                    raise ValueError("Points must be a bounded JSON text field")
                 points = json.loads(part)
                 if not valid_points(points):
                     raise ValueError("Invalid points")

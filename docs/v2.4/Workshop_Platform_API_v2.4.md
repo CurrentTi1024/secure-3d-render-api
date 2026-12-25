@@ -324,3 +324,7 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 ### GLB 編修功能查詢相容擴充
 
 `POST /api/v1/access/context` 的 `data.features.surfaceCut` 為選填布林功能旗標，表示後端是否已啟用表面裁切並且現行 workspace 可編輯。尚不代表任一資產都可裁切；仍須以 Surface Cut API 的 capability、資產來源、revision、授權及原生資源檢核為準。舊客戶端須將缺少旗標視為 false。原始模型不回傳瀏覽器；實體挖空不在本次生產契約。
+
+
+### 模型名稱預檢（生成任務）
+建立任務前，工作區名稱鎖序列化比對既有儲存、上傳中及待驗收模型名稱；重複名稱回傳 HTTP 200、code=409、message="This model name is already in use in the workspace."。名稱比較採 NFKC、空白正規化、casefold。原 requestId 重放不受新名稱檢查影響。Text2CAD 在 promptCheck 前檢查並於真正排程時再驗證。

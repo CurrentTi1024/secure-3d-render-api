@@ -41,19 +41,8 @@
               },
               "example": {
                 "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
-                "points": [
-                  {
-                    "x": 0.2,
-                    "y": 0.2,
-                    "positive": true
-                  }
-                ],
+                "points": "[{\"x\":0.2,\"y\":0.2,\"positive\":true}]",
                 "file": "@part.png"
-              },
-              "encoding": {
-                "points": {
-                  "contentType": "application/json"
-                }
               }
             }
           }
@@ -2612,23 +2601,30 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
           },
           "points": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Point"
-            },
-            "minItems": 1,
-            "maxItems": 64,
-            "contains": {
-              "type": "object",
-              "properties": {
-                "positive": {
-                  "const": true
-                }
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Point"
               },
-              "required": [
-                "positive"
-              ]
-            }
+              "minItems": 1,
+              "maxItems": 64,
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "positive": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "positive"
+                ]
+              }
+            },
+            "description": "JSON.stringify(Point[]) as a multipart text field (no filename); not a Blob. 1–64 points with at least one positive point."
           },
           "file": {
             "type": "string",

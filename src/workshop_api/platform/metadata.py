@@ -214,17 +214,24 @@ async def lock_names(session, workspace):
     )
 
 
-async def assert_name_available(session, workspace, name, skip=None):
+async def assert_name_available(session, workspace, name, skip=None, *, skip_job=None):
     rows = (
         await session.execute(
             text("""
-        SELECT id,name FROM workshop.assets
-        WHERE workspace_id=:workspace AND state='saved' AND deleted_at IS NULL
+        SELECT a.id,a.name,e.job_id FROM workshop.assets a
+        LEFT JOIN workshop.job_execute_log e ON e.id=a.attempt_id
+        WHERE a.workspace_id=:workspace AND a.state IN ('staging','pending_review','saved')
+          AND a.deleted_at IS NULL
+        UNION ALL
+        SELECT j.id,j.name,j.id AS job_id FROM workshop.generation_jobs j
+        WHERE j.workspace_id=:workspace AND j.input_state='uploading'
+          AND j.upload_lease_until>clock_timestamp()
     """),
             {"workspace": workspace},
         )
     ).all()
-    if any(r.id != skip and _norm(r.name) == _norm(name) for r in rows):
+    if any(r.id != skip and (skip_job is None or r.job_id != skip_job)
+           and _norm(r.name) == _norm(name) for r in rows):
         failure(409, "This model name is already in use in the workspace.")
 
 
