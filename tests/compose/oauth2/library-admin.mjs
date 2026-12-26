@@ -105,9 +105,10 @@ async function createPick(p,picker,group,name,query=name){
   await add.waitFor({state:"hidden",timeout:30000});assert.equal(await box.inputValue(),name);
   assert.equal(await box.getAttribute("aria-expanded"),"false");return {id:result.data.id,displayName:name};
 }
+const cleanupSeeds=[];let cleanupAdmin;
 const suffix=String(Date.now()), originalName="OAuthLibraryOriginal-"+suffix, newName="OAuthLibraryUpdated-"+suffix, assemblyName="OAuthLibraryPin-"+suffix;
 try {
-  const admin=await login("local-fixture-admin@example.test"), member=await login("local-fixture-member@example.test");
+  const admin=await login("local-fixture-admin@example.test"), member=await login("local-fixture-member@example.test");cleanupAdmin=admin.ctx;
   const rawLeaks=[];member.p.on("response",r=>{const ct=(r.headers()["content-type"]||"").toLowerCase();if(r.url().includes("/api/")&&(ct.startsWith("model/")||ct.startsWith("application/octet-stream")||ct.startsWith("application/zip")))rawLeaks.push(r.url())});
   const adminContext=await call(admin.ctx,"access/context"), memberContext=await call(member.ctx,"access/context");
   assert(adminContext.isAdmin&&adminContext.libraryAdmin);assert(memberContext.permissions.canEdit&&!memberContext.isAdmin);
@@ -229,7 +230,7 @@ try {
 
   // Independently filtered facet counts are across the complete visible set, not a page.
   const prefix="OAuthFacet-"+suffix;
-  const seeds=[];
+  const seeds=cleanupSeeds;
   async function seed(name,vendor,category,visible,deleted=false){
     const r=await admin.ctx.request.post(origin+"/api/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name,vendorId:vendor.id,categoryId:category.id,requestId:randomUUID(),mediaSha256:sha}});assert.equal(r.status(),200);const data=await r.json();assert.equal(data.code,0,JSON.stringify(data).slice(0,400));
     const item=await detail(admin.ctx,data.data.id,true);let rev=item.revision;
@@ -258,6 +259,16 @@ try {
   assert.equal((await categoryButton(newCategory).locator(".segmented-count").innerText()).trim(),"2");
   assert.equal((await vendorButton(oldVendor).locator(".vendor-count").innerText()).trim(),"7");
   assert.equal((await vendorButton(newVendor).locator(".vendor-count").innerText()).trim(),"3");
+  const tags=await member.p.locator(".stage-library-tags").evaluateAll(rows=>rows.map(row=>Array.from(row.querySelectorAll(".library-card-tag"),tag=>({label:tag.getAttribute("title"),kind:tag.dataset.kind,tone:tag.dataset.tone,svg:!!tag.querySelector("svg"),background:getComputedStyle(tag).backgroundColor}))));
+  assert(tags.length>=2);const palette=new Map();
+  for(const row of tags){assert.equal(row.length,2);assert.deepEqual(row.map(tag=>tag.kind).sort(),["category","vendor"]);for(const tag of row){assert(tag.label&&tag.svg);assert.match(tag.tone,/^[0-5]$/);assert.notEqual(tag.background,"rgba(0, 0, 0, 0)");const key=tag.kind+":"+tag.label;if(palette.has(key))assert.deepEqual(palette.get(key),[tag.tone,tag.background]);else palette.set(key,[tag.tone,tag.background]);}}
+  // Many persisted taxonomy options remain from isolated prior runs; the page must not horizontally overflow.
+  async function fitsViewport(){ return member.p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1); }
+  assert(await fitsViewport(),"Desktop filter/card layout overflows viewport");
+  await member.p.setViewportSize({width:390,height:844});
+  assert(await fitsViewport(),"Mobile filter/card layout overflows viewport");
+  await member.p.screenshot({path:path.join(evidenceDir,"25-library-filter-mobile.png")});
+  await member.p.setViewportSize({width:1440,height:900});
   await member.p.screenshot({path:path.join(evidenceDir,"22-library-facet-counts.png")});
   const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await categoryButton(oldCategory).click();await categoryA;
   await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
@@ -267,8 +278,22 @@ try {
   await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
   assert.notEqual(await vendorButton(oldVendor).getAttribute("aria-pressed"),"true");assert.equal(await vendorButton(newVendor).count(),0);
   await member.p.screenshot({path:path.join(evidenceDir,"23-library-facet-reset.png")});
+  // Force vendor selector search/scroll with 13 positive choices using unique synthetic assets.
+  const manyPrefix="OAuthMany-"+suffix;const manyVendors=[];
+  for(let i=0;i<13;i++){
+    const vendor=await taxonomy(admin.ctx,"vendor","OAuth Manufacturer Long Name "+suffix+" "+String(i).padStart(2,"0"),"oauth-many-"+suffix+"-"+i);manyVendors.push(vendor);await seed(manyPrefix+"-"+i,vendor,oldCategory,true);
+  }
+  await searchCatalog(member.p,manyPrefix);await member.p.locator(".vendor-filter-search input").waitFor({timeout:30000});
+  assert(await fitsViewport());const scroll=await member.p.locator(".vendor-filter-compact .vendor-filter-options").evaluate(e=>({height:e.clientHeight,width:e.clientWidth,scrollWidth:e.scrollWidth,overflow:getComputedStyle(e).overflowX}));assert(scroll.height<=110&&scroll.scrollWidth>scroll.width&&["auto","scroll"].includes(scroll.overflow),"Many vendor options constrained to two scrollable rows");const vendorSearch=member.p.locator(".vendor-filter-search input");
+  await vendorSearch.fill(manyVendors[12].displayName);await vendorButton(manyVendors[12]).waitFor({timeout:30000});
+  assert.equal((await vendorButton(manyVendors[12]).locator(".vendor-count").innerText()).trim(),"1");
+  assert.equal(await vendorButton(manyVendors[0]).count(),0);await vendorSearch.fill("");
+  await member.p.screenshot({path:path.join(evidenceDir,"26-library-many-filters.png")});
+  await member.p.setViewportSize({width:390,height:844});assert(await fitsViewport());
+  await member.p.screenshot({path:path.join(evidenceDir,"27-library-many-filters-mobile.png")});await member.p.setViewportSize({width:1440,height:900});
+  console.log("PASS 13 positive vendor choices searchable; icon/color taxonomy tags stable across cards, desktop/mobile no horizontal page overflow");
   // Remove the temporary matrix from normal public catalog; keep only immutable soft-delete records.
-  for(const seedItem of seeds.filter(x=>!x.deleted)) await call(admin.ctx,"library/delete",{assetId:seedItem.id,expectedRevision:seedItem.revision,requestId:randomUUID()});
+  for(const seedItem of seeds.filter(x=>!x.deleted)){await call(admin.ctx,"library/delete",{assetId:seedItem.id,expectedRevision:seedItem.revision,requestId:randomUUID()});seedItem.deleted=true;}
   assert.equal((await filteredList(member.ctx)).total,0);assert.equal((await filteredList(admin.ctx,{includeUnlisted:true})).total,0);
   console.log("PASS real 12-asset count matrix: full pagination, same-dimension independence, search/visibility/deletion, signed category switch resets vendor; temporary assets soft deleted");
 
@@ -325,6 +350,6 @@ try {
   assert.deepEqual(rawLeaks,[],"Browser must not receive raw protected model bytes");
   console.log("PASS deleted library removed from new assembly catalog; actual historical pinned assembly opens/renders after edit and delete with unchanged native dependency digest; no browser raw-model responses");
 } finally {
-  try{thaw()}finally{await browser.close()}
+  try{thaw();if(cleanupAdmin)for(const seedItem of cleanupSeeds.filter(x=>!x.deleted)){try{await call(cleanupAdmin,"library/delete",{assetId:seedItem.id,expectedRevision:seedItem.revision,requestId:randomUUID()});seedItem.deleted=true;}catch(error){console.error("Synthetic seed cleanup incomplete",seedItem.id,error.message);}}}finally{await browser.close()}
 }
 

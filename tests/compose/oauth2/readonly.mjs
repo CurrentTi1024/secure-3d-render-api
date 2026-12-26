@@ -103,13 +103,14 @@ async function readonlyHome(p,file){
   await p.goto(origin+"/?lang=zh-TW",{waitUntil:"domcontentloaded"});
   await p.getByTestId("workspace-readonly-home").waitFor({timeout:30000});
   await p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
-  const writeLabels=["Image/Video to CAD","Text to CAD","開始組裝","匯入現場模型","前往複賽報名","挑選參賽"];
-  for(const label of writeLabels){assert.equal(await p.getByRole("button",{name:label,exact:true}).count(),0,label);assert.equal(await p.getByRole("link",{name:label,exact:true}).count(),0,label);}
   const home=p.getByTestId("workspace-readonly-home");
-  assert.equal(await home.locator(".readonly-workbench-entries button").count(),3,"Three browse-only entries");
-  assert.equal(await home.locator(".readonly-recent,.workbench-step,.workbench-step-row").count(),0,"No invented history or editable workflow steps");
-  assert(normalTitle);assert.equal(await home.locator(".workbench-title h1").innerText(),"\u5de5\u4f5c\u81fa","Read-only title shares normal title structure with browse-only wording");
-  assert.equal(await home.locator(".readonly-home-mode").count(),1,"Read-only mode visible beside title");
+  assert.deepEqual(await home.locator(".workbench-step").evaluateAll(elements=>elements.map(e=>e.dataset.step)),["01","02","03","04"]);
+  assert.equal(await home.locator(".readonly-recent,.workbench-status,.workbench-demo-link").count(),0,"No invented history or editable tutorial");
+  assert(normalTitle);assert.equal(await home.locator(".workbench-title h1").innerText(),normalTitle,"Same normal workbench title/layout");
+  assert.equal(await home.locator(".readonly-home-mode").count(),1);
+  const disabled=home.locator('button[aria-disabled="true"]');assert.equal(await disabled.count(),6);
+  for(const button of await disabled.all()){assert((await button.getAttribute("data-blocked-reason"))?.length);assert.equal(await button.getAttribute("title"),await button.getAttribute("data-blocked-reason"));assert.equal(await button.getAttribute("disabled"),null);}
+  assert.equal(await home.getByRole("button",{name:"Robot Library",exact:true}).count(),2);
   if(file)await p.screenshot({path:path.join(evidenceDir,file)});
 }
 const mutatingRoutes=["job/create","job/text-create","job/retry","job/decide","asset/import","asset/rename","asset/delete","editor/open","editor/frame","editor/save","editor/surface-cut-source","editor/surface-cut-preview","editor/surface-cut-apply","editor/surface-cut-cancel"];
@@ -165,10 +166,21 @@ try{
   const teamFrozenAdmin=await readonlyContext(admin.ctx,"local-fixture-admin",initialMember.activeWorkspaceId);
   assert.equal(teamFrozenAdmin.libraryAdmin,true,"Team-only freeze does not disable shared library administration");
   await readonlyHome(member.p,"08-readonly-home.png");
-  for(const [index,route] of [[0,"/models"],[1,"/tasks"],[2,"/library"]]){
-    await member.p.getByTestId("workspace-readonly-home").locator(".readonly-workbench-entries button").nth(index).click();
-    await member.p.waitForURL(u=>u.pathname===route,{timeout:30000});await member.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
-    await readonlyHome(member.p);
+  // Disabled mutations remain focusable/clickable only to explain the restriction.
+  const home=member.p.getByTestId("workspace-readonly-home");
+  const disabled=home.locator('button[aria-disabled="true"]');
+  await member.p.evaluate(()=>{window.__readonlyIssues=[];window.addEventListener("workshop-api-issue",event=>window.__readonlyIssues.push(event.detail?.message));});
+  for(const b of await disabled.all()){
+    await b.scrollIntoViewIfNeeded();await b.hover();const rect=await b.boundingBox();assert(rect);await member.p.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
+    assert.equal(new URL(member.p.url()).pathname,"/");
+  }
+  await disabled.first().focus();await disabled.first().press("Enter");assert.equal(new URL(member.p.url()).pathname,"/");
+  const notices=await member.p.evaluate(()=>window.__readonlyIssues);assert.equal(notices.length,7);assert(notices.every(x=>x==="READ_ONLY_WORKSPACE"));
+  await member.p.locator(".workshop-api-toast.warning").waitFor({timeout:30000});
+  await member.p.screenshot({path:path.join(evidenceDir,"28-readonly-blocked-warning.png")});
+  await home.getByRole("button",{name:"Robot Library",exact:true}).first().click();await member.p.waitForURL(u=>u.pathname==="/library",{timeout:30000});await readonlyHome(member.p);
+  for(const [label,route] of [["\u6211\u7684\u6a21\u578b","/models"],["\u4efb\u52d9\u4e2d\u5fc3","/tasks"]]){
+    await member.p.locator(".rail-nav").getByRole("button",{name:label,exact:true}).click();await member.p.waitForURL(u=>u.pathname===route,{timeout:30000});await member.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});await readonlyHome(member.p);
   }
   for(const route of ["/generate/image","/generate/text","/editor/new","/editor/models/"+asset.id,"/registration","/models?import=1","/workshop-live-demo.html?demo=1"]){
     await member.p.goto(origin+route,{waitUntil:"domcontentloaded"});
