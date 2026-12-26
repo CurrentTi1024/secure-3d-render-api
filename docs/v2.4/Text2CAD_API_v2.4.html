@@ -1,21 +1,21 @@
 <!DOCTYPE html><html lang="zh-Hant-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
 *{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main>
 <h1 id="h1">Text2CAD 开发接口规范 · V2.4</h1>
-<p>2026-12-24 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）</p>
-<p><strong>结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。</strong> 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，单次提交先检查，未通过不建 Job。双方不需要新增数据库或独立分发表。</p>
+<p>2026-12-26 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）</p>
+<p><strong>结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。</strong> 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，多輪需求引導後明確確認才建立 Job。Text2CAD 無資料庫要求；平台保存最小可信對話狀態，不新增隊列或獨立分發服務。</p>
 <h2 id="h6">0. V2.3 → V2.4 变更总览</h2>
 <table><thead><tr><th>项目</th><th>V2.3</th><th>V2.4 推荐</th></tr></thead><tbody>
 <tr><td>生成</td><td>Text provider factory，旧 receipt adapter</td><td>快速受理，原子 claim，异步 terminal callback；保留旧模式直到联调通过</td></tr>
 <tr><td>模型</td><td>GLB 或 URDF ZIP（历史格式由 options 决定）</td><td>新任务固定 URDF ZIP，不让用户选择格式；真实七 PNG 视角，旧 GLB 资产／已受理任务保留相容</td></tr>
-<tr><td>描述品质</td><td>无强制检查</td><td>单次提交先调用 Prompt Check，失败原地修改建议，只有通过才建立 Job</td></tr>
+<tr><td>描述品质</td><td>无强制检查</td><td>多輪 PromptCheck 問答／整理／明確確認；只有 Y 且 passed 才建立 Job</td></tr>
 <tr><td>容量</td><td>PG 全局/来源/Worker 约束</td><td>Text 仅以 PG 的来源总量为业务容量上限；保留平台 global 安全上限与分发速率，Worker 技术 I/O 有界但不绑定 provider Pod</td></tr>
 <tr><td>Provider</td><td>独立同事服务；无确认的公开 API</td><td>固定私网 POST contract；不要求 provider PG 或一 Pod 一任务</td></tr>
-<tr><td>PG</td><td>九张业务表</td><td>复用 Image2CAD V2.4 的同一 attempt/callback/配额字段，扩展 text scope 协议开关；无需新增表</td></tr>
+<tr><td>PG</td><td>九张业务表</td><td>复用 Image2CAD V2.4 的同一 attempt/callback/配额字段，扩展 text scope 协议开关；平台增加短期對話驗證輔助表，不新增分發表</td></tr>
 </tbody></table>
 <p>设计原则：最小必要设计，生产级可靠性。只新增对安全、一致性、故障恢复、真实业务有必要的接口或字段；代码与文档、真实测试必须保持一致。</p>
 <h2 id="h19">1. 模块职责与公共规范</h2>
 <h3 id="h20">1.1 模块定位</h3>
-<p>用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。平台后端先检查描述品质，失败显示修改建议而不创建任务。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。</p>
+<p>用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。平台後端逐輪校驗原始描述、問答與可信最終確認，不通過時不建立生成任務。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。</p>
 <h3 id="h23">1.2 HTTP、路径与调用通道</h3>
 <table><thead><tr><th>通道</th><th>调用方 → 接收方</th><th>API</th><th>认证</th></tr></thead><tbody>
 <tr><td>B</td><td>Text Worker → Text2CAD Service</td><td>POST /api/v1/generation/execute</td><td>受控私网可信 workload；不转发浏览器 token</td></tr>
@@ -32,7 +32,7 @@
 <p>业务失败均 HTTP200 + 非0 code、英文 message、data:null（422 参数、409 冲突、403 scope、404 不存在、410 原输入失效、503 临时不可用）。真实 HTTP400/401/413/415/429/500/502/503/504 为 transport，前端 axios error；HTTP200 code非0 warning 返回英文原文。POST preview 成功 raw image/png，否则 JSON envelope，必须按 MIME 分流。所有响应 no-store，禁止原始模型/私密路径/凭据返回浏览器。后端日志不打印完整 prompt、key、秘密或模型文件。</p>
 <h3 id="h45">1.5 初始资源与超时预算</h3>
 <table><thead><tr><th>项</th><th>初始约束</th></tr></thead><tbody>
-<tr><td>浏览器/execute JSON</td><td>≤1 MiB 请求，prompt 1..32000 Unicode code points（trim 后）</td></tr>
+<tr><td>浏览器/execute JSON</td><td>≤1 MiB 请求；messages 最多 129 筆、content 字元總量 1..32000；生成 execute 的 prompt 1..32000 Unicode code points</td></tr>
 <tr><td>Prompt Check</td><td>用户通常等待 10–60 秒；后端整体异步期限 300 秒（包含 connect/read），Gateway route ≥360 秒，前端 text-create 单独 390 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额</td></tr>
 <tr><td>execute ACK/callback/receipt JSON</td><td>≤64 KiB；execute 整体 15s，connect 5s，grant 窗口45s；不是生成耗时</td></tr>
 <tr><td>模型</td><td>新任务 32 MiB URDF ZIP，旧受理 GLB 兼容；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收</td></tr>
@@ -55,19 +55,21 @@
     participant S as Text2CAD Service
     participant L as LLM/API key pool
     participant M as MinIO
-    F-&gt;&gt;P: POST job/text-create (name,prompt,locale)
-    P-&gt;&gt;DB: 短交易，驗證身份／隊伍及既有 requestId
+    F-&gt;&gt;P: POST job/text-create (conversationId,requestId,name,messages,locale)
+    P-&gt;&gt;DB: 短交易，驗證身份／隊伍、對話歷史、既有 requestId
     alt 原已受理且指紋一致
-        P--&gt;&gt;F: 原 Job 收據，不重複檢查
+        P--&gt;&gt;F: 原持久回覆／Job 收據，不重複檢查
     else 新提交
-        P-&gt;&gt;S: POST generation/prompt-check
+        P-&gt;&gt;S: POST generation/prompt-check (requestId,messages,locale)
         Note over F,S: 機器人動效，通常等待 10–60 秒；無假百分比
-        S--&gt;&gt;P: passed / feedback
-        alt 品質不足
-            P--&gt;&gt;F: code0 passed=false + feedback；不建 Job
-        else 品質通過
+        S--&gt;&gt;P: stage / passed / feedback
+        alt question / confirm
+            P-&gt;&gt;DB: 保存可信當輪結果與最新對話狀態
+            P--&gt;&gt;F: code0 stage + passed=false + feedback；不建 Job
+            Note over F,P: N+補充或下一回答追加歷史，換 requestId 再送
+        else 最近 confirm + Y 且 passed
             P-&gt;&gt;DB: 重新授權＋原子建立固定 URDF job/attempt/asset
-            P--&gt;&gt;F: queued
+            P--&gt;&gt;F: stage=passed, passed=true, feedback=&quot;&quot;, job=queued
             W-&gt;&gt;DB: reserve global+text permit / dispatchId
             W-&gt;&gt;S: POST generation/execute (immutable input and keys)
             S-&gt;&gt;P: callback claim (request/dispatch/execution/digest)
@@ -91,7 +93,8 @@
         else 檢查服務錯誤／逾時
             P--&gt;&gt;F: 503/504；不建 Job
         end
-    end</code></pre>
+    end
+</code></pre>
 <p>模型服务可在 claim 前返回明确 busy（例如 API key 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK 后释放短 HTTP 请求，但 PG Text permit 保持到真实停止；不能因 accepted 即释放 API-key 对应的生成容量。</p>
 <h3 id="h115">2.2 状态与并发</h3>
 <pre class="language-mermaid"><code>stateDiagram-v2
@@ -194,22 +197,212 @@
   &quot;data&quot;: null
 }</code></pre>
 <p><strong>业务执行规则。</strong> Text Worker 先在 PG 预占 global、text permit 与共享速率窗口后才发短 HTTP；provider 不必有本地一任务限制，只需确认已接收、真实能以受控 API key 执行。provider 创建一次性 executionId，按请求计算摘要，然后调用 D claim；只在明确得到 grant 后启动一次生成。先收到 claim 后收到 execute ACK、ACK 丢失或重复请求均不能重启计算。如果未取得 grant 不得执行，即使本地仍有 payload。明确 preclaim BUSY、授予窗口超时且 PG 证明未授权才能退回队列，保留同 requestId/输入/输出，下一次换 dispatchId；其它情况永远不能只凭短超时或 429 释放已授权 permit。短 ACK 非最终结果，也不等所有 LLM 请求完成。真实长期任务由 D callback 更新。</p>
-<h3 id="h243">3.2.2 · POST <code>/api/v1/generation/prompt-check</code> · 描述品質檢查</h3>
-<p><strong>通道 B2 | application/json | 私网 Text2CAD Service | 不接浏览器。</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
-<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>沿用平台提交的追踪識別；不可當作授權／唯一快取鍵</td></tr>
-<tr><td>prompt</td><td>string</td><td>是</td><td>与实际生成相同的规范 Unicode 原文，1..32000，禁止非法控制字符</td></tr>
-<tr><td>locale</td><td>string</td><td>否</td><td>平台18语系之一（默认 zh-TW），仅供建议语言，不改变品质判定</td></tr>
+<h3 id="prompt-check-0">3.2.2 · POST <code>/api/v1/generation/prompt-check</code> · 多輪需求引導</h3>
+<p><strong>通道 B2 | application/json | 私網 Text2CAD Service | 不接觸瀏覽器。</strong></p>
+<h4 id="prompt-check-1">3.2.2.1 接口</h4>
+<table><thead><tr><th>項目</th><th>規格</th></tr></thead><tbody>
+<tr><td>Method</td><td>POST</td></tr>
+<tr><td>Path</td><td><code>/api/v1/generation/prompt-check</code></td></tr>
+<tr><td>Content-Type</td><td>application/json（UTF-8）</td></tr>
+<tr><td>呼叫方</td><td>Workshop Backend → Text2CAD Service</td></tr>
+<tr><td>執行方式</td><td>同步回傳當輪結果；上游無狀態，不建立 Job、不啟動 CAD 生成</td></tr>
+<tr><td>Timeout</td><td>平台預設 300 秒，依環境變數調整</td></tr>
 </tbody></table>
-<pre class="language-json"><code>{&quot;requestId&quot;:&quot;45ba51f1-64f8-4c7d-a7db-ff5a271b2061&quot;,&quot;prompt&quot;:&quot;設計用於晶圓搬運的平行夾爪，兩指開合行程 30 mm。&quot;,&quot;locale&quot;:&quot;zh-TW&quot;}</code></pre>
-<p>HTTP 200，品质符合：</p>
-<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:true,&quot;feedback&quot;:[]}}</code></pre>
-<p>HTTP 200，品质需修改（正常结果，非错误）：</p>
-<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:false,&quot;feedback&quot;:[&quot;請補充夾持物件尺寸與安裝介面。&quot;]}}</code></pre>
-<p><code>passed=true</code> 必须 feedback 空数组；<code>passed=false</code> 必须1..5条1..512字符的纯文字、可操作建议，不提供分数或未经用户确认自动改写。请求／响应严格 JSON，无未知字段、重复键、非法 Unicode，响应≤64KiB。检查只分析模型描述，<strong>不启动 CAD 生成，不占用 Worker 的生成配额，不创建 PG Job</strong>。固定私网服务自行控制模型 API Key 的实际并发，检查服务的短期 I/O 独立有界。真实服务通常10–60秒，平台候选整体期限300秒；错误、畸形回应或逾时均失败关闭（503/504/429等真实 HTTP 错误或明确非零业务 code），不得假称通过。</p>
+<p>前端維護完整對話，每輪將歷史送至 Workshop Backend，再由後端傳給 PromptCheck。上游不保留 Session、不需連 PG，亦不接收瀏覽器登入 Token。</p>
+<h4 id="prompt-check-2">3.2.2.2 Request</h4>
+<table><thead><tr><th>欄位</th><th>型別</th><th>必填</th><th>說明</th></tr></thead><tbody>
+<tr><td>requestId</td><td>string (UUIDv4)</td><td>Y</td><td>每輪唯一；同輪重試沿用原 ID</td></tr>
+<tr><td>messages</td><td>array</td><td>Y</td><td>完整問答歷史，依時間順序排序</td></tr>
+<tr><td>messages[].role</td><td>string</td><td>Y</td><td><code>user</code> 或 <code>assistant</code></td></tr>
+<tr><td>messages[].content</td><td>string</td><td>Y</td><td>原始文字或 Markdown</td></tr>
+<tr><td>locale</td><td>string</td><td>N</td><td>指定回覆語系，預設 <code>zh-TW</code></td></tr>
+</tbody></table>
+<ul>
+<li>首輪為一筆 user 訊息；之後交替追加 assistant 與 user 訊息，每次請求最後一筆為 user。</li>
+<li>assistant 的 content 保存上一輪完整 feedback（含選項語法）；user 保存選擇或輸入的原文。</li>
+<li>messages 使用原生 JSON 陣列，不轉成 JSON 字串，不另傳 prompt、sessionId。</li>
+<li>requestId 僅作為識別與重試追蹤，不作為 Session 或授權依據。</li>
+</ul>
+<h5 id="prompt-check-3">首輪請求範例</h5>
+<pre class="language-json"><code>{
+  &quot;requestId&quot;: &quot;45ba51f1-64f8-4c7d-a7db-ff5a271b2061&quot;,
+  &quot;locale&quot;: &quot;zh-TW&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;設計一個晶圓搬運夾爪，安裝在機械手臂末端。&quot;
+    }
+  ]
+}</code></pre>
+<h5 id="prompt-check-4">後續請求範例</h5>
+<pre class="language-json"><code>{
+  &quot;requestId&quot;: &quot;9a84a457-0a10-423e-b44e-e466dff4f1a4&quot;,
+  &quot;locale&quot;: &quot;zh-TW&quot;,
+  &quot;messages&quot;: [
+    {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;設計一個晶圓搬運夾爪，安裝在機械手臂末端。&quot;},
+    {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: &quot;### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。&quot;},
+    {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;A. 12 吋（300 mm）&quot;}
+  ]
+}</code></pre>
+<h4 id="prompt-check-5">3.2.2.3 Response</h4>
+<p>遵循既有 HTTP / code / message / data 結構。</p>
+<table><thead><tr><th>欄位</th><th>型別</th><th>必填</th><th>說明</th></tr></thead><tbody>
+<tr><td>code</td><td>integer</td><td>Y</td><td>0 表示成功</td></tr>
+<tr><td>message</td><td>string</td><td>Y</td><td>Success 或英文錯誤訊息</td></tr>
+<tr><td>data.stage</td><td>string</td><td>Y</td><td>question / confirm / passed</td></tr>
+<tr><td>data.passed</td><td>boolean</td><td>Y</td><td>是否最終通過</td></tr>
+<tr><td>data.feedback</td><td>string</td><td>Y</td><td>完整 Markdown，通過時為空字串</td></tr>
+</tbody></table>
+<table><thead><tr><th>stage</th><th>passed</th><th>feedback</th><th>說明</th></tr></thead><tbody>
+<tr><td>question</td><td>false</td><td>非空 Markdown</td><td>提出問題、選項、說明或請使用者補充</td></tr>
+<tr><td>confirm</td><td>false</td><td>非空 Markdown</td><td>完整且可獨立用於生成的建模 Prompt，等待確認</td></tr>
+<tr><td>passed</td><td>true</td><td>&quot;&quot;</td><td>已確認且最終檢查通過</td></tr>
+</tbody></table>
+<p>上述組合為唯一合法狀態。</p>
+<h4 id="prompt-check-6">3.2.2.4 Feedback Markdown 範例</h4>
+<h5 id="prompt-check-7">4.1 單選（question）</h5>
+<p>以下整段即為 feedback，標題、說明、選項與補充文字皆屬同一段 Markdown。</p>
+<pre class="language-markdown"><code>##### 請問您要搬運哪種尺寸的晶圓？
+
+晶圓尺寸將影響夾爪的整體開口。
+
+```single
+A. 12 吋（300 mm）
+B. 8 吋（200 mm）
+C. 6 吋（150 mm）
+```
+
+若有其他尺寸，也可以直接輸入。</code></pre>
+<p>完整 HTTP 200 Response：</p>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;question&quot;,
+    &quot;passed&quot;: false,
+    &quot;feedback&quot;: &quot;### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。&quot;
+  }
+}</code></pre>
+<p>前端顯示單選元件及底部自由輸入框。選擇 A 時回傳單筆 user 訊息：<code>A. 12 吋（300 mm）</code>，也可自由補充。</p>
+<h5 id="prompt-check-8">4.2 多選（question）</h5>
+<pre class="language-markdown"><code>##### 您有哪些夾持設計需求？
+
+可複選符合實際搬運條件的項目。
+
+```multi
+A. 避免碰觸晶圓表面
+B. 柔性接觸面
+C. 可調整夾持開口
+```
+
+有其他需求也可以補充。</code></pre>
+<p>完整 HTTP 200 Response：</p>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;question&quot;,
+    &quot;passed&quot;: false,
+    &quot;feedback&quot;: &quot;### 您有哪些夾持設計需求？\n\n可複選符合實際搬運條件的項目。\n\n```multi\nA. 避免碰觸晶圓表面\nB. 柔性接觸面\nC. 可調整夾持開口\n```\n\n有其他需求也可以補充。&quot;
+  }
+}</code></pre>
+<p>使用者選 A、B 並補充「採用邊緣夾持」時，前端合併成一條 user 訊息：</p>
+<pre class="language-text"><code>A. 避免碰觸晶圓表面
+B. 柔性接觸面
+採用邊緣夾持</code></pre>
+<h5 id="prompt-check-9">4.3 自由回答（question）</h5>
+<pre class="language-markdown"><code>##### 請補充末端安裝介面
+
+若已知，可提供：
+- 法蘭直徑與孔距
+- 接口方向與可用空間
+
+若尚未確定，也可直接說明。</code></pre>
+<p>沒有 single 或 multi 區塊，則全部按普通 Markdown 呈現，只使用底部輸入框。</p>
+<h5 id="prompt-check-10">4.4 最終規格（confirm）</h5>
+<pre class="language-markdown"><code>## 建模規格
+
+- 類型：晶圓搬運夾爪
+- 搬運物件：300 mm 晶圓
+- 夾持方式：邊緣夾持、柔性接觸面
+- 不得碰觸晶圓表面
+- 安裝介面：標準末端法蘭，孔位未定
+- 輸出格式：URDF，可供後續關節調整及組裝</code></pre>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;confirm&quot;,
+    &quot;passed&quot;: false,
+    &quot;feedback&quot;: &quot;## 建模規格\n\n- 類型：晶圓搬運夾爪\n- 搬運物件：300 mm 晶圓\n- 夾持方式：邊緣夾持、柔性接觸面\n- 不得碰觸晶圓表面\n- 安裝介面：標準末端法蘭，孔位未定\n- 輸出格式：URDF，可供後續關節調整及組裝&quot;
+  }
+}</code></pre>
+<p>前端依 stage 顯示「確認生成（Y）／需要調整（N）」。無須由 AI 生成按鈕或 confirm 標記。feedback 僅包含完整建模規格，不附加 y/n 操作提示，不得將未知尺寸擅自寫為已確認。</p>
+<h5 id="prompt-check-11">4.5 最終通過（passed）</h5>
+<p>使用者確認最近一次規格後，前端追加 user 訊息 <code>y</code>。Text2CAD 確認符合要求後：</p>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;passed&quot;,
+    &quot;passed&quot;: true,
+    &quot;feedback&quot;: &quot;&quot;
+  }
+}</code></pre>
+<p>平台後端只將上一輪可信、已確認的完整規格送入 CAD 生成接口（原 <code>prompt: string</code>）。不得將 y 或整段歷史送入生成。</p>
+<p>使用者點「需要調整（N）」才展開輸入框。填寫後合併成一條 user 訊息，例如 <code>n\n請增加防滑墊</code>，再附帶完整歷史送出。Text2CAD 繼續 question 或重新 confirm。</p>
+<h4 id="prompt-check-12">3.2.2.5 Markdown 轉換規則</h4>
+<ul>
+<li>只定義兩種自訂 fenced code block：<code>single</code>、<code>multi</code>；其餘均為標準 Markdown。</li>
+<li>每個問答回覆最多一個選項區塊。可出現在說明的任意位置，區塊前後文字保留原順序。</li>
+<li>選項一行一項，採 A.、B.、C. 等大寫英文字母連續編號。選項不得重複、留空或包含多行。</li>
+<li>前端依區塊類型渲染單選/多選，回傳帶編號的完整文字；自由文字亦可輸入。選擇與補充合成一筆 user 訊息。</li>
+<li>普通 Markdown 項目、表格、程式碼不轉成選項；語法不符合時降級為普通內容，仍可自由回覆。</li>
+<li>不執行 Markdown 內的 HTML、腳本或不安全連結；採安全渲染。</li>
+</ul>
+<h4 id="prompt-check-13">3.2.2.6 狀態機</h4>
+<pre class="language-mermaid"><code>stateDiagram-v2
+    [*] --&gt; question
+    question --&gt; question: 資訊不足
+    question --&gt; confirm: 規格完整
+    confirm --&gt; question: N + 補充，仍需追問
+    confirm --&gt; confirm: N + 補充，重新整理
+    confirm --&gt; passed: Y 且最終檢查通過
+    passed --&gt; [*]</code></pre>
+<p>即便首輪描述已足夠完整，也可直接回到 confirm，不可跳過使用者確認。收到 y 前不得回傳 passed；需求變更後必須重新確認。</p>
+<h4 id="prompt-check-14">3.2.2.7 Locale（18 種）</h4>
+<p>Request 指定語系後，feedback 的問題、選項、敘述、最終建模規格均以該語系輸出。固定協議值（role、stage、single、multi、A/B/C、y/n）不翻譯，錯誤 message 使用英文。</p>
+<table><thead><tr><th>locale</th><th>語系</th></tr></thead><tbody>
+<tr><td>zh-TW</td><td>繁體中文（臺灣，預設）</td></tr>
+<tr><td>en-US</td><td>英文（美國）</td></tr>
+<tr><td>ja-JP</td><td>日文</td></tr>
+<tr><td>ko-KR</td><td>韓文</td></tr>
+<tr><td>vi-VN</td><td>越南文</td></tr>
+<tr><td>th-TH</td><td>泰文</td></tr>
+<tr><td>id-ID</td><td>印尼文</td></tr>
+<tr><td>hi-IN</td><td>印地文</td></tr>
+<tr><td>ar-SA</td><td>阿拉伯文</td></tr>
+<tr><td>fr-FR</td><td>法文</td></tr>
+<tr><td>de-DE</td><td>德文</td></tr>
+<tr><td>es-ES</td><td>西班牙文</td></tr>
+<tr><td>pt-BR</td><td>葡萄牙文（巴西）</td></tr>
+<tr><td>it-IT</td><td>義大利文</td></tr>
+<tr><td>nl-NL</td><td>荷蘭文</td></tr>
+<tr><td>pl-PL</td><td>波蘭文</td></tr>
+<tr><td>tr-TR</td><td>土耳其文</td></tr>
+<tr><td>ru-RU</td><td>俄文</td></tr>
+</tbody></table>
+<h4 id="prompt-check-15">3.2.2.8 邊界與錯誤處理</h4>
+<ul>
+<li>保留 V2.4 原有請求 JSON ≤1 MiB、回應 JSON ≤64 KiB。多輪 messages 最多 129 筆（最多 64 assistant／65 user），content Unicode 字元總量上限 32,000；超過時明確提示，不靜默截斷。最終 Prompt 亦應符合生成服務既有 32,000 字元限制。</li>
+<li>嚴格 JSON，拒絕重複鍵、未知欄位、非法 Unicode；JSON 語法錯誤 HTTP 400，合法 JSON 但欄位無效依既有 HTTP 200/code 422。</li>
+<li>正常多輪追問及確認為 HTTP 200/code=0；上游錯誤、逾時、忙碌或格式異常按既有規範處理，不能返回假通過。上游無可用結果時平台返回相應 503/504。</li>
+<li>只有最近一次可信上游 confirm 已被使用者明確回覆 y 且取得 passed 時，平台才建立 Job。後端不能信任前端自報的 passed 或其自行修改的 assistant 規格；應保留或驗證實際上游 confirm 結果。</li>
+<li>PromptCheck 不占用 CAD 生成配額，不持有長時間 PG transaction，不啟動 CAD Worker；生成服務接口和回呼保持既有契約。</li>
+</ul>
 <h2 id="h271">4. Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 <table><thead><tr><th>ID</th><th>POST 路径</th><th>通道</th><th>作用</th></tr></thead><tbody>
-<tr><td>4.2.1</td><td>/api/v1/job/text-create</td><td>C</td><td>单次提交：先检查描述，品质通过才入队</td></tr>
+<tr><td>4.2.1</td><td>/api/v1/job/text-create</td><td>C</td><td>多輪需求引導，最終確認且通過才建 Job</td></tr>
 <tr><td>4.2.2</td><td>/api/v1/job/list</td><td>C</td><td>公共分页/筛选/统计</td></tr>
 <tr><td>4.2.3</td><td>/api/v1/job/detail</td><td>C</td><td>公共详情</td></tr>
 <tr><td>4.2.4</td><td>/api/v1/job/retry</td><td>C</td><td>原任务安全重试</td></tr>
@@ -217,43 +410,95 @@
 <tr><td>4.2.6</td><td>/api/v1/job/decide</td><td>C</td><td>储存/废弃</td></tr>
 <tr><td>4.2.7</td><td>/api/v1/job/callback</td><td>D</td><td>共享启动授权、执行状态和终态</td></tr>
 </tbody></table>
-<h3 id="h283">4.2.1 · POST <code>/api/v1/job/text-create</code> · 建立文字生成任务</h3>
-<p>建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。promptCheck 前檢查，通過後排程交易再檢查。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。</p>
+<h3 id="text-create-0">4.2.1 · POST <code>/api/v1/job/text-create</code> · 多輪建模需求確認與建立任務</h3>
 <p><strong>通道 C | application/json | Authorization: Bearer</strong></p>
-<table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
-<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>同一用户请求重放保持 ID</td></tr>
-<tr><td>name</td><td>string</td><td>是</td><td>1..128，trim/NFC，禁止路径分隔符、控制字元、系统 SINGLE-/ASSEMBLY- 前缀</td></tr>
-<tr><td>prompt</td><td>string</td><td>是</td><td>trim 后 1..32000 个 Unicode code point，允许 tab/CR/LF，不接受其它控制字元、代理码位</td></tr>
-<tr><td>locale</td><td>string</td><td>否</td><td>18语系之一，默认 zh-TW。新请求不接受 options/format，后端固定 URDF ZIP。旧已受理严格匹配指纹的重放保留兼容</td></tr>
+<table><thead><tr><th>欄位</th><th>型別</th><th>必填</th><th>說明</th></tr></thead><tbody>
+<tr><td>conversationId</td><td>UUIDv4</td><td>是</td><td>前端每次新對話產生，所有輪次沿用；不得跨工作區、使用者或模型名稱復用</td></tr>
+<tr><td>requestId</td><td>UUIDv4</td><td>是</td><td>每輪唯一；同輪不確定回應或重試必須保留原 ID 與完全相同的輸入</td></tr>
+<tr><td>name</td><td>string</td><td>是</td><td>1..128、trim/NFC，禁止路徑分隔符、控制字元、SINGLE-/ASSEMBLY- 前綴；新任務固定 URDF ZIP</td></tr>
+<tr><td>messages</td><td>array</td><td>是</td><td>完整原生 JSON 歷史，格式與 B2 完全一致；第一筆／最後一筆為 user，中間交替 assistant、user</td></tr>
+<tr><td>locale</td><td>string</td><td>否</td><td>18 語系之一，預設 zh-TW；單一對話內保持一致</td></tr>
 </tbody></table>
-<p><strong>请求示例</strong></p>
+<p><strong>首輪請求：</strong></p>
 <pre class="language-json"><code>{
-  &quot;requestId&quot;: &quot;f1e565c5-6c45-4e7c-a88c-76794c8ac71d&quot;,
-  &quot;name&quot;: &quot;Wafer Parallel Gripper&quot;,
-  &quot;prompt&quot;: &quot;設計一個晶圓搬運用雙指平行夾爪，開合行程 30 mm。&quot;,
-  &quot;locale&quot;: &quot;zh-TW&quot;
+  &quot;conversationId&quot;: &quot;6db97bd5-4cfb-43c9-b77e-56dc53b009f2&quot;,
+  &quot;requestId&quot;: &quot;45ba51f1-64f8-4c7d-a7db-ff5a271b2061&quot;,
+  &quot;name&quot;: &quot;晶圓搬運夾爪&quot;,
+  &quot;locale&quot;: &quot;zh-TW&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;設計一個晶圓搬運夾爪，安裝於機械手臂末端。&quot;
+    }
+  ]
 }</code></pre>
-<p><strong>通过品质检查并建立任务，成功 data：JobResult（保持既有成功结构）：</strong> jobId 不透明 ID、attemptNo=1、phase=queued（精确同请求重放原稳定接受快照）。限流/排队只控制 dispatch，不因一时无执行配额丢弃已接受任务。</p>
-<p><strong>success</strong></p>
+<p><strong>問答階段：</strong> 正常 HTTP 200 / code0，不建立 Job。</p>
 <pre class="language-json"><code>{
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;Success&quot;,
   &quot;data&quot;: {
-    &quot;jobId&quot;: &quot;J001&quot;,
-    &quot;attemptNo&quot;: 1,
-    &quot;phase&quot;: &quot;queued&quot;
+    &quot;stage&quot;: &quot;question&quot;,
+    &quot;passed&quot;: false,
+    &quot;feedback&quot;: &quot;### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。&quot;
   }
 }</code></pre>
-<p><strong>品质不足（code0 正常分支、不创建 Job）</strong></p>
-<pre class="language-json"><code>{&quot;code&quot;:0,&quot;message&quot;:&quot;Success&quot;,&quot;data&quot;:{&quot;passed&quot;:false,&quot;feedback&quot;:[&quot;請補充夾爪的最大開口與夾持物件尺寸。&quot;]}}</code></pre>
-<p><strong>failure</strong></p>
+<p>下一輪追加上一輪完整 feedback 及使用者回答，換新 requestId，conversationId/name/locale 不變。</p>
+<pre class="language-json"><code>{
+  &quot;conversationId&quot;: &quot;6db97bd5-4cfb-43c9-b77e-56dc53b009f2&quot;,
+  &quot;requestId&quot;: &quot;9a84a457-0a10-423e-b44e-e466dff4f1a4&quot;,
+  &quot;name&quot;: &quot;晶圓搬運夾爪&quot;,
+  &quot;locale&quot;: &quot;zh-TW&quot;,
+  &quot;messages&quot;: [
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;設計一個晶圓搬運夾爪，安裝於機械手臂末端。&quot;
+    },
+    {
+      &quot;role&quot;: &quot;assistant&quot;,
+      &quot;content&quot;: &quot;### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。&quot;
+    },
+    {
+      &quot;role&quot;: &quot;user&quot;,
+      &quot;content&quot;: &quot;A. 12 吋（300 mm）&quot;
+    }
+  ]
+}</code></pre>
+<p><strong>規格確認階段：</strong> 不建立 Job，回傳完整可生成的規格。</p>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;confirm&quot;,
+    &quot;passed&quot;: false,
+    &quot;feedback&quot;: &quot;## 建模規格\n\n- 搬運 300 mm 晶圓\n- 邊緣夾持、柔性接觸面\n- 輸出 URDF&quot;
+  }
+}</code></pre>
+<p>使用者點「確認生成（Y）」時追加 assistant 的完整 confirm feedback，再追加 user 的 <code>y</code>；需要調整（N）才展開補充輸入，追加 <code>n\n補充內容</code> 一筆消息並繼續問答。</p>
+<p><strong>最終通過並建立任務：</strong> 公開接口只有在原子建立固定 URDF ZIP Job、attempt、staging asset 並取得持久收據後才返回 passed。私網 B2 不返回 job。</p>
+<pre class="language-json"><code>{
+  &quot;code&quot;: 0,
+  &quot;message&quot;: &quot;Success&quot;,
+  &quot;data&quot;: {
+    &quot;stage&quot;: &quot;passed&quot;,
+    &quot;passed&quot;: true,
+    &quot;feedback&quot;: &quot;&quot;,
+    &quot;job&quot;: {
+      &quot;jobId&quot;: &quot;J001&quot;,
+      &quot;attemptNo&quot;: 1,
+      &quot;phase&quot;: &quot;queued&quot;
+    }
+  }
+}</code></pre>
+<p>既有 Job receipt 位於 <code>data.job</code>，jobId 不透明、attemptNo=1、phase=queued；同輪重放回原始持久收據，限流/排隊只控制 dispatch。</p>
+<p><strong>業務失敗：</strong></p>
 <pre class="language-json"><code>{
   &quot;code&quot;: 422,
-  &quot;message&quot;: &quot;Enter a valid generation prompt.&quot;,
+  &quot;message&quot;: &quot;Enter valid generation messages.&quot;,
   &quot;data&quot;: null
 }</code></pre>
-<p><strong>业务规则。</strong> 先验证身份、队伍、canonical name/prompt 和既有 requestId 收据。严格匹配已受理请求即返回原 Job 收据（即使 checker 暂不可用）；冲突409，不重复检查或创建任务。新请求释放 PG 连接后异步调用 B2，判定不通过时只返回反馈，无 generation_jobs、job_execute_log、assets 记录；错误或逾时失败关闭。若同一并发重放已经成功创建任务，优先返还已持久收据。品质通过后重新验证当前身份/队伍和 source admission，使用既有锁、唯一请求指纹及单次事务创建固定 URDF ZIP job、attempt、staging asset，分配九键，原子防重复。新任务私有资料记录最小品质检查证明（服务端检查时间／原文摘要／策略），不新增 PG 表，Worker execute 仅投影规范 prompt/options，固定 options.format=urdf。旧已受理 GLB 与原指纹、旧失败重试保持语义，不默默转 URDF；新检查通过的同 job 不变 prompt 可安全重试。停止新入口允许合法已持久收据重放，不允许新建。模型名系统 SINGLE- 前缀；prompt 不入日志、MinIO key 或直接执行。</p>
-<p><strong>前端交互。</strong> 保留一颗「提交生成」按钮；移除格式选项，等待期间小機器人追逐 CAD 方块、显示真实 10–60 秒提示（无假百分比），15秒后温和提示；拒绝品质时保留原文本并就地显示反馈，修改后以新 requestId 提交；未修改且回應不确定以同 requestId 重试。成功必须校验真实 jobId/attemptNo/phase 才转跳；等待区支持18语系、移动端和减少动态效果，路由/关闭页预警未确认提交。前端 text-create 390秒单独期限，Gateway ≥360秒；不能以客户端长等待替代后端限时。</p>
+<p><strong>業務規則。</strong> 瀏覽器維護完整歷史，但後端是確認狀態的權威：在短交易中鑑別當前身份、工作區、actor、conversationId、canonical name、locale、requestId、最後已接受的 assistant feedback 與歷史前綴。新輪只可追加一筆有效答覆，原輪完全相同的重試可返回已持久的結果；篡改／過期／錯序的歷史與不同輸入復用 requestId 或 conversationId 拒絕，不能直接相信前端自報 passed、確認文字或任意 assistant 訊息。PG migration <code>0009_prompt_check_conversations</code> 的 <code>workshop.prompt_check_conversations</code> 保存 workspace/actor/conversationId、模型名/locale、最近 requestId、已用 request_ids（最多 65）、input_sha、history_sha、response 與時間；不保存完整歷史原文。24 小時滾動有效期，逾期需重新啟動對話、有限量 GC；已受理 Job 仍可依原 requestId＋guided fingerprint 持久重放。對 B2 送出完整 messages，不送 conversationId/name/工作區/actor。上游呼叫期間不得持有 PG 交易、連線或生成 permit。回覆後重新驗證授權、對話狀態與並發一致性。question／confirm 不增加 generation_jobs、job_execute_log 或 assets；畸形/逾時/未確認即通過 fail closed。</p>
+<p>只有最近一次真實同一對話 confirm 已被使用者回覆 y，且上游返回 stage=passed／passed=true／feedback=&quot;&quot;，才可原子建立固定 URDF ZIP Job/attempt/staging asset；與名稱及來源 admission 校驗、去重、穩定收據保存同一原子邊界。建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複；PromptCheck 前與最終排程交易再檢查，名稱衝突 HTTP200/code409。Worker execute 僅投影後端保存的完整已確認 Prompt、options.format=urdf，不將 y/n 或完整對話送去生成。舊已受理 GLB 的精確歷史重放（舊 requestId/name/prompt/options?/locale?）只回原裸 Job 收據，原 Job 重試繼續相容；舊格式未受理的新單次請求一律 422，不能建立新任務。模型描述與完整歷史不進入日誌或 MinIO key。</p>
+<p><strong>前端交互。</strong> 原頁面左側由初始名稱＋描述輸入、填入範例切換成逐輪問答；右側固定名稱、原始描述、可展開問答紀錄。question 階段按 Markdown 原順序渲染；single/multi fenced code 變成單／多選元件，始終有自由輸入；confirm 階段完整 Prompt 在左側，固定 i18n 的兩個確認按鈕，N 展開文字欄，Y 送出 y。等待顯示小機器人動效與真實等待提示，無假百分比，保留輸入與原 requestId 安全重試；取消或離開忽略遲到回覆，重新開始用新 conversationId。僅合法 passed 且真實 data.job 符合收據驗證才轉到任務中心。18 語系、移動端、減少動態效果；前端每輪 390 秒，Gateway ≥360 秒，逾時不等於通過。</p>
 <h3 id="h340">4.2.2 · POST <code>/api/v1/job/list</code> · 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization: Bearer token</strong></p>
 <p>统一 image/video/text；sourceType=image_video 时同时筛选 image 与 video。查询只读 DB，按队伍、keyword、sourceType 做基础集，keyword 为字面 case-insensitive 子串（SQL 参数绑定，转义 %, _ 和反斜线，禁止用户 keyword 变成通配表达式），summary 忽略 phase；total 和 items 再应用 phase，均用同一个一致性快照。创建时间倒序、jobId 倒序稳定排序；空页保留 total 与 summary，8 个状态数均返回。示例为完整匹配页；total 与 summary.running 一致。</p>
@@ -718,7 +963,7 @@
 </tbody></table>
 <h3 id="h955">6.4 Text2CAD 同事实现清单</h3>
 <ul>
-<li>提供私网 POST /api/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；检验质量只返 passed/feedback，真实失败不可伪造通过。</li>
+<li>提供私网 POST /api/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；返回 stage/passed/feedback（Markdown string），只在看過最後規格且 Y 後通過；由平台驗證可信歷史，真實失敗不可偽造通過。</li>
 <li>提供约定私网 POST /api/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。</li>
 <li>未授权不调用模型/API key/执行工具；claim 前如确定受理不了返回明确 busy，取得授权后持久事件与真实停止证据。多个重复候选仅一个执行获得原子许可；任何旧 epoch 都不能启动。</li>
 <li>以 actual received payload 计算 checksum，遵循重复请求语义；SDK/LLM API-key 密钥由 provider 秘密配置和轮换，Workshop 不接触。</li>
@@ -736,16 +981,16 @@
 <p>低基数 source/outcome/phase 指标和受限结构化日志，不报告 prompt、密钥、原始模型。没有真实 key/实际模型 provider 压测的数据不得宣称已达到特定 RPS/容量。等同 Image V2.4 外部安全 gate，正式启用须实际私网身份及故障恢复验收。</p>
 <h3 id="h975">6.6 三仓实施对照（待设计审查后实施）</h3>
 <table><thead><tr><th>仓库</th><th>修改范围</th></tr></thead><tbody>
-<tr><td>API</td><td>text-create 新增强制描述品质检查和固定 URDF；同请求收据优先、异步等待与失败关闭；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试</td></tr>
+<tr><td>API</td><td>text-create 多輪強制需求引導與可信確認、固定 URDF；同请求收据优先、异步等待与失败关闭；统一来源 resolved gate、text callback transport 及 provider mode；PG migration 扩 scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试</td></tr>
 <tr><td>Frontend</td><td>Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；不显示格式选择、单按钮检查并自动入队／原地建议、真实等待追逐机器人动画、联动关节编辑，无下载；旧六兼容</td></tr>
 <tr><td>Render</td><td>继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text 生成不依赖平台 Render；只在发现真实契约不一致时修复；第三阶段独立设计完整 Render API</td></tr>
 </tbody></table>
 <h2 id="h982">7. 迁移与联合验收（冻结前）</h2>
 <h3 id="h983">7.1 版本与切换</h3>
-<p>保留必要的 legacy Text provider adapter 与历史数据相容；旧设计由 Git 历史提供。新增品质检查使用独立的 HTTP 容量，但新 Text 提交同时要求 <code>TEXT_CAD_PROTOCOL=callback_v24</code> 与已配置真实私网 <code>TEXT_CAD_PROMPT_CHECK_URL</code>，确保固定 URDF ZIP 和七张真实 PNG；缺失任一门槛、checker 不可用或协议仍为 receipt_v23，拒绝新 Text 提交，不可跳过质量检查。原已受理精确收据／历史重试按既有协议保留。关闭/排空 Text admission 后协调新前端、API、Text2CAD 生成服务契约、Ingress 和 300/360/390 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
+<p>保留必要的 legacy Text provider adapter 与历史数据相容；旧设计由 Git 历史提供。新增品质检查使用独立的 HTTP 容量，但新 Text 提交同时要求 <code>TEXT_CAD_PROTOCOL=callback_v24</code> 与已配置真实私网 <code>TEXT_CAD_PROMPT_CHECK_URL</code>，确保固定 URDF ZIP 和七张真实 PNG；缺失任一门槛、checker 不可用或协议仍为 receipt_v23，拒绝新 Text 提交，不可跳过质量检查。原已受理精确收据／历史重试按既有协议保留。关闭/排空 Text admission 与未完成旧检查后协调新前端、API、Text2CAD PromptCheck/生成服务契约、Ingress 和 300/360/390 秒超时；待真实上游验收才开放。兼容二进制全部理解共享 PG 限流机制后，<code>TEXT_CAD_PROTOCOL=receipt_v23</code> 默认，<code>TEXT_CAD_URL</code> 配置私网固定 origin，只有上游契约联合验收后改 callback_v24。Text scope 独立通过 admission_open=false 停新创建/重试，现有队列依旧协议带正数 cap 排空；同锁确认无 queued/inflight/verify 后 max_active=0、停旧实例、切 PG protocol、部署 env 一致及等待持久 rate 窗口，最终恢复容量与入口。保持完整共享 PG 窗口历史，不清空、不因已完整统一计量的纯 Text 协议切换而阻塞 Image；仅 Text 记录不可证明完整时设置 Text 持久观察窗口，global 屏障仅在全域历史不完整、窗口扩大或首次 migration 时使用。禁止新旧协议同时处理同来源或直接用旧不懂窗口二进制回退。旧六图和旧 ZIP/GLB 继续真实可读；不伪造 iso；新生成 Text 必须七图。</p>
 <h3 id="h986">7.2 必测矩阵</h3>
 <table><thead><tr><th>场景</th><th>验收</th></tr></thead><tbody>
-<tr><td>Prompt Check pass/needs revision/异常/超时10–60s／300+s、并发同 requestId、权限变更</td><td>仅通过建立固定 URDF Job；没有虚假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示</td></tr>
+<tr><td>PromptCheck question/confirm/passed、Y/N、歷史篡改、異常/逾時10–60s／300+s、並發同 requestId、權限變更</td><td>僅可信 confirm + Y + passed 建立一次固定 URDF Job；沒有虛假百分比、无 DB 连接／生成许可等候，原收据优先，失败不建任务；18语系／移动端／演示</td></tr>
 <tr><td>多 Worker/多 Text Pod、每个可并行多个任务，配置为2/4/其他</td><td>PG global+text active <strong>从不超发</strong>（合法降低上限仅 drain）；不按 pod=1 计数；同 worker 可处理多个 dispatch</td></tr>
 <tr><td>Image legacy/callback 与 Text legacy/callback 混合</td><td>所有来源在同 PG global rate 窗口计数，source各独立，无双重执行</td></tr>
 <tr><td>provider preclaim BUSY / 429 / timeout、ACK 丢、重复 claim</td><td>权威 PG claim、同 epoch、防重、保留未确认许可，不忙循环</td></tr>

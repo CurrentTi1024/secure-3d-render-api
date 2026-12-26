@@ -39,21 +39,37 @@ def invalid(name,value):
     assert not validator({"$ref":"#/components/schemas/"+name}).is_valid(value),name
 v=validator({"$ref":"#/components/schemas/TextCreateRequest"})
 create=doc["paths"]["/api/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["example"]
-for prompt in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
-    assert v.is_valid({**create,"prompt":prompt})
-for prompt in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
-    invalid("TextCreateRequest",{**create,"prompt":prompt})
-invalid("TextCreateRequest",{**create,"options":{"format":"stl"}})
+for content in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
+    assert v.is_valid({**create,"messages":[{"role":"user","content":content}]})
+for content in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
+    invalid("TextCreateRequest",{**create,"messages":[{"role":"user","content":content}]})
+invalid("TextCreateRequest",{**create,"prompt":"old one-shot"})
 invalid("TextCreateRequest",{**create,"options":{"format":"urdf"}})
 invalid("TextCreateRequest",{**create,"passed":True})
-invalid("PromptCheckResult",{"passed":True,"feedback":["contradiction"]})
-invalid("PromptCheckResult",{"passed":False,"feedback":[]})
-invalid("PromptCheckResult",{"passed":False,"feedback":["x"*513]})
-invalid("PromptNeedsRevision",{"passed":False,"feedback":["fix"],"jobId":"J001"})
+invalid("TextCreateRequest",{**create,"messages":[]})
+invalid("TextCreateRequest",{**create,"messages":[{"role":"assistant","content":"bad first role"}]})
+invalid("TextCreateRequest",{**create,"messages":[{"role":"system","content":"bad role"}]})
+invalid("TextCreateRequest",{**create,"messages":[{"role":"user","content":"x"}]*130})
+single={"stage":"question","passed":False,"feedback":"### 請問？\n\n```single\nA. 12 吋\nB. 8 吋\n```"}
+multi={"stage":"question","passed":False,"feedback":"### 請選擇\n\n```multi\nA. 柔性\nB. 可調整\n```"}
+confirm={"stage":"confirm","passed":False,"feedback":"## 建模規格\n- 柔性接觸面"}
+passed={"stage":"passed","passed":True,"feedback":""}
+for ex in (single,multi,confirm,passed):
+    assert validator({"$ref":"#/components/schemas/PromptCheckResult"}).is_valid(ex)
+for ex in (single,multi,confirm):
+    assert validator({"$ref":"#/components/schemas/TextCreateResult"}).is_valid(ex)
+job={"jobId":"J001","attemptNo":1,"phase":"queued"}
+assert validator({"$ref":"#/components/schemas/TextCreateResult"}).is_valid({**passed,"job":job})
+for ex in ({"passed":True,"feedback":[]},{**passed,"feedback":"bad"},{**passed,"passed":False},{**confirm,"passed":True},{**single,"feedback":""},{**single,"feedback":["old array"]},{**single,"feedback":"x"*32001},{**single,"stage":"done"},{**single,"job":job}):
+    invalid("PromptCheckResult",ex)
+invalid("TextCreateResult",passed)
+invalid("TextCreateResult",{**confirm,"job":job})
+invalid("PromptCheckRequest",{"requestId":create["requestId"],"prompt":"old one-shot"})
+invalid("PromptCheckRequest",{"requestId":create["requestId"],"messages":create["messages"],"conversationId":create["conversationId"]})
 invalid("TextExecuteRequest",{**execute,"sourceType":"image"})
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"].pop();invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["contentType"]="model/gltf-binary";invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["bytes"]=9*1024*1024;invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][2]=copy.deepcopy(bad["files"][1]);invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["claim"]["value"]);bad.pop("dispatchId");invalid("CallbackEvent",bad)
-print(f"PASS: {len(doc['paths'])} POST, {len(schemas)} schemas, {count} examples; 18 invalid payloads, Unicode checksum, 9 distinct keys, Unicode/32000 boundary.")
+print(f"PASS: {len(doc['paths'])} POST, {len(schemas)} schemas, {count} examples; Multi-turn invalid payloads, Unicode checksum, 9 distinct keys, Unicode/32000 boundary, strict stage combinations and final receipt.")

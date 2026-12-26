@@ -49,8 +49,8 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active schema head is `0008_surface_cut_intents` (9 core tables, one auxiliary
-intent table); Alembic never executes at runtime startup. Do not edit historical
+The active schema head is `0009_prompt_check_conversations` (9 core tables, two auxiliary
+tables: surface-cut intents and short-lived PromptCheck conversation receipts); Alembic never executes at runtime startup. Do not edit historical
 migration IDs or use a fresh database assumption for real legacy content.
 See the current deployment guide for required environment variables and safe
 source-protocol switching. Image receipt mode remains a compatibility/recovery

@@ -1,6 +1,6 @@
 # Text2CAD V2.4 deployment (separate source; shared PG authority)
 
-Use the same nine Workshop PG domain tables as Image2CAD V2.4. The Stage2 Alembic migration 0006_text_callback_scope expands two existing source constraints only; no extra scheduler, table or external queue. Fresh V2.4 deployment uses `TEXT_CAD_PROTOCOL=callback_v24`, matching PG source configuration, and `TEXT_CAD_PROMPT_CHECK_URL` configured before admission. The steps below apply when migrating existing receipt-mode installations.
+Use the same nine Workshop PG domain tables as Image2CAD V2.4. Migration 0006_text_callback_scope expands two existing source constraints; 0009_prompt_check_conversations adds the bounded, 24-hour auxiliary trusted-conversation receipt table. No extra scheduler or external generation queue. Fresh V2.4 deployment uses `TEXT_CAD_PROTOCOL=callback_v24`, matching PG source configuration, and `TEXT_CAD_PROMPT_CHECK_URL` configured before admission. The steps below apply when migrating existing receipt-mode installations.
 
 ## Upgrade and activation
 
@@ -22,7 +22,7 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 
 ## Prompt Check（V2.4 新增）
 
-新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，且新任務必須使用 TEXT_CAD_PROTOCOL=callback_v24；未配置、不可用或仍 receipt_v23 時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 300s、Gateway text-create route ≥360s、前端390s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。上游品質不符只回 code0 feedback，不建立 job。API 與前端同步發布、排空舊 Text 佇列後啟用；舊 GLB 受理資料保留原格式。正式聯調未完成不宣稱上線。
+新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，且新任務必須使用 TEXT_CAD_PROTOCOL=callback_v24；未配置、不可用或仍 receipt_v23 時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 300s、Gateway text-create route ≥360s、前端390s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。每輪由前端送完整 messages，平台驗證短期對話與歷史摘要後才呼叫無狀態私網服務；question/confirm 只回 code0 stage/feedback，不建立 Job。僅可信 confirm+Y+passed 原子建立 Job。關閉 Text admission、排空在途舊品質檢查及舊 Text 佇列、執行 migration0009，並同步發布前端、API、Text2CAD upstream 新契約後再啟用，避免混用舊單次 PromptCheck 及 feedback 陣列。舊 GLB 受理資料保留原格式，不重寫歷史收據；逾期未完成對話需重新開始。正式聯調未完成不宣稱上線。
 
 ### Prompt Check 超時環境變數（V2.4 現行）
 

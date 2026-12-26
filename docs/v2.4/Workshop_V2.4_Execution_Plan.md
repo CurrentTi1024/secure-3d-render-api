@@ -108,3 +108,7 @@
 - 不改動既有 watermark、stale positive 與 revoke/regrant 安全語意、不放寬 Admin 權限，也無 API 或資料庫 migration 異動。
 - 真實本機 PostgreSQL：既有 3 角色／watermark 測試與新增 3 組並行 read retry 全數通過。每組 4 個真實 ASGI 查詢先建立 REPEATABLE READ 快照，另連線更新角色後各取得實際 40001，重新檢查相同 grant。正常續期 4 筆 code 0；撤銷、撤銷再授權各 4 筆 code 403，data=null。另測 6 輪 ×4 筆正常官網 adapter 並行請求無 HTTP 503（舊觀察值仍可依設計 fail-closed code 403）。
 - 獨立本機重點回歸 100 passed、1 個既有 S3 opt-in skip；真實 PG 6/6。完整 release gate（API 2424262156d98c7d08c4e23ac1d886c1859c5299、Render 4203b0395da4cfd77d0b68c301ebdcf728cb8534）使用實際 disposable PG16/MinIO/Linux CPU VTK 1CPU/2GiB：332/332 通過（161.50 秒），零失敗、零錯誤、零跳過；三容器皆 OOM=false 且全部回收。非公司正式服務聯調。
+
+## 2026-12-26 多輪 PromptCheck 現行契約
+
+既有 2026-12-24/25 測試證據只證明當時的單輪版本；最新以 Text2CAD_API_v2.4.md / OpenAPI 為準。新公開 text-create 傳 conversationId、requestId、name、messages、locale；私網只傳 requestId、messages、locale。migration 0009 保存短期可信對話摘要及最近回覆，只有最近 confirm＋Y＋passed 建立 Job。實際聯調、測試與發布證據在本次整合後另行記錄，不以舊測試宣稱新契約通過。

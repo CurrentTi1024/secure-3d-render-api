@@ -1,6 +1,6 @@
 # Robotic Workshop V2.4 系统架构与 PostgreSQL/MinIO契约
 
-**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。此为唯一现行设计；旧设计保留于 Git 历史。七服务架构图（Mermaid/SVG）与PG九张核心表及一张辅助表ERD见同目录。Stage4 migration0007在既有表增加观察水位；0008 增加裁切短期意图表（9 张核心表＋1 张辅助表），不新增队列/独立 dispatch 表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
+**版本状态：** 以四份独立V2.4接口文档为规范权威：Image2CAD、Text2CAD、Render、Workshop Platform。此为唯一现行设计；旧设计保留于 Git 历史。七服务架构图（Mermaid/SVG）与PG九张核心表及两张辅助表ERD见同目录。Stage4 migration0007在既有表增加观察水位；0008 增加裁切短期意图表；0009 增加 PromptCheck 短期可信對話表（9 張核心表＋2 張輔助表），不新增隊列/獨立 dispatch 表。外部正式官网、两生成服务的真实合同联调和目标环境资源为独立上线门槛。
 
 ## 七个服务边界
 
@@ -12,12 +12,12 @@
 | Text2CAD Worker | PG global+text总capacity、短dispatch、callback/receipt | 无provider Pod=1限制，不占worker永久slot；LLM API key scheduler由Text provider负责 |
 | Render Service | VTK OpenGL offscreen native；GLB/URDF/ZIP/7z解析、FK、姿态/尺寸、精确pick/measure、展示LOD、6/7图 | 同步私网HTTP、有界准入；不连主资产PG/MinIO，不另建job queue。可选derived cache只在部署隔离 |
 | Image2CAD Service | 图片视频分割、真实一Pod一生成、claim后计算、生成真实GLB和7PNG | 无共享PG；多Pods经claim防重，provider本地资源门闩 |
-| Text2CAD Service | Prompt Check、Prompt→URDF ZIP，多生成并发、API key预算、claim后真实计算/沙箱、7图 | 不设每Pod=1；key总预算由提供方控制，无依赖共享Workshop数据库 |
+| Text2CAD Service | 無狀態多輪 PromptCheck、已確認 Prompt→URDF ZIP，多生成并发、API key预算、claim后真实计算/沙箱、7图 | 不设每Pod=1；key总预算由提供方控制，无依赖共享Workshop数据库 |
 
 **核心数据链路。** 官網Gateway公开精确批准的C和Image交互路由，只有同源已认证请求可进入。所有业务路径POST。两个生成worker以同一job_execute_log attempt为权威身份、固定源+global窗口短分发，provider通过认证私网callback claim获得实际开始权，终态权威stop后一次释放名额；MinIO已分配输出完整校验后进入pending_review；失联exception-only read精确receipt而非扫对象列表。Image与Text生成服务直接生成七真实图，不调用Workshop Render。Render仅为用户编辑、库素材入库验收提供同步渲染。
 
-## PG九表 / migration
-核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张核心 domain 表；GLB 0008 仅新增 1 张短期裁切意图辅助表，不以额外队列表重复权威。
+## PG 九張核心表與兩張輔助表 / migration
+核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张核心 domain 表；GLB 0008 新增短期裁切意图輔助表，0009 新增短期 PromptCheck 對話輔助表，不以額外隊列表重複權威。
 | 表 | 权威职责 |
 |---|---|
 | team_workspaces | 正式team映射、active roster、成员和单调同步版本 |
@@ -29,6 +29,8 @@
 | robot_library_assets | Admin共享目录、vendor/category、model和views manifest、可见状态与审查 |
 | common_configs | public vendor/category字典（普通用户只安全投影）、其余Admin配置，不保存Secret |
 | asset_write_ops | 保存候选/fence/lease、原manifest/target manifest、原子pointer切换、失败恢复与GC |
+| surface_cut_intents（輔助） | 短期裁切意圖、workspace/actor/版本及伺服器 recipe |
+| prompt_check_conversations（輔助） | workspace/actor/conversationId、模型名稱與語系、最近 requestId / request_ids / input_sha / history_sha / response、24h 滾動到期。只保存最新可信回覆與歷史摘要，不保存完整歷史。 |
 请查看 `workshop-pg-v2.4-erd.mmd` 和 SVG。ERD仅列关键字段，不替代Alembic DDL。真实PG全量迁移测试及版本回滚须止旧writers、拒绝会清除已用证据的downgrade。
 
 ## MinIO真实路径（私有 bucket）
@@ -78,12 +80,14 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 最新 2GiB 實測（2026-12-24，4 replica × 1CPU/2GiB）：兩個密集 GLB 1 RPS 60/60、p95 1460ms；2 RPS 167/180、p95 2256ms，最高 cgroup 峰值 1167.3MiB。混合真實廠商 URDF＋合成機台 GLB：0.5/1/2 RPS 分別 18/20、23/40、26/80 成功，其他為受控 busy。增加 RAM 提供餘裕但不證明速度提升；CPU 與 cold scope 仍是瓶頸，不放寬現行 exact 1M/場景 1.5M 與 display 3M→1M 面數上限。主機 GPU 未用於此回合；正式 Fab、目標 K8s 仍須壓測。完整數據見 Render repo docs/verification/render-2g-capacity-20261224.md。
 
 ### 部署配置与切换门槛
-- 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0008_surface_cut_intents，备份/恢复与旧资料迁移 preflight 按该目录 README。
+- 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0009_prompt_check_conversations，备份/恢复与旧资料迁移 preflight 按该目录 README。
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
 - Callback私网入口正确限制源CIDR：`IMAGE_CAD_CALLBACK_TRUSTED_CIDRS` / `TEXT_CAD_CALLBACK_TRUSTED_CIDRS`；`IMAGE_CAD_URL` / `TEXT_CAD_URL`采用真实上游地址；不得暴露到公共浏览器。官网 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY`对接，不得替换成测试SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
-### Text2CAD 描述品質檢查（V2.4 新增）
-前端單次提交後端先同步等待私網 Text2CAD prompt-check（非同步 HTTP，通常10–60秒），沒有 PG 連線及生成 permit 耗用。品質不符 code0 feedback，沒有 Job；通過重新授權與原子建固定 URDF Job，再由既有 Worker 異步分發。無新資料表／服務，7 AP 不變。新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。
+### Text2CAD 多輪需求引導（0009）
+前端每輪送完整 messages；平台短交易驗證對話 id、scope/actor、最近 requestId 與歷史摘要，釋放 PG 連線後等待無狀態的私網 PromptCheck（通常 10–60 秒，沒有生成 permit）。question／confirm 只保存可信回覆，不建立 Job；最近一次真實 confirm + user y + 上游 stage=passed / passed=true 才重新授權並原子建立固定 URDF Job，Worker 只收到已確認的 Prompt。
+
+`workshop.prompt_check_conversations` 欄位：id UUID PK、workspace_id FK、actor_nt、model_name、locale、last_request_id、request_ids（最多 65）、input_sha、history_sha、response JSONB、created_at、expires_at（24 小時滾動有效）；唯一 (workspace_id,actor_nt,last_request_id)，expiry index，逾期有界 GC。舊已受理 Job 持久收據仍以原 requestId 與指紋驗證重放。短期對話表非生成隊列，七 AP 不變；新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。
 
 ### GLB 裁切短期意圖（0008）
-新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin grant 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心9表與生成併發不變，Prompt Check 不增加資料表。
+新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin grant 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心九表與生成併發不變，PromptCheck 另以 0009 短期對話輔助表保護可信確認。

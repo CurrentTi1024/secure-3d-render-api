@@ -6,6 +6,7 @@ erDiagram
   ASSETS ||--o{ ASSET_WRITE_OPS : "保護覆寫"
   COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "廠商"
   COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "分類"
+  TEAM_WORKSPACES ||--o{ PROMPT_CHECK_CONVERSATIONS : "可信短期對話"
   TEAM_WORKSPACES ||--o{ SURFACE_CUT_INTENTS : "隊伍"
   ASSETS ||--o{ SURFACE_CUT_INTENTS : "短期裁切意圖"
   TEAM_WORKSPACES {
@@ -122,6 +123,20 @@ erDiagram
     text derived_sha
     jsonb recipe
     int result_faces
+    timestamptz created_at
+    timestamptz expires_at
+  }
+  PROMPT_CHECK_CONVERSATIONS {
+    uuid id PK
+    uuid workspace_id FK
+    text actor_nt
+    text model_name
+    text locale
+    uuid last_request_id
+    uuid_array request_ids
+    text input_sha
+    text history_sha
+    jsonb response
     timestamptz created_at
     timestamptz expires_at
   }

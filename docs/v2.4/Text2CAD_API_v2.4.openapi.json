@@ -196,8 +196,8 @@
         "tags": [
           "Workshop Jobs"
         ],
-        "summary": "Text2CAD 单次提交（先检查描述，成功才建立任务）",
-        "description": "新任务固定 URDF ZIP；后端先向私网 Text2CAD prompt-check 检查，只有 passed=true 才原子建 Job。passed=false 是 code0 正常分支，不能导航任务中心、没有 Job。旧已受理精确重放先返回原 Job 收据。 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。promptCheck 前檢查，通過後排程交易再檢查。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。",
+        "summary": "Text2CAD 多輪需求引導與最終確認生成",
+        "description": "在每輪短交易驗證工作區、actor、conversationId、requestId、模型名、可信回覆及完整歷史；上游無狀態，多輪 question/confirm 只返回 feedback。最近 confirm + user y + passed=true 才原子建立 URDF Job；通過返回 data.job，原請求重放穩定；失敗不可繞過。",
         "security": [
           {
             "WorkshopBearer": []
@@ -208,13 +208,26 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TextCreateRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TextCreateRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LegacyTextCreateReplayRequest"
+                  }
+                ]
               },
               "example": {
+                "conversationId": "6db97bd5-4cfb-43c9-b77e-56dc53b009f2",
                 "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
-                "name": "兩指夾爪",
-                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
-                "locale": "zh-TW"
+                "name": "晶圓搬運夾爪",
+                "locale": "zh-TW",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "設計一個晶圓搬運夾爪，安裝於機械手臂末端。"
+                  }
+                ]
               }
             }
           }
@@ -236,7 +249,7 @@
                           "const": "Success"
                         },
                         "data": {
-                          "$ref": "#/components/schemas/JobResult"
+                          "$ref": "#/components/schemas/TextCreateResult"
                         }
                       },
                       "required": [
@@ -256,7 +269,7 @@
                           "const": "Success"
                         },
                         "data": {
-                          "$ref": "#/components/schemas/PromptNeedsRevision"
+                          "$ref": "#/components/schemas/JobResult"
                         }
                       },
                       "required": [
@@ -269,37 +282,64 @@
                     {
                       "$ref": "#/components/schemas/BusinessError"
                     }
-                  ]
+                  ],
+                  "description": "裸 JobResult 僅舊已受理歷史重放。新多輪請求以 TextCreateResult 回覆。"
                 },
                 "examples": {
-                  "success": {
+                  "question": {
                     "value": {
                       "code": 0,
                       "message": "Success",
                       "data": {
-                        "jobId": "J001",
-                        "attemptNo": 1,
-                        "phase": "queued"
+                        "stage": "question",
+                        "passed": false,
+                        "feedback": "### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。"
                       }
                     }
                   },
-                  "failure": {
+                  "multi": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "question",
+                        "passed": false,
+                        "feedback": "### 您有哪些夾持設計需求？\n\n可複選符合實際條件的項目。\n\n```multi\nA. 避免碰觸晶圓表面\nB. 柔性接觸面\nC. 可調整夾持開口\n```\n\n有其他需求也可以補充。"
+                      }
+                    }
+                  },
+                  "confirm": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "confirm",
+                        "passed": false,
+                        "feedback": "## 建模規格\n\n- 搬運 300 mm 晶圓\n- 邊緣夾持、柔性接觸面\n- 輸出 URDF"
+                      }
+                    }
+                  },
+                  "passed": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "passed",
+                        "passed": true,
+                        "feedback": "",
+                        "job": {
+                          "jobId": "J001",
+                          "attemptNo": 1,
+                          "phase": "queued"
+                        }
+                      }
+                    }
+                  },
+                  "businessError": {
                     "value": {
                       "code": 422,
-                      "message": "Enter a valid generation prompt.",
+                      "message": "Enter valid generation messages.",
                       "data": null
-                    }
-                  },
-                  "needsRevision": {
-                    "value": {
-                      "code": 0,
-                      "message": "Success",
-                      "data": {
-                        "passed": false,
-                        "feedback": [
-                          "請補充夾持物件的尺寸與開合方式。"
-                        ]
-                      }
                     }
                   }
                 }
@@ -336,6 +376,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -356,9 +399,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -542,6 +582,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -562,9 +605,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -717,6 +757,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -737,9 +780,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -885,6 +925,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -905,9 +948,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1020,6 +1060,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1040,9 +1083,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1190,6 +1230,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1210,9 +1253,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1449,6 +1489,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1469,9 +1512,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "servers": [
@@ -1488,8 +1528,8 @@
         "tags": [
           "Text2CAD"
         ],
-        "summary": "Text2CAD 私网描述品质检查",
-        "description": "只检查描述，不生成，不预占 Job 生成配额；异步 HTTP 整体 300 秒候选期限。",
+        "summary": "Text2CAD 私網多輪需求引導",
+        "description": "原生 JSON messages 完整歷史，服務端無狀態。stage=question/confirm 皆 passed=false 且 Markdown 非空；stage=passed 才 passed=true 且 feedback=\"\"。不建立 Job、無生成 permit。每輪整體 300 秒，錯誤 fail closed。",
         "security": [],
         "requestBody": {
           "required": true,
@@ -1500,7 +1540,12 @@
               },
               "example": {
                 "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
-                "prompt": "設計一支兩指夾爪，可夾取 50 mm 方形零件，夾爪開合行程約 40 mm，安裝面固定。",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "設計一個晶圓搬運夾爪，安裝於機械手臂末端。"
+                  }
+                ],
                 "locale": "zh-TW"
               }
             }
@@ -1539,32 +1584,54 @@
                   ]
                 },
                 "examples": {
+                  "question": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "question",
+                        "passed": false,
+                        "feedback": "### 請問您要搬運哪種尺寸的晶圓？\n\n晶圓尺寸將影響夾爪的整體開口。\n\n```single\nA. 12 吋（300 mm）\nB. 8 吋（200 mm）\nC. 6 吋（150 mm）\n```\n\n若有其他尺寸，也可以直接輸入。"
+                      }
+                    }
+                  },
+                  "multi": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "question",
+                        "passed": false,
+                        "feedback": "### 您有哪些夾持設計需求？\n\n可複選符合實際條件的項目。\n\n```multi\nA. 避免碰觸晶圓表面\nB. 柔性接觸面\nC. 可調整夾持開口\n```\n\n有其他需求也可以補充。"
+                      }
+                    }
+                  },
+                  "confirm": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "stage": "confirm",
+                        "passed": false,
+                        "feedback": "## 建模規格\n\n- 搬運 300 mm 晶圓\n- 邊緣夾持、柔性接觸面\n- 輸出 URDF"
+                      }
+                    }
+                  },
                   "passed": {
                     "value": {
                       "code": 0,
                       "message": "Success",
                       "data": {
+                        "stage": "passed",
                         "passed": true,
-                        "feedback": []
-                      }
-                    }
-                  },
-                  "needsRevision": {
-                    "value": {
-                      "code": 0,
-                      "message": "Success",
-                      "data": {
-                        "passed": false,
-                        "feedback": [
-                          "請補充夾持物件的尺寸與開合方式。"
-                        ]
+                        "feedback": ""
                       }
                     }
                   },
                   "businessError": {
                     "value": {
                       "code": 422,
-                      "message": "Enter a valid generation prompt.",
+                      "message": "Enter valid generation messages.",
                       "data": null
                     }
                   }
@@ -3509,6 +3576,310 @@
       "TextCreateRequest": {
         "type": "object",
         "properties": {
+          "conversationId": {
+            "type": "string",
+            "description": "前端新對話產生 UUIDv4，同一對話沿用。",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 129,
+            "items": {
+              "$ref": "#/components/schemas/PromptMessage"
+            },
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptMessage"
+                  },
+                  {
+                    "properties": {
+                      "role": {
+                        "const": "user"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptMessage"
+                  },
+                  {
+                    "properties": {
+                      "role": {
+                        "const": "assistant"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "description": "完整原生 JSON 歷史（最多 129 筆）；第一筆、最後一筆為 user，交替 user/assistant；content 合計 ≤32000 Unicode code points，伺服器驗證。"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "feedback 全部使用指定 locale；固定協議值及英文錯誤 message 不翻譯。"
+          }
+        },
+        "required": [
+          "conversationId",
+          "requestId",
+          "name",
+          "messages"
+        ],
+        "additionalProperties": false,
+        "description": "新任務固定 URDF ZIP。每輪以原生 messages 送完整歷史；伺服器驗證可信確認與並發。"
+      },
+      "PromptCheckRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 129,
+            "items": {
+              "$ref": "#/components/schemas/PromptMessage"
+            },
+            "prefixItems": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptMessage"
+                  },
+                  {
+                    "properties": {
+                      "role": {
+                        "const": "user"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PromptMessage"
+                  },
+                  {
+                    "properties": {
+                      "role": {
+                        "const": "assistant"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "description": "完整原生 JSON 歷史（最多 129 筆）；第一筆、最後一筆為 user，交替 user/assistant；content 合計 ≤32000 Unicode code points，伺服器驗證。"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-TW",
+              "en-US",
+              "ja-JP",
+              "ko-KR",
+              "vi-VN",
+              "th-TH",
+              "id-ID",
+              "hi-IN",
+              "ar-SA",
+              "fr-FR",
+              "de-DE",
+              "es-ES",
+              "pt-BR",
+              "it-IT",
+              "nl-NL",
+              "pl-PL",
+              "tr-TR",
+              "ru-RU"
+            ],
+            "default": "zh-TW",
+            "description": "feedback 全部使用指定 locale；固定協議值及英文錯誤 message 不翻譯。"
+          }
+        },
+        "required": [
+          "requestId",
+          "messages"
+        ],
+        "additionalProperties": false,
+        "description": "私網無狀態多輪檢查；不傳 conversationId、name。"
+      },
+      "PromptCheckResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "question"
+              },
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "confirm"
+              },
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "passed"
+              },
+              "passed": {
+                "const": true
+              },
+              "feedback": {
+                "const": ""
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PromptMessage": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "not": {
+              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+            },
+            "description": "完整原文或 Markdown；禁止非法 Unicode / 空白內容。",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "LegacyTextCreateReplayRequest": {
+        "type": "object",
+        "properties": {
           "requestId": {
             "type": "string",
             "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
@@ -3565,7 +3936,10 @@
               "ru-RU"
             ],
             "default": "zh-TW",
-            "description": "建議文案語言；不影響品質判定。"
+            "description": "feedback 全部使用指定 locale；固定協議值及英文錯誤 message 不翻譯。"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TextOptions"
           }
         },
         "required": [
@@ -3574,139 +3948,90 @@
           "prompt"
         ],
         "additionalProperties": false,
-        "description": "新提交固定 URDF，不接受 options.format。旧已受理请求仅允许严格匹配历史指纹的兼容重放。"
+        "deprecated": true,
+        "description": "僅已受理的舊 Job 之精確歷史請求重放；新提交一律拒絕。"
       },
-      "PromptCheckRequest": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string",
-            "description": "沿用平台提交的 UUIDv4 作為追蹤識別；不是權限憑證，不可只靠 requestId 跨隊快取。",
-            "format": "uuid",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-          },
-          "prompt": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32000,
-            "not": {
-              "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
-            },
-            "description": "Trim at initial user's request, preserve exact accepted Unicode content in provider request. Tab, newline, CR permitted.",
-            "pattern": "\\S"
-          },
-          "locale": {
-            "type": "string",
-            "enum": [
-              "zh-TW",
-              "en-US",
-              "ja-JP",
-              "ko-KR",
-              "vi-VN",
-              "th-TH",
-              "id-ID",
-              "hi-IN",
-              "ar-SA",
-              "fr-FR",
-              "de-DE",
-              "es-ES",
-              "pt-BR",
-              "it-IT",
-              "nl-NL",
-              "pl-PL",
-              "tr-TR",
-              "ru-RU"
-            ],
-            "default": "zh-TW",
-            "description": "建議文案語言；不影響品質判定。"
-          }
-        },
-        "required": [
-          "requestId",
-          "prompt"
-        ],
-        "additionalProperties": false
-      },
-      "PromptCheckResult": {
-        "type": "object",
-        "properties": {
-          "passed": {
-            "type": "boolean"
-          },
-          "feedback": {
-            "type": "array",
-            "maxItems": 5,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512,
-              "pattern": "\\S",
-              "not": {
-                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
-              }
-            }
-          }
-        },
-        "required": [
-          "passed",
-          "feedback"
-        ],
-        "additionalProperties": false,
-        "allOf": [
+      "TextCreateResult": {
+        "oneOf": [
           {
-            "if": {
-              "properties": {
-                "passed": {
-                  "const": true
-                }
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "question"
               },
-              "required": [
-                "passed"
-              ]
-            },
-            "then": {
-              "properties": {
-                "feedback": {
-                  "maxItems": 0
-                }
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
               }
             },
-            "else": {
-              "properties": {
-                "feedback": {
-                  "minItems": 1
-                }
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "confirm"
+              },
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
               }
-            }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "passed"
+              },
+              "passed": {
+                "const": true
+              },
+              "feedback": {
+                "const": ""
+              },
+              "job": {
+                "$ref": "#/components/schemas/JobResult"
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback",
+              "job"
+            ],
+            "additionalProperties": false
           }
         ]
-      },
-      "PromptNeedsRevision": {
-        "type": "object",
-        "properties": {
-          "passed": {
-            "const": false
-          },
-          "feedback": {
-            "type": "array",
-            "maxItems": 5,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512,
-              "pattern": "\\S",
-              "not": {
-                "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
-              }
-            },
-            "minItems": 1
-          }
-        },
-        "required": [
-          "passed",
-          "feedback"
-        ],
-        "additionalProperties": false
       }
     }
   }

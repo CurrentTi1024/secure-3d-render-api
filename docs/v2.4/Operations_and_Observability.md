@@ -58,7 +58,7 @@ callback and reconciliation outcomes; no request payloads, storage keys or IDs a
 metric labels. For safe recovery see the current Image2CAD and Text2CAD runbooks.
 Text Prompt Check has its own four-inflight limit, 300-second total deadline, and
 no generation permit or PG connection while waiting. Instrument saturation,
-timeout and guidance rejection independently of generation queue metrics.
+timeouts, question/confirm/passed, stale or invalid conversation receipts, and bounded expiry/GC independently of generation queue metrics. Never log full conversations or provider feedback.
 
 A historical synthetic database benchmark (2026-12-23, PG16, 1CPU/512MiB,
 100,010 attempts, 10 active) measured a filtered active/window row query at
