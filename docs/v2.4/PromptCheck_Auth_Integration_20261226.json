@@ -1,0 +1,42 @@
+{
+  "verified_at": "2026-12-26",
+  "scope": "synthetic identity/AI producer; actual Docker PostgreSQL, MinIO, Render and Chromium through private LAN production gateway; no company provider or Vault",
+  "sources": {
+    "api": "b3b59d73ecb8cd124656fcba79650171ba276b51",
+    "frontend": "99c97a91500e7cfbce4b0ba98de1eed351618d91",
+    "render": "1e6567f024b861f2695c58e5f898c7724f937eb3"
+  },
+  "passed": true,
+  "browser_requests": 118,
+  "elapsed_seconds": 34.334,
+  "steps": [
+    "Official adapter fixture accepted as member",
+    "Authentication denied without token; private callback/provider/render routes not proxied",
+    "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+    "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+    "Actual multi-turn Text2CAD single/multi/custom, confirm/adjust/y and fixed URDF job",
+    "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+    "Actual LAN image upload SHA + segmentation + Image2CAD job",
+    "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+    "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+    "Mixed GLB + URDF assembly saved and reopened with actual Render",
+    "Provider failure then durable same-job retry and exact replay",
+    "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+    "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors"
+  ],
+  "browser_errors": [],
+  "raw_model_leaks": [],
+  "direct_http_key_tests": [
+    "A rejects internal key (403)",
+    "A rejects missing key (403)",
+    "A accepts browser key (200)",
+    "Image execute rejects browser key (403)",
+    "Text execute rejects browser key (403)",
+    "PromptCheck rejects browser key (403)",
+    "PromptCheck accepts internal key (200)",
+    "Callback rejects browser key (403)",
+    "Callback rejects missing source (403)",
+    "Callback rejects invalid source (403)"
+  ],
+  "note": "Core multi-turn and two-key proof, before subsequent roster/local OAuth2 fixture changes; later exact-head gate tracked separately."
+}

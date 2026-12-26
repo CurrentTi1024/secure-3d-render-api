@@ -14,7 +14,7 @@ try {
     try {
       await p.addInitScript(t=>window.workshopIdentity={getToken:()=>t},token);
       await p.goto(new URL("/generate/text?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
-      const name=p.locator(".model-name-control input"), prompt=p.locator(".generation-panel textarea"), submit=p.locator(".generation-panel button.primary");
+      const name=p.locator(".model-name-control input"), prompt=p.locator(".generation-panel textarea"), submit=p.locator(".generation-submit");
       const input=`Slow${seconds} synthetic missing dimensions`;
       await name.fill(`PromptContract-${seconds}`); await prompt.fill(input);
       let requests=0;
@@ -23,21 +23,23 @@ try {
       const start=Date.now(); await submit.click();
       const checking=p.locator("[data-phase=checking]"); await checking.waitFor();
       assert(await p.locator("[data-testid=prompt-check-no-refresh]").isVisible());
-      assert(await submit.isDisabled());
+      assert(!await submit.isVisible() || await submit.isDisabled());
       assert.notEqual(await p.locator(".prompt-check-bot").evaluate(e=>getComputedStyle(e).animationName),"none");
-      await p.waitForTimeout(280_000); assert(await checking.isVisible()); assert(await submit.isDisabled());
+      await p.waitForTimeout(280_000); assert(await checking.isVisible()); assert(!await submit.isVisible() || await submit.isDisabled());
       const result=await response; assert.equal(result.status(),seconds===295?200:504);
       const elapsed=Date.now()-start, body=await result.json();
-      assert.equal(requests,1); assert(!body.data?.jobId);
-      assert.equal(await prompt.inputValue(),input);
+      assert.equal(requests,1); assert(!body.data?.job);
+
       if(seconds===295){
         assert(elapsed>=294_000 && elapsed<310_000); assert.equal(body.code,0); assert.equal(body.data.passed,false);
-        await p.locator("[data-phase=rejected]").waitFor(); assert(await submit.isDisabled());
-        await prompt.fill(input+" edited"); assert(await submit.isEnabled());
+        assert.equal(body.data.stage,"question");
+        await p.getByTestId("prompt-answer").waitFor();
+        assert.equal(await p.getByTestId("prompt-send").isDisabled(),true);
+        await p.getByTestId("prompt-answer").fill("100 mm hinge"); assert(await p.getByTestId("prompt-send").isEnabled());
       } else {
         assert(elapsed>=298_000 && elapsed<340_000); assert.equal(body.code,504);
-        await p.waitForFunction(()=>!document.querySelector(".generation-panel fieldset")?.disabled);
-        assert(await submit.isEnabled()); assert(p.url().includes("/generate/text"));
+        await p.getByTestId("prompt-retry").waitFor();
+        assert(await p.getByTestId("prompt-retry").isEnabled()); assert(p.url().includes("/generate/text"));
       }
       console.log(JSON.stringify({seconds,elapsed,code:body.code,requests,jobCreated:false,passed:true}));
     } finally { await p.close(); }
