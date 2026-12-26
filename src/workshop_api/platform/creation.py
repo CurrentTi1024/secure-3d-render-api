@@ -12,7 +12,14 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 
 from .identity import recheck_admin, recheck_workspace
-from .metadata import assert_name_available, failure, jsonstr, lock_names
+from .metadata import (
+    assert_library_name_available,
+    assert_name_available,
+    failure,
+    jsonstr,
+    lock_library_names,
+    lock_names,
+)
 
 LEASE = timedelta(minutes=15)
 RETRY_HORIZON = timedelta(hours=24)
@@ -141,6 +148,7 @@ async def claim_creation(
             await lock_names(s, workspace)
         else:
             await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
         # Same deterministic row ID across attempts; lock even before INSERT.
         await s.execute(
             text(
@@ -166,12 +174,14 @@ async def claim_creation(
                 or row["creation_fingerprint"] != fingerprint
                 or (kind == "team" and row["workspace_id"] != workspace)
                 or (
-                    kind == "stock"
+                    kind == "stock" and row[state] != READY[kind]
                     and (row["vendor_id"] != vendor_id or row["category_id"] != category_id)
                 )
             ):
                 failure(409, "This request ID is already used for another operation.")
             if row[state] == READY[kind]:
+                if kind == "stock" and row["deleted_at"] is not None:
+                    failure(404, "Model not found.")
                 if require_editable_replay and kind == "team":
                     if row["deleted_at"]:
                         failure(404, "Model not found.")
@@ -201,6 +211,7 @@ async def claim_creation(
             expires = row["creation_expires_at"]
             if kind == "stock":
                 options = await _stock_options(s, vendor_id, category_id)
+                await assert_library_name_available(s, vendor_id, category_id, name, skip=ident)
                 expected = f"robotic_workshop/robot_library/{options['vendor'][1]}/{options['category'][1]}/{ident}"
                 if root != expected:
                     failure(409, "Stored upload path is inconsistent.")
@@ -238,6 +249,7 @@ async def claim_creation(
                 root = f"robotic_workshop/3d_workbench/{p.team_id}/{date}/assets/{ident}"
             else:
                 options = await _stock_options(s, vendor_id, category_id)
+                await assert_library_name_available(s, vendor_id, category_id, name)
                 root = f"robotic_workshop/robot_library/{options['vendor'][1]}/{options['category'][1]}/{ident}"
             fence = 1
             expires = now + RETRY_HORIZON

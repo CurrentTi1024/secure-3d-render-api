@@ -164,6 +164,14 @@ class Reference(Mutation):
     referenceUrl: str | None = Field(max_length=2048)
 
 
+class LibraryUpdate(Mutation):
+    assetId: UUID
+    name: str = Field(min_length=1, max_length=256)
+    vendorId: UUID
+    categoryId: UUID
+    referenceUrl: str | None = Field(max_length=2048)
+
+
 class Visibility(Mutation):
     assetId: UUID
     visible: StrictBool
@@ -235,6 +243,21 @@ async def assert_name_available(session, workspace, name, skip=None, *, skip_job
     if any(r.id != skip and (skip_job is None or r.job_id != skip_job)
            and _norm(r.name) == _norm(name) for r in rows):
         failure(409, "This model name is already in use in the workspace.")
+
+
+async def lock_library_names(session):
+    # Shared by uploads, retries, metadata edits and deletes.
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('workshop-library-names',0))"))
+
+
+async def assert_library_name_available(session, vendor, category, name, *, skip=None):
+    rows = (await session.execute(text("""
+        SELECT id,name FROM workshop.robot_library_assets
+        WHERE vendor_id=:vendor AND category_id=:category AND deleted_at IS NULL
+          AND creation_state IN ('staging','ready')
+    """), {"vendor": vendor, "category": category})).all()
+    if any(r.id != skip and _norm(r.name) == _norm(name) for r in rows):
+        failure(409, "This model name is already in use in this vendor and category.")
 
 
 def _replay(row, body, p, digest):
@@ -1322,6 +1345,81 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             )
         return success(result)
 
+    @router.post("/library/update")
+    async def library_update(body: LibraryUpdate, p: Principal = Depends(reader)):
+        from .creation import _stock_options
+
+        require_admin(p, write=True)
+        name = normalized_name(body.name, limit=256)
+        ref = _reference(body.referenceUrl)
+        digest = fingerprint(body, actor=p.nt, operation="library/update")
+        async with db.transaction() as s:
+            await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
+            row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True)
+            replay = _replay(row, body, p, digest)
+            if replay is not None:
+                return success(replay)
+            _check_new_request(body)
+            _check_revision(row, body.expectedRevision)
+            await _stock_options(s, body.vendorId, body.categoryId)
+            await assert_library_name_available(s, body.vendorId, body.categoryId, name, skip=body.assetId)
+            result = {
+                "id": str(body.assetId), "revision": row["revision"] + 1,
+                "name": name, "vendorId": str(body.vendorId), "categoryId": str(body.categoryId),
+                "referenceUrl": ref,
+            }
+            # Immutable storage allocation: changing taxonomy does not move files,
+            # invalidate existing saved assembly pins, or change publication state.
+            await s.execute(text("""
+                UPDATE workshop.robot_library_assets
+                SET name=:name,vendor_id=:vendor,category_id=:category,reference_url=:ref,
+                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
+                    last_mutation_id=:rid,last_mutation_actor=:actor,
+                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
+                WHERE id=:id
+            """), {
+                "id": body.assetId, "name": name, "vendor": body.vendorId, "category": body.categoryId,
+                "ref": ref, "actor": p.nt, "rid": body.requestId,
+                "fp": digest, "receipt": jsonstr(result),
+            })
+        return success(result)
+
+    @router.post("/library/delete")
+    async def library_delete(body: AssetDelete, p: Principal = Depends(reader)):
+        require_admin(p, write=True)
+        digest = fingerprint(body, actor=p.nt, operation="library/delete")
+        async with db.transaction() as s:
+            await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
+            row = (await s.execute(text("""
+                SELECT * FROM workshop.robot_library_assets
+                WHERE id=:id AND creation_state='ready' FOR UPDATE
+            """), {"id": body.assetId})).mappings().one_or_none()
+            if row is None:
+                failure(404, "Model not found.")
+            replay = _replay(row, body, p, digest)
+            if replay is not None:
+                return success(replay)
+            if row["deleted_at"] is not None:
+                failure(404, "Model not found.")
+            _check_new_request(body)
+            _check_revision(row, body.expectedRevision)
+            result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
+            await s.execute(text("""
+                UPDATE workshop.robot_library_assets
+                SET visible=false,visibility_changed_by=:actor,visibility_changed_at=clock_timestamp(),
+                    deleted_by=:actor,deleted_at=clock_timestamp(),
+                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
+                    last_mutation_id=:rid,last_mutation_actor=:actor,
+                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
+                WHERE id=:id
+            """), {
+                "id": body.assetId, "actor": p.nt, "rid": body.requestId,
+                "fp": digest, "receipt": jsonstr(result),
+            })
+        return success(result)
+
     @router.post("/library/reference")
     async def reference(body: Reference, p: Principal = Depends(reader)):
         require_admin(p, write=True)
@@ -1395,6 +1493,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         p = await fresh_identity(identity, request, p, admin=True)
         async with db.transaction() as s:
             await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
             latest = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
@@ -1408,6 +1507,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             ):
                 failure(409, "The model has changed. Refresh before saving.")
             if body.visible:
+                await assert_library_name_available(s, latest["vendor_id"], latest["category_id"], latest["name"], skip=body.assetId)
                 act = (
                     (
                         await s.execute(

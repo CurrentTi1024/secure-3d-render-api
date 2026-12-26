@@ -96,6 +96,7 @@ _WORKSPACE_WRITES = frozenset({
 _SHARED_WRITES = frozenset({
     "/api/v1/config/upsert", "/api/v1/config/delete", "/api/v1/runtime/update",
     "/api/v1/library/upload", "/api/v1/library/reference", "/api/v1/library/visibility",
+    "/api/v1/library/update", "/api/v1/library/delete",
 })
 
 

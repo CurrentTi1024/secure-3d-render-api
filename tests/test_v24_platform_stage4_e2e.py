@@ -427,12 +427,68 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                         "scene": scene,
                     },
                 )
+                # Admin metadata update and soft delete are revision-bound across replicas.
+                # The upload/name reservation shares the same normalized-name lock.
+                assert upload({**fields, "requestId": str(uuid4()), "name":"Ｓtage4   STOCK"}).json()["code"] == 409
+                other = upload({**fields, "requestId":str(uuid4()), "name":"Other stock"}).json()["data"]
+                duplicate_edit = {
+                    "assetId": other["id"], "expectedRevision":other["revision"], "requestId":str(uuid4()),
+                    "name":"Stage4 STOCK", "vendorId":vendor["id"], "categoryId":category["id"],
+                    "referenceUrl":None,
+                }
+                call(a,"library/update",duplicate_edit,expected=403)
+                call(a,"library/update",duplicate_edit,"admin",409)
+                competing_edits = [
+                    {**duplicate_edit, "requestId":str(uuid4()),"name":name}
+                    for name in ("Competing left", "Competing right")
+                ]
+                with ThreadPoolExecutor(max_workers=2) as parallel:
+                    races = [parallel.submit(request,client,"library/update",body,"admin")
+                             for client,body in zip((a,b),competing_edits)]
+                    outcomes = [x.result(timeout=10).json() for x in races]
+                assert sorted(x["code"] for x in outcomes) == [0,409]
+                winner = next(i for i,x in enumerate(outcomes) if x["code"] == 0)
+                assert call(b,"library/update",competing_edits[winner],"admin") == outcomes[winner]["data"]
+                vendor2 = config("vendor","stage4vendor2")
+                category2 = config("category","stage4category2")
+                edit = {
+                    "assetId":ident, "expectedRevision":published["revision"], "requestId":str(uuid4()),
+                    "name":"Stage4 revised", "vendorId":vendor2["id"], "categoryId":category2["id"],
+                    "referenceUrl":"https://example.invalid/robot",
+                }
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("UPDATE workshop.team_workspaces SET read_only=true WHERE id=%s", (ws,))
+                # Shared catalog maintenance is independent of team freeze.
+                call(a,"library/update",edit,expected=403)
+                updated = call(a,"library/update",edit,"admin")
+                assert updated == call(b,"library/update",edit,"admin")
+                assert updated["revision"] == published["revision"]+1
+                assert stock()["visible"] and stock()["file_manifest"] == before["file_manifest"]
+                assert stock()["model_key"] == before["model_key"]
+                assert upload(fields).json()["data"] == draft  # exact original upload replay after metadata move
+                call(a,"library/update",{**edit,"requestId":str(uuid4())},"admin",409)
+                call(a,"library/update",{**edit,"name":"Different"},"admin",409)
+                assert call(a,"asset/list",listing)["total"] == 0
+                assert call(a,"asset/list",{"scope":"library","categoryId":category2["id"]})["total"] == 1
+                assert call(a,"asset/detail",address)["referenceUrl"] == edit["referenceUrl"]
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',true)
+                                    WHERE config_group='workshop_policy'""")
+                delete = {"assetId":ident,"expectedRevision":updated["revision"],"requestId":str(uuid4())}
+                call(a,"library/delete",delete,"admin",403)
+                call(a,"library/update",{**edit,"expectedRevision":updated["revision"],"requestId":str(uuid4())},"admin",403)
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',false)
+                                    WHERE config_group='workshop_policy'""")
+                    conn.execute("UPDATE workshop.team_workspaces SET read_only=false WHERE id=%s", (ws,))
+                call(a,"library/delete",delete,expected=403)
+                call(a,"library/delete",{**delete,"expectedRevision":published["revision"]},"admin",409)
                 call(
                     a,
                     "library/visibility",
                     {
                         "assetId": ident,
-                        "expectedRevision": published["revision"],
+                        "expectedRevision": updated["revision"],
                         "requestId": str(uuid4()),
                         "visible": False,
                     },
@@ -447,6 +503,28 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 )
                 assert reopened["imageBase64"] == frame["imageBase64"]
                 assert stock()["file_manifest"] == before["file_manifest"]
+                # Delete a published model and prove that even admin draft/detail
+                # reads are hidden, while existing assembly pins remain renderable.
+                republished = call(a,"library/visibility",{
+                    "assetId":ident,"expectedRevision":stock()["revision"],
+                    "requestId":str(uuid4()),"visible":True,
+                },"admin")
+                delete = {**delete, "requestId":str(uuid4()),"expectedRevision":republished["revision"]}
+                deleted = call(a,"library/delete",delete,"admin")
+                assert deleted == call(b,"library/delete",delete,"admin")
+                assert deleted["deleted"] and deleted["revision"] == republished["revision"]+1
+                call(a,"library/delete",{**delete,"requestId":str(uuid4())},"admin",404)
+                call(a,"asset/detail",{**address,"includeUnlisted":True},"admin",404)
+                call(a,"asset/preview",{**address,"includeUnlisted":True,"expectedRevision":deleted["revision"],"view":"iso"},"admin",404)
+                assert call(a,"asset/list",{"scope":"library","includeUnlisted":True,"categoryId":category2["id"]},"admin")["total"] == 0
+                assert stock()["deleted_by"] == "stock-admin" and not stock()["visible"]
+                assert stock()["deleted_at"] and stock()["file_manifest"] == before["file_manifest"]
+                for file in before["file_manifest"].values():
+                    assert s3admin.head_object(Bucket=bucket,Key=file["key"])["ContentLength"] == file["bytes"]
+                assert upload(fields).json()["code"] == 404
+                call(a,"editor/frame",{"scene":scene,"view":"front","frameSeq":4},expected=404)
+                reopened_deleted = call(a,"editor/open",{"assetId":saved["id"]})["scene"]
+                assert call(a,"editor/frame",{"scene":reopened_deleted,"view":"front","frameSeq":5,"exactDisplay":True})["imageBase64"] == frame["imageBase64"]
 
                 # Real native worker with one compute slot: hold an incomplete
                 # authenticated request at native admission, never actual compute.
