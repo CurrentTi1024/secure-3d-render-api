@@ -2,7 +2,7 @@
 
 For the same five services on one Docker Compose host (local or existing external PG/MinIO), see [Compose deployment](compose.md).
 
-- Run the one-time, versioned migration from the release image against a **backup-verified** target with a dedicated migration principal: WORKSHOP_MIGRATION_DATABASE_URL, WORKSHOP_DATABASE_CA_FILE, python -m alembic upgrade head. No application container performs migration. Historical 0001_legacy_projects and 0002_workshop_expand are preserved; 0002_workshop_v23 appends nine active workshop schema tables. 0003_legacy_cutover_guard adds the operational count-only legacy inventory function; subsequent immutable migrations 0004–0009 implement callback, seven views, source scope, role watermarks and auxiliary tables for cut intent and trusted PromptCheck conversation receipts. The current head is 0009_prompt_check_conversations (9 core tables + 2 auxiliary tables). A clean install also has the inert historical public tables (the original migration is not rewritten). A stamped, valid populated historical schema upgrades without copying, changing or dropping legacy records. Partial/incompatible content fails closed. No automatic user/team/object mapping. The legacy project/phase-one tables must be read-only and inactive before enabling current traffic.
+- Run the one-time, versioned migration from the release image against a **backup-verified** target with a dedicated migration principal: WORKSHOP_MIGRATION_DATABASE_URL, WORKSHOP_DATABASE_CA_FILE, python -m alembic upgrade head. No application container performs migration. Historical 0001_legacy_projects and 0002_workshop_expand are preserved; 0002_workshop_v23 appends nine active workshop schema tables. 0003_legacy_cutover_guard adds the operational count-only legacy inventory function; subsequent immutable migrations 0004–0009 implement callback, seven views, source scope, role watermarks and auxiliary tables for cut intent and trusted PromptCheck conversation receipts. Current migration 0010 adds readonly flags to existing tables (9 core + 2 auxiliary tables; no new table). A clean install also has the inert historical public tables (the original migration is not rewritten). A stamped, valid populated historical schema upgrades without copying, changing or dropping legacy records. Partial/incompatible content fails closed. No automatic user/team/object mapping. The legacy project/phase-one tables must be read-only and inactive before enabling current traffic.
 - python -m workshop_api.preflight prints only counts, table presence and migration head. It detects both public.projects and historical phase-one domain rows; the exact untouched bootstrap runtime row alone is not business data. Nonempty source or modified phase-one seed requires a deployment-owned reviewed reconciliation report, not merely a hash. Configure WORKSHOP_LEGACY_CUTOVER_EVIDENCE with the approved report file's SHA256 and WORKSHOP_LEGACY_CUTOVER_REPORT with its read-only mounted file path (example /var/run/workshop-cutover/reconciliation.json). Both API and Workers must receive the same two values and report. Report is a bounded local JSON document created and reviewed by authorized deployment operators; decline approval unless the actual migration/identity/object and rollback checks have been completed. CLI strict preflight validates exact source and target inventory immediately before opening traffic. Runtime readiness checks the same frozen source counts and target at least the approved baseline, allowing legitimate post-cutover additions but not disappearance below baseline. Count-only inventory cannot prove unchanged content or equivalent mappings: stop/revoke all old writers and reconcile actual record-level mappings independently. No startup bypass is permitted solely by setting an arbitrary digest.
 
 - Set API `DATABASE_URL`, `PG_CA_FILE`, `MINIO_ENDPOINT_URL` (TLS), `MINIO_BUCKET`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_CA_BUNDLE` if needed, `WORKSHOP_ORIGIN`, `WORKSHOP_IDENTITY_FACTORY=company_module:factory`, `RENDER_URL`, `IMAGE_CAD_URL`, `WORKSHOP_INTERNAL_API_KEY`. Factory returns an authoritative async token verifier; no fabricated website token endpoint or demo fallback is included.
@@ -94,3 +94,43 @@ K8s 每個 container 指定共同鍵名的獨立值，實例見 `deployment.exam
 估算：平均 active connection ≈ transaction/s × 平均 transaction wall time(s)。例如單 Pod 60 tx/s × 20ms = 1.2 條平均在用連線（僅示例，不是正式測速）；以實際峰值/等待 P95 加安全餘裕選 pool size，overflow 只應對短暫突發。不能以生成的數分鐘時長直接換算 DB 連線。最大 session 預算 = Σ(每 AP 副本 × 每副本 process × (pool_size+max_overflow))；再加入 rollout maxSurge、migration/監控及其他服務。4 組 API+Image+Text、各一 process 時常用池容量 32、最大 48，rollout maxSurge1 最大 60；若獨立 deployment 或多 Uvicorn worker 則重新計算。
 
 驗收重點：應用端 pool checkout wait/timeout、PG `pg_stat_activity` active/idle/idle-in-transaction、鎖等待、SQL P95/P99、CPU 和 shared DB 連線剩餘；若等待主要來自長交易或鎖，增加 pool 反而可能放大競爭。以公司實測為準，初期 75 隊不需要 Pgpool。
+
+## 受控參賽唯讀政策
+
+Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；有效 OR。通用 Web 配置 API 不可查改保留組。不要將淘汰隊伍 is_active=false；應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
+
+先在實際公司 DB 以核准操作角色執行**只讀查詢**並確認唯一目標及目前值，禁止把參賽名單或憑證寫入 Git。以下 SQL 為操作示例，不自動執行：
+
+```sql
+SELECT official_team_id, is_active, read_only
+FROM workshop.team_workspaces
+WHERE official_team_id = '<APPROVED_TEAM_ID>';
+SELECT config_group, config_key, value_json, revision
+FROM workshop.common_configs
+WHERE config_group = 'workshop_policy' AND config_key = 'read_only'
+  AND deleted_at IS NULL;
+```
+
+先以 **ROLLBACK** 演練個別隊伍或全站開關（不修改資料）；核准後再於維護窗口將對應交易最後的 ROLLBACK 改為 COMMIT。確認每次僅更新一筆，若零筆／多筆或舊值不符，取消。範例由可寫轉唯讀，解除時互換 true/false；避免同交易任意修改其他資料或隊伍資格，記錄核准維護單與操作時間。全站設定操作使用現有 common_configs revision、updated_by、updated_at；隊伍操作不變更官方 roster_revision。
+
+```sql
+BEGIN;
+UPDATE workshop.team_workspaces SET read_only = true
+WHERE official_team_id = '<APPROVED_TEAM_ID>' AND read_only = false
+RETURNING official_team_id, read_only;
+ROLLBACK;
+```
+
+```sql
+BEGIN;
+UPDATE workshop.common_configs
+SET value_json = '{"readOnly":true}'::jsonb,
+    revision = revision + 1, updated_by = '<APPROVED_OPERATOR_NT>',
+    updated_at = clock_timestamp()
+WHERE config_group = 'workshop_policy' AND config_key = 'read_only'
+  AND deleted_at IS NULL AND value_json = '{"readOnly":false}'::jsonb
+RETURNING config_group, config_key, value_json, revision;
+ROLLBACK;
+```
+
+全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；全站共享 Admin 寫入也拒絕；已有執行或核驗、回呼照常完成，未 admission 的排隊任務停留，解除唯讀後恢復處理。歷史預覽與七視角仍可用，不變更模型、任務結果或配額設定。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。

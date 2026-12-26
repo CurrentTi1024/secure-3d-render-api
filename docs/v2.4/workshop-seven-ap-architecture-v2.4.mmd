@@ -13,7 +13,7 @@ flowchart LR
     I["06 Image2CAD 生成服務<br/>每 Pod 同時 1 個生成任務<br/>遮罩分割／生成／宣告執行"]
     T["07 Text2CAD 生成服務<br/>每 Pod 可併發多項任務<br/>服務端管理 API Key 配額<br/>無狀態 PromptCheck／固定 URDF 生成"]
   end
-  P[("PostgreSQL · 9 核心表＋2 輔助表<br/>原子配額／任務執行／分派世代<br/>隊伍、資產、修訂與權限<br/>短期裁切意圖／對話確認")]
+  P[("PostgreSQL · 9 核心表＋2 輔助表<br/>原子分派／任務執行／併發<br/>離線 NT 名單／全站與隊伍唯讀<br/>資產與短期可信對話確認")]
   M[("私有 MinIO<br/>GLB／URDF ZIP + 7 張 PNG<br/>執行收據、來源引用")]
   C[("選用衍生快取<br/>HMAC／TTL／範圍<br/>預設關閉")]
   F -->|"所有公開 POST"| G

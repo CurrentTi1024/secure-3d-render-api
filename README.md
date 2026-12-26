@@ -66,7 +66,7 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active schema head is `0009_prompt_check_conversations` (9 core tables, two auxiliary
+The active schema head is `0010_workshop_read_only` (9 core tables, two auxiliary
 tables: surface-cut intents and short-lived PromptCheck conversation receipts); Alembic never executes at runtime startup. Do not edit historical
 migration IDs or use a fresh database assumption for real legacy content.
 See the current deployment guide for required environment variables and safe

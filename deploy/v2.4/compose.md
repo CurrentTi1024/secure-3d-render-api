@@ -56,7 +56,7 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 
 `scripts/init-local-compose.py` 與 base `docker compose up -d --build` 保留給隔離的 backend regression；不提供手動 token 登入或替代 OAuth2 Proxy。不得把 base Web 直接當工作台入口。
 
-本機 storage 只允許連到 Docker postgres:5432/workshop_local 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration 0009、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算及裁切預設關閉維持配置預設；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
+本機 storage 只允許連到 Docker postgres:5432/workshop_local 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration 0010、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算及裁切預設關閉維持配置預設；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
 
 [最新本機整合證據](../../docs/v2.4/Final_Integration_20261226.json) 不代表公司實際 OAuth2、PG／MinIO、AI 服務或叢集性能已通過。
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage

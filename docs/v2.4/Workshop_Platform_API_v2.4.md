@@ -42,6 +42,16 @@ OAuth2 Proxy 是唯一瀏覽器登入入口，同源 Cookie 由 Proxy 驗證；C
 部署將這四個 header 名稱寫入公開 runtime `window.workshopDeployment.identityHeaders={nt,name,id,department}`；只配置名稱，不配置使用者資訊或秘密。相同 NT（忽略大小寫）的有效非空 response 值更新目前顯示；缺失欄位保留既有值。資料只存在記憶體。若 NT 改變或不符合已驗證 actorNt，立即取消舊工作區請求與結果、重新載入並重新呼叫 /api/v1/access/context，由正式 Bearer 驗證 actorNt 及 PG roster 重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示 header 永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。
 
 公司 OAuth2 Proxy 不需因此修改；先以實際同源 API response 確認名稱與可讀性。若部署現有標準 X-Auth-Request-User 確為 NT，可按實況將 NT 映射為該名稱。官方 OAuth2 Proxy 7.14 支援 [set-xauthrequest](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/overview/#header-options) 及 [injectResponseHeaders](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/alpha-config/#how-to-inject-custom-headers)；兩者屬不同配置模式，不混用；不應開啟向瀏覽器回傳 access token 或 Authorization 的選項。所需欄位必須確實位於瀏覽器可見的同源 response，而非只出現在上游 request；不為此引入 CORS 或新的身份查詢 API。未確認的公司欄位名稱保留為部署變數。隔離 OAuth2 Proxy + Dex 實機探測：成功 context response 的 X-Auth-Request-User 為 Dex opaque subject，不等於 actorNt；X-Auth-Request-Email 存在，Preferred-Username、Groups 與 Authorization response header 不存在。這證明應先確認 claim 語義，不可盲目將標準 User header 當 NT；此為本機 fixture 探測，非公司設定證據。
+### 1.2.2 參賽隊伍與全站唯讀
+
+唯一有效規則：有效唯讀 = 全站唯讀 OR 隊伍唯讀（PG 布林值，預設 false）。不新增競賽階段、截止日期或狀態表；官網獨立決定參賽提交時間。已取得資格但淘汰的隊伍保留 active，必要時設定 read_only=true，原有結果仍可閱讀；從未取得資格仍進入獨立「目前無參賽資格」頁。
+
+- context 回傳有效 readOnly，每個 WorkspaceOption 也回傳其有效 readOnly。唯讀隊伍 canRead=true；canEdit=false、canSubmitRegistration=false（管理員亦不可越過）。全站唯讀另關閉 libraryAdmin 與共享管理寫入。
+- 前端持續顯示目前隊伍及「唯讀模式」；左下角隊伍列為簡潔的下拉選單，目前隊伍綠色勾選，隊伍多時可搜尋及捲動；管理員標記緊鄰使用者名稱，不在選單重複個人資料。可查看工作台歷史、我的模型／組裝、七視角、任務中心及 Robot Library；隱藏生成、匯入、編輯、儲存、刪除與參賽提交等純寫入入口。強制直達寫入頁改走相應讀取頁。
+- 後端在各使用者寫入及最終交易核驗 PG 唯讀狀態，拒絕 HTTP 200 code=403。全站唯讀亦禁止公共設定管理與 Robot Library 寫入等共享 Admin 操作；保留身份與 roster、PG 權限驗證。只讀行為不被禁止。
+- 主動凍結只暫停尚未 admission 的 queued generation；已有 admission 的執行、內部回呼、核驗及對帳仍安全完成，解除後照常處理 queue。不刪除資料、不取消已執行任務。
+- 公司 OAuth2 Proxy 的六個 A 直接 Image2CAD 路由仍只經登入及公開專用 key，不查 Workshop PG，不可能藉此建立或保存新生成 Job；C 才是持久化寫入權威。唯讀前端不進入 A 操作頁。
+- 全站設定存在 common_configs 保留組 workshop_policy、key read_only、value_json={"readOnly":false}；不得透過通用公開配置查詢或修改。隊伍開關為 team_workspaces.read_only。受控操作見 [部署指南](../../deploy/v2.4/README.md)。
 ### 1.3 数据、幂等、序列化
 JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有新 mutation 带 canonical UUIDv4（旧已保存幂等记录的normalized UUID回放先按现有receipt核对，不强制重新生成旧ID）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同资源范围已持久key/指纹回原结果（config/runtime/asset mutation是目标资源级最新receipt；不同资源相同UUID可以独立执行，但绝不能借用别的成功结果；creation ID实际按scope/actor/requestId确定，不假称全局UUID去重），跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
 分页默认page1/pageSize9，page∈[1,100000]，pageSize∈{9,18,36}；keyword trim ≤128，literal case-insensitive，不作为SQL模式表达式，total、items、facets同一个一致性snapshot；顺序稳定（更新时间/id或配置group/key/id），不传全量爬取目录。
@@ -126,9 +136,9 @@ stateDiagram-v2
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
 ### 3.1 POST `/api/v1/access/context` — 获取当前权限及队伍
-请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool。WorkspaceOption{id,teamName,role:{canRead,canEdit,canSubmitRegistration}}。角色来自已驗證官方身分；workspace 成員關係僅來自 PG 已匯入名單，actorName 為展示用且可為 null。預設第一個本人符合資格的 active 隊伍（排序 official_team_id ASC COLLATE C, id），Admin 無本人隊伍則預設第一個 active 隊伍且跨隊受 grant fence；顯式授權 workspace 優先，預期 workspace header 綁定預設結果，變更回 409。無資格回空隊伍、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false，其他 C 端點於 body 解析前回業務 403。詳見 Official_Roster_Import.md。
+请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool,readOnly bool。WorkspaceOption{id,teamName,readOnly,role:{canRead,canEdit,canSubmitRegistration}}。角色来自已驗證官方身分；workspace 成員關係僅來自 PG 已匯入名單，actorName 為展示用且可為 null。預設第一個本人符合資格的 active 隊伍（排序 official_team_id ASC COLLATE C, id），Admin 無本人隊伍則預設第一個 active 隊伍且跨隊受 grant fence；顯式授權 workspace 優先，預期 workspace header 綁定預設結果，變更回 409。無資格回空隊伍、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false，其他 C 端點於 body 解析前回業務 403。詳見 Official_Roster_Import.md。
 ```json
-{"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false}}
+{"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","readOnly":false,"role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false,"readOnly":false}}
 ```
 空权限无默认workspace时返回空active及全部false，不能在前端伪造默认Admin。401无/无效Token，403非法/越权workspace，503官方验证/PG不可用。
 

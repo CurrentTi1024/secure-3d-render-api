@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Remaining Platform API",
     "version": "2.4.0",
-    "description": "Preliminary design candidate, 15 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately."
+    "description": "Preliminary design candidate, 15 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately. Effective readOnly is global OR team; access context exposes it with edit/submission false. User mutations return HTTP 200 code 403 when frozen; global also blocks shared admin writes. Internal callbacks finish; unadmitted queued jobs pause. No stage/date API."
   },
   "servers": [
     {
@@ -86,7 +86,8 @@
                               "canRead": true,
                               "canEdit": true,
                               "canSubmitRegistration": true
-                            }
+                            },
+                            "readOnly": false
                           }
                         ],
                         "activeWorkspaceId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
@@ -96,7 +97,39 @@
                           "canSubmitRegistration": true
                         },
                         "libraryAdmin": false,
-                        "actorName": "Member A"
+                        "actorName": "Member A",
+                        "readOnly": false
+                      }
+                    }
+                  },
+                  "readOnly": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "actorNt": "NT001",
+                        "isAdmin": false,
+                        "workspaces": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "teamName": "Team A",
+                            "role": {
+                              "canRead": true,
+                              "canEdit": false,
+                              "canSubmitRegistration": false
+                            },
+                            "readOnly": true
+                          }
+                        ],
+                        "activeWorkspaceId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "permissions": {
+                          "canRead": true,
+                          "canEdit": false,
+                          "canSubmitRegistration": false
+                        },
+                        "libraryAdmin": false,
+                        "actorName": "Member A",
+                        "readOnly": true
                       }
                     }
                   }
@@ -2507,12 +2540,17 @@
           },
           "role": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Effective global OR team read-only, not raw team flag."
           }
         },
         "required": [
           "id",
           "teamName",
-          "role"
+          "role",
+          "readOnly"
         ],
         "additionalProperties": false
       },
@@ -2576,6 +2614,10 @@
             ],
             "additionalProperties": false,
             "description": "Additive optional surface-cut feature branch context; absent in older baseline clients."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Effective global OR workspace read-only; read permission preserved. On no eligible context, global value only; permissions all false."
           }
         },
         "required": [
@@ -2585,7 +2627,8 @@
           "workspaces",
           "activeWorkspaceId",
           "permissions",
-          "libraryAdmin"
+          "libraryAdmin",
+          "readOnly"
         ],
         "additionalProperties": false
       },
