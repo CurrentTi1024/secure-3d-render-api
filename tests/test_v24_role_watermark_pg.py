@@ -135,16 +135,20 @@ def test_admin_observation_order_and_grant_fence(dsn):
             assert not (await task).is_admin
             assert newest.admin_grant_id != regranted.admin_grant_id
             regranted = newest
-            # Parallel positive: the earlier completion arriving after the newer
-            # start is stale, but there is still only one active actual grant.
+            # Parallel positives within the same uninterrupted, already-issued
+            # grant may finish in reverse order, without borrowing a new grant
+            # or moving the newest observation watermark backward.
             old_started.clear()
             release_old.clear()
             task = asyncio.create_task(a.resolve(request("old-true")))
             await asyncio.wait_for(old_started.wait(), 5)
             newest = await b.resolve(request("true", workspace))
+            watermark_before = (await check_rows())[-1]["observed_at"]
             release_old.set()
-            assert not (await task).is_admin
+            delayed = await task
+            assert delayed.is_admin and delayed.admin_grant_id == regranted.admin_grant_id
             assert newest.admin_grant_id == regranted.admin_grant_id
+            assert (await check_rows())[-1]["observed_at"] == watermark_before
             for check in (
                 lambda c: recheck_admin(c, p),
                 lambda c: recheck_workspace(c, p),

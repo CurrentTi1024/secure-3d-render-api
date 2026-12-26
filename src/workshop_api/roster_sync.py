@@ -214,7 +214,7 @@ async def audit_official_admin_observation(session, nt: str, is_admin: bool, *, 
     latest = (
         (
             await session.execute(
-                text("""SELECT id,revoked_at,observed_at FROM workshop.workspace_role_grants
+                text("""SELECT id,granted_at,revoked_at,observed_at FROM workshop.workspace_role_grants
                 WHERE nt=:nt AND role='admin'
                 ORDER BY observed_at DESC,id DESC LIMIT 1 FOR UPDATE"""),
                 {"nt": nt},
@@ -224,6 +224,16 @@ async def audit_official_admin_observation(session, nt: str, is_admin: bool, *, 
         .one_or_none()
     )
     if latest is not None and observed_at <= latest["observed_at"]:
+        # Out-of-order confirmations of the SAME uninterrupted, already-issued
+        # grant are safe. Do not advance/regress the watermark. Never let an
+        # older response borrow a grant created after its verification started
+        # (including after revoke/regrant), nor authorize timestamp equality.
+        if (
+            is_admin
+            and latest["revoked_at"] is None
+            and latest["granted_at"] < observed_at < latest["observed_at"]
+        ):
+            return True, latest["id"]
         return False, None
     active = await session.scalar(
         text("""SELECT id FROM workshop.workspace_role_grants

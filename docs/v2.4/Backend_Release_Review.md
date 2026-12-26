@@ -39,3 +39,10 @@
 2. 真 Image2CAD/Text2CAD producer 必須同意精確 async callback + receipt + seven PNG contract，並驗證正式 timeout/限流/故障恢復。合成 fixture 的成功不代表 LLM 生成效果、實際 2–6 分鐘性能或交付率。
 3. 目標 K8s 的 PostgreSQL pool budget、CA/TLS、MinIO IAM/STS、internal key rotation、namespace/network isolation、備份與 migration/rollback 必須在核准環境驗收；工作台生產未部署。禁止用本機端口與 fixture credentials 作正式配置。
 4. CPU 渲染場景上限、精細裁切與百萬面性能須以 Render repo 當前基準／真實負載及目標資源測試為依據。後端 492/492 是功能、安全與交易邊界 release gate，非 RPS／長穩 SLA 或「無任何 production risk」保證。
+
+
+### 同一 Admin grant 的並行驗證修正
+
+後續 docs-only CI f81bf39 的 true PG/MinIO/Render Stage4 偶發兩個同一管理員競爭修改返回 `[0,403]`（預期 `[0,409]`）。根因是較早開始的合法 IdP 正向查驗晚於同一 grant 中較新的查驗返回，舊 watermark 防護把已生效同一 grant 誤判為角色失效。修正僅允許 `granted_at < verification_start < observed_at` 且最新 grant 仍未撤銷的正向確認沿用該 ID，不回退 watermark；所有跨授權邊界、撤銷／重授予、時間相等與舊負向確認均保持原否決語義。最終交易仍以 `FOR SHARE` 檢查同一 grant。無 schema 異動、無新權限來源。
+
+本機另起隔離 PG16、MinIO、CPU Render（1 CPU / 2 GiB）驗證：role watermark + Stage4 7/7，Stage4 另重跑兩次均 1/1，包含兩 replica 的確定性反序查驗、精確 revision CAS 競爭與 replay；三個容器 OOMKilled=false，均已移除。Ruff、Platform 契約驗證通過。最新 remote CI 仍需以最終候選 SHA 重新驗證，不以先前 492/492 代替。

@@ -93,7 +93,11 @@ def test_stage4_platform_security_and_publish(monkeypatch):
             async def verify(token):
                 if token == "member":
                     return OfficialClaims("member", False, ("STAGE4",), "STAGE4")
-                if token == "admin":
+                if token in {"admin", "admin-delayed"}:
+                    if token == "admin-delayed":
+                        entered.set()
+                        if not await asyncio.to_thread(release.wait, 4):
+                            raise TimeoutError("test competing admin verification barrier")
                     return OfficialClaims("stock-admin", True, ())
                 if token == "race-delayed":
                     entered.set()
@@ -442,11 +446,21 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     {**duplicate_edit, "requestId":str(uuid4()),"name":name}
                     for name in ("Competing left", "Competing right")
                 ]
+                # Force reverse IdP completion across replicas for two edits by
+                # the same already-established grant. The older confirmation
+                # must reach revision CAS (409), not spuriously lose Admin (403).
+                entered.clear()
+                release.clear()
                 with ThreadPoolExecutor(max_workers=2) as parallel:
-                    races = [parallel.submit(request,client,"library/update",body,"admin")
-                             for client,body in zip((a,b),competing_edits)]
-                    outcomes = [x.result(timeout=10).json() for x in races]
-                assert sorted(x["code"] for x in outcomes) == [0,409]
+                    older = parallel.submit(request, a, "library/update", competing_edits[0], "admin-delayed")
+                    try:
+                        assert entered.wait(3)
+                        newer = parallel.submit(request, b, "library/update", competing_edits[1], "admin")
+                        latest_outcome = newer.result(timeout=10).json()
+                    finally:
+                        release.set()
+                    outcomes = [older.result(timeout=10).json(), latest_outcome]
+                assert [x["code"] for x in outcomes] == [409, 0], outcomes
                 winner = next(i for i,x in enumerate(outcomes) if x["code"] == 0)
                 assert call(b,"library/update",competing_edits[winner],"admin") == outcomes[winner]["data"]
                 vendor2 = config("vendor","stage4vendor2")
