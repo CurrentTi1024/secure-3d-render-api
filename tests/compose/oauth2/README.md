@@ -151,6 +151,19 @@ The OAuth gateway allows the two exact public C routes `/api/v1/library/update` 
 
 Ignored local evidence: `.local/oauth2-evidence/13-library-edit.png` through `19-library-pinned-assembly.png`. No real customer assets, identities or production infrastructure were touched.
 
+## Final serial cross-service regression
+
+A fresh serial run against the isolated signed OAuth2 fixture passed all four browser gates on the exact tracked heads API `27616fa`, frontend `4116102`, Render `1e6567f`. Running containers were the existing verified application builds: API source `129dc06` plus later test/documentation-only changes, frontend `4116102`, Render `1e6567f`.
+
+| Test | Observed result |
+| --- | --- |
+| `tests/compose/acceptance.mjs` | 13 phases PASS, 129 observed browser requests, 36.624 seconds, zero JavaScript errors and zero raw-model browser responses. Actual UI image/video/text, six-round prompt interview, seven-view save and physical Render dimensions/joints, mixed assembly reopen, failure/retry, import/delete. |
+| `tests/compose/oauth2/acceptance.mjs` | 13 checks PASS including anonymous/private-route denial, signed identity, no-team standalone, stable multi-team selection and actual UI mask/prompt. |
+| `tests/compose/oauth2/readonly.mjs` | All five phases PASS including 14 PNG preview headers/UI, direct write denial and team/global flag restoration. |
+| `tests/compose/oauth2/library-admin.mjs` | All eight phases PASS including actual signed edit/filter/delete, global freeze, retained source/pins and historical assembly rendering; flags restored writable. |
+
+Synthetic Image2CAD/Text2CAD providers simulate the agreed contract; this is not a test of the company's real AI services or proxy. The local PostgreSQL, MinIO, Render, Chromium and official OAuth2/Dex services are real.
+
 ## Official references
 
 - [OAuth2 Proxy v7.14 behavior](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/behaviour/)
