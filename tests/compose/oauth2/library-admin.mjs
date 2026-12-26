@@ -77,6 +77,37 @@ async function searchCatalog(p,name,workspaceId){
   const done=p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().method()==="POST"&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
   await search.locator("button[type=submit]").click();assert.equal((await done).status(),200);
 }
+const facetPattern=(label)=>new RegExp("^"+label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(?:\\s|$)");
+const categoryQuick=(p,c)=>p.locator(".library-category-filter").getByRole("radio",{name:facetPattern(c.displayName)});
+const vendorOption=(p,v)=>p.locator(".library-facet-picker-vendor .vendor-filter-options").getByRole("button",{name:facetPattern(v.displayName)});
+async function openVendor(p){
+  const trigger=p.getByTestId("vendor-facet-trigger");
+  await trigger.waitFor({timeout:30000});
+  if((await trigger.getAttribute("aria-expanded"))!=="true")await trigger.click();
+  const menu=p.locator(".library-facet-picker-vendor .vendor-filter-options");
+  await menu.waitFor({timeout:30000});
+  await p.waitForFunction(()=>document.querySelector(".library-facet-picker-vendor .vendor-filter-options")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  return menu;
+}
+async function closeVendor(p){
+  const trigger=p.getByTestId("vendor-facet-trigger");
+  if((await trigger.getAttribute("aria-expanded"))==="true"){
+    await p.locator(".library-facet-picker-vendor input").press("Escape");
+    await p.locator(".library-facet-picker-vendor .vendor-filter-options").waitFor({state:"hidden"});
+  }
+}
+async function chooseCategory(p,c){
+  await closeVendor(p);
+  const quick=categoryQuick(p,c);
+  if(await quick.count()){await quick.click();return;}
+  const trigger=p.getByTestId("category-facet-trigger");
+  await trigger.click();
+  const menu=p.locator(".library-facet-picker-category .category-filter-options");
+  await menu.waitFor({timeout:30000});
+  await p.waitForFunction(()=>document.querySelector(".library-facet-picker-category .category-filter-options")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  await menu.getByRole("button",{name:facetPattern(c.displayName)}).click();
+  await menu.waitFor({state:"hidden"});
+}
 async function waitImages(p,selector){await p.locator(selector).first().waitFor({timeout:30000});await p.waitForFunction(sel=>{const i=document.querySelector(sel);return i&&i.complete&&i.naturalWidth>0},selector,{timeout:30000})}
 async function openGroup(locator){await locator.waitFor({timeout:30000});if(!await locator.evaluate(e=>e.open))await locator.locator(":scope > summary").click();}
 async function editorItem(p,category,vendor,name){
@@ -213,15 +244,16 @@ try {
   assert.equal(await revisedCard.locator('a[href="'+referenceNew+'"]').count(),1);
   assert.equal(await revisedCard.getByTestId("library-edit").count(),0);assert.equal(await revisedCard.getByTestId("library-delete").count(),0);
   const categoryDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id,{timeout:30000});
-  await member.p.locator(".library-category-filter").getByRole("radio",{name:new RegExp("^"+newCategory.displayName+"(?:\\s|$)")}).click();
+  await chooseCategory(member.p,newCategory);
   await categoryDone;
-  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  await openVendor(member.p);
   const vendorDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(newVendor.id),{timeout:30000});
-  await member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+newVendor.displayName+"(?:\\s|$)")}).click();
+  await vendorOption(member.p,newVendor).click();
   await vendorDone;
   await revisedCard.waitFor({timeout:30000});
-  assert.equal(await member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+newVendor.displayName+"(?:\\s|$)")}).getAttribute("aria-pressed"),"true");
+  assert.equal(await vendorOption(member.p,newVendor).getAttribute("aria-pressed"),"true");
   await member.p.screenshot({path:path.join(evidenceDir,"14-library-edited-filters.png")});
+  await closeVendor(member.p);
   await member.p.goto(origin+"/editor/new?lang=zh-TW",{waitUntil:"domcontentloaded"});
   await editorItem(member.p,newCategory.displayName,newVendor.displayName,newName);
   assert.equal(await member.p.locator(".stage-source-list").getByRole("button",{name:originalName,exact:true}).count(),0);
@@ -252,11 +284,12 @@ try {
   const hidden=await filteredList(admin.ctx,{includeUnlisted:true});assert.equal(hidden.total,11);assert.equal(count(hidden,"categories",oldCategory),9);assert.equal(count(hidden,"vendors",newVendor),4);
   await deny(member.ctx,"asset/list",{scope:"library",keyword:prefix,page:1,pageSize:9,vendorIds:[],includeUnlisted:true},403);
   await searchCatalog(member.p,prefix);
-  const categoryButton=(c)=>member.p.locator(".library-category-filter").getByRole("radio",{name:new RegExp("^"+c.displayName+"(?:\\s|$)")});
-  const vendorButton=(v)=>member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+v.displayName+"(?:\\s|$)")});
+  const categoryButton=(c)=>categoryQuick(member.p,c);
+  const vendorButton=(v)=>vendorOption(member.p,v);
   await categoryButton(oldCategory).waitFor({timeout:30000});
   assert.equal((await categoryButton(oldCategory).locator(".segmented-count").innerText()).trim(),"8");
   assert.equal((await categoryButton(newCategory).locator(".segmented-count").innerText()).trim(),"2");
+  await openVendor(member.p);
   assert.equal((await vendorButton(oldVendor).locator(".vendor-count").innerText()).trim(),"7");
   assert.equal((await vendorButton(newVendor).locator(".vendor-count").innerText()).trim(),"3");
   const tags=await member.p.locator(".stage-library-tags").evaluateAll(rows=>rows.map(row=>Array.from(row.querySelectorAll(".library-card-tag"),tag=>({label:tag.getAttribute("title"),kind:tag.dataset.kind,tone:tag.dataset.tone,svg:!!tag.querySelector("svg"),background:getComputedStyle(tag).backgroundColor}))));
@@ -270,27 +303,31 @@ try {
   await member.p.screenshot({path:path.join(evidenceDir,"25-library-filter-mobile.png")});
   await member.p.setViewportSize({width:1440,height:900});
   await member.p.screenshot({path:path.join(evidenceDir,"22-library-facet-counts.png")});
-  const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await categoryButton(oldCategory).click();await categoryA;
-  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await chooseCategory(member.p,oldCategory);await categoryA;
+  await openVendor(member.p);
   const vendorA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(oldVendor.id),{timeout:30000});await vendorButton(oldVendor).click();await vendorA;
-  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
-  const categoryB=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id&&!r.request().postDataJSON()?.vendorIds?.length,{timeout:30000});await categoryButton(newCategory).click();await categoryB;
-  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  await openVendor(member.p);
+  const categoryB=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id&&!r.request().postDataJSON()?.vendorIds?.length,{timeout:30000});await chooseCategory(member.p,newCategory);await categoryB;
+  await openVendor(member.p);
   assert.notEqual(await vendorButton(oldVendor).getAttribute("aria-pressed"),"true");assert.equal(await vendorButton(newVendor).count(),0);
   await member.p.screenshot({path:path.join(evidenceDir,"23-library-facet-reset.png")});
+  await closeVendor(member.p);
   // Force vendor selector search/scroll with 13 positive choices using unique synthetic assets.
   const manyPrefix="OAuthMany-"+suffix;const manyVendors=[];
   for(let i=0;i<13;i++){
     const vendor=await taxonomy(admin.ctx,"vendor","OAuth Manufacturer Long Name "+suffix+" "+String(i).padStart(2,"0"),"oauth-many-"+suffix+"-"+i);manyVendors.push(vendor);await seed(manyPrefix+"-"+i,vendor,oldCategory,true);
   }
-  await searchCatalog(member.p,manyPrefix);await member.p.locator(".vendor-filter-search input").waitFor({timeout:30000});
-  assert(await fitsViewport());const scroll=await member.p.locator(".vendor-filter-compact .vendor-filter-options").evaluate(e=>({height:e.clientHeight,width:e.clientWidth,scrollWidth:e.scrollWidth,overflow:getComputedStyle(e).overflowX}));assert(scroll.height<=110&&scroll.scrollWidth>scroll.width&&["auto","scroll"].includes(scroll.overflow),"Many vendor options constrained to two scrollable rows");const vendorSearch=member.p.locator(".vendor-filter-search input");
+  await searchCatalog(member.p,manyPrefix);const vendorMenu=await openVendor(member.p);
+  assert(await fitsViewport());const scroll=await vendorMenu.evaluate(e=>({height:e.clientHeight,scrollHeight:e.scrollHeight,overflow:getComputedStyle(e).overflowY}));
+  assert(scroll.height<=310&&scroll.scrollHeight>scroll.height&&["auto","scroll"].includes(scroll.overflow),"Many vendor options constrained to a vertically scrollable menu");
+  const vendorSearch=member.p.locator(".library-facet-picker-vendor input");
   await vendorSearch.fill(manyVendors[12].displayName);await vendorButton(manyVendors[12]).waitFor({timeout:30000});
   assert.equal((await vendorButton(manyVendors[12]).locator(".vendor-count").innerText()).trim(),"1");
   assert.equal(await vendorButton(manyVendors[0]).count(),0);await vendorSearch.fill("");
   await member.p.screenshot({path:path.join(evidenceDir,"26-library-many-filters.png")});
   await member.p.setViewportSize({width:390,height:844});assert(await fitsViewport());
-  await member.p.screenshot({path:path.join(evidenceDir,"27-library-many-filters-mobile.png")});await member.p.setViewportSize({width:1440,height:900});
+  await member.p.screenshot({path:path.join(evidenceDir,"27-library-many-filters-mobile.png")});
+  await closeVendor(member.p);await member.p.setViewportSize({width:1440,height:900});
   console.log("PASS 13 positive vendor choices searchable; icon/color taxonomy tags stable across cards, desktop/mobile no horizontal page overflow");
   // Remove the temporary matrix from normal public catalog; keep only immutable soft-delete records.
   for(const seedItem of seeds.filter(x=>!x.deleted)){await call(admin.ctx,"library/delete",{assetId:seedItem.id,expectedRevision:seedItem.revision,requestId:randomUUID()});seedItem.deleted=true;}
@@ -332,7 +369,7 @@ try {
   await deny(member.ctx,"asset/preview",{assetId:id,source:"library",expectedRevision:deleted.data.revision,view:"front"},404);
   assert.deepEqual(assemblyPins(assemblyId),pins);
   await admin.p.screenshot({path:path.join(evidenceDir,"18-library-deleted-catalog.png")});
-  console.log("PASS shared delete in team readonly: exact replay succeeds, soft-deleted item absent even in unlisted admin view, direct preview/detail denied; original and pinned manifests retained");
+  console.log("PASS shared delete in team and global readonly: exact replay succeeds, soft-deleted item absent even in unlisted admin view, direct preview/detail denied; original and pinned manifests retained");
 
   thaw();
   assert((await call(member.ctx,"access/context")).permissions.canEdit);

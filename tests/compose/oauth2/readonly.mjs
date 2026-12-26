@@ -109,7 +109,7 @@ async function readonlyHome(p,file){
   assert(normalTitle);assert.equal(await home.locator(".workbench-title h1").innerText(),normalTitle,"Same normal workbench title/layout");
   assert.equal(await home.locator(".readonly-home-mode").count(),1);
   const disabled=home.locator('button[aria-disabled="true"]');assert.equal(await disabled.count(),6);
-  for(const button of await disabled.all()){assert((await button.getAttribute("data-blocked-reason"))?.length);assert.equal(await button.getAttribute("title"),await button.getAttribute("data-blocked-reason"));assert.equal(await button.getAttribute("disabled"),null);}
+  for(const button of await disabled.all()){assert((await button.getAttribute("data-blocked-reason"))?.length);assert.equal(await button.getAttribute("aria-description"),await button.getAttribute("data-blocked-reason"));assert.equal(await button.getAttribute("title"),null);assert.equal(await button.getAttribute("disabled"),null);}
   assert.equal(await home.getByRole("button",{name:"Robot Library",exact:true}).count(),2);
   if(file)await p.screenshot({path:path.join(evidenceDir,file)});
 }
