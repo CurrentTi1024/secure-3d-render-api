@@ -17,6 +17,7 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
+from .access_policy import global_read_only
 from .generated_delivery import _glb, _urdf_package
 from .generation_input import digest, strict_json
 from .generation_service import MIME, jsonstr, row, run
@@ -228,6 +229,7 @@ class GenerationV23Worker:
 
     async def claim(self):
         async with self.db.transaction() as c:
+            site_frozen = await global_read_only(c, lock=True)
             global_cfg = await row(
                 c, "SELECT * FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
             )
@@ -271,6 +273,8 @@ class GenerationV23Worker:
                 if recovered.rowcount != 1:
                     return None
             else:
+                if site_frozen:
+                    return None
                 # Shared active permits and rolling starts across both provider protocols.
                 counts = await row(
                     c,
@@ -301,10 +305,11 @@ class GenerationV23Worker:
                 selected = await row(
                     c,
                     """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                 JOIN workshop.team_workspaces w ON w.id=j.workspace_id
                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                 AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
+                 AND w.is_active AND NOT w.read_only AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
                  AND (e.receipt_key IS NOT NULL)=:callback
-                 ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
+                 ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
                     callback=self.callback_protocol,
                 )

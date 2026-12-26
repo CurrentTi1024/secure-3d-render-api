@@ -253,7 +253,8 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
             with pytest.raises(HTTPException) as denied:
                 await b.resolve(expected(a_id))
             assert denied.value.status_code == 409
-            assert (await b.resolve(expected(a_id, token="guard-admin"))).can_edit
+            implicit_admin = await b.resolve(expected(a_id, token="guard-admin"))
+            assert implicit_admin.can_read and not implicit_admin.can_edit
             # Explicit administrator delegation can choose any active team.
             admin = await b.resolve(request("guard-admin", a_id))
             assert admin.is_admin and admin.explicit_workspace and admin.can_edit

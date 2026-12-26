@@ -29,6 +29,7 @@ from pydantic import (
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from ..access_policy import POLICY_GROUP
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
@@ -671,6 +672,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             {
                 "actorNt": p.nt,
                 "actorName": p.actor_name,
+                "readOnly": p.read_only,
                 "isAdmin": p.is_admin,
                 "workspaces": list(p.workspaces),
                 "activeWorkspaceId": str(p.workspace_id) if p.workspace_id else None,
@@ -679,7 +681,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "canEdit": p.can_edit,
                     "canSubmitRegistration": p.can_submit_registration,
                 },
-                "libraryAdmin": bool(p.is_admin and p.can_read),
+                "libraryAdmin": bool(p.is_admin and p.can_read and not p.global_read_only),
                 "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
             }
         )
@@ -687,17 +689,21 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
     @router.post("/config/query")
     @_retry_read_snapshot
     async def config_query(body: ConfigQuery, p: Principal = Depends(reader)):
+        if body.group == POLICY_GROUP:
+            failure(403, "This configuration is operator-managed.")
         if (
             body.includeInactive or (body.group is not None and body.group not in PUBLIC_GROUPS)
         ) and not p.is_admin:
             failure(403, "Administrator access is required.")
         groups = [body.group] if body.group else ([] if p.is_admin else list(PUBLIC_GROUPS))
         filters = [
+            "config_group<>:policy_group",
             "(:all_groups OR config_group = ANY(CAST(:groups AS text[])))",
             "(:inactive OR deleted_at IS NULL)",
             "(strpos(lower(config_key), lower(:keyword))>0 OR strpos(lower(coalesce(value_json->>'displayName','')),lower(:keyword))>0 OR :keyword='')",
         ]
         params = {
+            "policy_group": POLICY_GROUP,
             "all_groups": p.is_admin and not body.group,
             "groups": groups,
             "inactive": body.includeInactive,
@@ -737,7 +743,9 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/config/upsert")
     async def config_upsert(body: ConfigUpsert, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
+        if body.group == POLICY_GROUP:
+            failure(403, "This configuration is operator-managed.")
         name = " ".join(unicodedata.normalize("NFKC", body.displayName).split())
         if not name or len(name) > 256 or any(not c.isprintable() for c in name):
             failure(422, "Enter a valid configuration display name.")
@@ -748,7 +756,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         digest = fingerprint(body, actor=p.nt, operation="config/upsert")
         try:
             async with db.transaction() as s:
-                await recheck_admin(s, p)
+                await recheck_admin(s, p, write=True)
                 await s.execute(
                     text(
                         "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
@@ -865,10 +873,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/config/delete")
     async def config_delete(body: ConfigDelete, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         digest = fingerprint(body, actor=p.nt, operation="config/delete")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             # Discover group without a row lock; acquire in same order as upsert.
             group = await s.scalar(
                 text("SELECT config_group FROM workshop.common_configs WHERE id=:id"),
@@ -876,6 +884,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             )
             if group is None:
                 failure(404, "Configuration not found.")
+            if group == POLICY_GROUP:
+                failure(403, "This configuration is operator-managed.")
             await s.execute(
                 text(
                     "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
@@ -932,13 +942,13 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/runtime/update")
     async def runtime_update(body: RuntimeUpdate, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         changes = body.changes.model_dump(exclude_unset=True)
         if not changes or any(v is None for v in changes.values()):
             failure(422, "Provide at least one non-null runtime setting.")
         digest = fingerprint(body, actor=p.nt, operation="runtime/update")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             # Worker and editor take global before source; same order prevents deadlocks.
             locked = (
                 (
@@ -1314,11 +1324,11 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/library/reference")
     async def reference(body: Reference, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         url = _reference(body.referenceUrl)
         digest = fingerprint(body, actor=p.nt, operation="library/reference")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             row = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
@@ -1348,10 +1358,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/library/visibility", dependencies=[Depends(acquire_protected_io)])
     async def visibility(body: Visibility, request: Request, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         digest = fingerprint(body, actor=p.nt, operation="library/visibility")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True)
             replay = _replay(row, body, p, digest)
             if replay is not None:
@@ -1384,7 +1394,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     _model_format(data, "glb")
         p = await fresh_identity(identity, request, p, admin=True)
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             latest = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )

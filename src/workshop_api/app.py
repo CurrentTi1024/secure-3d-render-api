@@ -86,6 +86,18 @@ def _strict_json(data):
     return value
 
 
+_WORKSPACE_WRITES = frozenset({
+    "/api/v1/job/create", "/api/v1/job/text-create", "/api/v1/job/retry", "/api/v1/job/decide",
+    "/api/v1/asset/import", "/api/v1/asset/rename", "/api/v1/asset/delete", "/api/v1/editor/save",
+    "/api/v1/editor/surface-cut-source", "/api/v1/editor/surface-cut-preview",
+    "/api/v1/editor/surface-cut-cancel", "/api/v1/editor/surface-cut-apply",
+})
+_SHARED_WRITES = frozenset({
+    "/api/v1/config/upsert", "/api/v1/config/delete", "/api/v1/runtime/update",
+    "/api/v1/library/upload", "/api/v1/library/reference", "/api/v1/library/visibility",
+})
+
+
 class V23Boundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
@@ -212,6 +224,10 @@ class V23Boundary:
                 not principal.workspace_id or not principal.can_read
             ):
                 return await reject(403, "No eligible workspace.", transport=False)
+            if path in _WORKSPACE_WRITES and not principal.can_edit:
+                return await reject(403, "This workspace is read-only.", transport=False)
+            if path in _SHARED_WRITES and getattr(principal, "global_read_only", False):
+                return await reject(403, "The workshop is read-only.", transport=False)
 
         if headers.getlist("content-encoding") not in ([], ["identity"]):
             return await reject(415, "Compressed requests are not supported.")

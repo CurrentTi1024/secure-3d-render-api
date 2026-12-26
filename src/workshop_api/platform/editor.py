@@ -417,7 +417,7 @@ def create_editor_router(
         referenceUrl: str | None = Form(default=None, max_length=2048),
         p: Principal = Depends(reader),
     ):
-        require_admin(p)
+        require_admin(p, write=True)
         name = normalized_name(name, limit=256)
         ref = _reference(referenceUrl)
         data = await _read_upload(file, mediaSha256)
@@ -474,7 +474,7 @@ def create_editor_router(
                     desc.update(display_stats(validated_meta))
             p = await fresh_identity(identity, request, p, admin=True)
             async with db.transaction() as s:
-                await recheck_admin(s, p)
+                await recheck_admin(s, p, write=True)
                 await assert_creation(s, claim)
                 await _stock_options(s, vendorId, categoryId)
                 await s.execute(

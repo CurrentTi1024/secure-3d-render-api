@@ -140,7 +140,7 @@ async def claim_creation(
             workspace = await recheck_workspace(s, p)
             await lock_names(s, workspace)
         else:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
         # Same deterministic row ID across attempts; lock even before INSERT.
         await s.execute(
             text(

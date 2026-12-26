@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from .access_policy import require_site_writable
 from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .platform.identity import has_current_admin_observation
 from .platform.metadata import assert_name_available, lock_names
@@ -232,11 +233,13 @@ class GenerationV23Service:
             raise err(503, "Generation is temporarily paused.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
-        # Same lock order as the platform: role observation then live roster
+        # Same lock order as the platform: policy, role observation then live roster
         # then generation/resource locks. An old grant cannot borrow a regrant.
+        if write:
+            await require_site_writable(conn)
         delegated = (
             scope.is_admin is True
-            and (scope.explicit_workspace or not scope.member_verified)
+            and (scope.explicit_workspace or (not write and not scope.member_verified))
             and scope.admin_grant_id is not None
             and await has_current_admin_observation(
                 conn, scope.actor, lock=True, grant_id=scope.admin_grant_id
@@ -244,13 +247,13 @@ class GenerationV23Service:
         )
         r = await row(
             conn,
-            """SELECT official_team_id,member_nt,is_active
+            """SELECT official_team_id,member_nt,is_active,read_only
             FROM workshop.team_workspaces WHERE id=:workspace FOR SHARE""",
             workspace=scope.workspace_id,
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
             raise err(404, "Workspace not found.")
-        if write and not scope.can_edit:
+        if write and (not scope.can_edit or r["read_only"]):
             raise err(403, "Workspace access is not permitted.")
         if scope.member_verified and scope.actor in r["member_nt"]:
             return

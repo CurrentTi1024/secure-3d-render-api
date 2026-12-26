@@ -48,6 +48,7 @@ class RosterDB:
                 team_name="A",
                 member_nt=["alice", "dual"],
                 is_active=True,
+                read_only=False,
             ),
             dict(
                 id=self.b,
@@ -55,6 +56,7 @@ class RosterDB:
                 team_name="B",
                 member_nt=["bob"],
                 is_active=True,
+                read_only=False,
             ),
             dict(
                 id=self.disabled,
@@ -62,6 +64,7 @@ class RosterDB:
                 team_name="D",
                 member_nt=["off"],
                 is_active=False,
+                read_only=False,
             ),
         ]
         self.active_admins = set()
@@ -88,6 +91,8 @@ class RosterDB:
         if "SELECT clock_timestamp()" in sql:
             self.tick += timedelta(microseconds=1)
             return self.tick
+        if "FROM workshop.common_configs" in sql:
+            return False
         assert "workspace_role_grants" in sql, sql
         if "INSERT INTO" in sql:
             ident = uuid4()
@@ -177,7 +182,7 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             alice = (await context("alice")).json()["data"]
             assert alice["actorName"] == "Alice" and alice["activeWorkspaceId"] == str(db.a)
             assert unset["permissions"] == dict(
-                canRead=True, canEdit=True, canSubmitRegistration=False
+                canRead=True, canEdit=False, canSubmitRegistration=False
             )
             assert all(
                 x["role"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
@@ -239,7 +244,7 @@ def test_mutation_rechecks_active_roster_role_and_explicit_scope():
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, replace(p, is_admin=False))
         with pytest.raises(HTTPException, match="403"):
-            await recheck_workspace(db, replace(p, admin_grant_id=None))
+            await recheck_workspace(db, replace(p, explicit_workspace=False))
         db.teams[1]["is_active"] = False
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, p)
@@ -296,7 +301,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         await svc.check_scope(db, s, write=True)
         await svc.check_scope(db, s)
         for bad in (
-            replace(s, admin_grant_id=None),
+            replace(s, explicit_workspace=False),
             replace(s, is_admin=False),
             replace(s, can_edit=False),
         ):
