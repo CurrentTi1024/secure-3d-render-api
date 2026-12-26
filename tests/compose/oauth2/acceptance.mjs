@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const origin = "http://127.0.0.1:52980";
+const evidenceDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.local/oauth2-evidence");
+mkdirSync(evidenceDir,{recursive:true});
 const feDir = process.env.WORKSHOP_E2E_FRONTEND;
 assert(feDir, "WORKSHOP_E2E_FRONTEND must point to the local frontend checkout");
 const req = createRequire(path.resolve(feDir, "package.json"));
@@ -30,6 +32,7 @@ try {
   console.log("PASS unauthenticated browser cannot use A or C even with browser key");
   const page=await context.newPage();
   await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
+  await page.screenshot({path:path.join(evidenceDir,"01-dex-login.png")});
   await page.locator('input[name="login"]').fill("local-fixture-member@example.test");
   await page.locator('input[name="password"]').fill("workshop-test-password");
   await page.locator('button[type="submit"]').click();
@@ -46,6 +49,7 @@ try {
   assert.equal((await ui.json()).code,0);
   assert.equal(await page.evaluate(()=>Boolean(window.workshopIdentity)),false);
   assert.equal(await page.getByTestId("fixture-identity-gate").count(),0);
+  await page.screenshot({path:path.join(evidenceDir,"02-workshop-session.png")});
   const runtime=await context.request.get(origin+"/runtime-config.js");
   assert.equal(runtime.status(),200);
   assert(!(await runtime.text()).includes("test-internal"),"Never expose internal API key in browser runtime");
