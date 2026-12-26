@@ -99,7 +99,7 @@
 - 295/310 秒 PromptCheck：API b6ff5d0（ec18dbf 只修改 Admin grant 競態處理，不變更 PromptCheck 逾時或普通使用者規則）、最終前端 03a372a 的真正 OAuth2 瀏覽器連線、官方 proxy、API 及延遲 fixture provider，295 秒延遲於 295.549s 正常 code=0/question，310 秒延遲於 300.591s HTTP/business 504 正確截止；各僅送一次請求、沒有 Job 建立、等待提示/動畫與控制禁用維持，超時可重試。不是公司 AI 實測速度。
 
 - 最終權限競態修正後（API `ec18dbf`、Web `03a372a`、Render `8cb3354` 同 runtime）：重新建置隔離 Docker 並依序執行四套真實 Chromium/OAuth2/PG/MinIO/Render 驗收，全部 exit 0，共 **43/43** 項：完整跨服務流程 13/13（38.586s、182 個 canonical POST、0 JS error、0 原模型洩漏），OAuth2 / 路由 / 隊伍 13/13，Robot Library 管理 / 12 資產統計矩陣 / 篩選 / 歷史組裝 12/12，唯讀與管理員 5/5。測後恢復測試專屬全域/隊伍旗標。
-- 發佈 CI：Frontend `03a372a` workflow 51939635040 與 Render `8cb3354` workflow 51938663355 均 success；API `ec18dbf` workflow 51940233810 已完成靜態、契約、Compose 驗證，完整 CI 截至此記錄撰寫時仍執行中。原 `f81bf39` 偵測出 Q06 的 403/409 競態問題，已修正並在真實 PG 上獨立重現及驗證。CI 狀態以 Actions 最新結果為準。
+- 發佈 CI：Frontend `03a372a` workflow 51939635040 與 Render `8cb3354` workflow 51938663355 均 success；API `ec18dbf` workflow 51940233810 靜態、契約、Compose 驗證通過，完整 CI 460 passed / 32 failed，失敗集中在既有 RosterDB SQL 測試替身尚未支援 Q06 新增的 granted_at 欄位（包括引用該替身的裁切合約）。已同步更新替身以符合真實 PostgreSQL 欄位語義，不放寬斷言或跳過測試；runtime 不變，重新執行受影響測試及完整遠端 CI。原 `f81bf39` 偵測出 Q06 的 403/409 競態問題，已修正並在真實 PG 上獨立重現及驗證。CI 狀態以 Actions 最新結果為準。
 - 本次各倉庫保持既有 `fix/workshop-company-regressions`，不合入 main；公司實際服務與原始問題檔仍須依 7.2 閘門驗證，不將 mock provider 或本機 CPU 成績宣稱為正式 PROD 驗收。
 
 ### 7.2 公司端正式發布邊界

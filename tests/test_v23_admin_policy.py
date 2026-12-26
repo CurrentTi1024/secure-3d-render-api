@@ -98,7 +98,7 @@ class RosterDB:
             ident = uuid4()
             self.active_admins.add(values["nt"])
             self.observations[values["nt"]] = dict(
-                id=ident, revoked_at=None, observed_at=values["observed"]
+                id=ident, granted_at=self.tick, revoked_at=None, observed_at=values["observed"]
             )
             return ident
         if "FOR SHARE" in sql:
@@ -112,13 +112,13 @@ class RosterDB:
         sql = str(stmt)
         if "pg_advisory_xact_lock" in sql:
             return Result([])
-        if "SELECT id,revoked_at,observed_at" in sql:
+        if "SELECT id,granted_at,revoked_at,observed_at" in sql:
             row = self.observations.get(values["nt"])
             return Result([row] if row else [])
         if "INSERT INTO workshop.workspace_role_grants" in sql:
             assert "deny-observation" in sql
             self.observations[values["nt"]] = dict(
-                id=uuid4(), revoked_at=values["observed"], observed_at=values["observed"]
+                id=uuid4(), granted_at=self.tick, revoked_at=self.tick, observed_at=values["observed"]
             )
             return Result([])
         if "UPDATE workshop.workspace_role_grants" in sql:
@@ -127,7 +127,7 @@ class RosterDB:
             )
             row["observed_at"] = values["observed"]
             if "revoked_at=clock_timestamp()" in sql:
-                row["revoked_at"] = values["observed"]
+                row["revoked_at"] = self.tick
                 self.active_admins.discard(nt)
             return Result([])
         if "FROM workshop.team_workspaces" in sql:
