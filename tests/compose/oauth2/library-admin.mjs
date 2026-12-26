@@ -125,12 +125,27 @@ try {
   assert.equal(new URL(admin.p.url()).pathname,"/library/upload");
   await form.locator('input[type=url]').fill(referenceOld);
   const fullWidth=await form.locator(".library-admin-attachment").boundingBox(),detailsWidth=await form.locator(".library-admin-details").boundingBox();assert(fullWidth&&detailsWidth&&fullWidth.width>=detailsWidth.width*0.95,"Upload attachment spans full content width");
-  await form.locator('input[type=file]').setInputFiles({name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf});
+  const dropZone=form.locator(".library-admin-file-zone"),dropBounds=await dropZone.boundingBox();
+  assert(dropBounds&&dropBounds.height>=192,"Roomy model file drop target");assert.equal(await dropZone.evaluate(e=>e.tagName),"BUTTON");
+  const transfer=async (multiple)=>admin.p.evaluateHandle(({base64,multiple})=>{
+    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));const dt=new DataTransfer();
+    for(const name of multiple?["invalid-first.urdf","invalid-second.urdf"]:["oauth-fixture-arm.urdf"]){dt.items.add(new File([bytes],name,{type:"application/xml"}));}
+    return dt;
+  },{base64:urdf.toString("base64"),multiple});
+  const multi=await transfer(true);await dropZone.dispatchEvent("drop",{dataTransfer:multi});await multi.dispose();
+  await form.locator(".model-import-error").waitFor({timeout:30000});assert(await form.locator('button[type=submit]').isDisabled());
+  await dropZone.scrollIntoViewIfNeeded();const single=await transfer(false);await dropZone.dispatchEvent("dragover",{dataTransfer:single});
+  await admin.p.waitForFunction(()=>document.querySelector(".library-admin-file-zone")?.hasAttribute("data-drag-over"),{},{timeout:30000});
+  await admin.p.screenshot({path:path.join(evidenceDir,"21-library-drag-highlight.png")});
+  await dropZone.dispatchEvent("drop",{dataTransfer:single});await single.dispose();
+  await dropZone.getByText("oauth-fixture-arm.urdf",{exact:true}).waitFor({timeout:30000});
+  await admin.p.waitForFunction(()=>document.querySelector(".library-admin-form button[type=submit]")?.disabled===false,{},{timeout:30000});
+  assert.equal(await dropZone.getAttribute("data-drag-over"),null);assert.equal(await form.locator(".model-import-error").count(),0);
   await admin.p.screenshot({path:path.join(evidenceDir,"20-library-upload-taxonomy.png")});
   const uploading=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/upload")&&r.request().method()==="POST",{timeout:180000});
   await form.locator('button[type=submit]').click();const upload=await uploading;
   assert.equal(upload.status(),200);const up=await upload.json();assert.equal(up.code,0,JSON.stringify(up).slice(0,500));const id=up.data.id;
-  console.log("PASS signed upload searches existing taxonomy then creates and auto-selects new vendor/category without leaving form");
+  console.log("PASS signed drag/drop accepts one file, rejects multiple, highlight clears; searches existing taxonomy and creates new vendor/category in place");
   let uploaded=await detail(admin.ctx,id,true);
   if(!uploaded.visible)await call(admin.ctx,"library/visibility",{assetId:id,expectedRevision:uploaded.revision,requestId:randomUUID(),visible:true});
   const published=await detail(member.ctx,id,false);assert.equal(published.name,originalName);
