@@ -252,7 +252,7 @@ async function reviewAndEdit(job, joint=false){
   const imageReceipt=await (await result).json();
   assert.equal(imageReceipt.code,0,JSON.stringify(imageReceipt));
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
-  record("Actual LAN image upload SHA + segmentation + Image2CAD job", {jobId:imageReceipt.data.jobId});
+  record("Actual OAuth browser image upload SHA + segmentation + Image2CAD job", {jobId:imageReceipt.data.jobId});
   const imageJob=await waitJob(imageReceipt.data.jobId);
   const imageAsset=await reviewAndEdit(imageJob);
   // Real Chromium video UI: native media timeline + exact PTS agreement, same-origin provider and API.
