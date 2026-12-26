@@ -38,5 +38,20 @@
     "Callback rejects missing source (403)",
     "Callback rejects invalid source (403)"
   ],
-  "note": "Core multi-turn and two-key proof, before subsequent roster/local OAuth2 fixture changes; later exact-head gate tracked separately."
+  "note": "Core multi-turn and two-key proof, before subsequent roster/local OAuth2 fixture changes; later exact-head gate tracked separately.",
+  "long_prompt_check": [
+    {
+      "elapsed_ms": 295237,
+      "code": 0,
+      "simulated_upstream_seconds": 295,
+      "job_created": false
+    },
+    {
+      "elapsed_ms": 300218,
+      "code": 504,
+      "simulated_upstream_seconds": 310,
+      "job_created": false,
+      "retry_available": true
+    }
+  ]
 }
