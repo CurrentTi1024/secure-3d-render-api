@@ -1,22 +1,22 @@
 {
   "verified_at": "2026-12-26",
-  "scope": "Synthetic identity and AI producers; actual Docker PostgreSQL, MinIO, Render, Chromium and LAN HTTP. No company provider or Vault.",
+  "scope": "Actual signed OAuth2 Proxy + Dex session, actual Docker PostgreSQL, MinIO, Render and Chromium, synthetic AI producers and test-only identity. Loopback isolated fixture. No company provider, roster, proxy or Vault.",
   "sources": {
-    "api": "ad3b527f93f985fe494b4bb264c64a891a68a561",
-    "frontend": "f251bb6cf6066cf4695a4a1566ade5d1f04c32ff",
+    "api": "3a0231fc166290936eb1430ea266632cd463eeeb",
+    "frontend": "c76f5d5be3dd3acfba353cf8573e503b78bd52b1",
     "render": "1e6567f024b861f2695c58e5f898c7724f937eb3"
   },
   "passed": true,
-  "browser_requests": 128,
-  "elapsed_seconds": 35.906,
+  "browser_requests": 129,
+  "elapsed_seconds": 32.834,
   "steps": [
-    "Official adapter fixture accepted as member",
-    "Authentication denied without token; private callback/provider/render routes not proxied",
-    "Shareable synthetic login prompt accepts token only in memory and resets on reload",
-    "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+    "Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity bridge",
+    "Official OAuth adapter accepted signed member",
+    "Authentication denied without session; private callback/provider/render routes not proxied",
+    "Chromium accessed OAuth-protected HTTP gateway",
     "Actual multi-turn Text2CAD single/multi/custom, confirm/adjust/y and fixed URDF job",
     "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
-    "Actual LAN image upload SHA + segmentation + Image2CAD job",
+    "Actual OAuth browser image upload SHA + segmentation + Image2CAD job",
     "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
     "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
     "Mixed GLB + URDF assembly saved and reopened with actual Render",
@@ -26,5 +26,5 @@
   ],
   "browser_errors": [],
   "raw_model_leaks": [],
-  "note": "Exact application source gate after official NT roster, final sidebar and auth changes. Separate official OAuth2 Proxy + Dex acceptance is documented in the OAuth fixture evidence."
+  "note": "Supersedes earlier synthetic manual-token LAN gate; browser sends session cookie only, no Authorization/identity bridge. Separate real OAuth fixture eligibility/response-header and deep-link checks documented in fixture README."
 }
