@@ -53,7 +53,7 @@ The browser test validates the actual login and session cookie, browser requests
 
 ## Verified evidence (2026-12-26)
 
-Actual Windows Docker builds and Chromium acceptance ran against API application commit `ad3b527` (NT-only official identity and PG roster), frontend commit `befa70c` (proxy auth + Windows-safe container startup), and the digest-pinned official OAuth2 Proxy/Dex containers above. Ten checks passed:
+Actual Windows Docker builds and Chromium acceptance ran against API application commit `ad3b527` (NT-only official identity and PG roster), frontend final commit `f251bb6` (verified sidebar/team selection, proxy auth, Windows-safe container startup), and the digest-pinned official OAuth2 Proxy/Dex containers above. Ten checks passed:
 
 1. Exact public route registry parity.
 2. Anonymous A and C return 401 even with a supplied browser API key.
@@ -66,7 +66,7 @@ Actual Windows Docker builds and Chromium acceptance ran against API application
 9. Authenticated browser cannot reach private execute, callback, Render or unknown routes.
 10. Removing OAuth cookie revokes browser access.
 
-All eight provider fixture unit tests passed after the direct A cookie fix. Invalid JWT directly against the API returned HTTP/business 401. A second integration defect was caught: CRLF in the frontend container entrypoint prevented Linux startup; fixed in frontend commit `befa70c`, including Dockerfile line-ending normalization. Real rebuild/start/acceptance passed thereafter.
+All eight provider fixture unit tests passed after the direct A cookie fix. Invalid JWT directly against the API returned HTTP/business 401. A second integration defect was caught: CRLF in the frontend container entrypoint prevented Linux startup; fixed in frontend commit `befa70c`, including Dockerfile line-ending normalization. Real rebuild/start/acceptance passed thereafter; all ten checks passed again on final frontend commit f251bb6. The final authenticated sidebar screenshot verifies long synthetic account and team names fit cleanly.
 
 Local non-versioned screenshot evidence: `.local/oauth2-evidence/01-dex-login.png`, `02-workshop-session.png`, `03-text-prompt-confirm.png`, `04-image-mask.png`. Synthetic identities/data only. No real secrets, cookies or tokens stored in the screenshots.
 
