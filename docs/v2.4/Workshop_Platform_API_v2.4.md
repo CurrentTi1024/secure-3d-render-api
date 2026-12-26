@@ -28,6 +28,20 @@ Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工�
 
 前端統一使用同源 Cookie，OAuth2 Proxy 驗證登入後向 C 路由注入官方 Bearer。瀏覽器不設定 Authorization，也沒有手動 token 登入。API 仍驗證唯一官方 Bearer，不接受自報身份／角色 Header。
 
+### 1.2.1 官網 Response Header 身份顯示同步
+
+OAuth2 Proxy 是唯一瀏覽器登入入口，同源 Cookie 由 Proxy 驗證；C 路由所需 Bearer 僅由 Proxy 注入 API。前端統一 Axios response interceptor 只讀取已配置的顯示欄位，名稱大小寫不敏感、值需通過基本格式與安全檢查。不保存 token，也不從 response 讀取或傳回 Authorization。
+
+| 顯示欄位 | 獨立 Web 環境變數 | 預設 response header（待公司實際名稱確認） |
+|---|---|---|
+| NT | WORKSHOP_USER_NT_HEADER | X-User-NT |
+| 姓名 | WORKSHOP_USER_NAME_HEADER | X-User-Name |
+| 使用者 ID | WORKSHOP_USER_ID_HEADER | X-User-ID |
+| 部門 | WORKSHOP_USER_DEPARTMENT_HEADER | X-User-Department |
+
+部署將這四個 header 名稱寫入公開 runtime `window.workshopDeployment.identityHeaders={nt,name,id,department}`；只配置名稱，不配置使用者資訊或秘密。相同 NT（忽略大小寫）的有效非空 response 值更新目前顯示；缺失欄位保留既有值。資料只存在記憶體。若 NT 改變或不符合已驗證 actorNt，立即取消舊工作區請求與結果、重新載入並重新呼叫 /api/v1/access/context，由正式 Bearer 驗證 actorNt 及 PG roster 重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示 header 永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。
+
+公司 OAuth2 Proxy 不需因此修改；先以實際同源 API response 確認名稱與可讀性。若部署現有標準 X-Auth-Request-User 確為 NT，可按實況將 NT 映射為該名稱。官方 OAuth2 Proxy 7.14 支援 [set-xauthrequest](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/overview/#header-options) 及 [injectResponseHeaders](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/alpha-config/#how-to-inject-custom-headers)；兩者屬不同配置模式，不混用；不應開啟向瀏覽器回傳 access token 或 Authorization 的選項。所需欄位必須確實位於瀏覽器可見的同源 response，而非只出現在上游 request；不為此引入 CORS 或新的身份查詢 API。未確認的公司欄位名稱保留為部署變數。隔離 OAuth2 Proxy + Dex 實機探測：成功 context response 的 X-Auth-Request-User 為 Dex opaque subject，不等於 actorNt；X-Auth-Request-Email 存在，Preferred-Username、Groups 與 Authorization response header 不存在。這證明應先確認 claim 語義，不可盲目將標準 User header 當 NT；此為本機 fixture 探測，非公司設定證據。
 ### 1.3 数据、幂等、序列化
 JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有新 mutation 带 canonical UUIDv4（旧已保存幂等记录的normalized UUID回放先按现有receipt核对，不强制重新生成旧ID）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同资源范围已持久key/指纹回原结果（config/runtime/asset mutation是目标资源级最新receipt；不同资源相同UUID可以独立执行，但绝不能借用别的成功结果；creation ID实际按scope/actor/requestId确定，不假称全局UUID去重），跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
 分页默认page1/pageSize9，page∈[1,100000]，pageSize∈{9,18,36}；keyword trim ≤128，literal case-insensitive，不作为SQL模式表达式，total、items、facets同一个一致性snapshot；顺序稳定（更新时间/id或配置group/key/id），不传全量爬取目录。

@@ -2463,7 +2463,7 @@
       "WorkshopBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Official OAuth2 Proxy injects verified bearer after same-origin Cookie SSO; browser does not send or obtain bearer. Workspace header optional, default deterministic first eligible team; no eligible workspace allows context only, all other public C routes return HTTP 200 code 403. Public routes never expose server-only X-API-Key; readiness remains private and exempt."
+        "description": "Official OAuth2 Proxy injects verified bearer after same-origin Cookie SSO; browser does not send or obtain bearer. Workspace header optional, default deterministic first eligible team; no eligible workspace allows context only, all other public C routes return HTTP 200 code 403. Optional gateway response headers are configured display-only metadata; not backend-required response fields. New NT forces authoritative access/context revalidation; headers never grant roles or workspace access. Public routes never expose server-only X-API-Key; readiness remains private and exempt."
       }
     },
     "schemas": {
