@@ -46,7 +46,10 @@ try {
   assert.equal((await ui.json()).code,0);
   assert.equal(await page.evaluate(()=>Boolean(window.workshopIdentity)),false);
   assert.equal(await page.getByTestId("fixture-identity-gate").count(),0);
-  console.log("PASS real frontend opens with OAuth cookie only, no fixture token prompt or client bearer");
+  const runtime=await context.request.get(origin+"/runtime-config.js");
+  assert.equal(runtime.status(),200);
+  assert(!(await runtime.text()).includes("test-internal"),"Never expose internal API key in browser runtime");
+  console.log("PASS real frontend opens with OAuth cookie only, no fixture token prompt or client bearer, no internal key exposure");
   const access=await page.evaluate(async token=>{
     const r=await fetch("/api/v1/access/context",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:"{}"});
     return {status:r.status,body:await r.json()};
