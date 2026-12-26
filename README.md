@@ -21,14 +21,30 @@ Do not treat successful local synthetic tests as production qualification.
 
 ## One-command local/company development
 
-The three repositories share the current V2.4 release and a single [Compose guide](deploy/v2.4/compose.md).
-For a disposable trusted LAN, run `python scripts/init-local-compose.py --host <LAN_IP>`,
-then `docker compose up -d --build`. The generated ignored `.env` owns the host and
-credentials. Local synthetic identity is real OAuth2 Proxy + Dex; use the [OAuth2 Proxy + Dex fixture](tests/compose/oauth2/README.md) for browser end-to-end login, not direct Web access; the browser has no manual token login. Never use synthetic identity or unencrypted HTTP with official/company data.
-For approved company PG/MinIO and official identity/providers, use `.env.company.example`
-and the reviewed external migration/preflight route; no local storage starts. See the
-[actual integrated Compose acceptance](docs/v2.4/Compose_Integrated_Verification_20261224.md).
+From the API checkout (with matching frontend/render checkouts), start the isolated
+**official OAuth2 Proxy + Dex** browser acceptance stack:
 
+```powershell
+python tests/compose/oauth2/start.py
+```
+
+Open the printed browser URL (default http://127.0.0.1:52980/); this helper builds
+and starts the services and imports synthetic teams. See the [fixture guide](tests/compose/oauth2/README.md).
+No manual token entry or direct Web login exists. For an expressly trusted private
+LAN, opt in and use the actual private IP:
+
+```powershell
+python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --allow-private-lan --proxy-port 52982 --dex-port 52983 --backend-subnet 172.31.250.0/24
+```
+
+Synthetic data and credentials only. Do not expose the fixture or use real company
+data; the default is loopback. Base `scripts/init-local-compose.py` + `docker compose up`
+is for isolated **backend regression** services, not browser-authenticated operation.
+
+For approved company PG/MinIO and official identity/providers, use `.env.company.example`
+and the reviewed [Compose guide](deploy/v2.4/compose.md); existing company OAuth2 Proxy
+remains unchanged, no local storage starts. See the [latest local integration evidence](docs/v2.4/Final_Integration_20261226.json);
+company SSO, providers and deployment still require actual company acceptance.
 ## Production commands
 
 Python 3.12; install pinned direct dependencies using `python -m pip install -r requirements.txt`.
