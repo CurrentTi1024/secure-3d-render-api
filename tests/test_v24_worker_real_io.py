@@ -428,7 +428,17 @@ def test_v24_real_callback_http_and_storage():
                         content=b'{"event":',
                         headers={"Content-Type": "application/json"},
                     )
-                    assert malformed.status_code == 400, malformed.text
+                    assert malformed.status_code == 403, malformed.text
+                    authenticated_malformed = await internal.post(
+                        "/api/v1/job/callback",
+                        content=b'{"event":',
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-API-Key": "test-internal",
+                            "X-Provider-Source": "image_video",
+                        },
+                    )
+                    assert authenticated_malformed.status_code == 400, authenticated_malformed.text
                 # Schema-invalid content uses HTTP 200, business 422.
                 invalid = await cb(dict(**state["owner"], event="running", progress=True))
                 assert invalid["code"] == 422

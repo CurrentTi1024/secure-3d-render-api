@@ -52,6 +52,8 @@ V24_TESTS = (
     "tests/test_v24_text_callback_source.py",
     "tests/test_v24_text_real_io.py",
     "tests/test_v24_prompt_check.py",
+    "tests/test_internal_auth.py",
+    "tests/test_official_roster_import.py",
     "tests/test_v24_iso_contract.py",
     "tests/test_v24_iso_schema_pg.py",
     "tests/test_v24_editor_input.py",
