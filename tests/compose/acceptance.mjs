@@ -5,13 +5,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const origin = process.env.WORKSHOP_E2E_ORIGIN;
-const token = process.env.WORKSHOP_FIXTURE_TOKEN;
+const loginEmail = process.env.WORKSHOP_OAUTH_FIXTURE_EMAIL || "local-fixture-member@example.test";
+const loginPassword = process.env.WORKSHOP_OAUTH_FIXTURE_PASSWORD || "workshop-test-password";
 const feDir = process.env.WORKSHOP_E2E_FRONTEND;
 const videoPath = process.env.WORKSHOP_E2E_VIDEO;
 assert(process.env.WORKSHOP_COMPOSE_FIXTURE === "1", "Explicit synthetic fixture acceptance only");
-assert(origin && token && token.length >= 32 && feDir && videoPath);
+assert(origin && feDir && videoPath);
 const base = new URL(origin);
-assert(base.protocol === "http:" && /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./u.test(base.hostname), "Require actual private LAN address");
+const loopback = ["127.0.0.1","localhost"].includes(base.hostname);
+assert(base.protocol === "http:" && (loopback || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./u.test(base.hostname)), "Require isolated loopback or private LAN OAuth fixture");
 assert.equal(base.pathname, "/");
 const req = createRequire(path.resolve(feDir, "package.json"));
 const { chromium } = req("playwright-core");
@@ -24,13 +26,33 @@ const record = (name, data = {}) => {
   console.log("PASS", name, JSON.stringify(data));
 };
 const timeout = 120_000;
-const headers = { Authorization: "Bearer " + token };
+const browser=await chromium.launch({
+  ...(process.env.WORKSHOP_CHROMIUM ? {executablePath:process.env.WORKSHOP_CHROMIUM} : {channel:"chrome"}),
+  headless:true,args:["--no-proxy-server"]
+});
+const browserContext=await browser.newContext({viewport:{width:1440,height:900}});
+const page=await browserContext.newPage();
+const calls=[], errors=[], binaries=[], origins=new Set();
+try{
+await page.goto(base.href,{waitUntil:"domcontentloaded"});
+await page.locator('input[name="login"]').fill(loginEmail);
+await page.locator('input[name="password"]').fill(loginPassword);
+await page.locator('button[type="submit"]').click();
+await page.waitForURL(u=>u.pathname==="/dex/approval" || (u.origin===base.origin&&u.pathname==="/"),{timeout});
+if(new URL(page.url()).pathname==="/dex/approval") await page.getByRole("button",{name:"Grant Access"}).click();
+await page.waitForURL(u=>u.origin===base.origin&&u.pathname==="/",{timeout});
+const sessionCookies=(await browserContext.cookies(base.origin)).filter(c=>c.name.startsWith("_oauth2_proxy"));
+assert(sessionCookies.some(c=>c.name==="_oauth2_proxy"&&c.httpOnly),"Actual HttpOnly OAuth session required");
+const headers={Cookie:sessionCookies.map(c=>`${c.name}=${c.value}`).join("; ")};
+assert.equal(await page.evaluate(()=>Boolean(window.workshopIdentity)),false);
+assert.equal(await page.getByTestId("fixture-identity-gate").count(),0);
+record("Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity bridge");
 const browserKey=process.env.IMAGE_CAD_BROWSER_API_KEY; assert(browserKey==="test-browser");
 const isMedia=key=>/^(image|video)\//.test(key);
-const request = async (key, value, auth = true, expect = 0) => {
+const request = async (key, value, expect = 0) => {
   const raw = await fetch(new URL("/api/v1/" + key, base), {
     method: "POST",
-    headers: { ...(auth ? headers : {}), ...(isMedia(key) ? {"X-API-Key":browserKey}:{}), ...(value instanceof FormData ? {} : {"Content-Type":"application/json"}) },
+    headers: { ...headers, ...(isMedia(key) ? {"X-API-Key":browserKey}:{}), ...(value instanceof FormData ? {} : {"Content-Type":"application/json"}) },
     body: value instanceof FormData ? value : JSON.stringify(value),
     signal: AbortSignal.timeout(100_000),
   });
@@ -45,16 +67,16 @@ const context = await request("access/context", {});
 assert(context.activeWorkspaceId && context.permissions);
 assert.equal(context.isAdmin, false, "Fixture member, never auto-admin");
 const team = context.activeWorkspaceId;
-record("Official adapter fixture accepted as member", { workspace: team });
+record("Official OAuth adapter accepted signed member", { workspace: team });
 const unauthorized = await fetch(new URL("/api/v1/access/context", base), {
   method:"POST",headers:{"Content-Type":"application/json"},body:"{}",
 });
 assert(unauthorized.status === 401 || unauthorized.status === 403 || (await unauthorized.json()).code !== 0);
 for (const name of ["job/callback", "generation/execute", "render/frame"]) {
-  const out = await fetch(new URL("/api/v1/" + name, base), {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  const out = await fetch(new URL("/api/v1/" + name, base), {method:"POST",headers:{...headers,"Content-Type":"application/json"},body:"{}"});
   assert([403,404,405].includes(out.status), name + " exposed at web gateway: " + out.status);
 }
-record("Authentication denied without token; private callback/provider/render routes not proxied");
+record("Authentication denied without session; private callback/provider/render routes not proxied");
 
 const waitJob = async (jobId) => {
   let last;
@@ -82,38 +104,19 @@ const previewJob = async (job) => {
     assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   }
 };
-const browser=await chromium.launch({
-  ...(process.env.WORKSHOP_CHROMIUM ? {executablePath:process.env.WORKSHOP_CHROMIUM} : {channel:"chrome"}),
-  headless:true,args:["--no-proxy-server"]
-});
-const manualPage=await browser.newPage();
-await manualPage.goto(base.href,{waitUntil:"domcontentloaded"});
-const loginGate=manualPage.getByTestId("fixture-identity-gate");
-await loginGate.waitFor({timeout});
-await manualPage.locator("#workshop-test-token").fill(token);
-await loginGate.locator("button[type=submit]").click();
-await loginGate.waitFor({state:"hidden",timeout});
-assert.equal(await manualPage.evaluate(t=>Object.values(localStorage).includes(t)||Object.values(sessionStorage).includes(t)||document.cookie.includes(t),token),false);
-await manualPage.reload({waitUntil:"domcontentloaded"});
-await loginGate.waitFor({timeout});
-await manualPage.close();
-record("Shareable synthetic login prompt accepts token only in memory and resets on reload");
-
-const page=await browser.newPage({viewport:{width:1440,height:900}});
-const calls=[], errors=[], binaries=[], origins=new Set();
 page.on("pageerror", e=>errors.push(e.message));
 page.on("request", r=>{
   const u=new URL(r.url());
   if(/^https?:$/u.test(u.protocol)) origins.add(u.origin);
   if(u.pathname.startsWith("/api/")){
-    calls.push({path:u.pathname,method:r.method(),auth:r.headers().authorization==="Bearer "+token, expected:r.headers()["x-expected-workspace-id"],browserKey:r.headers()["x-api-key"]===browserKey,internalKey:r.headers()["x-api-key"]==="test-internal"});
+    calls.push({path:u.pathname,method:r.method(),auth:Boolean(r.headers().authorization), expected:r.headers()["x-expected-workspace-id"],browserKey:r.headers()["x-api-key"]===browserKey,internalKey:r.headers()["x-api-key"]==="test-internal"});
   }
 });
 page.on("response", r=>{
   const ct=r.headers()["content-type"]||"";
   if(/model\/|application\/(octet-stream|zip)/iu.test(ct)) binaries.push(r.url());
 });
-await page.addInitScript(t=>window.workshopIdentity={getToken:()=>t},token);
+
 
 async function reviewAndEdit(job, joint=false){
   await previewJob(job);
@@ -169,11 +172,10 @@ async function reviewAndEdit(job, joint=false){
   record(joint?"Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite":"Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",{jobId:job.jobId,assetId});
   return assetId;
 }
-try{
   await page.goto(new URL("/generate/text?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
-  assert.equal(await page.evaluate(()=>window.isSecureContext),false);
+  assert.equal(await page.evaluate(()=>window.isSecureContext),loopback);
   assert.equal(await page.evaluate(()=>typeof crypto.getRandomValues),"function");
-  record("Chromium accessed actual LAN HTTP through production gateway (insecure context)");
+  record("Chromium accessed OAuth-protected HTTP gateway", {secureContext:loopback});
   const name=page.locator(".model-name-control input");
   const prompt=page.locator(".generation-panel textarea");
   const submit=page.locator(".generation-submit");
@@ -280,9 +282,9 @@ try{
   const propagation=propagationData.data;
   assert.equal(propagation.canGenerate,true);
   assert.equal(propagation.selected.length,16);
-  const batch=await request("video/masks",{videoId:session.videoId,objectId:hit.objectId,revision:hit.revision,start:0,count:4},false);
+  const batch=await request("video/masks",{videoId:session.videoId,objectId:hit.objectId,revision:hit.revision,start:0,count:4});
   assert.equal(batch.items.length,4);
-  await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},false,409);
+  await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},409);
   result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/create"),{timeout});
   await page.locator(".generation-submit:enabled").waitFor({timeout});
   await page.locator(".generation-submit").click({timeout});
@@ -383,9 +385,9 @@ try{
 
   assert.deepEqual([...origins],[base.origin],"Browser bypassed same-origin gateway");
   assert(calls.every(x=>x.method==="POST"));
-  assert(calls.filter(x=>x.path.endsWith("/job/text-create")).every(x=>x.auth&&x.expected===team));
+  assert(calls.filter(x=>x.path.endsWith("/job/text-create")).every(x=>!x.auth&&x.expected===team));
   assert(calls.filter(x=>/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.auth&&x.browserKey));
-  assert(calls.every(x=>!x.internalKey));
+  assert(calls.every(x=>!x.internalKey&&!x.auth));
   assert(calls.filter(x=>!/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.browserKey));
   for(const expected of ["/job/text-create","/image/segment","/job/create","/job/preview","/job/decide","/editor/open","/editor/frame","/editor/save"]){
     assert(calls.some(x=>x.path.endsWith(expected)), "missing browser path "+expected);
