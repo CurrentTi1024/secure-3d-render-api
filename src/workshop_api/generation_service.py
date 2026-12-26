@@ -101,7 +101,6 @@ async def verified_same(old, reauthorize, *, write=False):
         or (write and not current.can_edit)
         or (
             old.is_admin
-            and old.explicit_workspace
             and not old.member_verified
             and old.admin_grant_id != current.admin_grant_id
         )
@@ -237,7 +236,7 @@ class GenerationV23Service:
         # then generation/resource locks. An old grant cannot borrow a regrant.
         delegated = (
             scope.is_admin is True
-            and scope.explicit_workspace
+            and (scope.explicit_workspace or not scope.member_verified)
             and scope.admin_grant_id is not None
             and await has_current_admin_observation(
                 conn, scope.actor, lock=True, grant_id=scope.admin_grant_id

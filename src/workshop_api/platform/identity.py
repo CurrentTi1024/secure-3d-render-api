@@ -43,7 +43,9 @@ class Principal:
     @property
     def may_delegate_workspace(self) -> bool:
         return (
-            self.is_admin is True and self.explicit_workspace and self.workspace_id is not None
+            self.is_admin is True
+            and (self.explicit_workspace or not self.owns_active_team)
+            and self.workspace_id is not None
         )
 
     @property
@@ -213,7 +215,7 @@ class OfficialIdentityAdapter:
                        (:nt = ANY(member_nt)) AS owns
                 FROM workshop.team_workspaces
                 WHERE is_active AND (:admin OR :nt = ANY(member_nt))
-                ORDER BY team_name, id
+                ORDER BY official_team_id COLLATE "C", id
             """),
                         {
                             "nt": claims.nt,
@@ -227,12 +229,12 @@ class OfficialIdentityAdapter:
         own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
         if selected is not None:
             row = next((r for r in rows if r["id"] == selected), None)
-            if row is None:
+            if row is None and (rows or request.scope.get("path") != "/api/v1/access/context"):
                 raise HTTPException(403, "Workspace selection is not permitted.")
         else:
             owned = [r for r in rows if r["owns"]]
-            # No token-provided default can bypass the explicit multi-team selector.
-            row = owned[0] if len(owned) == 1 else None
+            # Only server-authorized rows are eligible; prefer personal membership.
+            row = owned[0] if owned else (rows[0] if rows else None)
             if expected_workspace is not None and (
                 row is None or row["id"] != expected_workspace
             ):
@@ -255,7 +257,7 @@ class OfficialIdentityAdapter:
             row["id"] if row else None,
             row["official_team_id"] if row else None,
             row is not None,
-            bool(row["owns"] or (effective_admin and selected is not None)) if row else False,
+            bool(row["owns"] or effective_admin) if row else False,
             own,
             options,
             selected is not None,

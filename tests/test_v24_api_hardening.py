@@ -78,7 +78,7 @@ class DB:
 
 class Identity:
     async def resolve(self, _request):
-        return SimpleNamespace(nt="tester", can_read=True, can_edit=True)
+        return SimpleNamespace(nt="tester", workspace_id="test-workspace", can_read=True, can_edit=True)
 
 
 def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monkeypatch):

@@ -171,13 +171,13 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
                 return await client.post("/api/v1/access/context", json={}, headers=headers)
 
             unset = (await context("admin")).json()["data"]
-            assert unset["activeWorkspaceId"] is None
+            assert unset["activeWorkspaceId"] == str(db.a)
             assert unset["actorNt"] == "operator" and unset["libraryAdmin"]
             assert unset["actorName"] == "Operator"
             alice = (await context("alice")).json()["data"]
             assert alice["actorName"] == "Alice" and alice["activeWorkspaceId"] == str(db.a)
             assert unset["permissions"] == dict(
-                canRead=False, canEdit=False, canSubmitRegistration=False
+                canRead=True, canEdit=True, canSubmitRegistration=False
             )
             assert all(
                 x["role"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
@@ -201,8 +201,8 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             assert (await context("alice", db.b)).status_code == 403
             assert (await context("admin", db.disabled)).status_code == 403
             assert (await context("admin", uuid4())).status_code == 403
-            assert (await context("judge", db.a)).status_code == 403
-            assert (await context("stale", db.b)).status_code == 403
+            assert (await context("judge", db.a)).json()["data"]["activeWorkspaceId"] is None
+            assert (await context("stale", db.b)).json()["data"]["activeWorkspaceId"] is None
             assert db.active_admins == {"operator", "dual"}
             # Duplicate observation must not create a duplicate grant. Request
             # spoofing cannot substitute an admin role or choose multiple teams.
@@ -239,7 +239,7 @@ def test_mutation_rechecks_active_roster_role_and_explicit_scope():
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, replace(p, is_admin=False))
         with pytest.raises(HTTPException, match="403"):
-            await recheck_workspace(db, replace(p, explicit_workspace=False))
+            await recheck_workspace(db, replace(p, admin_grant_id=None))
         db.teams[1]["is_active"] = False
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, p)
@@ -296,7 +296,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         await svc.check_scope(db, s, write=True)
         await svc.check_scope(db, s)
         for bad in (
-            replace(s, explicit_workspace=False),
+            replace(s, admin_grant_id=None),
             replace(s, is_admin=False),
             replace(s, can_edit=False),
         ):
@@ -347,15 +347,16 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
                 await adapter.resolve(invalid_req)
             assert exc.value.status_code == code
         db.teams[1]["member_nt"].append("alice")
-        # Both teams are authoritative; token default must never auto-select one.
+        # Both teams are authoritative; default is first by official ID, not token claims.
         multi = await adapter.resolve(request("alice"))
-        assert multi.workspace_id is None and len(multi.workspaces) == 2
-        assert not multi.can_edit
+        assert multi.workspace_id == db.a and len(multi.workspaces) == 2
+        assert multi.can_edit
         assert (await adapter.resolve(request("alice", db.b))).workspace_id == db.b
+        assert (await adapter.resolve_fresh(req)).workspace_id == db.a
+        db.teams[0]["member_nt"].remove("alice")
         with pytest.raises(HTTPException) as exc:
             await adapter.resolve_fresh(req)
         assert exc.value.status_code == 409
-        db.teams[0]["member_nt"].remove("alice")
         assert (await adapter.resolve(request("alice"))).workspace_id == db.b
         explicit = await adapter.resolve(request("admin", db.b))
         assert explicit.explicit_workspace and explicit.can_edit

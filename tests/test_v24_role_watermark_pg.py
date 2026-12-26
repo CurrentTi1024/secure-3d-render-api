@@ -242,21 +242,19 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
             principal = await a.resolve(original)
             assert principal.workspace_id == a_id and not principal.explicit_workspace
             assert principal.actor_name == "Guard member"
-            # An imported additional membership makes the old implicit selection stale.
+            # An additional later-sorted membership preserves the current deterministic default.
             async with second.transaction() as session:
                 await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
-            assert (await a.resolve(request("guard-member"))).workspace_id is None
-            for verify_again in (lambda: a.resolve_fresh(original), lambda: b.resolve(expected(a_id))):
-                with pytest.raises(HTTPException) as caught:
-                    await verify_again()
-                assert caught.value.status_code == 409
+            assert (await a.resolve(request("guard-member"))).workspace_id == a_id
+            assert (await a.resolve_fresh(original)).workspace_id == a_id
             async with first.transaction() as session:
                 await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
             assert (await b.resolve(expected(b_id))).workspace_id == b_id
             with pytest.raises(HTTPException) as denied:
-                await b.resolve(expected(a_id, token="guard-admin"))
+                await b.resolve(expected(a_id))
             assert denied.value.status_code == 409
-            # Explicit administrator delegation still requires the real selector.
+            assert (await b.resolve(expected(a_id, token="guard-admin"))).can_edit
+            # Explicit administrator delegation can choose any active team.
             admin = await b.resolve(request("guard-admin", a_id))
             assert admin.is_admin and admin.explicit_workspace and admin.can_edit
         finally:

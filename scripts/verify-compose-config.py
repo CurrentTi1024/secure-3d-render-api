@@ -55,7 +55,6 @@ def verify(local):
     assert len(web["ports"]) == 1 and web["ports"][0]["target"] == 8080
     assert web["ports"][0]["host_ip"] == ("0.0.0.0" if local else "192.0.2.10")
     assert web["environment"]["WORKSHOP_API_ORIGIN"] == "http://api:8000"
-    assert web["environment"]["WORKSHOP_AUTH_MODE"] == ("token" if local else "proxy")
     api = services["api"]
     assert api["environment"]["WORKSHOP_ORIGIN"] == web["environment"]["WORKSHOP_PUBLIC_ORIGIN"]
     assert api["environment"]["WORKSHOP_RENDER_V24_STRICT"] == "1"

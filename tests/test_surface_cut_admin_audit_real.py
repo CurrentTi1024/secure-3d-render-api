@@ -157,7 +157,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 assert context["permissions"] == dict(canRead=True, canEdit=True,
                                                      canSubmitRegistration=False)
                 no_target = post("access/context", {}, {"Authorization": "Bearer " + admin_token})
-                assert no_target["activeWorkspaceId"] is None and not no_target["permissions"]["canEdit"]
+                assert no_target["activeWorkspaceId"] is not None and no_target["permissions"]["canEdit"]
                 upload = client.post(
                     "/api/v1/asset/import", headers=owner_headers,
                     data={"requestId": str(uuid4()), "name": "Admin audit box", "kind": "single",

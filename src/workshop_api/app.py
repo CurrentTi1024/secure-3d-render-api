@@ -205,6 +205,13 @@ class V23Boundary:
             if principal is None:
                 return await reject(401, "Authentication is required.")
             state["v23_principal"] = principal
+            # Context is the only public route for a verified but ineligible actor.
+            # Reject before reading/spooling any body; private callbacks and readiness
+            # use their independent authentication above.
+            if path != "/api/v1/access/context" and (
+                not principal.workspace_id or not principal.can_read
+            ):
+                return await reject(403, "No eligible workspace.", transport=False)
 
         if headers.getlist("content-encoding") not in ([], ["identity"]):
             return await reject(415, "Compressed requests are not supported.")

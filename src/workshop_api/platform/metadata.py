@@ -614,13 +614,13 @@ async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lo
 
 
 async def _check_asset_access(session, p, source, include_unlisted):
+    await recheck_workspace(session, p, write=False)
     if include_unlisted:
         require_admin(p)
         if source != "library":
             failure(422, "Unlisted models are only available in Robot Library.")
-        await recheck_admin(session, p)
-    elif source == "workspace":
-        await recheck_workspace(session, p, write=False)
+        if p.owns_active_team:
+            await recheck_admin(session, p)
 
 
 def _retry_read_snapshot(handler):
@@ -679,7 +679,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "canEdit": p.can_edit,
                     "canSubmitRegistration": p.can_submit_registration,
                 },
-                "libraryAdmin": p.is_admin,
+                "libraryAdmin": bool(p.is_admin and p.can_read),
                 "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
             }
         )
@@ -708,7 +708,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         sql = " FROM workshop.common_configs WHERE " + " AND ".join(filters)
         async with db.transaction() as s:
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-            if p.is_admin:
+            await recheck_workspace(s, p, write=False)
+            if p.is_admin and p.owns_active_team:
                 await recheck_admin(s, p)
             total = await s.scalar(text("SELECT count(*)" + sql), params)
             rows = (

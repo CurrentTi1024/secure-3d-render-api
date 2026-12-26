@@ -32,7 +32,7 @@ class Identity:
         self.calls += 1
         if request.headers.get("authorization") != "Bearer valid-test-token":
             raise HTTPException(401, "Invalid token.")
-        return SimpleNamespace(nt="tester", can_read=True, can_edit=True)
+        return SimpleNamespace(nt="tester", workspace_id="test-workspace", can_read=True, can_edit=True)
 
 
 def test_boundary_envelope_and_auth_before_body():
@@ -538,7 +538,7 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
 
     class Identity:
         async def resolve(self, _request):
-            return object()
+            return SimpleNamespace(nt="tester", workspace_id="test-workspace", can_read=True, can_edit=True)
 
     router = APIRouter()
 
