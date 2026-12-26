@@ -471,6 +471,32 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 assert call(a,"asset/list",listing)["total"] == 0
                 assert call(a,"asset/list",{"scope":"library","categoryId":category2["id"]})["total"] == 1
                 assert call(a,"asset/detail",address)["referenceUrl"] == edit["referenceUrl"]
+                def facet_map(items):
+                    return {item["id"]:item["count"] for item in items}
+                filters = {"scope":"library","categoryId":category2["id"],
+                           "vendorIds":[vendor["id"],vendor["id"]]}
+                public = call(a,"asset/list",filters)
+                assert public["total"] == 0
+                assert facet_map(public["categories"])[category2["id"]] == 0
+                assert facet_map(public["vendorFacets"]) == {vendor2["id"]:1}
+                assert facet_map(public["vendors"])[vendor["id"]] == 0
+                private = call(a,"asset/list",{**filters,"includeUnlisted":True},"admin")
+                assert private["total"] == 0
+                assert facet_map(private["categories"])[category["id"]] == 1
+                assert facet_map(private["vendorFacets"]) == {vendor2["id"]:1}
+                all_private = call(a,"asset/list",{"scope":"library","includeUnlisted":True},"admin")
+                assert all_private["total"] == 2
+                assert facet_map(all_private["categories"])[category["id"]] == 1
+                assert facet_map(all_private["categories"])[category2["id"]] == 1
+                out_of_page = call(a,"asset/list",{"scope":"library","includeUnlisted":True,"page":2},"admin")
+                assert not out_of_page["items"] and out_of_page["total"] == 2
+                assert out_of_page["vendorFacets"] == all_private["vendorFacets"]
+                searched = call(a,"asset/list",{"scope":"library","includeUnlisted":True,"keyword":"STAGE4 REVISED"},"admin")
+                assert searched["total"] == 1 and facet_map(searched["vendorFacets"]) == {vendor2["id"]:1}
+                excluded = call(a,"asset/list",{"scope":"library","includeUnlisted":True,"excludeAssetId":ident},"admin")
+                assert excluded["total"] == 1 and facet_map(excluded["vendorFacets"]) == {vendor["id"]:1}
+                call(a,"asset/list",{"scope":"library","includeUnlisted":True},expected=403)
+
                 with psycopg.connect(dsn) as conn:
                     conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',true)
                                     WHERE config_group='workshop_policy'""")
@@ -517,6 +543,9 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 call(a,"asset/detail",{**address,"includeUnlisted":True},"admin",404)
                 call(a,"asset/preview",{**address,"includeUnlisted":True,"expectedRevision":deleted["revision"],"view":"iso"},"admin",404)
                 assert call(a,"asset/list",{"scope":"library","includeUnlisted":True,"categoryId":category2["id"]},"admin")["total"] == 0
+                after_delete = call(a,"asset/list",{"scope":"library","includeUnlisted":True},"admin")
+                assert facet_map(after_delete["vendors"])[vendor2["id"]] == 0
+                assert facet_map(after_delete["categories"])[category2["id"]] == 0
                 assert stock()["deleted_by"] == "stock-admin" and not stock()["visible"]
                 assert stock()["deleted_at"] and stock()["file_manifest"] == before["file_manifest"]
                 for file in before["file_manifest"].values():

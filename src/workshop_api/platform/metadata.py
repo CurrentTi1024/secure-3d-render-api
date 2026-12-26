@@ -1083,14 +1083,14 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             await _check_asset_access(s, p, "library" if body.scope == "library" else "workspace", body.includeUnlisted)
             if body.scope == "library":
-                # Category and name filters define vendor facets independently of chosen vendors/page.
-                base = """ FROM workshop.robot_library_assets a
+                # Shared visibility/search scope; each facet ignores only its own selection.
+                common = """ FROM workshop.robot_library_assets a
                     JOIN workshop.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
                     JOIN workshop.common_configs c ON c.id=a.category_id AND c.config_group='category'
                     WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready' AND
-                    (CAST(:category AS uuid) IS NULL OR a.category_id=:category) AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
+                base = common + " AND (CAST(:category AS uuid) IS NULL OR a.category_id=:category)"
                 chosen = " AND (:all_vendors OR a.vendor_id=ANY(CAST(:vendors AS uuid[])))"
                 total = await s.scalar(text("SELECT count(*)" + base + chosen), params)
                 fields = "SELECT a.*, v.config_key AS vendor_slug,c.config_key AS category_slug,v.value_json->>'displayName' AS vendor_name,c.value_json->>'displayName' AS category_name"
@@ -1109,20 +1109,13 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     .mappings()
                     .all()
                 )
-                facet = (
-                    (
-                        await s.execute(
-                            text(
-                                "SELECT DISTINCT v.id,v.config_key,v.value_json"
-                                + base
-                                + " ORDER BY v.config_key,v.id"
-                            ),
-                            params,
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
+                counts = (await s.execute(text(
+                    "SELECT 'vendor' AS config_group,a.vendor_id AS id,count(*) AS count"
+                    + base + " GROUP BY a.vendor_id UNION ALL "
+                    + "SELECT 'category' AS config_group,a.category_id AS id,count(*) AS count"
+                    + common + chosen + " GROUP BY a.category_id"
+                ), params)).mappings().all()
+                facet_counts = {(r["config_group"], r["id"]): r["count"] for r in counts}
                 configs = (
                     (
                         await s.execute(
@@ -1142,6 +1135,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         "id": str(r["id"]),
                         "slug": r["config_key"],
                         "displayName": _config_name(r),
+                        "count": facet_counts.get((r["config_group"], r["id"]), 0),
                     }
 
                 extra = {
@@ -1149,7 +1143,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         option(r) for r in configs if r["config_group"] == "category"
                     ],
                     "vendors": [option(r) for r in configs if r["config_group"] == "vendor"],
-                    "vendorFacets": [option(r) for r in facet],
+                    "vendorFacets": [
+                        option(r) for r in configs if r["config_group"] == "vendor"
+                        and facet_counts.get(("vendor", r["id"]), 0) > 0
+                    ],
                 }
             else:
                 if body.categoryId or body.vendorIds:
