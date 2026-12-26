@@ -43,6 +43,7 @@ python scripts/init-local-compose.py --host 192.168.1.10 --port 8080
 docker compose up -d --build
 docker compose ps
 ```
+瀏覽器登入驗收必須另經 OAuth2 Proxy；直接 Web 不是工作台登入入口。使用 [OAuth2 Proxy + Dex fixture](../../tests/compose/oauth2/README.md) 的完整啟動與登入命令。
 
 初始化工具只建立新 `.env`，用密碼學 RNG 產生 PG、MinIO、內部服務密鑰與合成身份憑證，不輸出密鑰、不修改已存在的 `.env`。亦可手動複製 `.env.local.example` 到 `.env`，替換示例 IP 和所有 `REPLACE_...`，同時設定 `DATABASE_URL` 使用同一個 PG 密碼。以後啟動直接 `docker compose up -d`；程式碼有變才加 `--build`。若在不同名稱的 worktree，改 `.env` 的 `FRONTEND_CONTEXT` / `RENDER_CONTEXT`。
 
@@ -82,6 +83,7 @@ docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro a
 docker compose up -d --build
 docker compose ps
 ```
+瀏覽器登入驗收必須另經 OAuth2 Proxy；直接 Web 不是工作台登入入口。使用 [OAuth2 Proxy + Dex fixture](../../tests/compose/oauth2/README.md) 的完整啟動與登入命令。
 
 ## 3. 驗收、停機與錯誤排查
 
@@ -90,6 +92,7 @@ python scripts/verify-compose-config.py
 python -m pytest -q tests/test_compose_deployment.py tests/compose/test_producer.py
 docker compose ps
 docker compose logs --tail=50 api render image-worker text-worker
+瀏覽器登入驗收必須另經 OAuth2 Proxy；直接 Web 不是工作台登入入口。使用 [OAuth2 Proxy + Dex fixture](../../tests/compose/oauth2/README.md) 的完整啟動與登入命令。
 # 不要在有使用者進行生成時直接強制 kill；Worker 有持久 lease/fence 恢復。
 docker compose down
 ```

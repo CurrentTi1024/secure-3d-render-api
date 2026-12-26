@@ -2547,7 +2547,7 @@
             }
           },
           "activeWorkspaceId": {
-            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first active with delegation grant. Explicit authorized workspace overrides; null only if no eligible team. Other C routes are forbidden (HTTP 200 code 403); permissions and libraryAdmin false.",
+            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first active with delegation grant. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other C routes are forbidden (HTTP 200 code 403); permissions and libraryAdmin false.",
             "anyOf": [
               {
                 "type": "string",
