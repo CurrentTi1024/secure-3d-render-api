@@ -625,9 +625,9 @@ def create_editor_router(
             await retire_on_failure(db, claim)
             raise
 
-    async def read_scene_row(p, ident):
+    async def read_scene_row(p, ident, *, write=False):
         async with db.transaction() as s:
-            await recheck_workspace(s, p, write=False)
+            await recheck_workspace(s, p, write=write)
             return await asset_row(s, p, ident, "workspace")
 
     async def source_meta(row, library, raw, workspace):
@@ -868,7 +868,7 @@ def create_editor_router(
     async def editor_open(body: AssetAddress, request: Request, p: Principal = Depends(reader)):
         if body.source != "workspace":
             failure(403, "Select a library model from the catalog.")
-        row = await read_scene_row(p, body.assetId)
+        row = await read_scene_row(p, body.assetId, write=True)
         meta = _metadata(row, detail=True)
         if row["format"] == "assembly_json":
             raw = await load_verified(
@@ -950,8 +950,8 @@ def create_editor_router(
                 ]
             )
             sources = [meta]
-        p = await fresh_identity(identity, request, p)
-        latest = await read_scene_row(p, body.assetId)
+        p = await fresh_identity(identity, request, p, write=True)
+        latest = await read_scene_row(p, body.assetId, write=True)
         if latest["revision"] != row["revision"]:
             failure(409, "The model has changed.")
         return success(
@@ -1012,7 +1012,8 @@ def create_editor_router(
 
     @router.post("/editor/frame", dependencies=[Depends(acquire_render_io)])
     async def editor_frame(body: Frame, request: Request, p: Principal = Depends(reader)):
-        require_workspace(p)
+        async with db.transaction() as s:
+            await recheck_workspace(s, p)
         _check_frame_input(body)
         if body.draftId:
             row = await read_scene_row(p, body.draftId)
@@ -1098,13 +1099,13 @@ def create_editor_router(
                     "The exact selection or measurement exceeds geometry capacity. Isolate a smaller subset or optimize the model.",
                 )
             raise
-        p = await fresh_identity(identity, request, p)
+        p = await fresh_identity(identity, request, p, write=True)
         if body.draftId:
             latest = await read_scene_row(p, body.draftId)
             if latest["revision"] != body.draftRevision:
                 failure(409, "The draft has changed.")
         async with db.transaction() as s:
-            await recheck_workspace(s, p, write=False)
+            await recheck_workspace(s, p)
             await check_scene_access(s, p, body.scene, snapshots)
         if len(body.points) == 1:
             hit = result.get("selected")

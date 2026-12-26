@@ -3,6 +3,7 @@ import asyncio
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -118,6 +119,7 @@ def test_real_pg_default_eligibility_and_direct_api_gate(dsn):
                     assert (await post("asset/list", actor, {"scope":"library"}, selection=a))["items"] == []
                     for path in ("job/create", "job/text-create", "job/retry", "job/decide",
                                  "asset/import", "asset/rename", "asset/delete", "editor/save",
+                                 "editor/open", "editor/frame",
                                  "editor/surface-cut-source", "editor/surface-cut-preview",
                                  "editor/surface-cut-cancel", "editor/surface-cut-apply"):
                         await post(path, actor, selection=a, code=403)
@@ -242,3 +244,20 @@ def test_read_only_fences_stale_writes_pauses_admission_and_allows_callback(dsn)
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def test_migration_rollback_refuses_active_freeze(dsn):
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly','true')
+                            WHERE config_group='workshop_policy'""")
+        conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',true)
+                        WHERE config_group='workshop_policy'""")
+    failed = alembic(dsn, "downgrade", "0009_prompt_check_conversations", ok=False)
+    assert "Cannot downgrade while the workshop is read-only" in failed.stderr
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',false)
+                        WHERE config_group='workshop_policy'""")
+    alembic(dsn, "downgrade", "0009_prompt_check_conversations")
+    alembic(dsn, "upgrade", "head")

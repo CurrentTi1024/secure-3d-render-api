@@ -89,6 +89,7 @@ def _strict_json(data):
 _WORKSPACE_WRITES = frozenset({
     "/api/v1/job/create", "/api/v1/job/text-create", "/api/v1/job/retry", "/api/v1/job/decide",
     "/api/v1/asset/import", "/api/v1/asset/rename", "/api/v1/asset/delete", "/api/v1/editor/save",
+    "/api/v1/editor/open", "/api/v1/editor/frame",
     "/api/v1/editor/surface-cut-source", "/api/v1/editor/surface-cut-preview",
     "/api/v1/editor/surface-cut-cancel", "/api/v1/editor/surface-cut-apply",
 })
