@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Render Service API",
     "version": "2.4.0",
-    "description": "Design candidate: nine private Render POST actions, three public authenticated editor POST paths, one operational private GET /health. Exact source geometry and display proxy separated. No browser raw geometry. Schemas will undergo ten review rounds."
+    "description": "Design candidate: nine private Render POST actions, three public authenticated editor POST paths, one operational private GET /health. Exact source geometry and display proxy separated. No browser raw geometry. Schemas will undergo ten review rounds. All private Render POST operations use X-API-Key; /health exempt, editor C still official bearer."
   },
   "servers": [
     {
@@ -23,7 +23,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -193,7 +193,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -332,7 +332,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -495,7 +495,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -619,7 +619,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -786,7 +786,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -944,7 +944,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1102,7 +1102,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1242,7 +1242,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1981,15 +1981,16 @@
   },
   "components": {
     "securitySchemes": {
-      "RenderBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "Private worker token, never browser."
-      },
       "WorkshopBearer": {
         "type": "http",
         "scheme": "bearer",
         "description": "Official website authentication."
+      },
+      "RenderApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Private RENDER_API_KEY, not a browser bearer. Health GET remains exempt."
       }
     },
     "schemas": {
@@ -2032,7 +2033,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 100000
             },
             "minItems": 3,
@@ -2515,7 +2516,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2831,7 +2832,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2949,7 +2950,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3568,7 +3569,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3625,7 +3626,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3728,7 +3729,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3785,7 +3786,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,

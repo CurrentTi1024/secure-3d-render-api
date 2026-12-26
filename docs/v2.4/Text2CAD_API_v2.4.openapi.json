@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Text2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 Text2CAD：9 POST；固定 URDF ZIP 新任务、生成前品质检查、共享 PG 回呼／并发、七张实际 PNG；历史 GLB 兼容。正式上游门槛未完成前不得绕过品质检查。"
+    "description": "V2.4 Text2CAD：9 POST；固定 URDF ZIP 新任务、多輪需求引導與可信確認、共享 PG 回呼／并发、七张实际 PNG；历史 GLB 兼容。正式上游门槛未完成前不得绕过品质检查。 Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials."
   },
   "servers": [
     {
@@ -29,7 +29,11 @@
         ],
         "summary": "异步生成文字描述模型",
         "description": "Short private execute ACK; Text generation starts only after atomic Workshop claim. Explicit preclaim busy if provider cannot accept. Provider manages API key scheduler; no one-per-Pod constraint.",
-        "security": [],
+        "security": [
+          {
+            "TextApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -153,6 +157,9 @@
           },
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
           },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
@@ -1292,8 +1299,12 @@
           "Workshop Jobs"
         ],
         "summary": "Internal atomic execution claim and state callback",
-        "description": "Shared D endpoint. Accept only authenticated private provider identity matching PG source. Text model artifact is either GLB or URDF ZIP exactly as preallocated; seven PNGs required. Durable event replay, release on authoritative stop; semantic delivery validation independent.",
-        "security": [],
+        "description": "Private Text2CAD callback; one X-API-Key and X-Provider-Source header required; source selector and matching configured key verified before processing, then PG attempt actual source, current dispatch and execution fence checked. Shared D endpoint. Accept only authenticated private provider identity matching PG source. Text model artifact is either GLB or URDF ZIP exactly as preallocated; seven PNGs required. Durable event replay, release on authoritative stop; semantic delivery validation independent.",
+        "security": [
+          {
+            "TextApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1483,6 +1494,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -1519,6 +1533,18 @@
             "url": "https://workshop.internal.example.invalid",
             "description": "D exclusive private callback service origin; never exposed to browser"
           }
+        ],
+        "parameters": [
+          {
+            "name": "X-Provider-Source",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "text"
+            },
+            "description": "Required source selector, bound to the matching X-API-Key; PG attempt actual source must match."
+          }
         ]
       }
     },
@@ -1530,7 +1556,11 @@
         ],
         "summary": "Text2CAD 私網多輪需求引導",
         "description": "原生 JSON messages 完整歷史，服務端無狀態。stage=question/confirm 皆 passed=false 且 Markdown 非空；stage=passed 才 passed=true 且 feedback=\"\"。不建立 Job、無生成 permit。每輪整體 300 秒，錯誤 fail closed。",
-        "security": [],
+        "security": [
+          {
+            "TextApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1660,6 +1690,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
@@ -1699,7 +1732,13 @@
       "WorkshopBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Only Workshop Backend C; do not forward to Image2CAD"
+        "description": "Official Workshop Backend browser authentication; never forward to Text2CAD."
+      },
+      "TextApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Private TEXT_CAD_API_KEY, injected server-side; never forwarded from browser."
       }
     },
     "schemas": {

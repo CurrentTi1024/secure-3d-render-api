@@ -1,7 +1,7 @@
 flowchart LR
   subgraph Browser["使用者／官網"]
-    F["01 前端 Frontend<br/>React 18 · Axios · Canvas 2D<br/>受保護 PNG／數值中繼資料"]
-    G["官網 Gateway／SSO<br/>身份、隊伍、復賽報名"]
+    F["01 前端 Frontend<br/>React 18 · Axios · Canvas 2D<br/>受保護 PNG／數值中繼資料<br/>公開 A-only Key；無私網密鑰"]
+    G["官網 OAuth2 Proxy／SSO<br/>身份、隊伍、復賽報名"]
   end
   subgraph Pod["Workshop 部署 · 副本數可配置，非固定為 4"]
     B["02 後端 API<br/>FastAPI · SQLAlchemy asyncpg<br/>權限／任務／資產／回呼<br/>可信多輪確認通過才建 Job"]
@@ -18,16 +18,16 @@ flowchart LR
   C[("選用衍生快取<br/>HMAC／TTL／範圍<br/>預設關閉")]
   F -->|"所有公開 POST"| G
   G -->|"Bearer／授權 API"| B
-  G -.->|"圖片／影片分割互動"| I
-  B <-->|"同步私有渲染<br/>已驗證模型檔與 PNG"| R
+  G -.->|"分割互動直連（公開 A-only Key）"| I
+  B <-->|"同步私有渲染（X-API-Key）<br/>已驗證模型檔與 PNG"| R
   B <-->|"短資料庫交易"| P
   IW <-->|"全域／來源配額＋宣告狀態"| P
   TW <-->|"全域／文字總配額"| P
-  IW -->|"短連線分派 ACK"| I
-  TW -->|"短連線分派 ACK"| T
-  B -->|"無狀態多輪 PromptCheck（10–60 秒／輪）"| T
-  I -->|"私有來源綁定宣告＋終態回呼"| B
-  T -->|"私有來源綁定宣告＋終態回呼"| B
+  IW -->|"短連線分派 ACK（X-API-Key）"| I
+  TW -->|"短連線分派 ACK（X-API-Key）"| T
+  B -->|"無狀態多輪 PromptCheck（X-API-Key）"| T
+  I -->|"來源 + X-API-Key 回呼"| B
+  T -->|"來源 + X-API-Key 回呼"| B
   I -->|"指定 GLB + 7 張 PNG + 收據"| M
   T -->|"指定 URDF ZIP + 7 張 PNG + 收據"| M
   IW -.->|"例外才讀取指定收據"| M

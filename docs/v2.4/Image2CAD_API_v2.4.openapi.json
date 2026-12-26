@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Image2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 design candidate based on V2.3 f6fc63e. 14 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints."
+    "description": "V2.4 design candidate based on V2.3 f6fc63e. 14 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials."
   },
   "servers": [
     {
@@ -30,8 +30,12 @@
           "Segmentation"
         ],
         "summary": "图片点选及修正",
-        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。",
-        "security": [],
+        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -123,6 +127,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -160,8 +167,12 @@
           "Segmentation"
         ],
         "summary": "视频上传与初始化",
-        "description": "真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。",
-        "security": [],
+        "description": "真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -276,6 +287,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -313,8 +327,12 @@
           "Segmentation"
         ],
         "summary": "视频关键帧点选及修正",
-        "description": "首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。",
-        "security": [],
+        "description": "首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -420,6 +438,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -457,8 +478,12 @@
           "Segmentation"
         ],
         "summary": "双向传播及自动选择16帧",
-        "description": "单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。",
-        "security": [],
+        "description": "单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -634,6 +659,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -671,8 +699,12 @@
           "Segmentation"
         ],
         "summary": "按需读取预览 Mask 批次",
-        "description": "请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。",
-        "security": [],
+        "description": "请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -777,6 +809,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -814,8 +849,12 @@
           "Segmentation"
         ],
         "summary": "主动释放视频会话",
-        "description": "videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。",
-        "security": [],
+        "description": "videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Never use a private service key.",
+        "security": [
+          {
+            "ImageBrowserApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -903,6 +942,9 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
@@ -941,7 +983,11 @@
         ],
         "summary": "执行一次模型重建",
         "description": "Short execute admission decision, actual GPU may start only after Workshop callback claim grant; busy is a confirmed preclaim rejection. All subsequent state events use private D callback. Never infer result from ACK; errors/timeout require PG reconciliation.",
-        "security": [],
+        "security": [
+          {
+            "ImageApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1066,6 +1112,9 @@
           },
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
+          },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
           },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
@@ -1431,6 +1480,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1451,9 +1503,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1607,6 +1656,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1627,9 +1679,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1775,6 +1824,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1795,9 +1847,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1910,6 +1959,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -1930,9 +1982,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -2080,6 +2129,9 @@
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
           },
@@ -2100,9 +2152,6 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -2142,8 +2191,12 @@
           "Workshop Jobs"
         ],
         "summary": "Internal atomic execution claim and state callback",
-        "description": "Channel D: trusted Image2CAD workload only. No browser Authorization, private origin. claim atomically grants current unexpired dispatch to exactly one live executionId; before positive ACK do not compute. Subsequent events are idempotent by requestId+dispatchId+executionId+event type; conflicting payloads rejected; terminal permit released only once. Commit before ACK, verify artifacts separately. Exact key/identity/business validation is required in addition to schema.",
-        "security": [],
+        "description": "Private Image2CAD callback; one X-API-Key and X-Provider-Source header required; source selector and matching configured key verified before processing, then PG attempt actual source, current dispatch and execution fence checked. Channel D: trusted Image2CAD workload only. No browser Authorization, private origin. claim atomically grants current unexpired dispatch to exactly one live executionId; before positive ACK do not compute. Subsequent events are idempotent by requestId+dispatchId+executionId+event type; conflicting payloads rejected; terminal permit released only once. Commit before ACK, verify artifacts separately. Exact key/identity/business validation is required in addition to schema.",
+        "security": [
+          {
+            "ImageApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2333,11 +2386,17 @@
           "400": {
             "description": "Malformed transport request; gateway may return non-JSON"
           },
+          "403": {
+            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
+          },
           "404": {
             "description": "Unknown route; gateway may return non-JSON"
           },
           "405": {
             "description": "Method not allowed; gateway may return non-JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           },
           "413": {
             "description": "Body exceeds limit; gateway may return non-JSON"
@@ -2359,15 +2418,24 @@
           },
           "504": {
             "description": "Gateway timeout; gateway may return non-JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "servers": [
           {
             "url": "https://workshop.internal.example.invalid",
             "description": "D exclusive private callback service origin; never exposed to browser"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Provider-Source",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "image_video"
+            },
+            "description": "Required source selector, bound to the matching X-API-Key; PG attempt actual source must match."
           }
         ]
       }
@@ -2379,6 +2447,18 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Only Workshop Backend C; do not forward to Image2CAD"
+      },
+      "ImageApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Private server credential IMAGE_CAD_API_KEY (Worker execute or legacy receipt, source-bound callback); never exposed in frontend."
+      },
+      "ImageBrowserApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Dedicated PUBLIC A-only ImageCAD application key. OAuth2 Proxy authenticates and authorizes the user; browser key is visible, not a secret, and must never permit execute/receipt/callback."
       }
     },
     "schemas": {
@@ -2574,7 +2654,7 @@
           },
           "averageFps": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 0.000001,
             "maximum": 240,
             "description": "仅供显示的平均帧率，可省略"
           }

@@ -1,6 +1,6 @@
 # Workshop V2.4 production operations and observability
 
-This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, authorization, team names, source filenames, geometry, prompts or model storage keys in telemetry.
+This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, Authorization, X-API-Key, team names, source filenames, geometry, prompts or model storage keys in telemetry. Log only low-cardinality auth outcome/source; never raw secret values.
 
 ## API / Render
 

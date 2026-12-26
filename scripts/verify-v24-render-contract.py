@@ -77,4 +77,13 @@ reject("EditorFrame",{**public,"spanMm":10000001})
 source={"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":1,"name":"","kind":"single","source":"upload","format":"7z","calibrated":True,"locked":False,"editable":True,"links":["基座.1"],"controls":[],"jointPreset":{}}
 accept("SourceMeta",source)
 reject("SourceMeta",{**source,"format":"assembly"})
+security=doc["components"]["securitySchemes"]
+assert "RenderBearer" not in security
+assert security["RenderApiKey"]["type"]=="apiKey" and security["RenderApiKey"]["name"]=="X-API-Key" and security["RenderApiKey"]["in"]=="header"
+for route,methods in paths.items():
+    if route=="/health":
+        assert methods["get"]["security"]==[]
+    else:
+        expected="RenderApiKey" if route.startswith("/api/v1/render/") else "WorkshopBearer"
+        assert methods["post"]["security"]==[{expected:[]}],route
 print(f"PASS: 12 POST + private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")

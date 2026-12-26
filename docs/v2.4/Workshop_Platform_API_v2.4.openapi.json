@@ -115,6 +115,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -135,9 +138,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -275,6 +275,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -295,9 +298,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -430,6 +430,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -450,9 +453,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -576,6 +576,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -596,9 +599,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -780,6 +780,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -800,9 +803,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -945,6 +945,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -965,9 +968,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1115,6 +1115,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1135,9 +1138,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1291,6 +1291,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1311,9 +1314,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1409,6 +1409,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1429,9 +1432,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1556,6 +1556,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1576,9 +1579,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1702,6 +1702,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1722,9 +1725,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1848,6 +1848,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -1868,9 +1871,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -1998,6 +1998,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -2018,9 +2021,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -2145,6 +2145,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -2165,9 +2168,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -2294,6 +2294,9 @@
           "405": {
             "description": "Transport response; gateway errors may not be JSON"
           },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
           "413": {
             "description": "Transport response; gateway errors may not be JSON"
           },
@@ -2314,9 +2317,6 @@
           },
           "504": {
             "description": "Transport response; gateway errors may not be JSON"
-          },
-          "408": {
-            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
           }
         },
         "parameters": [
@@ -2461,7 +2461,7 @@
       "WorkshopBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Verified official website token; workspace header optional."
+        "description": "Verified official website token; workspace header optional. Public routes never accept or expose server-only X-API-Key; internal readiness remains private and exempt."
       }
     },
     "schemas": {

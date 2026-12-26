@@ -42,12 +42,18 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 
 | 通道 | 调用关系 | 认证与网络边界 |
 |---|---|---|
-| A（6 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | 暂不校验 Authorization；不转发工作台 Token |
-| B（1 个） | Image Worker → Image2CAD execute | 不要求浏览器 Authorization；仅内网精确路由，浏览器不可访问 |
+| A（6 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | OAuth2 Proxy 登入＋前端公開 A-only X-API-Key（IMAGE_CAD_BROWSER_API_KEY） |
+| B（1 个） | Image Worker → Image2CAD execute | 固定私網路由，X-API-Key（IMAGE_CAD_API_KEY）；不轉發瀏覽器 Bearer |
 | C（6 个） | 浏览器 → 官网同源网关 → Workshop Backend | 必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍 |
-| D（1 个） | Image2CAD → Workshop 内部 job/callback | 同事配置固定 Workshop 私网 Origin；仅可信模型 workload 可访问，不使用浏览器 Token |
+| D（1 个） | Image2CAD → Workshop 内部 job/callback | 固定私網 Origin；X-API-Key（IMAGE_CAD_API_KEY）+ X-Provider-Source: image_video |
 
-开发、测试、生产分别配置 HTTPS Origin、MinIO bucket 与服务部署配置；B 使用独立配置 IMAGE_CAD_URL，仅 Worker workload 经私网 NetworkPolicy/ACL 调用，示例地址均为占位；无浏览器路由。只有 C 带工作台 Token；不引入额外 Cookie、X-Workshop 或业务 service token。D 必须通过私网精确路径与可信 workload 网络 ACL（可用时用 mTLS/网关身份校验），不得对官网网关或浏览器开放；无法隔离可信来源则禁止发布。回调的 requestId/dispatchId/executionId 是防重与授权相关标识，不是独立身份认证。内部入口必须由可信 workload 身份区分来源（Image 与未来 Text），以 PG attempt 实际 sourceType 核验授权；可通过 mTLS/受控网关身份断言或独立的私网入口身份实现，不信任客户端自报来源。K8s NetworkPolicy 是 L3/L4，不能单独限制 HTTP URI 或在共享 listener 证明来源；D 使用受保护的内部 listener/ingress 或 mTLS 代理，NetworkPolicy 仅允许指定 namespace/workload label（受控 service account 对应）的请求到该代理，限制直接 Pod/Service 访问；代理剥离客户端伪造的身份和转发头后注入认证身份，应用只信真实可信代理。公共网关精确拒绝 D/B 路由，receipt_v23 的 attempt 拒绝 D。必须实测直接访问、伪造头/身份和跨来源 callback 拒绝。可选 X-Workspace-Id 只选择授权范围，省略使用认证主体的唯一或官网权威默认队伍；无唯一默认时返回业务 422 并要求明确选择，传入无权队伍禁止 fallback。经官网验证的 Admin 可指定有效目标队伍跨队读取、保存和生成；真实 Admin NT 保留，不得代替成员。复赛报名仅可由本人以真实队伍成员身份操作，禁止 Admin 跨队代报。A 无 token 不代表公开互联网：仅经官网可信网关会话/ACL 或受控私网进入（不转发 Bearer）；同源不是身份校验。精确白名单路径，无匿名计算入口/公网重建入口、按可信访问者及 IP/会话设请求大小、速率、并发与计算配额；videoId 是至少 128-bit CSPRNG 随机能力标识，不能猜测/日志泄露，禁止缓存。网关校验可信来源及精确路由、拒绝跨域预检放行；Origin 不是客户端身份或可替代限流的信号。上传会话能力仅通过请求体返回，不放 URL/日志；官网网关可以独立验证官网会话 Cookie/ACL；不向 A 转发 Cookie 或 Bearer，A 及 Workshop API 本身不得用 Cookie 替代本契约身份校验，所有 A 响应 no-store。在模型接口无需应用鉴权的约束下，必须有受控网络入口、计算额度与 DoS 验收；若网关无法提供上述边界，生产发布禁止开放。本版不偷偷新增鉴权头。
+開發、測試、正式環境分別配置固定 HTTPS Origin、MinIO bucket 與部署設定。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式四個值（Image、Text、Render 私網及公開 A-only browser key）均須互不相同。只有明確 `WORKSHOP_ENV=development` 才允許 `test` 作為本機測試值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+
+通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在六個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 IMAGE_CAD_API_KEY、TEXT_CAD_API_KEY、RENDER_API_KEY 重用。公司靜態 Vite build 以 `VITE_IMAGE_CAD_BROWSER_API_KEY` 配置；獨立 Docker Web 以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime `window.workshopDeployment.imageCadBrowserApiKey`。正式未配置不採 fallback；明確 development 可用 test。Image2CAD 僅允許此 key 訪問六個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，provider 不以代理注入 Authorization 為認證且不使用／轉發它。獨立 Docker Nginx 保留原 trusted-gateway gate：清除使用者自帶的 X-Workshop-Gateway-Key，由外部 gateway 注入 approved WORKSHOP_GATEWAY_SHARED_SECRET，A 直接代理 Image2CAD 並保留專用 browser key，移除 Authorization/Cookie；僅合成 fixture 允許 bypass gate，仍需 test browser key。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 能力標識，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入獨立 IMAGE_CAD_API_KEY。
+
+共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及與該來源相符的 `X-API-Key`（分別取 `IMAGE_CAD_API_KEY` / `TEXT_CAD_API_KEY`）。以常數時間比對核驗密鑰及來源組合，缺失、重複、無效或跨來源密鑰回一般 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
+
+通道 C 維持官方 Authorization: Bearer 及現有 workspace scope。可選 X-Workspace-Id 僅選擇已授權範圍，無唯一或官網權威預設隊伍則業務422要求選擇；未授權 ID 禁止 fallback。真實 Admin 可明確指定有效隊伍跨隊讀取、保存與生成，保留實際 NT，不得代替成員報名。所有 A/B/C/D 回應 no-store。正式開啟前須聯調真實網關隔離、密鑰注入、直接訪問拒絕、偽造／錯誤密鑰、跨來源回呼拒絕、DoS 與計算配額。
 
 ### 1.3 序列化／幂等／传输
 
@@ -271,7 +277,7 @@ stateDiagram-v2
 ### 3.2.1 · POST `/api/v1/image/segment` · 图片点选及修正
 
 
-**通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制**
+**通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。
 
@@ -330,7 +336,7 @@ stateDiagram-v2
 ### 3.2.2 · POST `/api/v1/video/upload` · 视频上传与初始化
 
 
-**通道 A | multipart/form-data | 不要求 Authorization，按网络边界限制**
+**通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。
 
@@ -414,7 +420,7 @@ stateDiagram-v2
 ### 3.2.3 · POST `/api/v1/video/segment` · 视频关键帧点选及修正
 
 
-**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+**通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。
 
@@ -509,7 +515,7 @@ stateDiagram-v2
 ### 3.2.4 · POST `/api/v1/video/propagate` · 双向传播及自动选择16帧
 
 
-**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+**通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。
 
@@ -671,7 +677,7 @@ stateDiagram-v2
 ### 3.2.5 · POST `/api/v1/video/masks` · 按需读取预览 Mask 批次
 
 
-**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+**通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。
 
@@ -743,7 +749,7 @@ stateDiagram-v2
 ### 3.2.6 · POST `/api/v1/video/close` · 主动释放视频会话
 
 
-**通道 A | application/json | 不要求 Authorization，按网络边界限制**
+**通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
 videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。
 
@@ -792,7 +798,7 @@ videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统
 
 ### 3.2.7 · POST `/api/v1/reconstruction/execute` · 快速分发一次生成
 
-**通道 B | application/json | 仅 Workshop Worker 私网调用；不转发浏览器 Authorization。**
+**通道 B | application/json | 僅 Workshop Worker 私網呼叫；X-API-Key: <IMAGE_CAD_API_KEY>，不轉發瀏覽器 Authorization。**
 
 1. Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。
 2. 模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。
@@ -1449,7 +1455,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 
 ### 4.2.7 · POST `/api/v1/job/callback` · 内部启动授权及执行结果回调
 
-**通道 D | application/json | 仅可信 Image2CAD workload 私网访问，不接收浏览器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
+**通道 D | application/json | 私網 X-API-Key: <IMAGE_CAD_API_KEY> ＋ X-Provider-Source: image_video，不接收瀏覽器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
 
 | 字段 | 类型 | 必填/条件 | 说明 |
 |---|---|---|---|
@@ -1842,7 +1848,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | migrations/versions/0002_workshop_v23.py、v23 PG schemas | 新 Alembic revision（不改历史）；扩字段/约束/索引，旧 attempt 保持兼容，不新增第十张表 |
 | src/workshop_api/receipt_worker.py 中 GenerationV23Worker.claim / tick / observe | 领取事务与配额保留，分发记录/窗口持久化；replace provider receipt polling with Callback & overdue reconciliation；实现明确 BUSY CAS、未知撤销／保留、verify 分离，逻辑名额不按 HTTP 活跃数 |
 | generation_service.py: enqueue_attempt、_VIEW | 保留 Job 与 attempt 创建，分配 iso 和私有 receiptKey；保留 UI phase，新增详情 availableViews |
-| generation_routes.py / 私有 router | 新增 D callback 单入口；不复用浏览器身份 scope 依赖，采用私网；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图 |
+| generation_routes.py / 私有 router | 新增 D callback 单入口；不复用浏览器身份 scope 依赖，採用私網 X-API-Key + X-Provider-Source；job/preview 接受 iso、核对当前 manifest；job/detail 列实际可预览视图 |
 | platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
@@ -1863,7 +1869,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 | # | 验收场景 | 期望 |
 |---|---|---|
-| 01 | 14 POST、A6/B1/C6/D1，无 GET | A/B/D 私网/受控网关无浏览器 Token，C Bearer，D 不公开 |
+| 01 | 14 POST、A6/B1/C6/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
 | 02 | 跨队伪造、Admin、旧 attempt、伪造 callback | 业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务 |
 | 03 | 图片点选/纠正、正点、尺寸、Mask/MIME/SHA | 保留 V2.3 校验 |
 | 04 | 视频会话16帧、revision、PTS/VFR、batch、close/expire | 六个交互 API 全回归；多 Pod session 路由或共享，丢失明确410 |

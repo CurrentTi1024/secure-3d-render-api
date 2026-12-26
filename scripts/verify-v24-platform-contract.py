@@ -47,4 +47,6 @@ invalid("RuntimeUpdate",{"scope":"text","changes":{"maxStarts":1001},"expectedRe
 invalid("LibraryVisibilityResult",{"id":id,"revision":1,"visible":False,"status":"published","ready":True})
 invalid("AssetImport",{"file":"@a.glb","name":"x","kind":"single","requestId":rid,"mediaSha256":"wrong"})
 invalid("LibraryReference",{"assetId":id,"referenceUrl":"javascript:alert(1)","expectedRevision":1,"requestId":rid})
+for route,methods in paths.items():
+    assert methods["post"]["security"]==([] if route=="/api/v1/system/ready" else [{"WorkshopBearer":[]}]),route
 print(f"PASS: 16 POST paths, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")

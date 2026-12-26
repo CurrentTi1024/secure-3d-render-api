@@ -55,7 +55,7 @@ migration IDs or use a fresh database assumption for real legacy content.
 See the current deployment guide for required environment variables and safe
 source-protocol switching. Image receipt mode remains a compatibility/recovery
 path; new Text submits fail closed unless callback_v24 and the private Prompt
-Check origin are configured. The render feature is HTTP synchronous and no raw
+Check origin are configured. Server-only `IMAGE_CAD_API_KEY`, `TEXT_CAD_API_KEY` and `RENDER_API_KEY` are injected via Vault-backed Secrets; callbacks also require the verified source selector. No browser credentials or source CIDR authentication for internal services. The render feature is HTTP synchronous and no raw
 GLB/URDF model is returned to a browser.
 
 ## Verification

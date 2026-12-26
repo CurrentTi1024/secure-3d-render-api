@@ -72,4 +72,15 @@ bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["contentType"]
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][1]["bytes"]=9*1024*1024;invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["succeeded"]["value"]);bad["files"][2]=copy.deepcopy(bad["files"][1]);invalid("CallbackEvent",bad)
 bad=copy.deepcopy(callback["claim"]["value"]);bad.pop("dispatchId");invalid("CallbackEvent",bad)
+# Verify private routes are never exposed as browser-bearer routes.
+security=doc["components"]["securitySchemes"]
+assert security["TextApiKey"]["type"] == "apiKey" and security["TextApiKey"]["in"] == "header" and security["TextApiKey"]["name"] == "X-API-Key"
+for route,methods in doc["paths"].items():
+    op=methods["post"]
+    expected="TextApiKey" if (route.startswith("/api/v1/generation/") or route=="/api/v1/job/callback") else "WorkshopBearer"
+    assert op["security"] == [{expected:[]}],route
+cb=doc["paths"]["/api/v1/job/callback"]["post"]
+source=[param for param in cb["parameters"] if param["name"]=="X-Provider-Source"]
+assert len(source)==1 and source[0]["in"]=="header" and source[0]["required"] is True and source[0]["schema"]["const"]=="text"
+assert "403" in cb["responses"]
 print(f"PASS: {len(doc['paths'])} POST, {len(schemas)} schemas, {count} examples; Multi-turn invalid payloads, Unicode checksum, 9 distinct keys, Unicode/32000 boundary, strict stage combinations and final receipt.")
