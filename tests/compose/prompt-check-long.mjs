@@ -2,21 +2,21 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
-const {WORKSHOP_E2E_ORIGIN: origin, WORKSHOP_E2E_FRONTEND: frontend, WORKSHOP_FIXTURE_TOKEN: token}=process.env;
-assert(process.env.WORKSHOP_COMPOSE_FIXTURE === "1" && origin && frontend && token?.length>=32);
-const base=new URL(origin);
-assert(base.protocol==="http:" && /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./u.test(base.hostname));
+import { pathToFileURL } from "node:url";
+const {WORKSHOP_E2E_FRONTEND: frontend}=process.env;
+assert(frontend);
+const {signedFixtureOrigin,signedFixturePage}=await import(pathToFileURL(path.resolve(frontend,"tests/e2e/fixtures/signed-oauth.mjs")).href);
+const base=signedFixtureOrigin();
 const {chromium}=createRequire(path.resolve(frontend,"package.json"))("playwright-core");
 const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-proxy-server"]});
 try {
   const run=async(seconds)=>{
-    const p=await browser.newPage({viewport:{width:1440,height:900}});
+    const {page:p,context}=await signedFixturePage(browser,base,{actor:"member",viewport:{width:1440,height:900}});
     try {
-      await p.addInitScript(t=>window.workshopIdentity={getToken:()=>t},token);
       await p.goto(new URL("/generate/text?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
       const name=p.locator(".model-name-control input"), prompt=p.locator(".generation-panel textarea"), submit=p.locator(".generation-submit");
       const input=`Slow${seconds} synthetic missing dimensions`;
-      await name.fill(`PromptContract-${seconds}`); await prompt.fill(input);
+      await name.fill(`PromptContract-${seconds}-${Date.now()}`); await prompt.fill(input);
       let requests=0;
       p.on("request",r=>{ if(r.url().endsWith("/api/v1/job/text-create")) requests++; });
       const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout:390_000});
@@ -42,7 +42,7 @@ try {
         assert(await p.getByTestId("prompt-retry").isEnabled()); assert(p.url().includes("/generate/text"));
       }
       console.log(JSON.stringify({seconds,elapsed,code:body.code,requests,jobCreated:false,passed:true}));
-    } finally { await p.close(); }
+    } finally { await context.close(); }
   };
   await Promise.all([run(295),run(310)]);
 } finally { await browser.close(); }
