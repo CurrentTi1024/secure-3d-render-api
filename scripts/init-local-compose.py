@@ -61,9 +61,9 @@ def main():
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
     print("Created ignored .env with random disposable credentials (not displayed).")
-    print("Run: docker compose up -d --build")
-    print("Open:", origin)
-    print("For the synthetic test identity, read WORKSHOP_FIXTURE_TOKEN locally from .env.")
+    print("Direct Compose is reserved for isolated API/worker regression fixtures.")
+    print("Fixture origin:", origin)
+    print("For browser login, run: python tests/compose/oauth2/start.py")
 
 
 if __name__ == "__main__":
