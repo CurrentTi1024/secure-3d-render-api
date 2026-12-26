@@ -1,14 +1,14 @@
 {
   "verified_at": "2026-12-26",
-  "scope": "Actual signed OAuth2 Proxy + Dex session, actual Docker PostgreSQL, MinIO, Render and Chromium, synthetic AI producers and test-only identity. Loopback isolated fixture. No company provider, roster, proxy or Vault.",
+  "scope": "Actual signed OAuth2 Proxy + Dex session, actual Docker PostgreSQL (0010 migration), MinIO, Render and Chromium, synthetic AI producers and test-only identity. Isolated loopback fixture. No company provider, roster, proxy or Vault.",
   "sources": {
-    "api": "3a0231fc166290936eb1430ea266632cd463eeeb",
-    "frontend": "c76f5d5be3dd3acfba353cf8573e503b78bd52b1",
+    "api": "008e1320c918ee9a092a8e13294fc2feb4976a44",
+    "frontend": "a23293891b367e32ac896e690a45f65e8496c301",
     "render": "1e6567f024b861f2695c58e5f898c7724f937eb3"
   },
   "passed": true,
-  "browser_requests": 129,
-  "elapsed_seconds": 32.834,
+  "browser_requests": 134,
+  "elapsed_seconds": 35.376,
   "steps": [
     "Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity bridge",
     "Official OAuth adapter accepted signed member",
@@ -26,5 +26,13 @@
   ],
   "browser_errors": [],
   "raw_model_leaks": [],
-  "note": "Supersedes earlier synthetic manual-token LAN gate; browser sends session cookie only, no Authorization/identity bridge. Separate real OAuth fixture eligibility/response-header and deep-link checks documented in fixture README."
+  "readonly_acceptance": [
+    "Real PG policy and queued dispatch pause/resume; previously admitted callback settles under freeze",
+    "Signed admin implicit foreign selection inspect-only; explicit same-team selection unlocks eligible write",
+    "Actual OAuth2 team freeze and global freeze deny mutations, editor open/frame and surface cut",
+    "Saved and pending result seven-view previews remain available (14 valid PNGs)",
+    "Global freeze applies to admin shared library/config/runtime writes and ordinary users",
+    "Test-owned flags restored; full normal browser gate passed thereafter"
+  ],
+  "note": "Supersedes earlier OAuth-only pre-readonly proof; browser sends HttpOnly session cookie only, no Authorization/identity bridge. Separate detailed readonly evidence in tests/compose/oauth2/README.md."
 }
