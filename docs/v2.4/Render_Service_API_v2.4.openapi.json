@@ -1990,7 +1990,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-API-Key",
-        "description": "Private RENDER_API_KEY, not a browser bearer. Health GET remains exempt."
+        "description": "Private WORKSHOP_INTERNAL_API_KEY, not a browser bearer. Health GET remains exempt. Shared private key: production 32..512 URL-safe ASCII; explicit development permits only test-internal or a strong key."
       }
     },
     "schemas": {

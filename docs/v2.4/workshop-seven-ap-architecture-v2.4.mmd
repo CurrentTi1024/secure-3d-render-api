@@ -8,7 +8,7 @@ flowchart LR
     IW["03 Image2CAD Worker<br/>PG 預留配額／短連線分派<br/>例外收據核對"]
     TW["04 Text2CAD Worker<br/>PG 來源／全域配額<br/>短連線分派"]
   end
-  subgraph Private["受保護服務"]
+  subgraph Private["受保護服務（共用私網 X-API-Key）"]
     R["05 渲染服務 Render<br/>VTK／Mesa llvmpipe CPU<br/>無 PG 任務佇列 · 6/7 張 PNG · 精確渲染"]
     I["06 Image2CAD 生成服務<br/>每 Pod 同時 1 個生成任務<br/>遮罩分割／生成／宣告執行"]
     T["07 Text2CAD 生成服務<br/>每 Pod 可併發多項任務<br/>服務端管理 API Key 配額<br/>無狀態 PromptCheck／固定 URDF 生成"]
@@ -26,8 +26,8 @@ flowchart LR
   IW -->|"短連線分派 ACK（X-API-Key）"| I
   TW -->|"短連線分派 ACK（X-API-Key）"| T
   B -->|"無狀態多輪 PromptCheck（X-API-Key）"| T
-  I -->|"來源 + X-API-Key 回呼"| B
-  T -->|"來源 + X-API-Key 回呼"| B
+  I -->|"來源 + 共用私網 X-API-Key 回呼"| B
+  T -->|"來源 + 共用私網 X-API-Key 回呼"| B
   I -->|"指定 GLB + 7 張 PNG + 收據"| M
   T -->|"指定 URDF ZIP + 7 張 PNG + 收據"| M
   IW -.->|"例外才讀取指定收據"| M

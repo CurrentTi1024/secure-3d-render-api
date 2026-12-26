@@ -1299,7 +1299,7 @@
           "Workshop Jobs"
         ],
         "summary": "Internal atomic execution claim and state callback",
-        "description": "Private Text2CAD callback; one X-API-Key and X-Provider-Source header required; source selector and matching configured key verified before processing, then PG attempt actual source, current dispatch and execution fence checked. Shared D endpoint. Accept only authenticated private provider identity matching PG source. Text model artifact is either GLB or URDF ZIP exactly as preallocated; seven PNGs required. Durable event replay, release on authoritative stop; semantic delivery validation independent.",
+        "description": "Private Text2CAD callback; one X-API-Key and X-Provider-Source header required; shared internal key and explicit source enumeration verified before processing, then PG attempt actual source, current dispatch and execution fence checked. Shared D endpoint. Accept only authenticated internal trust-domain calls with explicit source matching PG attempt source. Text model artifact is either GLB or URDF ZIP exactly as preallocated; seven PNGs required. Durable event replay, release on authoritative stop; semantic delivery validation independent.",
         "security": [
           {
             "TextApiKey": []
@@ -1543,7 +1543,7 @@
               "type": "string",
               "const": "text"
             },
-            "description": "Required source selector, bound to the matching X-API-Key; PG attempt actual source must match."
+            "description": "Required source selector. Shared X-API-Key authenticates the internal trust domain, not individual services; PG attempt actual source must match."
           }
         ]
       }
@@ -1738,7 +1738,7 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-API-Key",
-        "description": "Private TEXT_CAD_API_KEY, injected server-side; never forwarded from browser."
+        "description": "Private WORKSHOP_INTERNAL_API_KEY, injected server-side; never forwarded from browser. Shared private key: production 32..512 URL-safe ASCII; explicit development permits only test-internal or a strong key."
       }
     },
     "schemas": {

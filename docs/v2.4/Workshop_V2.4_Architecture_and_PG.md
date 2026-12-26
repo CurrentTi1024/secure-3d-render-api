@@ -7,7 +7,7 @@
 | 服务 | 主要职责 | 权威 / 不承担 |
 |---|---|---|
 | FrontEnd | React/Axios、工具入口、任务6/7视角、Canvas2D、组装、量测UI、Admin配置 | 不接触模型原始几何、S3 secret、生成服务内部状态；报名只衔接正式官网 |
-| Backend API | 真实SSO和workspace、PG任务/资产、校验MinIO、Render私网调用、source-bound callback | 官方身份来源、模型执行调度不由API伪造 |
+| Backend API | 真实SSO和workspace、PG任务/资产、校验MinIO、Render私网调用、shared-secret callback with PG source fence | 官方身份来源、模型执行调度不由API伪造 |
 | Image2CAD Worker | PG global+image预占、原子dispatch、短execute ACK、异常receipt核对 | 不持GPU token/长HTTP等待到完成；不负责实际模型生成 |
 | Text2CAD Worker | PG global+text总capacity、短dispatch、callback/receipt | 无provider Pod=1限制，不占worker永久slot；LLM API key scheduler由Text provider负责 |
 | Render Service | VTK OpenGL offscreen native；GLB/URDF/ZIP/7z解析、FK、姿态/尺寸、精确pick/measure、展示LOD、6/7图 | 同步私网HTTP、有界准入；不连主资产PG/MinIO，不另建job queue。可选derived cache只在部署隔离 |
@@ -82,7 +82,7 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 ### 部署配置与切换门槛
 - 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0009_prompt_check_conversations，备份/恢复与旧资料迁移 preflight 按该目录 README。
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
-- 私網認證：私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式 Image、Text、Render 私網密鑰及公開 A-only browser key 均須互不相同。development 才可使用測試值 test。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，對應密鑰比對及 PG source fence；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 `IMAGE_CAD_URL` / `TEXT_CAD_URL`採用真實上游地址，不得暴露到公共瀏覽器。六個 A 互動路由依既有 OAuth2 Proxy 登入／ACL 直接轉送 Image2CAD，前端以獨立公開 IMAGE_CAD_BROWSER_API_KEY（Vite VITE_IMAGE_CAD_BROWSER_API_KEY，Docker runtime imageCadBrowserApiKey）送 X-API-Key；非秘密或認證，不得替代私網 key；沒有 Workshop Backend relay。官網 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY` 對接，不得替換成測試 SSO。
+- 私網認證：私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 `IMAGE_CAD_URL` / `TEXT_CAD_URL`採用真實上游地址，不得暴露到公共瀏覽器。六個 A 互動路由依既有 OAuth2 Proxy 登入／ACL 直接轉送 Image2CAD，前端以獨立公開 IMAGE_CAD_BROWSER_API_KEY（Vite VITE_IMAGE_CAD_BROWSER_API_KEY，Docker runtime imageCadBrowserApiKey）送 X-API-Key；非秘密或認證，不得替代私網 key；沒有 Workshop Backend relay。官網 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY` 對接，不得替換成測試 SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
 ### Text2CAD 多輪需求引導（0009）
 前端每輪送完整 messages；平台短交易驗證對話 id、scope/actor、最近 requestId 與歷史摘要，釋放 PG 連線後等待無狀態的私網 PromptCheck（通常 10–60 秒，沒有生成 permit）。question／confirm 只保存可信回覆，不建立 Job；最近一次真實 confirm + user y + 上游 stage=passed / passed=true 才重新授權並原子建立固定 URDF Job，Worker 只收到已確認的 Prompt。

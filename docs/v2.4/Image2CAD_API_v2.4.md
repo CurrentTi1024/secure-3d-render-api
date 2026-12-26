@@ -43,15 +43,15 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 | 通道 | 调用关系 | 认证与网络边界 |
 |---|---|---|
 | A（6 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | OAuth2 Proxy 登入＋前端公開 A-only X-API-Key（IMAGE_CAD_BROWSER_API_KEY） |
-| B（1 个） | Image Worker → Image2CAD execute | 固定私網路由，X-API-Key（IMAGE_CAD_API_KEY）；不轉發瀏覽器 Bearer |
+| B（1 个） | Image Worker → Image2CAD execute | 固定私網路由，X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不轉發瀏覽器 Bearer |
 | C（6 个） | 浏览器 → 官网同源网关 → Workshop Backend | 必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍 |
-| D（1 个） | Image2CAD → Workshop 内部 job/callback | 固定私網 Origin；X-API-Key（IMAGE_CAD_API_KEY）+ X-Provider-Source: image_video |
+| D（1 个） | Image2CAD → Workshop 内部 job/callback | 固定私網 Origin；X-API-Key（WORKSHOP_INTERNAL_API_KEY）+ X-Provider-Source: image_video |
 
-開發、測試、正式環境分別配置固定 HTTPS Origin、MinIO bucket 與部署設定。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式四個值（Image、Text、Render 私網及公開 A-only browser key）均須互不相同。只有明確 `WORKSHOP_ENV=development` 才允許 `test` 作為本機測試值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+開發、測試、正式環境分別配置固定 HTTPS Origin、MinIO bucket 與部署設定。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
-通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在六個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 IMAGE_CAD_API_KEY、TEXT_CAD_API_KEY、RENDER_API_KEY 重用。公司靜態 Vite build 以 `VITE_IMAGE_CAD_BROWSER_API_KEY` 配置；獨立 Docker Web 以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime `window.workshopDeployment.imageCadBrowserApiKey`。正式未配置不採 fallback；明確 development 可用 test。Image2CAD 僅允許此 key 訪問六個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，provider 不以代理注入 Authorization 為認證且不使用／轉發它。獨立 Docker Nginx 保留原 trusted-gateway gate：清除使用者自帶的 X-Workshop-Gateway-Key，由外部 gateway 注入 approved WORKSHOP_GATEWAY_SHARED_SECRET，A 直接代理 Image2CAD 並保留專用 browser key，移除 Authorization/Cookie；僅合成 fixture 允許 bypass gate，仍需 test browser key。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 能力標識，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入獨立 IMAGE_CAD_API_KEY。
+通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在六個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 WORKSHOP_INTERNAL_API_KEY 重用。公司靜態 Vite build 以 `VITE_IMAGE_CAD_BROWSER_API_KEY` 配置；獨立 Docker Web 以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime `window.workshopDeployment.imageCadBrowserApiKey`。正式未配置不採 fallback；明確 development 可用 test-browser。Image2CAD 僅允許此 key 訪問六個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，provider 不以代理注入 Authorization 為認證且不使用／轉發它。獨立 Docker Nginx 保留原 trusted-gateway gate：清除使用者自帶的 X-Workshop-Gateway-Key，由外部 gateway 注入 approved WORKSHOP_GATEWAY_SHARED_SECRET，A 直接代理 Image2CAD 並保留專用 browser key，移除 Authorization/Cookie；僅合成 fixture 允許 bypass gate，仍需 test-browser。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 能力標識，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入共用 WORKSHOP_INTERNAL_API_KEY。
 
-共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及與該來源相符的 `X-API-Key`（分別取 `IMAGE_CAD_API_KEY` / `TEXT_CAD_API_KEY`）。以常數時間比對核驗密鑰及來源組合，缺失、重複、無效或跨來源密鑰回一般 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
+共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
 
 通道 C 維持官方 Authorization: Bearer 及現有 workspace scope。可選 X-Workspace-Id 僅選擇已授權範圍，無唯一或官網權威預設隊伍則業務422要求選擇；未授權 ID 禁止 fallback。真實 Admin 可明確指定有效隊伍跨隊讀取、保存與生成，保留實際 NT，不得代替成員報名。所有 A/B/C/D 回應 no-store。正式開啟前須聯調真實網關隔離、密鑰注入、直接訪問拒絕、偽造／錯誤密鑰、跨來源回呼拒絕、DoS 與計算配額。
 
@@ -798,7 +798,7 @@ videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统
 
 ### 3.2.7 · POST `/api/v1/reconstruction/execute` · 快速分发一次生成
 
-**通道 B | application/json | 僅 Workshop Worker 私網呼叫；X-API-Key: <IMAGE_CAD_API_KEY>，不轉發瀏覽器 Authorization。**
+**通道 B | application/json | 僅 Workshop Worker 私網呼叫；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不轉發瀏覽器 Authorization。**
 
 1. Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。
 2. 模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。
@@ -1455,7 +1455,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 
 ### 4.2.7 · POST `/api/v1/job/callback` · 内部启动授权及执行结果回调
 
-**通道 D | application/json | 私網 X-API-Key: <IMAGE_CAD_API_KEY> ＋ X-Provider-Source: image_video，不接收瀏覽器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
+**通道 D | application/json | 私網 X-API-Key: <WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source: image_video，不接收瀏覽器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
 
 | 字段 | 类型 | 必填/条件 | 说明 |
 |---|---|---|---|

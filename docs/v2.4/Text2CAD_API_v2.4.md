@@ -24,14 +24,14 @@
 
 | 通道 | 调用方 → 接收方 | API | 认证 |
 |---|---|---|---|
-| B | Text Worker → Text2CAD Service | POST /api/v1/generation/execute | 私網 X-API-Key（TEXT_CAD_API_KEY）；不轉發瀏覽器 token |
-| B2 | Workshop API → Text2CAD Service | POST /api/v1/generation/prompt-check | 私網 X-API-Key（TEXT_CAD_API_KEY）；不公開、不轉發瀏覽器 token |
+| B | Text Worker → Text2CAD Service | POST /api/v1/generation/execute | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不轉發瀏覽器 token |
+| B2 | Workshop API → Text2CAD Service | POST /api/v1/generation/prompt-check | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不公開、不轉發瀏覽器 token |
 | C | Browser → Workshop API | POST /api/v1/job/text-create、list、detail、retry、preview、decide | 官网 Authorization: Bearer；可选 X-Workspace-Id |
-| D | Text2CAD → Workshop API | POST /api/v1/job/callback | 私網 X-API-Key（TEXT_CAD_API_KEY）＋ X-Provider-Source: text；非瀏覽器接口 |
+| D | Text2CAD → Workshop API | POST /api/v1/job/callback | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）＋ X-Provider-Source: text；非瀏覽器接口 |
 
-全為 POST，路徑 /api/v1/{feature}/{function}，參數在 body。C 按官網 Bearer 驗證隊伍歸屬、預設唯一隊伍及 Admin 跨隊權限；Admin 禁止代隊報名。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式四個值（Image、Text、Render 私網及公開 A-only browser key）均須互不相同。只有明確 `WORKSHOP_ENV=development` 才允許 `test` 作為本機測試值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+全為 POST，路徑 /api/v1/{feature}/{function}，參數在 body。C 按官網 Bearer 驗證隊伍歸屬、預設唯一隊伍及 Admin 跨隊權限；Admin 禁止代隊報名。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
-B（Worker execute）與 B2（Workshop API PromptCheck）使用固定 TEXT_CAD_URL / TEXT_CAD_PROMPT_CHECK_URL 的私網 HTTPS Origin，伺服器端注入 `X-API-Key: <TEXT_CAD_API_KEY>`；不轉發瀏覽器 Bearer/Cookie。共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及與該來源相符的 `X-API-Key`（分別取 `IMAGE_CAD_API_KEY` / `TEXT_CAD_API_KEY`）。以常數時間比對核驗密鑰及來源組合，缺失、重複、無效或跨來源密鑰回一般 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
+B（Worker execute）與 B2（Workshop API PromptCheck）使用固定 TEXT_CAD_URL / TEXT_CAD_PROMPT_CHECK_URL 的私網 HTTPS Origin，伺服器端注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；不轉發瀏覽器 Bearer/Cookie。共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
 
 K8s NetworkPolicy／私網入口只提供網路隔離，必須與應用密鑰認證同時存在；禁止假稱來源 IP 即可信身份。
 
@@ -155,7 +155,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 
 ### 3.2.1 · POST `/api/v1/generation/execute` · 快速分发文本模型生成
 
-**通道 B | application/json | 私網 Text2CAD Service | X-API-Key: <TEXT_CAD_API_KEY>**
+**通道 B | application/json | 私網 Text2CAD Service | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>**
 
 | 字段 | 类型 | 必填 | 约束与说明 |
 |---|---|---|---|
@@ -248,7 +248,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 
 ### 3.2.2 · POST `/api/v1/generation/prompt-check` · 多輪需求引導
 
-**通道 B2 | application/json | 私網 Text2CAD Service | X-API-Key: <TEXT_CAD_API_KEY>，不接觸瀏覽器。**
+**通道 B2 | application/json | 私網 Text2CAD Service | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不接觸瀏覽器。**
 
 #### 3.2.2.1 接口
 
@@ -977,7 +977,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 
 ### 4.2.7 · POST `/api/v1/job/callback` · 公共内部启动授权及执行结果回调
 
-**通道 D | application/json | Text2CAD → Workshop API；X-API-Key: <TEXT_CAD_API_KEY> ＋ X-Provider-Source: text**
+**通道 D | application/json | Text2CAD → Workshop API；X-API-Key: <WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source: text**
 
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
@@ -1134,7 +1134,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-**最小必要的正确性机制。** 所有来源共用一个 D 路由、一次原子 claim 和记账事务；无需新的 callback event 表。經 X-API-Key 核驗的 X-Provider-Source 和 PG sourceType 匹配；单纯传对 UUID/摘要无法代替身份。不接受一 Text workload 对 image/video 任务的 claim 或 terminal；receipt recovery 同样按已分配对应来源键核验。
+**最小必要的正确性机制。** 所有来源共用一个 D 路由、一次原子 claim 和记账事务；无需新的 callback event 表。經 X-API-Key 核驗的 X-Provider-Source 和 PG sourceType 匹配；单纯传对 UUID/摘要无法代替身份。拒絕宣告 text 來源的回呼對 image/video 任務執行 claim 或 terminal；共用密鑰只能認證私網信任域，不能識別個別服務，仍需網路隔離與 PG 來源、dispatch、execution 檢查。receipt recovery 同樣以共用私網密鑰及既定來源核驗。
 1. claim 仅当前未撤销 epoch、发送记录、摘要一致，首次需在 grant deadline 内；同活跃已授权且未释放实例完全相同重送可在原 deadline 后重放 grant；其它 409/禁止开跑。已授权计算未知，不得自动换 ID 或重新分发。
 2. running 至多一个可选进度快照。delivering 只在真正结束计算且释放 provider 对应的生成资源后发送；如果还在使用 key、tool 或生成处理，不提前释放。真实 stop 可使 PG permit 一次释放，但用户仍看到 running 直至交付完成验收。
 3. terminal 严格 wire schema 不合法→422/no release；身份与结构合法且当前执行真实停止→事务保存真实终态、release once、安排 verify 后立即 ACK。语义错误（例如分配键/角色不匹配、重复 key 不同元数据、实际 hash/MIME/模型内容不符）不能发布，进入 DELIVERY_INVALID；对任何未经分配的 key 不发 HEAD/GET。终态 callback ACK 仅说明状态已提交，不是八对象验收完成。

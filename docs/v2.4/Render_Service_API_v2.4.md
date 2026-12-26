@@ -22,11 +22,11 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 
 | 通道 | 调用关系 | Path | 身份 |
 |---|---|---|---|
-| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私網固定 HTTPS origin；X-API-Key: <RENDER_API_KEY>；不透傳瀏覽器 token |
+| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
 | C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 仅官网 Bearer token；可选 workspace scope |
 | H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
 
-POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無內部 key 作為路徑參數。R 的所有私網業務動作，Workshop API 使用固定 HTTPS Render origin 並注入 `X-API-Key: <RENDER_API_KEY>`；缺失、無效、重複密鑰回 HTTP 401。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式四個值（Image、Text、Render 私網及公開 A-only browser key）均須互不相同。只有明確 `WORKSHOP_ENV=development` 才允許 `test` 作為本機測試值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無內部 key 作為路徑參數。R 的所有私網業務動作，Workshop API 使用固定 HTTPS Render origin 並注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；缺失、無效、重複密鑰回 HTTP 401。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
 不得公開 R/H 任何路由；C 維持官網 Bearer＋已授權 workspace，Admin 可以按有效隊伍授權編輯、不能代報名。在 Render/MinIO 外部讀寫後再次驗證身份及當前 revision，禁止將已撤銷權限或過時 frame 當成新結果。
 
@@ -134,7 +134,7 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 
 ### 3.2.1 · POST `/api/v1/render/inspect` · 单静态模型尺寸
 
-**R | multipart/form-data | X-API-Key: <RENDER_API_KEY>**
+**R | multipart/form-data | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>**
 
 | 字段 | 必填 | 类型与规则 |
 |---|---|---|
@@ -397,7 +397,7 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 - `WORKSHOP_SEVEN_VIEWS=0` 保持到每个 Render replica 真實私網 X-API-Key 訪問 preview-views、实际512×360七PNG及旧六回归均通过，才启用flag1；回滚先停止新功能/flag0并drain写入，保持已存七图仍实际可读；对存在真实七图的资产暂拒绝新保存直到支持七图的renderer恢复，绝不能用旧六图覆盖并保留过时ISO。FE→API→Render回滚仅在兼容证据满足时执行，禁止破坏性降级PG 0005/0006（存在ISO或写操作/回调证据的守卫必须保留）。不能删除新格式来伪装兼容。
 - 单容器1 uvicorn worker+thread env，CPU明确配置 RENDER_DEVICE=cpu/LP_NUM_THREADS=1/VTK_SMP_MAX_THREADS=1；实际容器cpu/memory requests/limits与tmp emptyDir size/ephemeral storage、原生/代理缓存及I/O limiter一致。GPU部署必须检查实际VTK renderer/device，配置标签不等于GPU已用；请求GPU但实际fallback须fail readiness，故意CPU走独立配置。
 - startupProbe允许实测warmup+cold启动余量；GET /health仅私网readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall deadline（按每个native operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded grace后监督进程重启，禁止无限join/阻塞finalize；native thread本身不强杀。测试真实子进程故障、SIGTERM退出、新实例warmup恢复。
-- RENDER_API_KEY 使用協調維護窗口輪換，避免混用舊/新密鑰造成反覆認證失敗；不支援雙密鑰重疊。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
+- WORKSHOP_INTERNAL_API_KEY 使用協調維護窗口輪換，避免混用舊/新密鑰造成反覆認證失敗；不支援雙密鑰重疊。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
 
 ### 7.2 验收矩阵
 | 类 | 场景 |
