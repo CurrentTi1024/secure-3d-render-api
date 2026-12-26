@@ -462,7 +462,9 @@ def test_real_pg_admin_generation_delegation():
                     return resp
 
                 payload = {"requestId": str(uuid4()), "name": "AdminText", "prompt": "A clamp"}
-                await call("text-create", payload, target=None, code=422)
+                # A default foreign team is read-only until explicitly selected;
+                # a valid request without write authorization is a 403, not 422 validation.
+                await call("text-create", payload, target=None, code=403)
                 await call("text-create", payload, token="other", code=403)
                 await call("text-create", payload, token="judge", code=403)
                 created = (await call("text-create", payload)).json()["data"]

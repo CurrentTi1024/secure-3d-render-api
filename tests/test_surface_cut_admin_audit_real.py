@@ -245,11 +245,39 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
 
                 # Re-observed Admin grant after revoke is not the old authorization.
                 revoked = preview()
+                with psycopg.connect(dsn) as conn:
+                    old_grant = conn.execute(
+                        "SELECT admin_grant_id FROM workshop.surface_cut_intents WHERE id=%s",
+                        (revoked["previewId"],),
+                    ).fetchone()[0]
+                    assert old_grant is not None
                 admin_enabled = False
-                response = client.post("/api/v1/access/context", headers=admin_headers, json={})
-                assert response.status_code == 200 and response.json()["code"] == 403
+                # Access context is a successful eligibility report, even for a valid
+                # token with no eligible workspace. It must not grant access.
+                denied = post("access/context", {})
+                assert denied["isAdmin"] is False and denied["libraryAdmin"] is False
+                assert denied["activeWorkspaceId"] is None and denied["workspaces"] == []
+                assert denied["permissions"] == dict(canRead=False, canEdit=False,
+                                                     canSubmitRegistration=False)
+                assert denied["features"]["surfaceCut"] is False
+                post("editor/surface-cut-preview", cut, code=403)
+                post("editor/surface-cut-apply", apply_body(revoked), code=403)
+                with psycopg.connect(dsn) as conn:
+                    assert conn.execute(
+                        "SELECT revoked_at IS NOT NULL FROM workshop.workspace_role_grants WHERE id=%s",
+                        (old_grant,),
+                    ).fetchone() == (True,)
+                    assert conn.execute(
+                        "SELECT revision FROM workshop.assets WHERE id=%s", (asset,),
+                    ).fetchone() == (revision,)
                 admin_enabled = True
                 assert post("access/context", {})["libraryAdmin"] is True
+                with psycopg.connect(dsn) as conn:
+                    new_grant = conn.execute(
+                        "SELECT id FROM workshop.workspace_role_grants WHERE nt=%s AND role='admin' AND revoked_at IS NULL",
+                        (admin_actor,),
+                    ).fetchone()[0]
+                    assert new_grant != old_grant
                 post("editor/surface-cut-apply", apply_body(revoked), code=409)
 
                 rejected = preview()
