@@ -1,0 +1,21 @@
+# Local synthetic identity provider; never deploy this config to production.
+issuer: http://127.0.0.1:52981/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+enablePasswordDB: true
+staticClients:
+  - id: workshop-local
+    name: Workshop local fixture
+    secret: workshop-local-dev-client-secret
+    redirectURIs:
+      - http://127.0.0.1:52980/oauth2/callback
+staticPasswords:
+  - email: local-fixture-member@example.test
+    hash: "$2b$12$GOw49VaG/idllaT7C3m9E.KflM7AvLy7wJnrtPqf4773j97AFDYBa"
+    username: local-fixture-member
+    userID: "081f4912-5f24-4b9f-9b43-7217ffc65021"
+

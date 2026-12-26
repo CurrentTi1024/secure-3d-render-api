@@ -235,12 +235,14 @@ class ProducerTests(unittest.TestCase):
             "/api/v1/image/segment",
             data={"requestId": rid, "points": json.dumps(points)},
             files={"file": ("photo.png", image, "image/png")},
-            headers={"Authorization": "Bearer proxy-official-login"},
+            headers={"Authorization": "Bearer proxy-official-login", "Cookie": "_oauth2_proxy=synthetic-session"},
         )
         self.assertEqual(response.json()["code"], 0)
         self.store.data[PREFIX + "source.png"] = (b"media fixture", "image/png")
         self.store.data[PREFIX + "selection.json"] = (b"selection fixture", "application/json")
         body = dispatch("image", PREFIX + "result-image")
+        rejected = client.post("/api/v1/reconstruction/execute", json=body, headers={"Authorization": "Bearer proxy-official-login", "Cookie": "_oauth2_proxy=synthetic-session"})
+        self.assertNotEqual(rejected.json()["code"], 0)
         response = client.post("/api/v1/reconstruction/execute", json=body)
         self.assertEqual(response.json()["code"], 0, response.text)
         self.assertEqual(response.json()["data"]["state"], "accepted")

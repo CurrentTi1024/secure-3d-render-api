@@ -1,0 +1,92 @@
+# Local disposable integration fixture only. No company/production changes.
+services:
+  web:
+    ports: !reset []
+    environment:
+      WORKSHOP_AUTH_MODE: proxy
+  api:
+    image: workshop-api:oauth2-fixture
+    build:
+      context: .
+      dockerfile: tests/compose/oauth2/Dockerfile
+    environment:
+      WORKSHOP_OAUTH2_FIXTURE: "1"
+  dex:
+    image: ghcr.io/dexidp/dex@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86
+    volumes:
+      - ./tests/compose/oauth2/dex.yaml:/etc/dex/config.docker.yaml:ro
+    ports:
+      - "127.0.0.1:52981:5556"
+    networks: [edge]
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy@sha256:68336da945bdaff799262c8d14fb1d1aa9354df5e02b87e0955addc040344618
+    environment:
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_FIXTURE_COOKIE_SECRET:?Generate test env with init.py}
+      OAUTH2_PROXY_CLIENT_ID: workshop-local
+      OAUTH2_PROXY_CLIENT_SECRET: workshop-local-dev-client-secret
+    command:
+      - --http-address=0.0.0.0:4180
+      - --provider=oidc
+      - --oidc-issuer-url=http://127.0.0.1:52981/dex
+      - --skip-oidc-discovery=true
+      - --login-url=http://127.0.0.1:52981/dex/auth
+      - --redeem-url=http://dex:5556/dex/token
+      - --oidc-jwks-url=http://dex:5556/dex/keys
+      - --redirect-url=http://127.0.0.1:52980/oauth2/callback
+      - --email-domain=example.test
+      - --scope=openid email profile
+      - --cookie-secure=false
+      - --cookie-samesite=lax
+      - --pass-authorization-header=true
+      - --pass-basic-auth=false
+      - --pass-user-headers=false
+      - --skip-auth-strip-headers=true
+      - --skip-provider-button=true
+      - --api-route=^/api/
+      - --upstream-timeout=420s
+      - --upstream=http://web:8080/
+      - --upstream=http://image-fixture:8080/api/v1/image/segment
+      - --upstream=http://image-fixture:8080/api/v1/video/upload
+      - --upstream=http://image-fixture:8080/api/v1/video/segment
+      - --upstream=http://image-fixture:8080/api/v1/video/propagate
+      - --upstream=http://image-fixture:8080/api/v1/video/masks
+      - --upstream=http://image-fixture:8080/api/v1/video/close
+      - --upstream=http://api:8000/api/v1/access/context
+      - --upstream=http://api:8000/api/v1/job/create
+      - --upstream=http://api:8000/api/v1/job/text-create
+      - --upstream=http://api:8000/api/v1/job/list
+      - --upstream=http://api:8000/api/v1/job/detail
+      - --upstream=http://api:8000/api/v1/job/retry
+      - --upstream=http://api:8000/api/v1/job/preview
+      - --upstream=http://api:8000/api/v1/job/decide
+      - --upstream=http://api:8000/api/v1/asset/list
+      - --upstream=http://api:8000/api/v1/asset/detail
+      - --upstream=http://api:8000/api/v1/asset/import
+      - --upstream=http://api:8000/api/v1/asset/rename
+      - --upstream=http://api:8000/api/v1/asset/delete
+      - --upstream=http://api:8000/api/v1/asset/preview
+      - --upstream=http://api:8000/api/v1/editor/open
+      - --upstream=http://api:8000/api/v1/editor/frame
+      - --upstream=http://api:8000/api/v1/editor/save
+      - --upstream=http://api:8000/api/v1/editor/surface-cut-capability
+      - --upstream=http://api:8000/api/v1/editor/surface-cut-source
+      - --upstream=http://api:8000/api/v1/editor/surface-cut-preview
+      - --upstream=http://api:8000/api/v1/editor/surface-cut-apply
+      - --upstream=http://api:8000/api/v1/editor/surface-cut-cancel
+      - --upstream=http://api:8000/api/v1/library/upload
+      - --upstream=http://api:8000/api/v1/library/visibility
+      - --upstream=http://api:8000/api/v1/library/reference
+      - --upstream=http://api:8000/api/v1/config/query
+      - --upstream=http://api:8000/api/v1/config/upsert
+      - --upstream=http://api:8000/api/v1/config/delete
+      - --upstream=http://api:8000/api/v1/runtime/query
+      - --upstream=http://api:8000/api/v1/runtime/update
+    ports:
+      - "127.0.0.1:52980:4180"
+    networks: [edge]
+    depends_on:
+      dex: {condition: service_started}
+      api: {condition: service_healthy}
+      image-fixture: {condition: service_healthy}
+      web: {condition: service_started}
+

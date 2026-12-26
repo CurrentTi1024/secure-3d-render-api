@@ -234,10 +234,11 @@ def make_app(scope):
 
     def no_browser_credentials(request):
         is_a = scope == "image" and request.url.path in PUBLIC_A_ROUTES
-        return (is_a or "authorization" not in request.headers) and not any(
+        # OAuth2 Proxy forwards its signed-in session cookie and Authorization to A.
+        # A relies exclusively on its browser key; never store or forward these headers.
+        return (is_a or not any(h in request.headers for h in ("authorization", "cookie"))) and not any(
             h in request.headers
             for h in (
-                "cookie",
                 "proxy-authorization",
                 "x-workspace-id",
                 "x-expected-workspace-id",
