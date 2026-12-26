@@ -1,7 +1,6 @@
 """Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
 
 import asyncio
-import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 from uuid import UUID
@@ -17,8 +16,10 @@ from workshop_api.roster_sync import audit_official_admin_observation
 class OfficialClaims:
     nt: str
     is_admin: bool
-    team_ids: tuple[str, ...]
+    # Deprecated adapter arguments; ignored for authorization. The PG roster owns membership.
+    team_ids: tuple[str, ...] = ()
     default_team_id: str | None = None
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class Principal:
     workspaces: tuple[dict, ...]
     explicit_workspace: bool = False
     admin_grant_id: UUID | None = None
+    actor_name: str | None = None
 
     @property
     def owns_active_team(self) -> bool:
@@ -189,19 +191,15 @@ class OfficialIdentityAdapter:
             or not 1 <= len(claims.nt) <= 128
             or claims.nt != claims.nt.strip()
             or any(not c.isprintable() for c in claims.nt)
-            or not isinstance(claims.team_ids, tuple)
-            or len(claims.team_ids) > 1000
-            or not all(
-                isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", x)
-                for x in claims.team_ids
-            )
-            or len(set(claims.team_ids)) != len(claims.team_ids)
-            or (
-                claims.default_team_id is not None
-                and claims.default_team_id not in claims.team_ids
-            )
         ):
             raise HTTPException(401, "Verified identity is required.")
+
+        # Name is presentation-only, never a principal or authorization key.
+        actor_name = claims.name if isinstance(claims.name, str) else None
+        if actor_name is not None:
+            actor_name = actor_name.strip()
+            if not 1 <= len(actor_name) <= 256 or not actor_name.isprintable():
+                actor_name = None
 
         async with self.db.transaction() as session:
             effective_admin, admin_grant_id = await audit_official_admin_observation(
@@ -212,15 +210,13 @@ class OfficialIdentityAdapter:
                     await session.execute(
                         text("""
                 SELECT id, official_team_id, team_name,
-                       (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))) AS owns
+                       (:nt = ANY(member_nt)) AS owns
                 FROM workshop.team_workspaces
-                WHERE is_active AND (:admin OR
-                   (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))))
+                WHERE is_active AND (:admin OR :nt = ANY(member_nt))
                 ORDER BY team_name, id
             """),
                         {
                             "nt": claims.nt,
-                            "teams": list(claims.team_ids),
                             "admin": effective_admin,
                         },
                     )
@@ -235,11 +231,8 @@ class OfficialIdentityAdapter:
                 raise HTTPException(403, "Workspace selection is not permitted.")
         else:
             owned = [r for r in rows if r["owns"]]
-            row = next(
-                (r for r in owned if r["official_team_id"] == claims.default_team_id), None
-            )
-            if row is None and len(owned) == 1:
-                row = owned[0]
+            # No token-provided default can bypass the explicit multi-team selector.
+            row = owned[0] if len(owned) == 1 else None
             if expected_workspace is not None and (
                 row is None or row["id"] != expected_workspace
             ):
@@ -267,6 +260,7 @@ class OfficialIdentityAdapter:
             options,
             selected is not None,
             admin_grant_id,
+            actor_name,
         )
 
 

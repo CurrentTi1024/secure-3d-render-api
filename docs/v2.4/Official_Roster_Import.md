@@ -1,0 +1,50 @@
+# 官方身分與參賽名單匯入
+
+## 權限邊界
+
+- 官網 Token 由真實部署的 WORKSHOP_IDENTITY_FACTORY 驗證；只需要官方 NT 與已驗證 Admin 布林值，姓名為選填顯示資料。不可由使用者 Header、舊 PG Admin 紀錄、部門或 NT 字樣推論 Admin。
+- 官方 verifier 回傳 OfficialClaims(nt=..., is_admin=..., name=...)；舊 team_ids/default_team_id 參數只為相容呼叫端，完全忽略，不影響成員資格。
+- PG workshop.team_workspaces 中 is_active 且 member_nt 包含該 NT 的紀錄是唯一成員名單。只有一個已授權隊伍時自動進入；兩隊以上需明確選擇；零隊普通成員可取得空 context 但不得存取工作區。
+- 管理員可指定任一 active 工作區做授權管理/編輯，但只有自己實際加入的隊伍可報名；既有角色撤銷水位與交易內活躍名單再驗證不變。
+- POST /api/v1/access/context 新增 actorName（string 或 null），從已驗證官方姓名取值；不可用於權限判定。保留 actorNt 作為稽核及顯示 fallback。
+
+## 離線匯入：部署者執行一次
+
+由官方來源匯出經核准的複賽清單，不提供公開 HTTP 匯入接口，不需要從 Token 取得隊伍。以下為匿名範例；正式名單僅以受控檔案傳送，不提交於 Git。
+
+UTF-8 JSON，頂層為陣列，每隊一筆，所有欄位必填：
+
+```json
+[
+  {
+    "teamId": "TEAM001",
+    "teamName": "Example Team",
+    "revision": 1,
+    "memberNt": ["EXAMPLE001", "EXAMPLE002"],
+    "isActive": true
+  }
+]
+```
+
+- teamId：官方唯一穩定 ID，ASCII A-Z/a-z/0-9/_/-，1..128；保留 robot_library 不可用。
+- teamName：可列印名稱，trim 後 1..256。
+- revision：官方逐隊版本（非負 int64）。首次可 1，後續變更必須提高；同版同內容重放無改動、同版異動或較舊版整次拒絕。
+- memberNt：官方 NT 原文（可列印、1..128、不可前後空白），每隊最多 1000 個、隊內不可重複。多隊同 NT 合法。
+- isActive：必須明確 true/false。檔案未列出的隊伍保持不變；停用須另提供該隊新版本且 false。
+- 檔案上限 2 MiB、1..1000 隊；可加 --expect-count 75 驗證完整複賽名單筆數。空匯出、未知欄位、重複欄位/隊伍、非法 Unicode 或錯誤型別拒絕。
+
+部署 API 環境已配置 DATABASE_URL、PG CA（使用既有部署配置），先 dry-run：
+
+```shell
+python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75
+```
+
+確認輸出的 created/updated/replayed 筆數，再明確提交：
+
+```shell
+python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply
+```
+
+Dry-run 不修改 DB；apply 重新驗證資料，依 teamId 順序在同一交易內處理整份檔案。任一隊版本落後、衝突或 DB 錯誤，完整回滾。既有 workspace UUID/資產/Job 不重新建立、不刪除。成功後不需重啟 API，下一次驗證 Token 即使用新名單。
+
+注意：CLI 只是一個受控匯入入口，不自行驗證匯出檔來源；部署者必須先確認官方資料與相符版本。禁止把名單、Token 或角色欄位置入公開資料、Git 或瀏覽器。CLI 僅輸出統計，不列印 NT 名單。既有 WORKSHOP_ROSTER_FACTORY 方式仍可由官方整合層提供可信快照；不需要時直接使用離線檔案模式。

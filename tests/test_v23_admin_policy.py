@@ -69,10 +69,10 @@ class RosterDB:
         self.tick = datetime.now(timezone.utc)
         self.locked = []
         self.claims = {
-            "alice": OfficialClaims("alice", False, ("A",), "A"),
-            "admin": OfficialClaims("operator", True, ()),
+            "alice": OfficialClaims("alice", False, name="Alice"),
+            "admin": OfficialClaims("operator", True, name="Operator"),
             "dual": OfficialClaims("dual", True, ("A",), "A"),
-            "judge": OfficialClaims("judge", False, ()),
+            "judge": OfficialClaims("judge", False),
             "stale": OfficialClaims("stale", False, ("B",), "B"),
         }
 
@@ -129,10 +129,7 @@ class RosterDB:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = (
-                        values["nt"] in team["member_nt"]
-                        and team["official_team_id"] in values["teams"]
-                    )
+                    owns = values["nt"] in team["member_nt"]
                     if team["is_active"] and (owns or values["admin"]):
                         result.append({**team, "owns": owns})
                 return Result(result)
@@ -176,6 +173,9 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             unset = (await context("admin")).json()["data"]
             assert unset["activeWorkspaceId"] is None
             assert unset["actorNt"] == "operator" and unset["libraryAdmin"]
+            assert unset["actorName"] == "Operator"
+            alice = (await context("alice")).json()["data"]
+            assert alice["actorName"] == "Alice" and alice["activeWorkspaceId"] == str(db.a)
             assert unset["permissions"] == dict(
                 canRead=False, canEdit=False, canSubmitRegistration=False
             )
@@ -320,8 +320,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
 def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
     async def scenario():
         db = RosterDB()
-        db.teams[1]["member_nt"].append("alice")
-        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "A")
+        db.claims["alice"] = OfficialClaims("alice", False, ("B",), "B")
         adapter = OfficialIdentityAdapter(db, db.verify)
 
         def guarded(value, extra=None, target=None, token="alice"):
@@ -347,10 +346,16 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
             with pytest.raises(HTTPException) as exc:
                 await adapter.resolve(invalid_req)
             assert exc.value.status_code == code
-        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "B")
+        db.teams[1]["member_nt"].append("alice")
+        # Both teams are authoritative; token default must never auto-select one.
+        multi = await adapter.resolve(request("alice"))
+        assert multi.workspace_id is None and len(multi.workspaces) == 2
+        assert not multi.can_edit
+        assert (await adapter.resolve(request("alice", db.b))).workspace_id == db.b
         with pytest.raises(HTTPException) as exc:
             await adapter.resolve_fresh(req)
         assert exc.value.status_code == 409
+        db.teams[0]["member_nt"].remove("alice")
         assert (await adapter.resolve(request("alice"))).workspace_id == db.b
         explicit = await adapter.resolve(request("admin", db.b))
         assert explicit.explicit_workspace and explicit.can_edit

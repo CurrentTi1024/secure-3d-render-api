@@ -22,9 +22,11 @@ Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工�
 
 ### 1.2 HTTP、路径与身份
 公开所有 `POST /api/v1/{feature}/{function}`，请求参数在body；只有运维私网POST /api/v1/system/ready 不走浏览器授权，Render私网GET /health 已见第三份文档。API网关路由采用明确白名单而非/job/* or /api/v1/*，绝不暴露 generation provider B/D、Render、PG/MinIO、内部探针。HTTPS，same-origin / CSRF/私网边界按正式部署验收，不信任用户自报角色/队伍、任意转发header。
-公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、team IDs、isAdmin，与PG当前active roster双向交集；无默认且多队时返回 activeWorkspaceId:null，UI让用户选择。管理员必须显式选目标workspace才能跨队编辑；即使是真Admin，只有本人实际团队成员可submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
+公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、可选 actorName 与 isAdmin；认证服务不需要提供 team IDs 或默认队伍。以 NT 查询 PG 已匯入且 active 的官方名單，只有一隊時自動進入，多隊或普通成員零隊時返回 activeWorkspaceId:null（多隊選擇、零隊無權限）。管理员必须显式选目标workspace才能跨队编辑；即使是真Admin，只有本人实际团队成员可submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
 
 公開瀏覽器 C 與官網 Bearer 契約保持不變；私網 Image2CAD、Text2CAD、Render 的伺服器間 X-API-Key 認證見各自 API 文檔，不可由瀏覽器攜帶、配置或接收。唯一公開 A-only ImageCAD browser key 不屬於私網憑據，OAuth2 Proxy 登入後直接路由至 Image2CAD；見 Image2CAD 契約。官網 gate 與工作區授權不可被內部密鑰替代。
+
+前端 runtime authMode 預設 token（瀏覽器已有官方 Bearer）；公司 proxy 模式瀏覽器不設定 Authorization，OAuth2 Proxy 驗證 Cookie 後由可信 upstream 注入官方 Bearer 至 C 路由。API 的驗證要求仍為且僅為一個官方 Bearer，不接受瀏覽器自報角色或身分 Header。
 
 ### 1.3 数据、幂等、序列化
 JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有新 mutation 带 canonical UUIDv4（旧已保存幂等记录的normalized UUID回放先按现有receipt核对，不强制重新生成旧ID）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同资源范围已持久key/指纹回原结果（config/runtime/asset mutation是目标资源级最新receipt；不同资源相同UUID可以独立执行，但绝不能借用别的成功结果；creation ID实际按scope/actor/requestId确定，不假称全局UUID去重），跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
@@ -45,12 +47,12 @@ JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非�
 sequenceDiagram
  participant B as Browser
  participant A as Workshop API
- participant S as Official SSO/roster
+ participant S as Official SSO
  participant P as PostgreSQL
  participant M as MinIO
  participant R as Render private
  B->>A: POST access/context with Bearer
- A->>S: verified actor/team/admin
+ A->>S: verified NT/name/admin
  S-->>A: claims
  A->>P: active roster and role guard
  A-->>B: allowed workspace context
@@ -110,9 +112,9 @@ stateDiagram-v2
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
 ### 3.1 POST `/api/v1/access/context` — 获取当前权限及队伍
-请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool。WorkspaceOption{id,teamName,role:{canRead,canEdit,canSubmitRegistration}}。角色及selected workspace全部来自官网+当前roster，非浏览器设置。
+请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool。WorkspaceOption{id,teamName,role:{canRead,canEdit,canSubmitRegistration}}。角色来自已驗證官方身分；workspace成員關係僅來自PG已匯入名單，actorName為展示用且可為null。詳見 Official_Roster_Import.md。
 ```json
-{"code":0,"message":"Success","data":{"actorNt":"NT001","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false}}
+{"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false}}
 ```
 空权限无默认workspace时返回空active及全部false，不能在前端伪造默认Admin。401无/无效Token，403非法/越权workspace，503官方验证/PG不可用。
 
@@ -287,7 +289,7 @@ RuntimeItem = scope + revision + 上表非null完整字段；global mode字段�
 
 ## 5. 生产实施机制
 ### 5.1 身份与PG锁
-每次公开访问真实token官网校验；含long I/O的导入、库发布、资产detail/preview及editor save在返回/最终事务前fresh verify或事务内 roster/Admin observation guard。跨队管理员显式workspace，上游撤销/离队后禁止继续；所有configuration mutating Admin endpoint需要当前Admin观察状态最终recheck，不能仅信请求开始时的布尔值。Role观察数据只能减权限不增权限。所有Admin mutation、unlisted显式读（查询、详情、PNG最后回读）在实际事务中先检查当前admin observation FOR SHARE或等价锁、再资源锁；普通workspace读同事务检查active roster/claims交集，长I/O后fresh token同actor/workspace并在最终交易锁复验。当前adapter存在较慢的旧正向Admin响应比后来的负向响应晚到重新grant竞态：在IdP请求开始前从PG取统一时间watermark，观察按actor advisory lock核对最近已持久的验证开始时刻watermark；即使未见active grant，负观察也须留下有界否决watermark而非直接return；旧请求开始于已观测的较新验证之前且后到的正claim一律不给principal Admin（fail closed），不得重新打开grant。最小migration0007只在现有workspace_role_grants增加 `observed_at timestamptz NOT NULL DEFAULT clock_timestamp()`（历史以coalesce(revoked_at,granted_at)迁移，按nt/role/observed_at索引若实测查询需要），不添表；授权/撤销实际事件时间仍保留原 granted_at/revoked_at。IdP请求开始前从PG取得start timestamp，网络调用在DB事务外；完成后始终先拿actor advisory lock，读取最新observed_at与当前active。若start<=最新observed_at，则旧观察不改表，旧正claim本请求effective_admin=false，旧负claim本身false、不得取消后来已合法授权。新正且active更新observed_at，无active则新增实际grant；新负且active真实撤销并更新observed_at，无active已有撤销行更新最近否决watermark而非无限insert；从未有行则仅一条明确标记deny-observation、granted_at=revoked_at同一DB时刻的非active墓碑（不声称真实授予），后续更新watermark而不追加；新regrant保留旧否决记录，latest overall watermark仍防较早正claim恢复权限。审计函数返回effective_admin，Principal和可跨团队查询使用effective而不是raw isAdmin；实际当前own-team普通成员权限独立。统一事务guard在角色锁/业务锁顺序一致时校验当前Admin有效，downgrade停全写入并拒绝安全水位历史丢失。测试两个replica延迟true→后发false、后发true重授予→旧true到达、旧false→新true、从未Admin否决墓碑、parallel true、时间戳相等fail closed；合法新授权可正常恢复。此为本地观测竞态防护，不证明IdP返回线性一致；真实上游fresh/no stale缓存或官方单调role/revision需正式联调验收，无法保证时关闭Admin写入口。无正式认证环境时fail closed；实际 website resolver由同事交付，本机用隔离模拟负向权限测，明确标识未测真实SSO。
+每次公开访问真实token官网校验；含long I/O的导入、库发布、资产detail/preview及editor save在返回/最终事务前fresh verify或事务内 roster/Admin observation guard。跨队管理员显式workspace，上游撤销/离队后禁止继续；所有configuration mutating Admin endpoint需要当前Admin观察状态最终recheck，不能仅信请求开始时的布尔值。Role观察数据只能减权限不增权限。所有Admin mutation、unlisted显式读（查询、详情、PNG最后回读）在实际事务中先检查当前admin observation FOR SHARE或等价锁、再资源锁；普通workspace读同事务检查NT与active PG roster，长I/O后fresh token同actor/workspace并在最终交易锁复验。当前adapter存在较慢的旧正向Admin响应比后来的负向响应晚到重新grant竞态：在IdP请求开始前从PG取统一时间watermark，观察按actor advisory lock核对最近已持久的验证开始时刻watermark；即使未见active grant，负观察也须留下有界否决watermark而非直接return；旧请求开始于已观测的较新验证之前且后到的正claim一律不给principal Admin（fail closed），不得重新打开grant。最小migration0007只在现有workspace_role_grants增加 `observed_at timestamptz NOT NULL DEFAULT clock_timestamp()`（历史以coalesce(revoked_at,granted_at)迁移，按nt/role/observed_at索引若实测查询需要），不添表；授权/撤销实际事件时间仍保留原 granted_at/revoked_at。IdP请求开始前从PG取得start timestamp，网络调用在DB事务外；完成后始终先拿actor advisory lock，读取最新observed_at与当前active。若start<=最新observed_at，则旧观察不改表，旧正claim本请求effective_admin=false，旧负claim本身false、不得取消后来已合法授权。新正且active更新observed_at，无active则新增实际grant；新负且active真实撤销并更新observed_at，无active已有撤销行更新最近否决watermark而非无限insert；从未有行则仅一条明确标记deny-observation、granted_at=revoked_at同一DB时刻的非active墓碑（不声称真实授予），后续更新watermark而不追加；新regrant保留旧否决记录，latest overall watermark仍防较早正claim恢复权限。审计函数返回effective_admin，Principal和可跨团队查询使用effective而不是raw isAdmin；实际当前own-team普通成员权限独立。统一事务guard在角色锁/业务锁顺序一致时校验当前Admin有效，downgrade停全写入并拒绝安全水位历史丢失。测试两个replica延迟true→后发false、后发true重授予→旧true到达、旧false→新true、从未Admin否决墓碑、parallel true、时间戳相等fail closed；合法新授权可正常恢复。此为本地观测竞态防护，不证明IdP返回线性一致；真实上游fresh/no stale缓存或官方单调role/revision需正式联调验收，无法保证时关闭Admin写入口。无正式认证环境时fail closed；实际 website resolver由同事交付，本机用隔离模拟负向权限测，明确标识未测真实SSO。
 
 ### 5.2 配置、运行许可及幂等
 config group/key及display名称约束以PG advisory lock+唯一索引；普通用户不能读任意public group内管理员误填的秘密，采用字段白名单而不是浏览器隐藏。runtime更新只对合法组合、同事务global→targetscope，共享window并发限制；保持Text源切换独立、Image来源保留已有计数，不能为恢复未知任务强制释放名额。数据库现有9表与receipt字段足够，不引入不必要队列/分布式锁；具体历史idempotency仅最近mutation或持久创建/保存receipt，现有实现不是无限期所有变更重放。明确测试多Pod重复同key、同scope跨role、CAS conflict、lost ACK。

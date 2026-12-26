@@ -215,12 +215,11 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
         second = V23Database(dsn, allow_local_plaintext=True)
         actor = "guard-member"
         a_id, b_id = uuid4(), uuid4()
-        state = {"default": "A"}
 
         async def verify(token):
             if token == "guard-admin":
                 return OfficialClaims("guard-admin", True, (), None)
-            return OfficialClaims(actor, False, ("A", "B"), state["default"])
+            return OfficialClaims(actor, False, ("B",), "B", name="Guard member")
 
         def expected(ident, token="guard-member"):
             return Request({"type": "http", "headers": [
@@ -236,17 +235,23 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
                     await session.execute(
                         text("""INSERT INTO workshop.team_workspaces
                         (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:id,:team,:team,ARRAY[CAST(:nt AS text)],1)"""),
-                        {"id": ident, "team": team, "nt": actor},
+                        VALUES(:id,:team,:team,CAST(:members AS text[]),1)"""),
+                        {"id": ident, "team": team, "members": [actor] if team == "A" else []},
                     )
             original = expected(a_id)
             principal = await a.resolve(original)
             assert principal.workspace_id == a_id and not principal.explicit_workspace
-            state["default"] = "B"
+            assert principal.actor_name == "Guard member"
+            # An imported additional membership makes the old implicit selection stale.
+            async with second.transaction() as session:
+                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
+            assert (await a.resolve(request("guard-member"))).workspace_id is None
             for verify_again in (lambda: a.resolve_fresh(original), lambda: b.resolve(expected(a_id))):
                 with pytest.raises(HTTPException) as caught:
                     await verify_again()
                 assert caught.value.status_code == 409
+            async with first.transaction() as session:
+                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
             assert (await b.resolve(expected(b_id))).workspace_id == b_id
             with pytest.raises(HTTPException) as denied:
                 await b.resolve(expected(a_id, token="guard-admin"))

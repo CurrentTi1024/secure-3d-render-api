@@ -670,6 +670,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         return success(
             {
                 "actorNt": p.nt,
+                "actorName": p.actor_name,
                 "isAdmin": p.is_admin,
                 "workspaces": list(p.workspaces),
                 "activeWorkspaceId": str(p.workspace_id) if p.workspace_id else None,
