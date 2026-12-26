@@ -65,6 +65,10 @@ def verify(local):
     assert web["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
     assert not web["environment"]["WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS"]
     assert not web["environment"]["WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS"]
+    assert web["environment"]["WORKSHOP_USER_NT_HEADER"] == "X-User-NT"
+    assert web["environment"]["WORKSHOP_USER_NAME_HEADER"] == "X-User-Name"
+    assert web["environment"]["WORKSHOP_USER_ID_HEADER"] == "X-User-ID"
+    assert web["environment"]["WORKSHOP_USER_DEPARTMENT_HEADER"] == "X-User-Department"
     assert api["stop_grace_period"] in {"420s", "7m0s", "7m"}
     assert api["environment"]["RENDER_URL"] == "http://render:8921"
     assert api["environment"]["WORKSHOP_COMPOSE_LOCAL_STORAGE"] == str(int(local))
