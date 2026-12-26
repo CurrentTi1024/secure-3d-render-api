@@ -1,0 +1,242 @@
+/** Genuine OAuth2 Robot Library administration/pinning regression, disposable synthetic stack only. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const origin=process.env.WORKSHOP_OAUTH2_ORIGIN||"http://127.0.0.1:52980";
+const project=process.env.WORKSHOP_OAUTH2_PROJECT||"workshop-oauth2-fixture";
+assert(/^workshop-[a-z0-9_-]+$/.test(project),"Explicit isolated Compose project required");
+const apiContainer=project+"-api-1", dbContainer=project+"-postgres-1";
+const here=path.dirname(fileURLToPath(import.meta.url));
+const evidenceDir=path.resolve(here,"../../../.local/oauth2-evidence");
+mkdirSync(evidenceDir,{recursive:true});
+const feDir=process.env.WORKSHOP_E2E_FRONTEND;assert(feDir,"WORKSHOP_E2E_FRONTEND required");
+const req=createRequire(path.resolve(feDir,"package.json"));const {chromium}=req("playwright-core");
+const routes=readFileSync(path.join(feDir,"src/shared/public-api-routes.ts"),"utf8");
+const proxy=readFileSync(path.join(here,"compose.oauth2.yaml"),"utf8");
+for(const route of ["library/update","library/delete"]){assert(routes.includes('"'+route+'"'));assert(proxy.includes("http://api:8000/api/v1/"+route));}
+const uuid=(id)=>{assert(/^[0-9a-f-]{36}$/i.test(id));return id};
+function docker(args){return execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim()}
+function sql(query){return docker(["exec",dbContainer,"psql","-U","workshop","-d","workshop_local","-Atq","-v","ON_ERROR_STOP=1","-c",query])}
+function flags(){return JSON.parse(sql(`SELECT json_build_object(
+ 'team',(SELECT read_only FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team'),
+ 'global',(SELECT value_json->'readOnly' FROM workshop.common_configs WHERE config_group='workshop_policy' AND config_key='read_only')
+)::text`))}
+function setFlags(team,global){
+  assert(typeof team==="boolean"&&typeof global==="boolean");
+  sql(`BEGIN;
+UPDATE workshop.team_workspaces SET read_only=${team} WHERE official_team_id='local-fixture-team';
+UPDATE workshop.common_configs SET value_json='{"readOnly":${global}}'::jsonb WHERE config_group='workshop_policy' AND config_key='read_only';
+COMMIT;`);
+  assert.deepEqual(flags(),{team,global});
+}
+assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
+assert.equal(docker(["exec",apiContainer,"python","-c","import os; print(os.getenv('WORKSHOP_OAUTH2_FIXTURE'),os.getenv('WORKSHOP_FIXTURE_MODE'),os.getenv('WORKSHOP_COMPOSE_LOCAL_STORAGE'),os.getenv('WORKSHOP_ENV'))"]),"1 1 1 development");
+assert.equal(sql("SELECT current_database()"),"workshop_local");
+assert.equal(sql("SELECT count(*) FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
+assert.deepEqual(flags(),{team:false,global:false},"Requires writable synthetic baseline");
+let changed=false;
+function thaw(){if(changed){setFlags(false,false);changed=false;console.log("PASS disposable team/global flags restored")}}
+for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>{try{thaw()}finally{process.exit(signal==="SIGINT"?130:143)}});
+function stockSnapshot(id){return JSON.parse(sql(`SELECT json_build_object('revision',revision,'visible',visible,'deleted',deleted_at IS NOT NULL,'manifest',file_manifest,'modelKey',model_key,'vendorId',vendor_id,'categoryId',category_id,'referenceUrl',reference_url)::text FROM workshop.robot_library_assets WHERE id='${uuid(id)}'`))}
+function assemblyPins(id){return JSON.parse(sql(`SELECT assembly_dependencies::text FROM workshop.assets WHERE id='${uuid(id)}'`))}
+const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-proxy-server"]});
+async function login(email){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
+  const p=await ctx.newPage();
+  await p.goto(origin+"/",{waitUntil:"domcontentloaded"});
+  await p.locator('input[name="login"]').fill(email);
+  await p.locator('input[name="password"]').fill("workshop-test-password");
+  await p.locator('button[type="submit"]').click();
+  await p.waitForURL(u=>u.pathname==="/dex/approval"||(u.origin===origin&&u.pathname==="/"),{timeout:30000});
+  if(new URL(p.url()).pathname==="/dex/approval")await p.getByRole("button",{name:"Grant Access"}).click();
+  await p.waitForURL(u=>u.origin===origin&&u.pathname==="/",{timeout:30000});
+  assert((await ctx.cookies()).some(c=>c.name==="_oauth2_proxy"&&c.httpOnly));return {ctx,p};
+}
+async function response(ctx,route,data={},workspaceId){return ctx.request.post(origin+"/api/v1/"+route,{data,timeout:60000,headers:workspaceId?{"X-Workspace-Id":workspaceId}:undefined})}
+async function call(ctx,route,data={},workspaceId){const r=await response(ctx,route,data,workspaceId);assert.equal(r.status(),200,route);const j=await r.json();assert.equal(j.code,0,route+" "+JSON.stringify(j).slice(0,450));return j.data}
+async function deny(ctx,route,data,code,workspaceId){const r=await response(ctx,route,data,workspaceId);assert.equal(r.status(),200,route);assert.equal((await r.json()).code,code,route+" denied");}
+async function list(ctx,keyword,categoryId,vendorIds=[],includeUnlisted=false){return call(ctx,"asset/list",{scope:"library",keyword,page:1,pageSize:9,...(categoryId?{categoryId}:{}),vendorIds,includeUnlisted});}
+async function detail(ctx,id,includeUnlisted=false){return call(ctx,"asset/detail",{assetId:id,source:"library",includeUnlisted});}
+async function taxonomy(ctx,group,title,key){return call(ctx,"config/upsert",{group,displayName:title,key,value:{},active:true,requestId:randomUUID()})}
+const urdf=Buffer.from(`<robot name="oauth_fixture_arm">
+<link name="base"><visual><geometry><box size="0.3 0.3 0.3"/></geometry><material name="blue"><color rgba="0.2 0.45 0.85 1"/></material></visual></link>
+<link name="flange"><visual><origin xyz="0.28 0 0"/><geometry><box size="0.6 0.1 0.1"/></geometry><material name="orange"><color rgba="0.95 0.55 0.15 1"/></material></visual></link>
+<joint name="axis" type="revolute"><parent link="base"/><child link="flange"/><origin xyz="0 0 0.20"/><axis xyz="0 0 1"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint></robot>`);
+const sha=createHash("sha256").update(urdf).digest("hex");
+const card=(p,name)=>p.locator(".library-result-list li").filter({has:p.getByText(name,{exact:true})});
+async function searchCatalog(p,name,workspaceId){
+  await p.bringToFront();
+  await p.goto(origin+"/library?lang=zh-TW"+(workspaceId?"&teamId="+workspaceId:""),{waitUntil:"domcontentloaded"});
+  const search=p.locator(".stage-catalog-search");
+  await search.locator("input[type=search]").fill(name);
+  const done=p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().method()==="POST"&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
+  await search.locator("button[type=submit]").click();assert.equal((await done).status(),200);
+}
+async function waitImages(p,selector){await p.locator(selector).first().waitFor({timeout:30000});await p.waitForFunction(sel=>{const i=document.querySelector(sel);return i&&i.complete&&i.naturalWidth>0},selector,{timeout:30000})}
+async function openGroup(locator){await locator.waitFor({timeout:30000});if(!await locator.evaluate(e=>e.open))await locator.locator(":scope > summary").click();}
+async function editorItem(p,category,vendor,name){
+  const group=p.locator(".stage-source-category").filter({has:p.getByText(category,{exact:true})});
+  await openGroup(group);
+  const sub=group.locator(".stage-source-vendor").filter({has:p.getByText(vendor,{exact:true})});
+  await openGroup(sub);
+  const item=sub.getByRole("button",{name,exact:true});await item.waitFor({timeout:30000});
+  await item.scrollIntoViewIfNeeded();return item;
+}
+const suffix=String(Date.now()), originalName="OAuthLibraryOriginal-"+suffix, newName="OAuthLibraryUpdated-"+suffix, assemblyName="OAuthLibraryPin-"+suffix;
+try {
+  const admin=await login("local-fixture-admin@example.test"), member=await login("local-fixture-member@example.test");
+  const rawLeaks=[];member.p.on("response",r=>{const ct=(r.headers()["content-type"]||"").toLowerCase();if(r.url().includes("/api/")&&(ct.startsWith("model/")||ct.startsWith("application/octet-stream")||ct.startsWith("application/zip")))rawLeaks.push(r.url())});
+  const adminContext=await call(admin.ctx,"access/context"), memberContext=await call(member.ctx,"access/context");
+  assert(adminContext.isAdmin&&adminContext.libraryAdmin);assert(memberContext.permissions.canEdit&&!memberContext.isAdmin);
+  const memberSpace=memberContext.activeWorkspaceId;assert(memberSpace);
+  const oldVendor=await taxonomy(admin.ctx,"vendor","OAuth Vendor A "+suffix,"oauth-vendor-a-"+suffix);
+  const oldCategory=await taxonomy(admin.ctx,"category","OAuth Category A "+suffix,"oauth-category-a-"+suffix);
+  const newVendor=await taxonomy(admin.ctx,"vendor","OAuth Vendor B "+suffix,"oauth-vendor-b-"+suffix);
+  const newCategory=await taxonomy(admin.ctx,"category","OAuth Category B "+suffix,"oauth-category-b-"+suffix);
+  const referenceOld="https://example.test/robot/original-"+suffix, referenceNew="https://example.test/robot/updated-"+suffix;
+  const upload=await admin.ctx.request.post(origin+"/api/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name:originalName,vendorId:oldVendor.id,categoryId:oldCategory.id,referenceUrl:referenceOld,requestId:randomUUID(),mediaSha256:sha}});
+  assert.equal(upload.status(),200);const up=await upload.json();assert.equal(up.code,0,JSON.stringify(up).slice(0,500));const id=up.data.id;
+  let uploaded=await detail(admin.ctx,id,true);
+  if(!uploaded.visible)await call(admin.ctx,"library/visibility",{assetId:id,expectedRevision:uploaded.revision,requestId:randomUUID(),visible:true});
+  const published=await detail(member.ctx,id,false);assert.equal(published.name,originalName);
+  assert.deepEqual([...published.availableViews].sort(),["front","back","left","right","top","bottom","iso"].sort());
+  const before=stockSnapshot(id);assert.equal(before.manifest.model.sha256,sha);assert.equal(before.deleted,false);assert.equal(before.visible,true);
+  console.log("PASS actual Render validates and publishes a synthetic articulated URDF with seven views");
+
+  // Create a real assembly containing two instances of the published library model and pin native bytes.
+  const scene={schemaVersion:1,instances:[
+    {id:"robot-a",assetId:id,assetRevision:published.revision,name:originalName,positionMm:[0,0,0],rotationDeg:[0,0,0],joints:{axis:0}},
+    {id:"robot-b",assetId:id,assetRevision:published.revision,name:originalName,positionMm:[800,0,0],rotationDeg:[0,0,0],joints:{axis:0.35}}
+  ]};
+  const assembled=await call(member.ctx,"editor/save",{kind:"assembly",requestId:randomUUID(),name:assemblyName,scene});
+  const assemblyId=assembled.id;assert(assemblyId);
+  const pins=assemblyPins(assemblyId);assert(pins.length>=1);
+  const dependency=pins.find(x=>x.assetId===id);assert(dependency);assert.equal(dependency.sha256,sha);assert.notEqual(dependency.key,before.modelKey);assert.deepEqual([...dependency.instanceIds].sort(),["robot-a","robot-b"]);
+  console.log("PASS actual assembly save pins both instances and immutable native URDF bytes");
+
+  const editBody={assetId:id,expectedRevision:published.revision,requestId:randomUUID(),name:newName,vendorId:newVendor.id,categoryId:newCategory.id,referenceUrl:referenceNew};
+  await deny(member.ctx,"library/update",editBody,403);
+  await deny(member.ctx,"library/delete",{assetId:id,expectedRevision:published.revision,requestId:randomUUID()},403);
+  // Team-only readonly: admin shared library actions remain available, even in the explicitly selected frozen team.
+  changed=true;setFlags(true,false);
+  const teamAdmin=await call(admin.ctx,"access/context",{},memberSpace);
+  assert.equal(teamAdmin.readOnly,true);assert.equal(teamAdmin.permissions.canEdit,false);assert.equal(teamAdmin.libraryAdmin,true);
+  await searchCatalog(admin.p,originalName,memberSpace);
+  await admin.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
+  const original=card(admin.p,originalName);await original.waitFor({timeout:30000});
+  await original.getByTestId("library-edit").click();
+  const dialog=admin.p.getByTestId("library-edit-dialog");await dialog.waitFor({timeout:30000});
+  await dialog.getByTestId("library-edit-name").fill(newName);
+  const vendor=dialog.getByTestId("library-edit-vendor").getByRole("combobox");
+  await vendor.fill(newVendor.displayName);
+  await dialog.getByRole("option",{name:newVendor.displayName,exact:true}).waitFor({timeout:30000});
+  // Real keyboard selection through the asynchronous combobox.
+  await vendor.press("ArrowDown");await vendor.press("Enter");
+  assert.equal(await vendor.inputValue(),newVendor.displayName);
+  const category=dialog.getByTestId("library-edit-category").getByRole("combobox");
+  await category.fill(newCategory.displayName);
+  await dialog.getByRole("option",{name:newCategory.displayName,exact:true}).click();
+  assert.equal(await category.inputValue(),newCategory.displayName);
+  await dialog.getByTestId("library-edit-reference").fill(referenceNew);
+  await admin.p.screenshot({path:path.join(evidenceDir,"13-library-edit.png")});
+  const editResult=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/update")&&r.request().method()==="POST",{timeout:30000});
+  await dialog.getByTestId("library-edit-save").click();
+  const editedResponse=await editResult;assert.equal(editedResponse.request().headers().authorization,undefined);
+  const editedRequest=editedResponse.request().postDataJSON(),edited=await editedResponse.json();
+  assert.equal(edited.code,0,JSON.stringify(edited));assert.equal(edited.data.revision,published.revision+1);
+  assert.equal(editedRequest.expectedRevision,published.revision);assert.equal(editedRequest.vendorId,newVendor.id);assert.equal(editedRequest.categoryId,newCategory.id);assert.equal(editedRequest.referenceUrl,referenceNew);
+  await dialog.waitFor({state:"hidden",timeout:30000});
+  const revised=await detail(member.ctx,id);assert.equal(revised.name,newName);assert.equal(revised.vendorId,newVendor.id);assert.equal(revised.categoryId,newCategory.id);assert.equal(revised.referenceUrl,referenceNew);
+  const changedStock=stockSnapshot(id);assert.deepEqual(changedStock.manifest,before.manifest);assert.equal(changedStock.modelKey,before.modelKey);assert.equal(changedStock.deleted,false);assert.equal(changedStock.visible,true);
+  assert.deepEqual(assemblyPins(assemblyId),pins);assert.equal((await list(member.ctx,originalName)).items.length,0);
+  await deny(admin.ctx,"library/update",{...editBody,requestId:randomUUID()},409,memberSpace);
+  assert.deepEqual(await call(admin.ctx,"library/update",editedRequest,memberSpace),edited.data);
+  console.log("PASS signed admin browser edits name/vendor/category/reference in team readonly; revision/replay preserved and immutable source/pins unchanged");
+
+  // Thaw team to inspect normal member catalog, facets and editor tree.
+  setFlags(false,false);
+  const filtered=await list(member.ctx,newName,newCategory.id,[newVendor.id]);assert.equal(filtered.items.length,1);assert.equal(filtered.items[0].id,id);
+  assert(filtered.vendorFacets.some(x=>x.id===newVendor.id));assert(!filtered.vendorFacets.some(x=>x.id===oldVendor.id));
+  assert.equal((await list(member.ctx,newName,oldCategory.id,[oldVendor.id])).items.length,0);
+  await searchCatalog(member.p,newName);
+  let revisedCard=card(member.p,newName);await revisedCard.waitFor({timeout:30000});
+  assert.match(await revisedCard.innerText(),new RegExp(newVendor.displayName));
+  assert.match(await revisedCard.innerText(),new RegExp(newCategory.displayName));
+  assert.equal(await revisedCard.locator('a[href="'+referenceNew+'"]').count(),1);
+  assert.equal(await revisedCard.getByTestId("library-edit").count(),0);assert.equal(await revisedCard.getByTestId("library-delete").count(),0);
+  const categoryDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id,{timeout:30000});
+  await member.p.locator(".library-category-filter").getByRole("radio",{name:newCategory.displayName,exact:true}).click();
+  await categoryDone;
+  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  const vendorDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(newVendor.id),{timeout:30000});
+  await member.p.locator(".vendor-filter").getByRole("button",{name:newVendor.displayName,exact:true}).click();
+  await vendorDone;
+  await revisedCard.waitFor({timeout:30000});
+  assert.equal(await member.p.locator(".vendor-filter").getByRole("button",{name:newVendor.displayName,exact:true}).getAttribute("aria-pressed"),"true");
+  await member.p.screenshot({path:path.join(evidenceDir,"14-library-edited-filters.png")});
+  await member.p.goto(origin+"/editor/new?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  await editorItem(member.p,newCategory.displayName,newVendor.displayName,newName);
+  assert.equal(await member.p.locator(".stage-source-list").getByRole("button",{name:originalName,exact:true}).count(),0);
+  await member.p.screenshot({path:path.join(evidenceDir,"15-library-editor-taxonomy.png")});
+  console.log("PASS public catalog search, metadata/facets, browser category/vendor filters and editor tree use edited metadata");
+
+  // Global freeze explicitly blocks even signed admin shared mutations and hides their controls.
+  setFlags(false,true);
+  const globalAdmin=await call(admin.ctx,"access/context",{},memberSpace);assert.equal(globalAdmin.readOnly,true);assert.equal(globalAdmin.libraryAdmin,false);
+  await deny(admin.ctx,"library/update",{...editBody,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
+  await deny(admin.ctx,"library/delete",{assetId:id,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
+  await searchCatalog(admin.p,newName,memberSpace);const frozen=card(admin.p,newName);await frozen.waitFor({timeout:30000});
+  assert.equal(await frozen.getByTestId("library-edit").count(),0);assert.equal(await frozen.getByTestId("library-delete").count(),0);
+  await admin.p.screenshot({path:path.join(evidenceDir,"16-library-global-frozen.png")});
+  console.log("PASS global readonly hides and denies signed administrator edit/delete, unlike team readonly");
+
+  // Shared catalog deletion allowed under team readonly, including real confirm dialog.
+  setFlags(true,false);
+  await searchCatalog(admin.p,newName,memberSpace);const target=card(admin.p,newName);await target.waitFor({timeout:30000});
+  await target.getByTestId("library-delete").click();
+  const deletion=admin.p.getByTestId("library-delete-dialog");await deletion.waitFor({timeout:30000});
+  assert.match(await deletion.innerText(),new RegExp(newName));
+  await admin.p.screenshot({path:path.join(evidenceDir,"17-library-delete-confirm.png")});
+  const deleting=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/delete")&&r.request().method()==="POST",{timeout:30000});
+  await deletion.getByTestId("library-delete-confirm").click();
+  const deleteResponse=await deleting;assert.equal(deleteResponse.request().headers().authorization,undefined);
+  const deleteRequest=deleteResponse.request().postDataJSON(), deleted=await deleteResponse.json();assert.equal(deleted.code,0,JSON.stringify(deleted));assert.equal(deleted.data.deleted,true);assert.equal(deleted.data.revision,revised.revision+1);
+  await deletion.waitFor({state:"hidden",timeout:30000});
+  await target.waitFor({state:"hidden",timeout:30000});
+  const after=stockSnapshot(id);assert.equal(after.deleted,true);assert.deepEqual(after.manifest,before.manifest);assert.equal(after.modelKey,before.modelKey);
+  assert.deepEqual(await call(admin.ctx,"library/delete",deleteRequest,memberSpace),deleted.data);
+  assert.equal((await list(admin.ctx,newName,undefined,[],true)).items.length,0);
+  assert.equal((await list(member.ctx,newName)).items.length,0);
+  await deny(admin.ctx,"asset/detail",{assetId:id,source:"library",includeUnlisted:true},404,memberSpace);
+  await deny(member.ctx,"asset/detail",{assetId:id,source:"library"},404);
+  await deny(member.ctx,"asset/preview",{assetId:id,source:"library",expectedRevision:deleted.data.revision,view:"front"},404);
+  assert.deepEqual(assemblyPins(assemblyId),pins);
+  await admin.p.screenshot({path:path.join(evidenceDir,"18-library-deleted-catalog.png")});
+  console.log("PASS shared delete in team readonly: exact replay succeeds, soft-deleted item absent even in unlisted admin view, direct preview/detail denied; original and pinned manifests retained");
+
+  thaw();
+  assert((await call(member.ctx,"access/context")).permissions.canEdit);
+  assert((await call(admin.ctx,"access/context")).libraryAdmin);
+  // New editor cannot choose a deleted library source, but saved assembly can still open and render its historical pins.
+  await member.p.goto(origin+"/editor/new?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  // Source arrays are committed together after all three catalog requests; the pinned
+  // assembly row proves that the editor catalog is loaded before absence is checked.
+  await member.p.locator(".stage-source-list").getByRole("button",{name:"ASSEMBLY-"+assemblyName,exact:true}).waitFor({timeout:30000});
+  assert.equal(await member.p.locator(".stage-source-list").getByRole("button",{name:newName,exact:true}).count(),0);
+  const opened=await call(member.ctx,"editor/open",{assetId:assemblyId,source:"workspace"});
+  assert(opened.scene.instances.every(x=>x.pin?.assemblyId===assemblyId&&x.assetId===id));
+  await member.p.goto(origin+"/editor/assemblies/"+assemblyId+"?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  await waitImages(member.p,".stage-assembly-canvas img[data-frame-bitmap=composite]");
+  await member.p.screenshot({path:path.join(evidenceDir,"19-library-pinned-assembly.png")});
+  assert.deepEqual(assemblyPins(assemblyId),pins);
+  assert.deepEqual(rawLeaks,[],"Browser must not receive raw protected model bytes");
+  console.log("PASS deleted library removed from new assembly catalog; actual historical pinned assembly opens/renders after edit and delete with unchanged native dependency digest; no browser raw-model responses");
+} finally {
+  try{thaw()}finally{await browser.close()}
+}
+

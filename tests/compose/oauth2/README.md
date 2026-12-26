@@ -136,6 +136,21 @@ Actual official OAuth2 Proxy/Dex and Chromium ran with API `008e132`, frontend `
 
 Actual ignored screenshot evidence: `.local/oauth2-evidence/08-readonly-home.png`, `09-readonly-task-preview.png`, `10-readonly-model-preview.png`, `11-global-freeze-member.png`, `12-global-freeze-admin.png`. Do not run flag-mutating tests concurrently with broad writable E2E on the same disposable stack.
 
+## Verified Robot Library maintenance (2026-12-26)
+
+Actual signed OAuth2/Dex, Chromium, PostgreSQL, MinIO and Render were exercised against API runtime `129dc06` and frontend `4116102`. The guarded acceptance uses only synthetic local data and a small articulated URDF. Run serially on the prepared disposable fixture (not alongside a writable E2E test):
+
+```powershell
+$env:WORKSHOP_OAUTH2_PROJECT = 'workshop-oauth2-proof-20261226'
+node tests/compose/oauth2/library-admin.mjs
+```
+
+All eight phases passed: real URDF upload/publish with seven Render views; assembly save pinning both source instances; signed administrator metadata edit under team read-only (including keyboard-editable vendor/category and reference URL); catalog filters/facets/editor taxonomy reflecting the new metadata; global read-only suppressing and rejecting shared administrator mutations; signed administrator soft delete under team read-only with idempotent replay; automatic restoration of both test flags; and historical saved assembly opening/rendering from unchanged pinned native URDF bytes after deletion. Forged member writes, stale revision updates, deleted direct detail/preview requests and raw model browser responses were also checked.
+
+The OAuth gateway allows the two exact public C routes `/api/v1/library/update` and `/api/v1/library/delete`. Authorization remains server-side on each write. Frontend admin visibility uses one verified selected-workspace context to avoid the focus refresh race found by this real test.
+
+Ignored local evidence: `.local/oauth2-evidence/13-library-edit.png` through `19-library-pinned-assembly.png`. No real customer assets, identities or production infrastructure were touched.
+
 ## Official references
 
 - [OAuth2 Proxy v7.14 behavior](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/behaviour/)

@@ -78,6 +78,8 @@ services:
       - --upstream=http://api:8000/api/v1/library/upload
       - --upstream=http://api:8000/api/v1/library/visibility
       - --upstream=http://api:8000/api/v1/library/reference
+      - --upstream=http://api:8000/api/v1/library/update
+      - --upstream=http://api:8000/api/v1/library/delete
       - --upstream=http://api:8000/api/v1/config/query
       - --upstream=http://api:8000/api/v1/config/upsert
       - --upstream=http://api:8000/api/v1/config/delete
