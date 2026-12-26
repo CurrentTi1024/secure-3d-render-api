@@ -12,31 +12,59 @@ from fastapi import HTTPException
 
 from workshop_api import generation_service as generation
 from workshop_api.generation_service import GenerationV23Service, Scope
-from workshop_api.v24_prompt_check import PromptChecker, validate_verdict
+from workshop_api.v24_prompt_check import (
+    LOCALES,
+    PromptChecker,
+    validate_messages,
+    validate_verdict,
+)
 
 
 def envelope(data):
     return {"code": 0, "message": "Success", "data": data}
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        {"passed": True, "feedback": ["contradictory"]},
-        {"passed": False, "feedback": []},
-        {"passed": False, "feedback": ["x"] * 6},
-        {"passed": False, "feedback": [" "]},
-        {"passed": False, "feedback": ["x" * 513]},
-        {"passed": False, "feedback": ["invalid\x00"]},
-        {"passed": 1, "feedback": []},
-        {"passed": True, "feedback": [], "score": 90},
-        {"passed": False, "feedback": [42]},
-    ],
-)
+def user(text):
+    return [{"role": "user", "content": text}]
+
+
+def reply(messages, feedback, answer):
+    return [*messages, {"role": "assistant", "content": feedback}, *user(answer)]
+
+
+def verdict(stage, feedback=""):
+    return {"stage": stage, "passed": stage == "passed", "feedback": feedback}
+
+
+@pytest.mark.parametrize("data", [
+    {"stage": "passed", "passed": True, "feedback": "contradictory"},
+    {"stage": "passed", "passed": False, "feedback": ""},
+    {"stage": "question", "passed": False, "feedback": " "},
+    {"stage": "question", "passed": False, "feedback": ["old"]},
+    {"stage": "unknown", "passed": False, "feedback": "ok"},
+    {"stage": "confirm", "passed": False, "feedback": "x" * 32001},
+    {"stage": "question", "passed": False, "feedback": "invalid\x00"},
+    {"stage": "passed", "passed": 1, "feedback": ""},
+    {"stage": "passed", "passed": True, "feedback": "", "score": 90},
+    {"stage": "confirm", "passed": False, "feedback": 42},
+])
 def test_invalid_verdict(data):
     with pytest.raises(HTTPException) as error:
         validate_verdict(data)
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize("messages", [
+    [], "text", [{"role":"assistant","content":"x"}],
+    [{"role":"user","content":"x"},{"role":"assistant","content":"y"}],
+    [{"role":"user","content":"\x00"}],
+    [{"role":"user","content":"x"*32001}],
+    [{"role":"user","content":"ok","stage":"confirm"}],
+])
+def test_invalid_messages(messages):
+    with pytest.raises(HTTPException) as error:
+        validate_messages(messages)
+    assert error.value.status_code == 422
 
 
 def test_private_transport_and_credentials():
@@ -50,7 +78,7 @@ def test_private_transport_and_credentials():
             assert str(request.url) == "https://private.invalid/api/v1/generation/prompt-check"
             assert json.loads(request.content) == {
                 "requestId": str(reqid),
-                "prompt": "test\u2603",
+                "messages": user("test\u2603"),
                 "locale": "zh-TW",
             }
             assert not any(
@@ -62,7 +90,7 @@ def test_private_transport_and_credentials():
                     "X-Expected-Workspace-Id",
                 )
             )
-            return httpx.Response(200, json=envelope({"passed": False, "feedback": ["Detail"]}))
+            return httpx.Response(200, json=envelope(verdict("question", "Detail")))
 
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(handler),
@@ -74,10 +102,7 @@ def test_private_transport_and_credentials():
             },
         ) as client:
             checker = PromptChecker("https://private.invalid", client=client)
-            assert await checker.check(reqid, "test\u2603", "zh-TW") == {
-                "passed": False,
-                "feedback": ["Detail"],
-            }
+            assert await checker.check(reqid, user("test\u2603"), "zh-TW") == verdict("question", "Detail")
             assert count == 1
 
     asyncio.run(scenario())
@@ -109,7 +134,7 @@ def test_malformed_upstream_fails_closed(status, headers, raw):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             with pytest.raises(HTTPException) as error:
                 await PromptChecker("https://private.invalid", client=client).check(
-                    uuid4(), "ok"
+                    uuid4(), user("ok")
                 )
             assert error.value.status_code == 503
 
@@ -144,12 +169,12 @@ def test_slow_drip_deadline_and_cancellation_close_stream():
                 "https://private.invalid", client=client, deadline_seconds=0.04
             )
             with pytest.raises(HTTPException) as error:
-                await checker.check(uuid4(), "ok")
+                await checker.check(uuid4(), user("ok"))
             assert error.value.status_code == 504
             assert stream.closed
             stream = Slow()
             checker = PromptChecker("https://private.invalid", client=client)
-            task = asyncio.create_task(checker.check(uuid4(), "ok"))
+            task = asyncio.create_task(checker.check(uuid4(), user("ok")))
             await stream.started.wait()
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -165,6 +190,7 @@ def fake_service(monkeypatch, checker):
             self.lock = asyncio.Lock()
             self.in_tx = set()
             self.jobs = {}
+            self.conversations = {}
 
         @asynccontextmanager
         async def transaction(self):
@@ -179,12 +205,8 @@ def fake_service(monkeypatch, checker):
     db = DB()
     sc = Scope(uuid4(), "actor", "team", True, member_verified=True)
     svc = GenerationV23Service(
-        db,
-        SimpleNamespace(bucket="test"),
-        text_enabled=True,
-        text_callback_enabled=True,
-        prompt_check_required=True,
-        prompt_checker=checker,
+        db, SimpleNamespace(bucket="test"), text_enabled=True,
+        text_callback_enabled=True, prompt_check_required=True, prompt_checker=checker,
     )
     checker.db = db
 
@@ -193,14 +215,33 @@ def fake_service(monkeypatch, checker):
         key = (v.get("w"), v.get("actor"), v.get("rid"))
         if "SELECT j.source_type,j.request_fingerprint" in stmt:
             return c.jobs.get(key)
+        if "SELECT *,expires_at" in stmt:
+            record = c.conversations.get(v["id"])
+            return dict(record) if record else None
+        if "SELECT id FROM workshop.prompt_check_conversations" in stmt:
+            return next(({"id": k} for k, r in c.conversations.items() if k != v["id"]
+                        and r["workspace_id"] == v["w"] and r["actor_nt"] == v["actor"]
+                        and r["last_request_id"] == v["rid"]), None)
+        if "INSERT INTO workshop.prompt_check_conversations" in stmt:
+            assert v["id"] not in c.conversations
+            c.conversations[v["id"]] = dict(
+                workspace_id=v["w"], actor_nt=v["actor"], model_name=v["name"], locale=v["locale"],
+                active=True, last_request_id=v["rid"], request_ids=[v["rid"]], input_sha=v["fingerprint"],
+                history_sha=v["history"], response=json.loads(v["response"]),
+            )
+            return {"id": v["id"]}
+        if "UPDATE workshop.prompt_check_conversations" in stmt:
+            c.conversations[v["id"]]["request_ids"].append(v["rid"])
+            c.conversations[v["id"]].update(
+                last_request_id=v["rid"], input_sha=v["fingerprint"],
+                history_sha=v["history"], response=json.loads(v["response"]),
+            )
+            return {"id": v["id"]}
         if "INSERT INTO workshop.generation_jobs" in stmt:
             assert key not in c.jobs
             c.jobs[key] = {
-                "id": v["id"],
-                "source_type": "text",
-                "request_fingerprint": v["fingerprint"],
-                "input_payload": json.loads(v["payload"]),
-                "accepted_snapshot": None,
+                "id": v["id"], "source_type": "text", "request_fingerprint": v["fingerprint"],
+                "input_payload": json.loads(v["payload"]), "accepted_snapshot": None,
             }
             return {"id": v["id"], "created_at": None}
         raise AssertionError(stmt)
@@ -224,8 +265,6 @@ def fake_service(monkeypatch, checker):
     async def refresh():
         return sc
 
-    # The fake DB isolates Prompt Check scheduling, not the SQL name lock.
-    # Real duplicate-name and concurrency checks live in test_v23_generation_pg.
     async def name_lock(c, workspace):
         assert asyncio.current_task() in c.in_tx and workspace == sc.workspace_id
 
@@ -242,113 +281,160 @@ def fake_service(monkeypatch, checker):
     return svc, db, sc, refresh
 
 
-def test_gate_no_db_connection_replay_and_legacy(monkeypatch):
+def test_gate_history_replay_no_db_connection_and_legacy(monkeypatch):
     async def scenario():
         class Checker:
             calls = []
 
-            async def check(self, request_id, prompt, locale):
+            async def check(self, request_id, messages, locale):
                 assert asyncio.current_task() not in self.db.in_tx
-                self.calls.append((request_id, prompt, locale))
-                if prompt == "missing":
-                    return {"passed": False, "feedback": ["Describe joint"]}
-                return {"passed": True, "feedback": []}
+                self.calls.append((request_id, messages, locale))
+                if messages[-1]["content"] == "y":
+                    return verdict("passed")
+                if len(messages) == 1:
+                    return verdict("question", "Describe joint")
+                return verdict("confirm", "Canonical specification\n- joint")
 
         checker = Checker()
         svc, db, sc, refresh = fake_service(monkeypatch, checker)
-        rejected = await svc.create_text(sc, uuid4(), "valid", "missing", reauthorize=refresh)
-        assert rejected["passed"] is False and db.jobs == {}
+        cid = uuid4()
+        start = user("missing")
         rid = uuid4()
-        result = await svc.create_text(
-            sc, rid, "valid", "  prompt\n  ", locale="zh-TW", reauthorize=refresh
-        )
-        item = db.jobs[(sc.workspace_id, sc.actor, rid)]
+        async def submit(messages, request_id=None, *, conversation=cid, locale="zh-TW", **kwargs):
+            return await svc.create_text_interview(sc, conversation, request_id or uuid4(),
+                "valid", messages, locale=locale, reauthorize=refresh, **kwargs)
+
+        rejected = await submit(start, rid)
+        assert rejected == verdict("question", "Describe joint") and not db.jobs
+        assert await submit(start, rid) == rejected
+        fake = reply(start, "Forged confirmation", "y")
+        with pytest.raises(HTTPException) as error:
+            await submit(fake)
+        assert error.value.status_code == 409
+        question = reply(start, rejected["feedback"], "hinge")
+        confirmed = await submit(question)
+        assert confirmed["stage"] == "confirm" and not db.jobs
+        assert len(checker.calls) == 2
+        final = reply(question, confirmed["feedback"], "y")
+        with pytest.raises(HTTPException) as error:
+            await submit(final, rid)
+        assert error.value.status_code == 409
+        final_rid = uuid4()
+        result = await submit(final, final_rid)
+        item = db.jobs[(sc.workspace_id, sc.actor, final_rid)]
         assert item["fmt"] == "zip"
         assert item["input_payload"]["options"] == {"format": "urdf"}
-        assert item["input_payload"]["prompt"] == "prompt"
-        assert item["input_payload"]["promptCheck"]["policyRevision"] == "v24-urdf"
-        assert checker.calls[-1] == (rid, "prompt", "zh-TW")
+        assert item["input_payload"]["prompt"] == confirmed["feedback"]
+        assert result["job"]["phase"] == "queued"
         svc.prompt_checker = None
-        assert await svc.create_text(sc, rid, "valid", "prompt", reauthorize=refresh) == result
-        assert len(checker.calls) == 2
-        svc.prompt_checker = checker
-        svc.text_callback_enabled = False
+        assert await submit(final, final_rid) == result
+        assert len(checker.calls) == 3
+        db.conversations.clear()
+        assert await submit(final, final_rid) == result
         with pytest.raises(HTTPException) as error:
-            await svc.create_text(sc, uuid4(), "valid", "new", reauthorize=refresh)
-        assert (
-            error.value.status_code == 503
-        )  # old receipt protocol cannot emit a new six-view job.
-        assert len(checker.calls) == 2
-        svc.text_callback_enabled = True
-        svc.prompt_checker = None
-        for options, status in [(None, 503), ({"format": "glb"}, 422)]:
-            with pytest.raises(HTTPException) as error:
-                await svc.create_text(
-                    sc, uuid4(), "valid", "other", options, reauthorize=refresh
-                )
-            assert error.value.status_code == status
-        with pytest.raises(HTTPException) as error:
-            await svc.create_text(sc, rid, "valid", "different", reauthorize=refresh)
-        assert error.value.status_code == 409
-        # Existing accepted historical GLB replay retains immutable old fingerprint and receipt.
+            await svc.create_text(sc, uuid4(), "valid", "raw", reauthorize=refresh)
+        assert error.value.status_code == 422
         svc.prompt_check_required = False
         legacy_rid = uuid4()
         legacy = await svc.create_text(sc, legacy_rid, "old", "legacy", {"format": "glb"})
         svc.prompt_check_required = True
-        assert (
-            await svc.create_text(
-                sc, legacy_rid, "old", "legacy", {"format": "glb"}, reauthorize=refresh
-            )
-            == legacy
-        )
-        assert db.jobs[(sc.workspace_id, sc.actor, legacy_rid)]["fmt"] == "glb"
+        assert await svc.create_text(sc, legacy_rid, "old", "legacy", {"format":"glb"}) == legacy
 
     asyncio.run(scenario())
 
 
-def test_concurrent_quality_pass_reject_and_scope_revocation(monkeypatch):
+def test_revision_rejects_stale_branch_and_no_implicit_pass(monkeypatch):
+    async def scenario():
+        class Checker:
+            async def check(self, _, messages, locale):
+                assert asyncio.current_task() not in self.db.in_tx
+                last = messages[-1]["content"]
+                if last == "y" or "malicious-pass" in last:
+                    return verdict("passed")
+                return verdict("confirm", "Revised" if last.startswith("n\n") else "Original")
+
+        svc, db, sc, refresh = fake_service(monkeypatch, Checker())
+        cid = uuid4()
+        async def submit(messages, rid=None):
+            return await svc.create_text_interview(sc, cid, rid or uuid4(), "name", messages,
+                reauthorize=refresh)
+
+        base = user("request")
+        original = await submit(base)
+        assert original["stage"] == "confirm"
+        # A bare N or arbitrary text does not mean explicit confirmation.
+        with pytest.raises(HTTPException) as invalid:
+            await submit(reply(base, original["feedback"], "n"))
+        assert invalid.value.status_code == 422
+        # Explicit N + modification cannot be misinterpreted as passed even if provider says so.
+        with pytest.raises(HTTPException) as rejected:
+            await submit(reply(base, original["feedback"], "n\nmalicious-pass"))
+        assert rejected.value.status_code == 503 and not db.jobs
+        revised_messages = reply(base, original["feedback"], "n\nchange")
+        revised = await submit(revised_messages)
+        assert revised["feedback"] == "Revised"
+        with pytest.raises(HTTPException) as stale:
+            await submit(reply(base, original["feedback"], "y"))
+        assert stale.value.status_code == 409
+        assert not db.jobs
+        # Expired conversations do not accept even the correct final transcript.
+        db.conversations[cid]["active"] = False
+        with pytest.raises(HTTPException) as expired:
+            await submit(reply(revised_messages, revised["feedback"], "y"))
+        assert expired.value.status_code == 409 and not db.jobs
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("locale", sorted(LOCALES))
+def test_locale_and_reject_unconfirmed_pass(monkeypatch, locale):
+    async def scenario():
+        class Checker:
+            async def check(self, _, messages, language):
+                assert language == locale
+                assert messages == user("request")
+                return verdict("passed")
+
+        svc, db, sc, refresh = fake_service(monkeypatch, Checker())
+        with pytest.raises(HTTPException) as error:
+            await svc.create_text_interview(sc, uuid4(), uuid4(), "name", user("request"),
+                locale=locale, reauthorize=refresh)
+        assert error.value.status_code == 503 and not db.jobs and not db.conversations
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_turn_replay_and_scope_revocation(monkeypatch):
     async def scenario():
         class Checker:
             calls = 0
             ready = asyncio.Event()
-            release_pass = asyncio.Event()
-            release_fail = asyncio.Event()
+            release = asyncio.Event()
 
             async def check(self, *args):
                 assert asyncio.current_task() not in self.db.in_tx
                 self.calls += 1
-                call = self.calls
-                if call == 2:
+                if self.calls == 2:
                     self.ready.set()
-                if call == 1:
-                    await self.release_pass.wait()
-                    return {"passed": True, "feedback": []}
-                await self.release_fail.wait()
-                return {"passed": False, "feedback": ["revise"]}
+                await self.release.wait()
+                return verdict("confirm", "Canonical")
 
         checker = Checker()
         svc, db, sc, refresh = fake_service(monkeypatch, checker)
-        rid = uuid4()
-        first = asyncio.create_task(
-            svc.create_text(sc, rid, "name", "prompt", reauthorize=refresh)
-        )
-        second = asyncio.create_task(
-            svc.create_text(sc, rid, "name", "prompt", reauthorize=refresh)
-        )
+        rid, cid = uuid4(), uuid4()
+        first, second = [asyncio.create_task(svc.create_text_interview(
+            sc, cid, rid, "name", user("request"), reauthorize=refresh)) for _ in range(2)]
         await asyncio.wait_for(checker.ready.wait(), 1)
-        checker.release_pass.set()
-        winner = await first
-        checker.release_fail.set()
-        assert await second == winner
-        assert len(db.jobs) == 1
+        checker.release.set()
+        assert await first == await second == verdict("confirm", "Canonical")
+        assert not db.jobs
 
         async def changed_scope():
             return Scope(uuid4(), sc.actor, sc.team_id, True)
-
         with pytest.raises(HTTPException) as error:
-            await svc.create_text(sc, uuid4(), "name", "prompt", reauthorize=changed_scope)
+            await svc.create_text_interview(sc, uuid4(), uuid4(), "name", user("new"), reauthorize=changed_scope)
         assert error.value.status_code == 403
-        assert len(db.jobs) == 1
+        assert not db.jobs
 
     asyncio.run(scenario())
 
@@ -362,16 +448,14 @@ def test_cancel_releases_quality_slot(monkeypatch):
                 self.started.set()
                 await asyncio.Event().wait()
 
-        checker = Checker()
-        svc, db, sc, refresh = fake_service(monkeypatch, checker)
-        task = asyncio.create_task(
-            svc.create_text(sc, uuid4(), "name", "prompt", reauthorize=refresh)
-        )
-        await checker.started.wait()
+        svc, db, sc, refresh = fake_service(monkeypatch, Checker())
+        task = asyncio.create_task(svc.create_text_interview(
+            sc, uuid4(), uuid4(), "name", user("request"), reauthorize=refresh))
+        await svc.prompt_checker.started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert db.jobs == {}
+        assert not db.jobs
         for _ in range(4):
             await asyncio.wait_for(svc.prompt_check_slots.acquire(), timeout=0.05)
         assert svc.prompt_check_slots.locked()

@@ -426,41 +426,51 @@ def make_app(scope):
             body = await request.json()
             if (
                 not isinstance(body, dict)
-                or set(body) not in ({"requestId", "prompt"}, {"requestId", "prompt", "locale"})
+                or set(body) not in ({"requestId", "messages"}, {"requestId", "messages", "locale"})
                 or not no_browser_credentials(request)
                 or not uuid_ok(body.get("requestId"))
-                or not isinstance(body.get("prompt"), str)
-                or not 1 <= len(body["prompt"]) <= 32000
             ):
                 return failure(422, "Invalid synthetic fixture prompt")
-            if body["prompt"] == "Checker unavailable":
+            from workshop_api.v24_prompt_check import validate_messages
+            try:
+                messages = validate_messages(body["messages"])
+            except Exception:
+                return failure(422, "Invalid synthetic fixture history")
+            prompt, latest = messages[0]["content"], messages[-1]["content"]
+            first = len(messages) == 1
+            if first and prompt == "Checker unavailable":
                 return JSONResponse(
                     failure(503, "Synthetic checker unavailable."), status_code=503
                 )
-            if body["prompt"].startswith("Slow295 "):
+            if first and prompt.startswith("Slow295 "):
                 await asyncio.sleep(295)
-            elif body["prompt"].startswith("Slow310 "):
+            elif first and prompt.startswith("Slow310 "):
                 await asyncio.sleep(310)
-            elif body["prompt"].startswith("Slow60 "):
+            elif first and prompt.startswith("Slow60 "):
                 await asyncio.sleep(60)
-            elif body["prompt"].startswith("Slow80 "):
+            elif first and prompt.startswith("Slow80 "):
                 await asyncio.sleep(80)
-            elif body["prompt"].startswith("Slow"):
+            elif first and prompt.startswith("Slow"):
                 await asyncio.sleep(10)
             else:
                 await asyncio.sleep(1.5)
-            passed = (
-                not body["prompt"].startswith(("Needs", "Slow"))
-                and len(body["prompt"].strip()) >= 12
-            )
-            return success(
-                {
-                    "passed": passed,
-                    "feedback": []
-                    if passed
-                    else ["Describe the intended joint and dimensions."],
-                }
-            )
+            marker = chr(96) * 3
+            question = "### Describe the intended joint and dimensions.\n\n" + marker + "single\nA. Revolute joint\nB. Prismatic joint\n" + marker
+            if not first and latest == "y":
+                stage, feedback = "passed", ""
+            elif first and (prompt.startswith(("Needs", "Slow")) or len(prompt.strip()) < 12):
+                stage, feedback = "question", question
+            elif prompt.startswith("Needs multi") and len(messages) == 3:
+                stage, feedback = "question", "### Select requirements.\n\n" + marker + "multi\nA. Flexible surface\nB. Adjustable opening\n" + marker
+            elif prompt.startswith("Needs multi") and len(messages) == 5:
+                stage, feedback = "question", "### Describe flange dimensions."
+            else:
+                stage = "confirm"
+                feedback = "\n".join(
+                    msg["content"].removeprefix("n\n")
+                    for msg in messages if msg["role"] == "user"
+                )
+            return success({"stage": stage, "passed": stage == "passed", "feedback": feedback})
 
         app.post("/api/v1/generation/execute")(execute)
         return app

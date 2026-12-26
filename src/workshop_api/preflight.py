@@ -71,7 +71,7 @@ async def legacy_inventory(db):
             raise RuntimeError("Historical inventory guard is incompatible.")
         domains = {
             table: await c.scalar(text(f"SELECT count(*) FROM workshop.{table}"))
-            for table in sorted(V23_SCHEMA_TABLES - {"surface_cut_intents"})
+            for table in sorted(V23_SCHEMA_TABLES - {"surface_cut_intents", "prompt_check_conversations"})
         }
         return {
             "migrationHeads": version,
@@ -182,7 +182,7 @@ def _validate_report(report, current, *, strict_target):
         or type(recorded["legacyPhaseOneRuntimeBootstrapOnly"]) is not bool
         or not _valid_count_map(recorded["legacyPhaseOneCounts"], PHASE_ONE_TABLES)
         or not _valid_count_map(
-            recorded["normalizedCounts"], V23_SCHEMA_TABLES - {"surface_cut_intents"}
+            recorded["normalizedCounts"], V23_SCHEMA_TABLES - {"surface_cut_intents", "prompt_check_conversations"}
         )
     ):
         raise ValueError("Invalid evidence counts.")

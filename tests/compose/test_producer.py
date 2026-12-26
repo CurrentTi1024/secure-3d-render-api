@@ -265,18 +265,20 @@ class ProducerTests(unittest.TestCase):
         client = self.setup_app("text")
         rid = str(uuid4())
         rejected = client.post(
-            "/api/v1/generation/prompt-check", json={"requestId": rid, "prompt": "Needs detail"}
-        )
-        self.assertEqual(rejected.json()["data"]["passed"], False)
-        passed = client.post(
             "/api/v1/generation/prompt-check",
-            json={
-                "requestId": rid,
-                "prompt": "Gripper with one actuated hinge",
-                "locale": "zh-TW",
-            },
+            json={"requestId": rid, "messages": [{"role":"user","content":"Needs detail"}]},
         )
-        self.assertEqual(passed.json()["data"], {"passed": True, "feedback": []})
+        self.assertEqual(rejected.json()["data"]["stage"], "question")
+        messages = [{"role": "user", "content": "Gripper with one actuated hinge"}]
+        confirmed = client.post("/api/v1/generation/prompt-check", json={
+            "requestId": str(uuid4()), "messages": messages, "locale": "zh-TW",
+        }).json()["data"]
+        self.assertEqual(confirmed["stage"], "confirm")
+        messages += [{"role": "assistant", "content": confirmed["feedback"]}, {"role":"user","content":"y"}]
+        passed = client.post("/api/v1/generation/prompt-check", json={
+            "requestId": str(uuid4()), "messages": messages, "locale": "zh-TW",
+        })
+        self.assertEqual(passed.json()["data"], {"stage":"passed", "passed": True, "feedback": ""})
         body = dispatch("text", PREFIX + "result-text")
         result = client.post("/api/v1/generation/execute", json=body)
         self.assertEqual(result.json()["code"], 0, result.text)

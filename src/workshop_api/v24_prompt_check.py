@@ -52,30 +52,51 @@ def configured_prompt_check_deadline():
     return int(raw)
 
 
+MAX_HISTORY = 32000
+MAX_TURNS = 129
+
+
+def valid_content(content):
+    return (
+        isinstance(content, str)
+        and bool(content.strip())
+        and len(content) <= MAX_HISTORY
+        and not any(
+            (ord(ch) < 32 and ch not in "\t\n\r")
+            or ord(ch) == 127
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            for ch in content
+        )
+    )
+
+
+def validate_messages(messages):
+    if (
+        not isinstance(messages, list)
+        or not 1 <= len(messages) <= MAX_TURNS
+        or len(messages) % 2 != 1
+        or any(
+            not isinstance(item, dict)
+            or set(item) != {"role", "content"}
+            or item["role"] != ("user" if i % 2 == 0 else "assistant")
+            or not valid_content(item["content"])
+            for i, item in enumerate(messages)
+        )
+        or sum(len(item["content"]) for item in messages) > MAX_HISTORY
+    ):
+        raise HTTPException(422, "Invalid conversation history or history limit exceeded.")
+    return messages
+
+
 def validate_verdict(data):
     if (
         not isinstance(data, dict)
-        or set(data) != {"passed", "feedback"}
+        or set(data) != {"stage", "passed", "feedback"}
         or type(data["passed"]) is not bool
-        or not isinstance(data["feedback"], list)
-        or (
-            data["passed"]
-            and data["feedback"]
-            or not data["passed"]
-            and not 1 <= len(data["feedback"]) <= 5
-        )
-        or any(
-            not isinstance(s, str)
-            or not 1 <= len(s) <= 512
-            or not s.strip()
-            or any(
-                (ord(ch) < 32 and ch not in "\t\n\r")
-                or ord(ch) == 127
-                or 0xD800 <= ord(ch) <= 0xDFFF
-                for ch in s
-            )
-            for s in data["feedback"]
-        )
+        or data["stage"] not in ("question", "confirm", "passed")
+        or data["passed"] != (data["stage"] == "passed")
+        or (data["passed"] and data["feedback"] != "")
+        or (not data["passed"] and not valid_content(data["feedback"]))
     ):
         raise HTTPException(503, "Description quality check returned an invalid result.")
     return data
@@ -126,8 +147,8 @@ class PromptChecker:
             verify=ssl.create_default_context(cafile=ca_file) if ca_file else True,
         )
 
-    async def check(self, request_id, prompt, locale=None):
-        payload = {"requestId": str(request_id), "prompt": prompt}
+    async def check(self, request_id, messages, locale=None):
+        payload = {"requestId": str(request_id), "messages": validate_messages(messages)}
         if locale is not None:
             payload["locale"] = locale
         try:

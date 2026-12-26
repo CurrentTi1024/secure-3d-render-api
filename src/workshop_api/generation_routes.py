@@ -154,9 +154,24 @@ def generation_v23_router(
     @router.post("/text-create")
     async def text_create(request: Request):
         member = await scope(request, True)
-        body = fields(
-            await json_body(request), ("requestId", "name", "prompt"), ("options", "locale")
-        )
+        raw = await json_body(request)
+        if isinstance(raw, dict) and ("messages" in raw or "conversationId" in raw):
+            body = fields(raw, ("conversationId", "requestId", "name", "messages"), ("locale",))
+            if "locale" in body and body["locale"] is None:
+                raise invalid()
+            return ok(
+                await service.create_text_interview(
+                    member,
+                    strict_uuid(body["conversationId"]),
+                    strict_uuid(body["requestId"]),
+                    body["name"],
+                    body["messages"],
+                    locale=body.get("locale"),
+                    reauthorize=lambda: refresh(request, True),
+                )
+            )
+        # Historical exact replay only when the production quality gate is active.
+        body = fields(raw, ("requestId", "name", "prompt"), ("options", "locale"))
         if ("options" in body and body["options"] is None) or (
             "locale" in body and body["locale"] is None
         ):

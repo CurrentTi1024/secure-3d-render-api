@@ -126,46 +126,42 @@ def test_text_callback_real_io():
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/api/v1/generation/prompt-check":
-                    assert set(body) <= {"requestId", "prompt", "locale"}
-                    assert {"requestId", "prompt"} <= set(body)
+                    assert set(body) <= {"requestId", "messages", "locale"}
+                    assert {"requestId", "messages"} <= set(body)
                     assert not any(
                         self.headers.get(h) is not None
                         for h in ("Authorization", "Cookie", "X-Workspace-Id")
                     )
                     state.setdefault("checks", []).append(body)
-                    prompt = body["prompt"]
-                    if prompt == "Slow detail":
+                    from workshop_api.v24_prompt_check import validate_messages
+                    messages = validate_messages(body["messages"])
+                    prompt, last = messages[0]["content"], messages[-1]["content"]
+                    first = len(messages) == 1
+                    if first and prompt == "Slow detail":
                         time.sleep(12)
-                    if prompt == "Retry timeout" and not state.get("checker_recovered"):
+                    if first and prompt == "Retry timeout" and not state.get("checker_recovered"):
                         time.sleep(.3)
-                        # Deliberately late response after synthetic request cancellation.
                         try:
                             self.respond(200, {
                                 "code": 0, "message": "Success",
-                                "data": {"passed": True, "feedback": []},
+                                "data": {"stage": "confirm", "passed": False, "feedback": prompt},
                             })
                         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                             pass
                         return
-                    if prompt == "Checker unavailable":
+                    if first and prompt == "Checker unavailable":
                         self.respond(
                             503, {"code": 503, "message": "Synthetic unavailable", "data": None}
                         )
                     else:
-                        passed = prompt not in {"Needs detail", "Slow detail"}
-                        self.respond(
-                            200,
-                            {
-                                "code": 0,
-                                "message": "Success",
-                                "data": {
-                                    "passed": passed,
-                                    "feedback": []
-                                    if passed
-                                    else ["Describe the intended joint."],
-                                },
-                            },
-                        )
+                        if first and prompt in {"Needs detail", "Slow detail"}:
+                            stage, feedback = "question", "Describe the intended joint."
+                        elif last == "y":
+                            stage, feedback = "passed", ""
+                        else:
+                            stage, feedback = "confirm", prompt
+                        self.respond(200, {"code": 0, "message": "Success", "data": {
+                            "stage": stage, "passed": stage == "passed", "feedback": feedback}})
                     return
                 source = body["sourceType"]
                 assert self.path == (
@@ -680,13 +676,14 @@ def test_text_callback_real_io():
                 )
                 gate_path = "/api/v1/job/text-create"
 
-                async def submit(prompt, rid=None, **extra):
+                async def submit(prompt, rid=None, *, cid=None, messages=None, **extra):
                     return await http.post(
                         gate_path,
                         json=dict(
+                            conversationId=str(cid or uuid4()),
                             requestId=str(rid or uuid4()),
                             name="CheckedURDF",
-                            prompt=prompt,
+                            messages=messages if messages is not None else [{"role":"user","content":prompt}],
                             **extra,
                         ),
                         timeout=90,
@@ -722,8 +719,9 @@ def test_text_callback_real_io():
                 invalid = await submit("Needs detail", rejected_rid, locale="zh-TW")
                 assert invalid.status_code == 200
                 assert invalid.json()["data"] == {
+                    "stage": "question",
                     "passed": False,
-                    "feedback": ["Describe the intended joint."],
+                    "feedback": "Describe the intended joint.",
                 }
                 unavailable_rid = uuid4()
                 unavailable = await submit("Checker unavailable", unavailable_rid)
@@ -748,13 +746,13 @@ def test_text_callback_real_io():
                 assert (await submit("New invalid format", options={"format": "glb"})).json()[
                     "code"
                 ] == 422
-                checked_rid = uuid4()
+                checked_rid, checked_cid = uuid4(), uuid4()
                 # Test-only short deadline: actual HTTP timeout leaves no record.
                 # Recover and retry the same request ID, now at the production deadline.
                 service.prompt_checker = PromptChecker(
                     provider_origin, allow_loopback=True, client=provider_http, deadline_seconds=.08
                 )
-                timed_out = await submit("Retry timeout", checked_rid)
+                timed_out = await submit("Retry timeout", checked_rid, cid=checked_cid)
                 assert timed_out.status_code == 504 and timed_out.json()["code"] == 504
                 async with db.transaction() as conn:
                     assert await row(conn,
@@ -766,15 +764,34 @@ def test_text_callback_real_io():
                     provider_origin, allow_loopback=True, client=provider_http
                 )
                 ok1, ok2 = await asyncio.gather(
-                    submit("Retry timeout", checked_rid, locale="zh-TW"),
-                    submit("Retry timeout", checked_rid, locale="zh-TW"),
+                    submit("Retry timeout", checked_rid, cid=checked_cid, locale="zh-TW"),
+                    submit("Retry timeout", checked_rid, cid=checked_cid, locale="zh-TW"),
                 )
                 assert ok1.status_code == ok2.status_code == 200
-                receipt = ok1.json()["data"]
-                assert receipt == ok2.json()["data"] and receipt["phase"] == "queued"
+                confirmed = ok1.json()["data"]
+                assert confirmed == ok2.json()["data"] and confirmed["stage"] == "confirm"
+                # Reject a forged canonical description, stale request IDs, and invalid approval.
+                final_messages = [
+                    {"role":"user","content":"Retry timeout"},
+                    {"role":"assistant","content":confirmed["feedback"]},
+                    {"role":"user","content":"y"},
+                ]
+                forged = [final_messages[0], {"role":"assistant","content":"Fake"}, final_messages[2]]
+                assert (await submit("", cid=checked_cid, messages=forged)).json()["code"] == 409
+                assert (await submit("", checked_rid, cid=checked_cid, messages=final_messages)).json()["code"] == 409
+                final_id = uuid4()
+                final1, final2 = await asyncio.gather(
+                    submit("", final_id, cid=checked_cid, messages=final_messages),
+                    submit("", final_id, cid=checked_cid, messages=final_messages),
+                )
+                assert final1.status_code == final2.status_code == 200
+                passed = final1.json()["data"]
+                assert passed == final2.json()["data"] and passed["stage"] == "passed"
+                receipt = passed["job"]
+                assert receipt["phase"] == "queued"
                 service.prompt_checker = None
-                assert (await submit("Retry timeout", checked_rid)).json()["data"] == receipt
-                assert (await submit("Mismatch", checked_rid)).json()["code"] == 409
+                assert (await submit("", final_id, cid=checked_cid, messages=final_messages)).json()["data"] == passed
+                assert (await submit("Mismatch", final_id)).json()["code"] == 409
                 assert (await submit("No checker configured")).status_code == 503
                 checked_id = UUID(receipt["jobId"])
                 async with db.transaction() as conn:
@@ -785,7 +802,7 @@ def test_text_callback_real_io():
                     )
                     assert stored["input_payload"]["options"] == {"format": "urdf"}
                     assert (
-                        stored["input_payload"]["promptCheck"]["policyRevision"] == "v24-urdf"
+                        stored["input_payload"]["promptCheck"]["policyRevision"] == "v24-urdf-interview"
                     )
                     await conn.execute(
                         text(
