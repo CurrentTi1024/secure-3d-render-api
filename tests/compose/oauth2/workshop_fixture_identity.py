@@ -1,7 +1,9 @@
 """Validate genuine local Dex ID tokens; never use in production."""
 import asyncio
 import os
+
 import jwt
+
 from workshop_api.platform.identity import OfficialClaims
 
 ISSUER = "http://127.0.0.1:52981/dex"

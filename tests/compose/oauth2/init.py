@@ -1,8 +1,8 @@
 """Create isolated disposable OAuth fixture environment; never import real credentials."""
 import argparse
-from pathlib import Path
-import secrets
 import base64
+import secrets
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser(description=__doc__)
