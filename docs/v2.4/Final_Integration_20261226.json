@@ -1,0 +1,30 @@
+{
+  "verified_at": "2026-12-26",
+  "scope": "Synthetic identity and AI producers; actual Docker PostgreSQL, MinIO, Render, Chromium and LAN HTTP. No company provider or Vault.",
+  "sources": {
+    "api": "ad3b527f93f985fe494b4bb264c64a891a68a561",
+    "frontend": "f251bb6cf6066cf4695a4a1566ade5d1f04c32ff",
+    "render": "1e6567f024b861f2695c58e5f898c7724f937eb3"
+  },
+  "passed": true,
+  "browser_requests": 128,
+  "elapsed_seconds": 35.906,
+  "steps": [
+    "Official adapter fixture accepted as member",
+    "Authentication denied without token; private callback/provider/render routes not proxied",
+    "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+    "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+    "Actual multi-turn Text2CAD single/multi/custom, confirm/adjust/y and fixed URDF job",
+    "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+    "Actual LAN image upload SHA + segmentation + Image2CAD job",
+    "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+    "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+    "Mixed GLB + URDF assembly saved and reopened with actual Render",
+    "Provider failure then durable same-job retry and exact replay",
+    "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+    "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors"
+  ],
+  "browser_errors": [],
+  "raw_model_leaks": [],
+  "note": "Exact application source gate after official NT roster, final sidebar and auth changes. Separate official OAuth2 Proxy + Dex acceptance is documented in the OAuth fixture evidence."
+}
