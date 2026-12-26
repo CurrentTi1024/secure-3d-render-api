@@ -1,7 +1,7 @@
 # Workshop Platform API 开发接口规范 · V2.4
 2026-12-24 ｜ HTTP API v1 ｜ 第四阶段平台剩余接口契约候选（待正式审查）
 
-**范围：** Image2CAD、Text2CAD、Render 私网与编辑器 open/frame/save 已在前三份独立文档定义。本文件补足平台身份/队伍、配置字典、运行配额、资产与 Robot Library、导入/存储预览、参赛衔接及内部就绪。共18个公开认证 POST 和1个仅内部 POST 探针，不新增公共 GET、GLB/URDF下载、Admin代报名。官网真实身份/报名接口仍由官网团队负责，而非杜撰路径。
+**范围：** Image2CAD、Text2CAD、Render 私网与编辑器 open/frame/save 已在前三份独立文档定义。本文件补足平台身份/队伍、配置字典、运行配额、资产与 Robot Library、导入/存储预览、参赛衔接及内部就绪。共17个公开认证 POST 和1个仅内部 POST 探针，不新增公共 GET、GLB/URDF下载、Admin代报名。官网真实身份/报名接口仍由官网团队负责，而非杜撰路径。
 
 ## 0. V2.3 → V2.4 变更总览
 
@@ -114,7 +114,7 @@ stateDiagram-v2
 `runtime/query/update` 管global/Image/Text的分发阈值、协议、gate；render同步请求资源由独立配置管理，不放入job表。只有Admin能修改，事务global→scope；gate关闭新建重试但允许旧队列排空，当前授权不回收，协议切换须来源cap=0且无活跃/queued/verify、真实兼容service准备，rate历史保留。Image legacy/callback及Text共用PG全局计数；callback Text无worker长期业务cap，实际供应商API-key并发由provider负责。Admin不能绕过真实stop而通过配置伪造release。
 报名衔接目前是官网提供受控 event/team context 并重新授权。平台只能返回本人允许的team模型选择与 `permissions.canSubmitRegistration`，已导出/已发布状态来自权威官网/PG published_ref。**没有平台报名提交API。** 前端挑选参赛/跳转需走实际官网约定路由（外部契约未提供），只提交id/revision，不给MinIO原始文件URL，不以Admin代团队报名。若官网需锁定published_ref，应由后续正式官网接口契约/权限及原子事务验收，不能伪造本repo已实现。
 
-## 3. Workshop Backend：18 个公开POST + 1 个内部探针
+## 3. Workshop Backend：17 个公开POST + 1 个内部探针
 | 模块 | 路径（/api/v1 前缀） | 权限 |
 |---|---|---|
 | Access | POST /access/context | 已验证官网身份，允许无活动workspace |
@@ -134,7 +134,6 @@ stateDiagram-v2
 | Robot Library | POST /library/visibility | Admin |
 | Robot Library | POST /library/update | Admin；共享目錄可寫 |
 | Robot Library | POST /library/delete | Admin；共享目錄可寫 |
-| Robot Library | POST /library/replace | Admin；共享目錄可寫，multipart |
 | Ops | POST /system/ready | 私网内部probe；不可浏览器 |
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
@@ -304,34 +303,6 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 ```
 
 同一交易設 visible=false、deleted_by/deleted_at、visibility actor/time，遞增 revision 並保存更新者及最新 mutation receipt。正確最新重放可自已刪 row 得到原 receipt；其他已刪請求 404，revision 衝突或同 requestId 不同輸入 409。現有 PG row、MinIO bytes、model/preview manifest 與已儲存組裝引用保留；不觸發物理清理，不使歷史組裝失效。現有 robot_library_assets 欄位即足夠，不新增 migration 或資料表。
-### 3.18 POST `/api/v1/library/replace` · 更換模型檔案
-
-管理者於現有編輯表單可選擇新的模型檔。未挑檔仍使用 `library/update`；挑檔後只送一次 multipart `library/replace`，原子更新檔案及同一份 metadata，禁止先送 update 再覆寫檔案。儲存期間顯示進度或等待，按鈕防重；失敗保留舊目錄及檔案。共享 Admin 及全站可寫（context.libraryAdmin）才可操作；當前隊伍唯讀不影響共享管理，普通使用者不顯示入口。
-
-| 欄位 | 型別 | 約束 |
-|---|---|---|
-| file | binary | 真實 GLB／URDF／ZIP／7z；同 upload 的格式、最大 32 MiB 與安全檢查 |
-| assetId | UUID | 既有未刪、ready 目錄 assetId |
-| expectedRevision | integer | 目前 revision |
-| requestId | UUIDv4 | 同一次替換穩定識別 |
-| name | string | 同 update 名稱規則 |
-| vendorId/categoryId | UUID | 兩個字典項目皆 active |
-| mediaSha256 | string | 新檔案實際 bytes SHA256，服務端重新計算確認 |
-| referenceUrl | string/null | 同 upload 的 URL 欄位驗證；可省略（清除） |
-
-multipart 示例（`@arm.7z` 表示 file part 的實際二進位）：
-
-```json
-{"file":"@arm.7z","assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","expectedRevision":5,"requestId":"2b4fa203-7c0d-41b5-861a-14e9ba5a7780","name":"Robot A","vendorId":"173e6640-6534-41f2-bd68-ad099652de6d","categoryId":"98ec258e-fdfe-46ba-9e15-73a655140ca0","mediaSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","referenceUrl":"https://vendor.example.invalid/model"}
-```
-
-```json
-{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":6,"name":"Robot A","vendorId":"173e6640-6534-41f2-bd68-ad099652de6d","categoryId":"98ec258e-fdfe-46ba-9e15-73a655140ca0","referenceUrl":"https://vendor.example.invalid/model","format":"7z","visible":true,"status":"published","ready":true}}
-```
-
-後端先在既有 retired_creations 有界清單保留獨一候選 fence／creation 路徑（處理上限 15 分鐘；退休清單上限 16 筆、預留前須少於 15 筆，否則回 503），在交易外讀取並驗證真實新檔案 magic、依賴、尺寸與關節 metadata，重新產出有效七視角 PNG 及完整 manifest；不返回 GLB/URDF 或 MinIO 路徑。最後交易重驗 Admin grant、全站寫入政策、未軟刪、當前 revision、候選 fence、taxonomy 及名稱碰撞，CAS 一次切換整套 metadata、model、七視角與 manifest；assetId 及原上傳儲存根不變，revision+1，原 published/unlisted 狀態保留。異常、逾時、過時 revision、目錄同時刪除或授權撤回不可讓半套檔案可見；最新確切 request 重放原 receipt，不同內容重用 requestId 或 revision 衝突 409。
-
-歷史組裝使用既存 immutable pins，不改成新模型。舊的 creation prefix 只有在成功切換後進入既有 retired_creations 回收流程（仍被引用則保留並延後重試），安全期至少一小時且重新確認無當前目錄、已保存組裝或活躍候選引用，方可移除；無法可靠證明的歷史或未版本化路徑保守保留，不因失敗、斷線或替換立即刪除。候選失敗及崩潰由既有有界回收機制處理。無新增 PG migration，使用既有欄位。
 ### H · POST `/api/v1/system/ready` — 仅内部运维探针
 请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。实际公司网关只允许可信probe工作负载，不能用通配/public route绕过认证。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
 

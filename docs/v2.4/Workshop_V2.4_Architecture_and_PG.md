@@ -113,4 +113,3 @@ flowchart LR
 全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許新的使用者寫入，Admin 亦不能越過隊伍限制。全站唯讀另凍結共享資源修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
 
 Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。Admin＋全站可寫驗證，與當前隊伍唯讀獨立。
-Robot Library 檔案替換（/library/replace）：原 assetId 與儲存根不變，現有 creation_fence/retired_creations 預留候選（存活上限15分鐘），交易外安全驗證及七視角生成，最後 PG CAS 原子切換 metadata/format/keys/manifest/revision，保留可見狀態。舊 create/<fence> prefix 安全期至少一小時，無當前／已保存組裝／活躍候選引用後才回收；歷史無法安全判定的裸路徑保留，退休清單上限 16 筆，預留前須少於 15 筆，否則 fail closed 503。使用既有 PG 欄位，無新 migration。
