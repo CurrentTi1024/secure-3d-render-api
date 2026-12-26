@@ -63,7 +63,48 @@ try {
   assert.match(access.body.data.activeWorkspaceId,/^[0-9a-f-]{36}$/);
   assert.equal(access.body.data.isAdmin,false);
   console.log("PASS OAuth2 Proxy injects genuine ID token; API validates JWT and maps non-admin team");
+  await page.goto(origin+"/generate/text?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  const textName="OAuth-Text-"+Date.now();
+  await page.locator(".model-name-control input").fill(textName);
+  await page.locator(".generation-panel textarea").fill("Robot gripper with one actuated hinge, base dimension 100 mm");
+  const textResponse=()=>page.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create")&&r.request().method()==="POST",{timeout:30000});
+  const describing=textResponse();
+  await page.locator(".generation-submit").click();
+  const checked=await describing;
+  assert.equal(checked.request().headers().authorization,undefined);
+  const promptResult=await checked.json();
+  assert.equal(promptResult.code,0,JSON.stringify(promptResult));assert.equal(promptResult.data.stage,"confirm");
+  assert.equal(promptResult.data.passed,false);assert(!promptResult.data.job);
+  await page.getByTestId("prompt-confirm").waitFor();
+  await page.screenshot({path:path.join(evidenceDir,"03-text-prompt-confirm.png")});
+  const accepting=textResponse();
+  await page.getByTestId("prompt-confirm").click();
+  const accepted=await accepting;
+  assert.equal(accepted.request().headers().authorization,undefined);
+  assert.equal(accepted.request().postDataJSON().messages.at(-1).content,"y");
+  const acceptedBody=await accepted.json();assert.equal(acceptedBody.code,0,JSON.stringify(acceptedBody));
+  assert.equal(acceptedBody.data.stage,"passed");assert(acceptedBody.data.job?.jobId);
+  await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout:30000});
+  const listed=await page.evaluate(async keyword=>{
+    const r=await fetch("/api/v1/job/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:1,pageSize:9,keyword})});
+    return r.json();
+  },textName);
+  assert.equal(listed.code,0);assert.equal(listed.data.total,1);
+  console.log("PASS real authenticated Text2CAD UI: describe -> confirm -> y creates exactly one task without browser Authorization");
+
   await page.goto(origin+"/generate/image?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  const pngData=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d");g.fillStyle="#e0e5ef";g.fillRect(0,0,64,64);g.fillStyle="#345b9a";g.fillRect(8,8,48,48);return c.toDataURL("image/png").split(",")[1]});
+  await page.locator('input[type=file]').setInputFiles({name:"oauth-synthetic-machine.png",mimeType:"image/png",buffer:Buffer.from(pngData,"base64")});
+  await page.locator(".generation-photo").click({timeout:30000});
+  const uiMask=page.waitForResponse(r=>r.url().endsWith("/api/v1/image/segment"),{timeout:30000});
+  await page.locator(".generation-segment").click();
+  const uiMaskResponse=await uiMask;
+  assert.equal(uiMaskResponse.request().headers().authorization,undefined);
+  assert.equal(uiMaskResponse.request().headers()["x-api-key"],"test-browser");
+  const uiMaskBody=await uiMaskResponse.json();assert.equal(uiMaskBody.code,0,JSON.stringify(uiMaskBody));
+  await page.screenshot({path:path.join(evidenceDir,"04-image-mask.png")});
+  console.log("PASS real authenticated Image2CAD UI: upload, positive point, segment, rendered mask with browser key only");
+
   const segmented=await page.evaluate(async()=>{
     const c=document.createElement("canvas"); c.width=64;c.height=64;
     const g=c.getContext("2d");g.fillStyle="#abc";g.fillRect(0,0,64,64);g.fillStyle="#456";g.fillRect(10,10,40,40);
