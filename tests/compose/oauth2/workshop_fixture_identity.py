@@ -6,9 +6,13 @@ import jwt
 
 from workshop_api.platform.identity import OfficialClaims
 
-ISSUER = "http://127.0.0.1:52981/dex"
+ISSUER = os.getenv("OAUTH2_FIXTURE_ISSUER", "http://127.0.0.1:52981/dex")
 AUDIENCE = "workshop-local"
-EMAIL = "local-fixture-member@example.test"
+IDENTITIES = {
+    "local-fixture-member@example.test": "local-fixture-member",
+    "local-fixture-ineligible@example.test": "local-fixture-ineligible",
+    "local-fixture-multiteam@example.test": "local-fixture-multiteam",
+}
 
 def factory():
     if (
@@ -25,9 +29,10 @@ def factory():
             key = jwks.get_signing_key_from_jwt(candidate).key
             claims = jwt.decode(candidate, key, algorithms=["RS256"], audience=AUDIENCE,
                                 issuer=ISSUER, options={"require": ["exp", "iat", "sub", "email"]})
-            if claims["email"] == EMAIL and claims.get("email_verified") is True:
+            nt = IDENTITIES.get(claims["email"])
+            if nt and claims.get("email_verified") is True:
                 return OfficialClaims(
-                    "local-fixture-member", False, name=claims.get("name") or "Local Fixture Member"
+                    nt, False, name=claims.get("name") or nt
                 )
         except (jwt.PyJWTError, ValueError, TypeError):
             return None

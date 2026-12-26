@@ -1,0 +1,4 @@
+[
+  {"teamId":"local-oauth-team-z","teamName":"Zulu Test Team","revision":1,"memberNt":["local-fixture-multiteam"],"isActive":true},
+  {"teamId":"local-oauth-team-a","teamName":"Alpha Test Team","revision":1,"memberNt":["local-fixture-multiteam"],"isActive":true}
+]

@@ -3,7 +3,7 @@ services:
   web:
     ports: !reset []
     environment:
-      WORKSHOP_AUTH_MODE: proxy
+      WORKSHOP_USER_ID_HEADER: X-Auth-Request-User
   api:
     image: workshop-api:oauth2-fixture
     build:
@@ -11,12 +11,13 @@ services:
       dockerfile: tests/compose/oauth2/Dockerfile
     environment:
       WORKSHOP_OAUTH2_FIXTURE: "1"
+      OAUTH2_FIXTURE_ISSUER: ${OAUTH2_FIXTURE_ISSUER:-http://127.0.0.1:52981/dex}
   dex:
     image: ghcr.io/dexidp/dex@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86
     volumes:
-      - ./tests/compose/oauth2/dex.yaml:/etc/dex/config.docker.yaml:ro
+      - ${OAUTH2_FIXTURE_DEX_CONFIG:-./tests/compose/oauth2/dex.yaml}:/etc/dex/config.docker.yaml:ro
     ports:
-      - "127.0.0.1:52981:5556"
+      - "${OAUTH2_FIXTURE_BIND_IP:-127.0.0.1}:${OAUTH2_FIXTURE_DEX_PORT:-52981}:5556"
     networks: [edge]
   oauth2-proxy:
     image: quay.io/oauth2-proxy/oauth2-proxy@sha256:68336da945bdaff799262c8d14fb1d1aa9354df5e02b87e0955addc040344618
@@ -27,17 +28,18 @@ services:
     command:
       - --http-address=0.0.0.0:4180
       - --provider=oidc
-      - --oidc-issuer-url=http://127.0.0.1:52981/dex
+      - --oidc-issuer-url=${OAUTH2_FIXTURE_ISSUER:-http://127.0.0.1:52981/dex}
       - --skip-oidc-discovery=true
-      - --login-url=http://127.0.0.1:52981/dex/auth
+      - --login-url=${OAUTH2_FIXTURE_ISSUER:-http://127.0.0.1:52981/dex}/auth
       - --redeem-url=http://dex:5556/dex/token
       - --oidc-jwks-url=http://dex:5556/dex/keys
-      - --redirect-url=http://127.0.0.1:52980/oauth2/callback
+      - --redirect-url=${OAUTH2_FIXTURE_ORIGIN:-http://127.0.0.1:52980}/oauth2/callback
       - --email-domain=example.test
       - --scope=openid email profile
       - --cookie-secure=false
       - --cookie-samesite=lax
       - --pass-authorization-header=true
+      - --set-xauthrequest=true
       - --pass-basic-auth=false
       - --pass-user-headers=false
       - --skip-auth-strip-headers=true
@@ -82,7 +84,7 @@ services:
       - --upstream=http://api:8000/api/v1/runtime/query
       - --upstream=http://api:8000/api/v1/runtime/update
     ports:
-      - "127.0.0.1:52980:4180"
+      - "${OAUTH2_FIXTURE_BIND_IP:-127.0.0.1}:${OAUTH2_FIXTURE_PROXY_PORT:-52980}:4180"
     networks: [edge]
     depends_on:
       dex: {condition: service_started}
