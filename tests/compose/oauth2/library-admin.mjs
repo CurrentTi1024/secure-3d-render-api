@@ -124,6 +124,7 @@ try {
   const oldCategory=await createPick(admin.p,uploadCategory,"category","OAuth Category A "+suffix,"  OAuth   Category   A  "+suffix+"  ");
   assert.equal(new URL(admin.p.url()).pathname,"/library/upload");
   await form.locator('input[type=url]').fill(referenceOld);
+  const fullWidth=await form.locator(".library-admin-attachment").boundingBox(),detailsWidth=await form.locator(".library-admin-details").boundingBox();assert(fullWidth&&detailsWidth&&fullWidth.width>=detailsWidth.width*0.95,"Upload attachment spans full content width");
   await form.locator('input[type=file]').setInputFiles({name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf});
   await admin.p.screenshot({path:path.join(evidenceDir,"20-library-upload-taxonomy.png")});
   const uploading=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/upload")&&r.request().method()==="POST",{timeout:180000});
@@ -159,7 +160,7 @@ try {
   await admin.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
   const original=card(admin.p,originalName);await original.waitFor({timeout:30000});
   await original.getByTestId("library-edit").click();
-  const dialog=admin.p.getByTestId("library-edit-dialog");await dialog.waitFor({timeout:30000});
+  const dialog=admin.p.getByTestId("library-edit-dialog");await dialog.waitFor({timeout:30000});assert.equal(await dialog.locator('input[type=file]').count(),0,"Metadata-only edit must not offer replacement");
   await dialog.getByTestId("library-edit-name").fill(newName);
   const vendorPicker=dialog.getByTestId("library-edit-vendor"),categoryPicker=dialog.getByTestId("library-edit-category");
   await searchPick(admin.p,vendorPicker,"vendor",existingVendor);await searchPick(admin.p,categoryPicker,"category",existingCategory);
