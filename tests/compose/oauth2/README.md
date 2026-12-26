@@ -51,6 +51,25 @@ docker compose @compose down # preserves disposable data to allow retest
 
 The browser test validates the actual login and session cookie, browser requests without a supplied token, proxy-generated bearer, API signature verification, actual seeded workspace mapping, direct A mask request, key mismatch rejection, unauthorized/private route rejection, and access denial after session removal. The producer suite covers valid/invalid keys, multipart string points, generation/retry, and video timeline.
 
+## Verified evidence (2026-12-26)
+
+Actual Windows Docker builds and Chromium acceptance ran against API application commit `ad3b527` (NT-only official identity and PG roster), frontend commit `befa70c` (proxy auth + Windows-safe container startup), and the digest-pinned official OAuth2 Proxy/Dex containers above. Ten checks passed:
+
+1. Exact public route registry parity.
+2. Anonymous A and C return 401 even with a supplied browser API key.
+3. Real Dex login, signed OAuth callback and HttpOnly session.
+4. Actual frontend opens with cookie only, no client token prompt/bridge/bearer and no internal key exposure.
+5. Proxy replaces deliberately invalid browser bearer with genuine signed ID token; API validates it and resolves the seeded non-admin roster team.
+6. Actual Text2CAD describe / confirm / Y flow creates exactly one task without browser Authorization.
+7. Actual Image2CAD file upload / positive point / segment works with browser key only; mask rendered in UI.
+8. Direct A call accepts test-browser and rejects test-internal.
+9. Authenticated browser cannot reach private execute, callback, Render or unknown routes.
+10. Removing OAuth cookie revokes browser access.
+
+All eight provider fixture unit tests passed after the direct A cookie fix. Invalid JWT directly against the API returned HTTP/business 401. A second integration defect was caught: CRLF in the frontend container entrypoint prevented Linux startup; fixed in frontend commit `befa70c`, including Dockerfile line-ending normalization. Real rebuild/start/acceptance passed thereafter.
+
+Local non-versioned screenshot evidence: `.local/oauth2-evidence/01-dex-login.png`, `02-workshop-session.png`, `03-text-prompt-confirm.png`, `04-image-mask.png`. Synthetic identities/data only. No real secrets, cookies or tokens stored in the screenshots.
+
 ## Official references
 
 - [OAuth2 Proxy v7.14 behavior](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/behaviour/)
