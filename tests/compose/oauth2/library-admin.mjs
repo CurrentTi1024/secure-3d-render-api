@@ -171,9 +171,9 @@ try {
   // Team-only readonly: admin shared library actions remain available, even in the explicitly selected frozen team.
   changed=true;setFlags(true,false);
   const teamAdmin=await call(admin.ctx,"access/context",{},memberSpace);
-  assert.equal(teamAdmin.readOnly,true);assert.equal(teamAdmin.permissions.canEdit,false);assert.equal(teamAdmin.libraryAdmin,true);
+  assert.equal(teamAdmin.readOnly,false);assert.equal(teamAdmin.permissions.canEdit,true);assert.equal(teamAdmin.libraryAdmin,true);
   await searchCatalog(admin.p,originalName,memberSpace);
-  await admin.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
+  assert.equal(await admin.p.getByTestId("workspace-readonly-badge").count(),0);
   const original=card(admin.p,originalName);await original.waitFor({timeout:30000});
   await original.getByTestId("library-edit").click();
   const dialog=admin.p.getByTestId("library-edit-dialog");await dialog.waitFor({timeout:30000});assert.equal(await dialog.locator('input[type=file]').count(),0,"Metadata-only edit must not offer replacement");
@@ -194,7 +194,7 @@ try {
   assert.equal(edited.code,0,JSON.stringify(edited));assert.equal(edited.data.revision,published.revision+1);
   assert.equal(editedRequest.expectedRevision,published.revision);assert.equal(editedRequest.vendorId,newVendor.id);assert.equal(editedRequest.categoryId,newCategory.id);assert.equal(editedRequest.referenceUrl,referenceNew);
   await dialog.waitFor({state:"hidden",timeout:30000});
-  const revised=await detail(member.ctx,id);assert.equal(revised.name,newName);assert.equal(revised.vendorId,newVendor.id);assert.equal(revised.categoryId,newCategory.id);assert.equal(revised.referenceUrl,referenceNew);
+  let revised=await detail(member.ctx,id);assert.equal(revised.name,newName);assert.equal(revised.vendorId,newVendor.id);assert.equal(revised.categoryId,newCategory.id);assert.equal(revised.referenceUrl,referenceNew);
   const changedStock=stockSnapshot(id);assert.deepEqual(changedStock.manifest,before.manifest);assert.equal(changedStock.modelKey,before.modelKey);assert.equal(changedStock.deleted,false);assert.equal(changedStock.visible,true);
   assert.deepEqual(assemblyPins(assemblyId),pins);assert.equal((await list(member.ctx,originalName)).items.length,0);
   await deny(admin.ctx,"library/update",{...editBody,requestId:randomUUID()},409,memberSpace);
@@ -297,19 +297,21 @@ try {
   assert.equal((await filteredList(member.ctx)).total,0);assert.equal((await filteredList(admin.ctx,{includeUnlisted:true})).total,0);
   console.log("PASS real 12-asset count matrix: full pagination, same-dimension independence, search/visibility/deletion, signed category switch resets vendor; temporary assets soft deleted");
 
-  // Global freeze explicitly blocks even signed admin shared mutations and hides their controls.
+  // Global freeze keeps signed Admin shared mutations and controls available.
   setFlags(false,true);
-  const globalAdmin=await call(admin.ctx,"access/context",{},memberSpace);assert.equal(globalAdmin.readOnly,true);assert.equal(globalAdmin.libraryAdmin,false);
-  await deny(admin.ctx,"config/upsert",{group:"category",key:"frozen-"+suffix,displayName:"Frozen "+suffix,value:{},requestId:randomUUID()},403,memberSpace);
-  await deny(admin.ctx,"library/update",{...editBody,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
-  await deny(admin.ctx,"library/delete",{assetId:id,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
+  const globalAdmin=await call(admin.ctx,"access/context",{},memberSpace);assert.equal(globalAdmin.readOnly,false);assert.equal(globalAdmin.libraryAdmin,true);assert.equal(globalAdmin.permissions.canEdit,true);
+  const globalConfig=await call(admin.ctx,"config/upsert",{group:"category",key:"frozen-"+suffix,displayName:"Frozen "+suffix,value:{},requestId:randomUUID()},memberSpace);assert(globalConfig.id);
+  const globalEdit={...editedRequest,expectedRevision:revised.revision,requestId:randomUUID(),referenceUrl:referenceNew};
+  const globalUpdated=await call(admin.ctx,"library/update",globalEdit,memberSpace);
+  assert.equal(globalUpdated.revision,revised.revision+1);
+  revised=await detail(member.ctx,id);
   await searchCatalog(admin.p,newName,memberSpace);const frozen=card(admin.p,newName);await frozen.waitFor({timeout:30000});
-  assert.equal(await frozen.getByTestId("library-edit").count(),0);assert.equal(await frozen.getByTestId("library-delete").count(),0);
+  assert.equal(await frozen.getByTestId("library-edit").count(),1);assert.equal(await frozen.getByTestId("library-delete").count(),1);
   await admin.p.screenshot({path:path.join(evidenceDir,"16-library-global-frozen.png")});
-  console.log("PASS global readonly hides and denies signed administrator edit/delete, unlike team readonly");
+  console.log("PASS global readonly allows signed administrator shared config/update and retains management controls");
 
-  // Shared catalog deletion allowed under team readonly, including real confirm dialog.
-  setFlags(true,false);
+  // Shared catalog deletion allowed under both team and site readonly, including real confirm dialog.
+  setFlags(true,true);
   await searchCatalog(admin.p,newName,memberSpace);const target=card(admin.p,newName);await target.waitFor({timeout:30000});
   await target.getByTestId("library-delete").click();
   const deletion=admin.p.getByTestId("library-delete-dialog");await deletion.waitFor({timeout:30000});

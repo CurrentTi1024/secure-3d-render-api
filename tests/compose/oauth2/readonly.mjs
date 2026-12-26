@@ -163,7 +163,8 @@ try{
   changed=true;setFlags(true,false);
   await readonlyContext(member.ctx,"local-fixture-member");
   assert((await call(other.ctx,"access/context")).permissions.canEdit,"Team-specific freeze must not affect another team");
-  const teamFrozenAdmin=await readonlyContext(admin.ctx,"local-fixture-admin",initialMember.activeWorkspaceId);
+  const teamFrozenAdmin=await call(admin.ctx,"access/context",{},initialMember.activeWorkspaceId);
+  assert.equal(teamFrozenAdmin.readOnly,false);assert.equal(teamFrozenAdmin.permissions.canEdit,true);assert.equal(teamFrozenAdmin.permissions.canSubmitRegistration,false);
   assert.equal(teamFrozenAdmin.libraryAdmin,true,"Team-only freeze does not disable shared library administration");
   await readonlyHome(member.p,"08-readonly-home.png");
   // Disabled mutations remain focusable/clickable only to explain the restriction.
@@ -223,18 +224,24 @@ try{
   await member.p.screenshot({path:path.join(evidenceDir,"10-readonly-model-preview.png")});
   console.log("PASS team readonly: safe UI, direct mutations denied and saved/pending seven-view PNG/UI previews still available");
 
-  // Thaw team while globally freezing all teams and administrator mutations.
+  // Global freeze affects non-admins only; the verified admin retains explicit target editing.
   setFlags(false,true);
   await readonlyContext(member.ctx,"local-fixture-member");
   await readonlyContext(other.ctx,"local-fixture-multiteam");
-  const frozenAdmin=await readonlyContext(admin.ctx,"local-fixture-admin",initialOther.activeWorkspaceId);
-  assert.equal(frozenAdmin.isAdmin,true);assert.equal(frozenAdmin.libraryAdmin,false);
-  for(const route of ["job/text-create","asset/import","editor/save","library/upload","library/visibility","config/upsert","config/delete","runtime/update"])await deny(admin.ctx,route,{},initialOther.activeWorkspaceId);
+  const frozenAdmin=await call(admin.ctx,"access/context",{},initialOther.activeWorkspaceId);
+  assert.equal(frozenAdmin.isAdmin,true);assert.equal(frozenAdmin.libraryAdmin,true);
+  assert.equal(frozenAdmin.readOnly,false);assert.equal(frozenAdmin.permissions.canEdit,true);
+  assert.equal(frozenAdmin.permissions.canSubmitRegistration,false);
+  const config=await call(admin.ctx,"config/upsert",{group:"vendor",key:"readonly-admin-"+suffix,displayName:"Readonly Admin "+suffix,value:{},requestId:randomUUID()},initialOther.activeWorkspaceId);
+  assert(config.id);
   await deny(other.ctx,"job/text-create");
   await readonlyHome(other.p,"11-global-freeze-member.png");
-  await readonlyHome(admin.p,"12-global-freeze-admin.png");
+  await admin.p.reload({waitUntil:"domcontentloaded"});
+  await admin.p.getByTestId("workspace-team-trigger").waitFor({timeout:30000});
+  assert.equal(await admin.p.getByTestId("workspace-readonly-badge").count(),0);
+  await admin.p.screenshot({path:path.join(evidenceDir,"12-global-freeze-admin.png")});
   assert(Array.isArray((await call(admin.ctx,"asset/list",{scope:"library",page:1,pageSize:9})).items));
-  console.log("PASS global freeze dominates writable team and admin, all C mutations including library/config/runtime denied; reads remain");
+  console.log("PASS global freeze denies member writes, verified explicit Admin retains edit and shared config write without delegated registration");
   restore();
   assert((await call(member.ctx,"access/context")).permissions.canEdit);
   assert((await call(other.ctx,"access/context")).permissions.canEdit);

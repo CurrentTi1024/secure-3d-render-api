@@ -97,7 +97,7 @@ K8s 每個 container 指定共同鍵名的獨立值，實例見 `deployment.exam
 
 ## 受控參賽唯讀政策
 
-Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；有效 OR。通用 Web 配置 API 不可查改保留組。不要將淘汰隊伍 is_active=false；應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
+Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；非 Admin 有效 OR，已驗證 Admin 不受唯讀限制。Migration 0011 保存派發時所需同一有效 grant 的 FK。通用 Web 配置 API 不可查改保留組。不要將淘汰隊伍 is_active=false；應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
 
 先在實際公司 DB 以核准操作角色執行**只讀查詢**並確認唯一目標及目前值，禁止把參賽名單或憑證寫入 Git。以下 SQL 為操作示例，不自動執行：
 
@@ -133,4 +133,4 @@ RETURNING config_group, config_key, value_json, revision;
 ROLLBACK;
 ```
 
-全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；全站共享 Admin 寫入也拒絕；已有執行或核驗、回呼照常完成，未 admission 的排隊任務停留，解除唯讀後恢復處理。已儲存的歷史預覽與七視角（asset/job preview）仍可用，live editor/open、frame、save 需要 canEdit；凍結後回 HTTP200 code=403，裁切 capability enabled:false。不變更模型、任務結果或配額設定。平台沒有參賽提交寫入端點；外部官網須獨立遵守 canSubmitRegistration。0010 降版在任一唯讀旗標仍啟用時拒絕，避免默默重開寫入；勿以降版解除凍結。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。
+全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；已驗證 Admin 共享及明確選定隊伍寫入仍允許，禁止代隊報名；已有執行或核驗、回呼照常完成，未 admission 的非 Admin 或原 grant 已撤銷的排隊任務停留；同一有效 Admin grant 的任務仍可派發，解除唯讀後恢復處理。已儲存的歷史預覽與七視角（asset/job preview）仍可用，live editor/open、frame、save 需要 canEdit；凍結後回 HTTP200 code=403，裁切 capability enabled:false。不變更模型、任務結果或配額設定。平台沒有參賽提交寫入端點；外部官網須獨立遵守 canSubmitRegistration。0010 降版在任一唯讀旗標仍啟用時拒絕，避免默默重開寫入；勿以降版解除凍結。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。

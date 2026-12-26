@@ -80,7 +80,7 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 最新 2GiB 實測（2026-12-24，4 replica × 1CPU/2GiB）：兩個密集 GLB 1 RPS 60/60、p95 1460ms；2 RPS 167/180、p95 2256ms，最高 cgroup 峰值 1167.3MiB。混合真實廠商 URDF＋合成機台 GLB：0.5/1/2 RPS 分別 18/20、23/40、26/80 成功，其他為受控 busy。增加 RAM 提供餘裕但不證明速度提升；CPU 與 cold scope 仍是瓶頸，不放寬現行 exact 1M/場景 1.5M 與 display 3M→1M 面數上限。主機 GPU 未用於此回合；正式 Fab、目標 K8s 仍須壓測。完整數據見 Render repo docs/verification/render-2g-capacity-20261224.md。
 
 ### 部署配置与切换门槛
-- 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0010_workshop_read_only，备份/恢复与旧资料迁移 preflight 按该目录 README。
+- 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0011_admin_readonly_bypass，备份/恢复与旧资料迁移 preflight 按该目录 README。
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
 - 私網認證：私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 `IMAGE_CAD_URL` / `TEXT_CAD_URL`採用真實上游地址，不得暴露到公共瀏覽器。六個 A 互動路由依既有 OAuth2 Proxy 登入／ACL 直接轉送 Image2CAD，前端以獨立公開 IMAGE_CAD_BROWSER_API_KEY（正式 runtime window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback）送 X-API-Key；非秘密或認證，不得替代私網 key；沒有 Workshop Backend relay。官網 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY` 對接，不得替換成測試 SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
@@ -93,23 +93,23 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin grant 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心九表與生成併發不變，PromptCheck 另以 0009 短期對話輔助表保護可信確認。
 
 ### 官網身份與離線隊伍名單（V2.4）
-前端統一使用同源 Cookie，不自行設定 Authorization；OAuth2 Proxy 注入官方 Bearer，API 照常驗證。無手動 token 登入。官網正式驗證僅提供 NT、is_admin 與可選 name；舊 team_ids/default_team_id 不參與授權。API 對已匯入的 PG team_workspaces active member_nt 查詢 NT，預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換，頂部顯示目前隊伍；無本人隊伍的 Admin 預設第一個可讀 active 隊伍，明確選擇目標後才可在 grant fence 與唯讀政策允許下跨隊寫入；禁止代隊報名。無可用隊伍只可查 context，其他 C 路由 HTTP200 code=403，前端不顯示工具或 Robot Library。access/context actorName 可為 null。權威名單透過受控 CLI 檔案匯入：python -m workshop_api.roster_sync --file roster.json --expect-count 75（dry-run），確認後加 --apply 原子生效；逐隊 teamId/teamName/revision/memberNt/isActive，不新增 PG 表或公開匯入 API。參見 [名單匯入](Official_Roster_Import.md)。
+前端統一使用同源 Cookie，不自行設定 Authorization；OAuth2 Proxy 注入官方 Bearer，API 照常驗證。無手動 token 登入。官網正式驗證僅提供 NT、is_admin 與可選 name；舊 team_ids/default_team_id 不參與授權。API 對已匯入的 PG team_workspaces active member_nt 查詢 NT，預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換，頂部顯示目前隊伍；無本人隊伍的 Admin 預設第一個可讀 active 隊伍，明確選擇目標後才可在 grant fence 允許下跨隊寫入；禁止代隊報名。無可用隊伍只可查 context，其他 C 路由 HTTP200 code=403，前端不顯示工具或 Robot Library。access/context actorName 可為 null。權威名單透過受控 CLI 檔案匯入：python -m workshop_api.roster_sync --file roster.json --expect-count 75（dry-run），確認後加 --apply 原子生效；逐隊 teamId/teamName/revision/memberNt/isActive，不新增 PG 表或公開匯入 API。參見 [名單匯入](Official_Roster_Import.md)。
 
-### 參賽資格與唯讀政策（0010）
+### 參賽資格與唯讀政策（0010–0011）
 
-沿用既有 9 張核心＋2 張輔助表，migration 0010 增加 team_workspaces.read_only boolean NOT NULL DEFAULT false，在 common_configs 種入保留組 workshop_policy、key read_only、value_json={"readOnly":false}；不新增競賽階段、時間或排程表。有效唯讀=全站 OR 隊伍。原有 active 名單仍是資格權威；淘汰的已參賽隊伍保留 active 與歷史，設定 read_only=true。無參賽資格獨立頁，非唯讀狀態。
+沿用既有 9 張核心＋2 張輔助表，migration 0010 增加 team_workspaces.read_only boolean NOT NULL DEFAULT false，在 common_configs 種入保留組 workshop_policy、key read_only、value_json={"readOnly":false}；不新增競賽階段、時間或排程表。有效唯讀=非 Admin AND（全站 OR 隊伍）。Migration 0011 在 job_execute_log 增加 nullable readonly_bypass_admin_grant_id FK，記錄建立／重試時同一有效 Admin grant；worker 在唯讀下只接受仍有效且與 requested_by 相符的原 grant。舊任務不回填，不以 NT 或新 grant 推定過往授權。原有 active 名單仍是資格權威；淘汰的已參賽隊伍保留 active 與歷史，設定 read_only=true。無參賽資格獨立頁，非唯讀狀態。
 
 ```mermaid
 flowchart LR
-    G["common_configs 全站 readOnly"] --> P{"OR"}
+    G["common_configs 全站 readOnly"] --> P{"非 Admin 且 OR"}
     T["team_workspaces.read_only"] --> P
     P -->|"true"| R["唯讀：歷史、七視角、任務、Robot Library"]
-    P -->|"true"| Q["未 admission 的 queued generation 暫停"]
+    P -->|"true"| Q["未 admission 的非 Admin 或撤銷 grant 任務暫停"]
     P -->|"false"| W["依原 RBAC 允許寫入"]
     Q -->|"解除唯讀"| W
     I["已有 admission 的執行"] --> C["內部 callback／核驗／對帳照常結束"]
 ```
 
-全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許新的使用者寫入，Admin 亦不能越過隊伍限制。全站唯讀另凍結共享資源修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
+全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許非 Admin 的新寫入；已驗證 Admin 免除全站／隊伍唯讀，但仍核驗同一有效 grant、明確跨隊目標及 roster。Worker 在持有 policy 鎖並以 SKIP LOCKED 鎖住原有效 grant 時才可派發凍結中的 Admin 任務。共享資源亦允許有效 Admin 修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
 
-Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。Admin＋全站可寫驗證，與當前隊伍唯讀獨立。
+Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。同一有效 Admin grant 驗證，不受全站或隊伍唯讀影響。

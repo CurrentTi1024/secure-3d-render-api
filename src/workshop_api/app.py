@@ -228,7 +228,7 @@ class V23Boundary:
                 return await reject(403, "No eligible workspace.", transport=False)
             if path in _WORKSPACE_WRITES and not principal.can_edit:
                 return await reject(403, "This workspace is read-only.", transport=False)
-            if path in _SHARED_WRITES and getattr(principal, "global_read_only", False):
+            if path in _SHARED_WRITES and getattr(principal, "global_read_only", False) and not principal.is_admin:
                 return await reject(403, "The workshop is read-only.", transport=False)
 
         if headers.getlist("content-encoding") not in ([], ["identity"]):

@@ -704,7 +704,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "canEdit": p.can_edit,
                     "canSubmitRegistration": p.can_submit_registration,
                 },
-                "libraryAdmin": bool(p.is_admin and p.can_read and not p.global_read_only),
+                "libraryAdmin": bool(p.is_admin and p.can_read),
                 "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
             }
         )

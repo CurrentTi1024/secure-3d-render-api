@@ -111,7 +111,7 @@ def test_real_pg_default_eligibility_and_direct_api_gate(dsn):
                         await post(path, actor, body, code=403)
                 async with db.transaction() as s:
                     await s.execute(text("UPDATE workshop.team_workspaces SET read_only=true WHERE id=:a"), {"a": a})
-                for actor in ("member", "admin"):
+                for actor in ("member",):
                     context = await post("access/context", actor, selection=a)
                     assert context["readOnly"] and context["permissions"] == dict(canRead=True, canEdit=False, canSubmitRegistration=False)
                     assert context["workspaces"][0]["readOnly"]
@@ -124,17 +124,31 @@ def test_real_pg_default_eligibility_and_direct_api_gate(dsn):
                                  "editor/surface-cut-cancel", "editor/surface-cut-apply"):
                         await post(path, actor, selection=a, code=403)
                     assert (await post("access/context", actor, selection=b))["permissions"]["canEdit"]
-                assert (await post("access/context", "admin", selection=a))["libraryAdmin"]
+                admin_frozen = await post("access/context", "admin", selection=a)
+                assert admin_frozen["libraryAdmin"] and not admin_frozen["readOnly"]
+                assert admin_frozen["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
+                assert all(not w["readOnly"] for w in admin_frozen["workspaces"])
+                assert (await post("access/context", "admin"))["permissions"]["canEdit"] is False
+                await post("editor/save", "admin", code=403)  # explicit foreign selection still required
                 async with db.transaction() as s:
                     await s.execute(text("""UPDATE workshop.common_configs
                         SET value_json=jsonb_build_object('readOnly',true) WHERE config_group='workshop_policy'"""))
                 context = await post("access/context", "admin", selection=b)
-                assert context["readOnly"] and not context["libraryAdmin"]
-                assert all(w["readOnly"] for w in context["workspaces"])
+                assert not context["readOnly"] and context["libraryAdmin"]
+                assert context["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
+                assert all(not w["readOnly"] for w in context["workspaces"])
+                own_admin = await post("access/context", "own-admin")
+                assert own_admin["permissions"] == dict(canRead=True, canEdit=True, canSubmitRegistration=True)
                 assert (await post("asset/list", "admin", {"scope":"library"}, selection=b))["items"] == []
-                for path in ("config/upsert", "config/delete", "runtime/update", "library/upload",
-                             "library/reference", "library/visibility"):
-                    await post(path, "admin", selection=b, code=403)
+                cfg = await post("config/upsert", "admin", {
+                    "requestId": str(uuid4()), "group":"vendor", "key":"admin-frozen-vendor",
+                    "displayName":"Admin frozen vendor", "value": {},
+                }, selection=b)
+                assert cfg["id"]
+                member_context = await post("access/context", "member", selection=b)
+                assert member_context["readOnly"] and not member_context["permissions"]["canEdit"]
+                for path in ("job/text-create", "editor/frame", "asset/import", "config/upsert"):
+                    await post(path, "member", selection=b, code=403)
                 await post("config/query", "admin", {"group":"workshop_policy"}, selection=b, code=403)
                 async with db.transaction() as s:
                     await s.execute(text("""UPDATE workshop.common_configs
@@ -261,3 +275,77 @@ def test_migration_rollback_refuses_active_freeze(dsn):
                         WHERE config_group='workshop_policy'""")
     alembic(dsn, "downgrade", "0009_prompt_check_conversations")
     alembic(dsn, "upgrade", "head")
+
+def test_admin_readonly_override_queues_only_exact_active_grant(dsn):
+    alembic(dsn, "upgrade", "head")
+
+    async def scenario():
+        db = V23Database(dsn, allow_local_plaintext=True)
+        a = uuid4()
+        admin_enabled = True
+
+        class Storage:
+            bucket = "workshop-private"
+
+        async def verify(token):
+            return OfficialClaims("admin", admin_enabled) if token == "admin" else OfficialClaims("member", False)
+
+        identity = OfficialIdentityAdapter(db, verify)
+        service = GenerationV23Service(db, Storage(), text_enabled=True, text_callback_enabled=True)
+        worker = GenerationV24Worker(service, None, scope="text")
+        def request(token):
+            return Request({"type":"http","headers":[(b"authorization",f"Bearer {token}".encode()),
+                                                    (b"x-workspace-id",str(a).encode())]})
+        async def admin_scope():
+            p = await identity.resolve(request("admin"))
+            return Scope(a, p.nt, "A", p.can_edit, p.is_admin, p.explicit_workspace,
+                         p.owns_active_team, p.admin_grant_id)
+
+        try:
+            async with db.transaction() as s:
+                await s.execute(text("""INSERT INTO workshop.team_workspaces
+                    (id,official_team_id,team_name,member_nt,roster_revision)
+                    VALUES(:id,'A','A',ARRAY['member'],1)"""), {"id":a})
+                await s.execute(text("""UPDATE workshop.job_runtime_config SET max_active=10,
+                     max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb"""))
+                await s.execute(text("""UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24',
+                    admission_open=true WHERE scope='text'"""))
+            member_scope = Scope(a, "member", "A", True, member_verified=True)
+            await service.create_text(member_scope, uuid4(), "Member first", "Make a hinge")
+            async with db.transaction() as s:
+                await s.execute(text("UPDATE workshop.team_workspaces SET read_only=true WHERE id=:a"), {"a":a})
+                await s.execute(text("""UPDATE workshop.common_configs
+                    SET value_json=jsonb_build_object('readOnly',true) WHERE config_group='workshop_policy'"""))
+            first = await admin_scope()
+            assert first.can_edit and first.admin_grant_id
+            await service.create_text(first, uuid4(), "Revoked admin", "Make a clamp")
+            admin_enabled = False
+            with pytest.raises(HTTPException):
+                await identity.resolve(request("admin"))
+            assert await worker.claim() is None
+            with pytest.raises(HTTPException) as exc:
+                await service.create_text(first, uuid4(), "Stale admin", "Make a clamp")
+            assert exc.value.status_code == 403
+            admin_enabled = True
+            new = await admin_scope()
+            assert new.admin_grant_id != first.admin_grant_id
+            await service.create_text(new, uuid4(), "Current admin", "Make a clamp")
+            # Worker must not wait on a concurrently held grant while holding
+            # the runtime lock; skip the contested permit and retry later.
+            async with db.transaction() as s:
+                await s.execute(text("SELECT id FROM workshop.workspace_role_grants WHERE id=:id FOR UPDATE"),
+                                {"id":new.admin_grant_id})
+                assert await asyncio.wait_for(worker.claim(), 2) is None
+            claimed = await worker.claim()
+            assert claimed.values["requested_by"] == "admin"
+            assert claimed.values["readonly_bypass_admin_grant_id"] == new.admin_grant_id
+            assert await worker.claim() is None
+            async with db.transaction() as s:
+                records = (await s.execute(text("""SELECT requested_by,state,readonly_bypass_admin_grant_id
+                    FROM workshop.job_execute_log ORDER BY attempt_no,id"""))).mappings().all()
+                assert len(records) == 3
+                assert any(r["requested_by"]=="member" and r["state"]=="queued" and r["readonly_bypass_admin_grant_id"] is None for r in records)
+                assert any(r["readonly_bypass_admin_grant_id"]==first.admin_grant_id and r["state"]=="queued" for r in records)
+        finally:
+            await db.dispose()
+    asyncio.run(scenario())

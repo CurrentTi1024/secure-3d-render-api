@@ -500,9 +500,11 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 with psycopg.connect(dsn) as conn:
                     conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',true)
                                     WHERE config_group='workshop_policy'""")
+                # Verified Admin remains writable even while both team/site are frozen.
+                global_edit = {**edit, "expectedRevision":updated["revision"], "requestId":str(uuid4())}
+                call(a, "library/update", global_edit, expected=403)
+                updated = call(a, "library/update", global_edit, "admin")
                 delete = {"assetId":ident,"expectedRevision":updated["revision"],"requestId":str(uuid4())}
-                call(a,"library/delete",delete,"admin",403)
-                call(a,"library/update",{**edit,"expectedRevision":updated["revision"],"requestId":str(uuid4())},"admin",403)
                 with psycopg.connect(dsn) as conn:
                     conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',false)
                                     WHERE config_group='workshop_policy'""")

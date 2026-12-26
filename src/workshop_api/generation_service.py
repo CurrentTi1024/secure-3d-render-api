@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from .access_policy import require_site_writable
+from .access_policy import global_read_only
 from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .platform.identity import has_current_admin_observation
 from .platform.metadata import assert_name_available, lock_names
@@ -235,16 +235,17 @@ class GenerationV23Service:
     async def check_scope(self, conn, scope: Scope, *, write=False):
         # Same lock order as the platform: policy, role observation then live roster
         # then generation/resource locks. An old grant cannot borrow a regrant.
-        if write:
-            await require_site_writable(conn)
-        delegated = (
+        site_frozen = await global_read_only(conn, lock=True) if write else False
+        admin_current = (
             scope.is_admin is True
-            and (scope.explicit_workspace or (not write and not scope.member_verified))
             and scope.admin_grant_id is not None
             and await has_current_admin_observation(
                 conn, scope.actor, lock=True, grant_id=scope.admin_grant_id
             )
         )
+        delegated = admin_current and (scope.explicit_workspace or (not write and not scope.member_verified))
+        if write and site_frozen and not admin_current:
+            raise err(403, "The workshop is read-only.")
         r = await row(
             conn,
             """SELECT official_team_id,member_nt,is_active,read_only
@@ -253,7 +254,7 @@ class GenerationV23Service:
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
             raise err(404, "Workspace not found.")
-        if write and (not scope.can_edit or r["read_only"]):
+        if write and (not scope.can_edit or (r["read_only"] and not admin_current)):
             raise err(403, "Workspace access is not permitted.")
         if scope.member_verified and scope.actor in r["member_nt"]:
             return
@@ -446,11 +447,17 @@ class GenerationV23Service:
             if callback
             else None
         )
+        readonly_grant = (
+            scope.admin_grant_id if scope.is_admin is True
+            and scope.admin_grant_id is not None
+            and await has_current_admin_observation(c, scope.actor, lock=True, grant_id=scope.admin_grant_id)
+            else None
+        )
         await run(
             c,
             """INSERT INTO workshop.job_execute_log
-          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key)
-          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt)""",
+          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key,readonly_bypass_admin_grant_id)
+          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt,:readonly_grant)""",
             eid=eid,
             w=scope.workspace_id,
             jid=jid,
@@ -460,6 +467,7 @@ class GenerationV23Service:
             fingerprint=fingerprint,
             snapshot=jsonstr(out),
             receipt=receipt_key,
+            readonly_grant=readonly_grant,
         )
         base = f"{prefix(scope.team_id, created)}/assets/{aid}"
         model = f"{base}/{'model.glb' if fmt == 'glb' else 'robot.zip'}"

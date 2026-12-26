@@ -123,7 +123,7 @@ Final application sources: API `3a0231f`, frontend `c76f5d5`. The pinned officia
 
 Final screenshot evidence in ignored `.local/oauth2-evidence`: 01 Dex login, 02 verified member workbench, 03 prompt confirmation, 04 rendered segmentation mask, 05 no-team standalone eligibility, 06 default team picker, 07 switched team picker. Team picker screenshots wait for entrance animation completion.
 
-## Verified team/global read-only gate (2026-12-26)
+## Historical team/global read-only gate (2026-12-26; pre-Admin override)
 
 Actual official OAuth2 Proxy/Dex and Chromium ran with API `008e132`, frontend `a232938`, synthetic PostgreSQL migration 0010 and real Render service. The guarded `readonly.mjs` test passed all phases:
 
@@ -136,7 +136,7 @@ Actual official OAuth2 Proxy/Dex and Chromium ran with API `008e132`, frontend `
 
 Actual ignored screenshot evidence: `.local/oauth2-evidence/08-readonly-home.png`, `09-readonly-task-preview.png`, `10-readonly-model-preview.png`, `11-global-freeze-member.png`, `12-global-freeze-admin.png`. Do not run flag-mutating tests concurrently with broad writable E2E on the same disposable stack.
 
-## Verified Robot Library maintenance (2026-12-26)
+## Historical Robot Library maintenance (2026-12-26; pre-Admin override)
 
 Actual signed OAuth2/Dex, Chromium, PostgreSQL, MinIO and Render were exercised against API runtime `129dc06` and frontend `4116102`. The guarded acceptance uses only synthetic local data and a small articulated URDF. Run serially on the prepared disposable fixture (not alongside a writable E2E test):
 
@@ -177,3 +177,6 @@ Final frontend `04345ff` was rebuilt in Docker, then the actual signed OAuth2 `l
 
 This verifies an isolated real OAuth2 Proxy container and local IdP, not the actual company's proxy configuration, roster source, or production infrastructure. Those still require company-side integration.
 
+
+### Revised Admin read-only semantics (migration 0011)
+The updated browser scripts expect verified Admin to bypass both site and team freeze, retain shared library controls, and still select foreign teams explicitly without delegated registration. Non-admin frozen behavior is unchanged. Actual PG/MinIO/Render focused acceptance passed; the updated signed-browser scripts require rerunning against the same-version frontend and migrated disposable OAuth fixture, not the historical evidence above.

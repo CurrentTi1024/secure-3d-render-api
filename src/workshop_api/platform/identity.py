@@ -9,7 +9,7 @@ import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import text
 
-from workshop_api.access_policy import global_read_only, require_site_writable
+from workshop_api.access_policy import global_read_only
 from workshop_api.roster_sync import audit_official_admin_observation
 
 
@@ -79,8 +79,6 @@ def require_workspace(p: Principal, *, write: bool = False):
 def require_admin(p: Principal, *, write=False):
     if p.is_admin is not True:
         raise HTTPException(403, "Administrator access is required.")
-    if write and p.global_read_only:
-        raise HTTPException(403, "The workshop is read-only.")
     return p
 
 
@@ -257,11 +255,11 @@ class OfficialIdentityAdapter:
             {
                 "id": str(r["id"]),
                 "teamName": r["team_name"],
-                "readOnly": bool(site_frozen or r["read_only"]),
+                "readOnly": bool(not effective_admin and (site_frozen or r["read_only"])),
                 "role": {
                     "canRead": True,
-                    "canEdit": bool((r["owns"] or effective_admin) and not (site_frozen or r["read_only"])),
-                    "canSubmitRegistration": bool(r["owns"] and not (site_frozen or r["read_only"])),
+                    "canEdit": bool(effective_admin or (r["owns"] and not (site_frozen or r["read_only"]))),
+                    "canSubmitRegistration": bool(r["owns"] and (effective_admin or not (site_frozen or r["read_only"]))),
                 },
             }
             for r in rows
@@ -273,14 +271,14 @@ class OfficialIdentityAdapter:
             row["official_team_id"] if row else None,
             row is not None,
             bool((row["owns"] or (effective_admin and selected is not None))
-                 and not (site_frozen or row["read_only"])) if row else False,
+                 and (effective_admin or not (site_frozen or row["read_only"]))) if row else False,
             own,
             options,
             selected is not None,
             admin_grant_id,
             actor_name,
-            bool(site_frozen or (row and row["read_only"])),
-            site_frozen,
+            bool(not effective_admin and (site_frozen or (row and row["read_only"]))),
+            bool(not effective_admin and site_frozen),
         )
 
 
@@ -301,7 +299,7 @@ async def recheck_admin(session, p: Principal, *, write=False):
     """Check the same actual grant after authorization, before resource locks."""
     require_admin(p, write=write)
     if write:
-        await require_site_writable(session)
+        await global_read_only(session, lock=True)  # Preserve policy-first lock order.
     if p.admin_grant_id is None or not await has_current_admin_observation(
         session, p.nt, lock=True, grant_id=p.admin_grant_id
     ):
@@ -312,17 +310,20 @@ async def recheck_admin(session, p: Principal, *, write=False):
 async def recheck_workspace(session, p: Principal, *, write=True):
     """Recheck live roster and delegated authority inside the operation transaction."""
     workspace = require_workspace(p, write=write)
-    if write:
-        await require_site_writable(session)
-    # Acquire role lock before roster if delegation might be needed. Own-team
-    # membership remains independent even if a former admin grant was revoked.
-    delegated = (
-        (p.may_delegate_workspace if write else p.may_read_delegated_workspace)
-        and p.admin_grant_id is not None
+    site_frozen = await global_read_only(session, lock=True) if write else False
+    # Verified Admin bypasses freeze only with the same active grant. Keep
+    # policy -> role -> roster lock order, including for an Admin's own team.
+    admin_current = (
+        p.is_admin is True and p.admin_grant_id is not None
         and await has_current_admin_observation(
             session, p.nt, lock=True, grant_id=p.admin_grant_id
         )
     )
+    delegated = admin_current and (
+        p.may_delegate_workspace if write else p.may_read_delegated_workspace
+    )
+    if write and site_frozen and not admin_current:
+        raise HTTPException(403, "The workshop is read-only.")
     current = (
         (
             await session.execute(
@@ -336,7 +337,7 @@ async def recheck_workspace(session, p: Principal, *, write=True):
     )
     if current is None:
         raise HTTPException(403, "Workspace membership has changed.")
-    if write and current["read_only"]:
+    if write and current["read_only"] and not admin_current:
         raise HTTPException(403, "This workspace is read-only.")
     if p.owns_active_team and p.nt in current["member_nt"]:
         return workspace
