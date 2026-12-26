@@ -52,12 +52,16 @@ Open http://127.0.0.1:52980/ and use one of the synthetic identities below with 
 - local-fixture-member@example.test: single eligible team.
 - local-fixture-ineligible@example.test: authenticated, no eligible team.
 - local-fixture-multiteam@example.test: two eligible teams (seed via official CLI below).
+- local-fixture-admin@example.test: synthetic administrator, solely for global read-only tests.
 
 The private providers, Render, PostgreSQL and MinIO are not published. Dex publishes a loopback-only login URL (52981); only OAuth2 Proxy publishes the test app (52980). Do not reuse the generated environment for other Compose projects.
 
 ```powershell
 $env:WORKSHOP_E2E_FRONTEND = (Resolve-Path ../secure-3d-render-frontend).Path
 node tests/compose/oauth2/acceptance.mjs
+# Requires a writable disposable baseline; run separately from other E2E tests.
+$env:WORKSHOP_OAUTH2_PROJECT = 'workshop-oauth2-proof-20261226'
+node tests/compose/oauth2/readonly.mjs
 docker compose @compose exec image-fixture python -m unittest discover -s /compose-fixtures -p test_producer.py -v
 docker compose @compose down # preserves disposable data to allow retest
 ```
@@ -118,6 +122,19 @@ Final application sources: API `3a0231f`, frontend `c76f5d5`. The pinned officia
 - Private-LAN origin and binding options validated with Compose configuration generation; actual browser verification in this proof used loopback, not a real company proxy or external LAN client.
 
 Final screenshot evidence in ignored `.local/oauth2-evidence`: 01 Dex login, 02 verified member workbench, 03 prompt confirmation, 04 rendered segmentation mask, 05 no-team standalone eligibility, 06 default team picker, 07 switched team picker. Team picker screenshots wait for entrance animation completion.
+
+## Verified team/global read-only gate (2026-12-26)
+
+Actual official OAuth2 Proxy/Dex and Chromium ran with API `008e132`, frontend `a232938`, synthetic PostgreSQL migration 0010 and real Render service. The guarded `readonly.mjs` test passed all phases:
+
+- Signed administrator's implicit foreign-team default is inspect-only; explicitly selecting the same team unlocks normal editing before any freeze.
+- Fresh test-authored saved URDF, pending review and retryable failed task were created while writable.
+- Team freeze kept other team writable, but disabled the affected member's generation/import/edit/retry/delete/registration actions and redirected seven editing/tutorial deep links. Public C mutations (including valid retry, save, delete, live editor open/frame, surface cut) were denied; capability was disabled.
+- Saved model and pending job remained readable: both sets of seven PNGs (14 valid image headers) and both actual browser 7-view galleries loaded. The preview images are clearly labelled synthetic provider fixtures, not claimed as physical model renders.
+- Site-wide freeze dominated an otherwise writable team, and an explicitly selected admin's foreign workspace. Administrator library/config/runtime mutations were forbidden; reads remained available. Team-only freeze still allowed shared library administration as designed.
+- Both flags restored to writable automatically, with post-restore member, other-team and administrator permissions verified. No real data, credentials, or production databases were modified.
+
+Actual ignored screenshot evidence: `.local/oauth2-evidence/08-readonly-home.png`, `09-readonly-task-preview.png`, `10-readonly-model-preview.png`, `11-global-freeze-member.png`, `12-global-freeze-admin.png`. Do not run flag-mutating tests concurrently with broad writable E2E on the same disposable stack.
 
 ## Official references
 

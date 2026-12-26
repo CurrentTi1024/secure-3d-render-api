@@ -52,6 +52,6 @@ run("exec", "-T", "api", "python", "-m", "workshop_api.roster_sync",
 origin = next((line.split("=", 1)[1] for line in env_file.read_text().splitlines()
                if line.startswith("WORKSHOP_ORIGIN=")), "http://127.0.0.1:52980")
 print("OAuth browser URL:", origin)
-print("Synthetic users: local-fixture-member@example.test / local-fixture-ineligible@example.test / local-fixture-multiteam@example.test")
+print("Synthetic users: local-fixture-member@example.test / local-fixture-ineligible@example.test / local-fixture-multiteam@example.test / local-fixture-admin@example.test")
 print("Synthetic password: workshop-test-password (never use official credentials).")
 

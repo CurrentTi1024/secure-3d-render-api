@@ -12,6 +12,7 @@ IDENTITIES = {
     "local-fixture-member@example.test": "local-fixture-member",
     "local-fixture-ineligible@example.test": "local-fixture-ineligible",
     "local-fixture-multiteam@example.test": "local-fixture-multiteam",
+    "local-fixture-admin@example.test": "local-fixture-admin",
 }
 
 def factory():
@@ -32,7 +33,7 @@ def factory():
             nt = IDENTITIES.get(claims["email"])
             if nt and claims.get("email_verified") is True:
                 return OfficialClaims(
-                    nt, False, name=claims.get("name") or nt
+                    nt, nt == "local-fixture-admin", name=claims.get("name") or nt
                 )
         except (jwt.PyJWTError, ValueError, TypeError):
             return None

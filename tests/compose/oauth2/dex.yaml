@@ -26,3 +26,7 @@ staticPasswords:
     hash: "$2b$12$GOw49VaG/idllaT7C3m9E.KflM7AvLy7wJnrtPqf4773j97AFDYBa"
     username: local-fixture-multiteam
     userID: "081f4912-5f24-4b9f-9b43-7217ffc65023"
+  - email: local-fixture-admin@example.test
+    hash: "$2b$12$GOw49VaG/idllaT7C3m9E.KflM7AvLy7wJnrtPqf4773j97AFDYBa"
+    username: local-fixture-admin
+    userID: "081f4912-5f24-4b9f-9b43-7217ffc65024"
