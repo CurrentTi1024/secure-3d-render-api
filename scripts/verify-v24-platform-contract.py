@@ -16,7 +16,7 @@ def v(schema):
 for schema in doc["components"]["schemas"].values():
     Draft202012Validator.check_schema(schema)
 paths=doc["paths"]
-assert len(paths)==16 and all(set(methods)=={"post"} for methods in paths.values())
+assert len(paths)==18 and all(set(methods)=={"post"} for methods in paths.values())
 count=0
 for path,methods in paths.items():
     op=methods["post"]
@@ -47,6 +47,9 @@ invalid("RuntimeUpdate",{"scope":"text","changes":{"maxStarts":1001},"expectedRe
 invalid("LibraryVisibilityResult",{"id":id,"revision":1,"visible":False,"status":"published","ready":True})
 invalid("AssetImport",{"file":"@a.glb","name":"x","kind":"single","requestId":rid,"mediaSha256":"wrong"})
 invalid("LibraryReference",{"assetId":id,"referenceUrl":"javascript:alert(1)","expectedRevision":1,"requestId":rid})
+invalid("LibraryUpdate",{"assetId":id,"expectedRevision":1,"requestId":rid,"name":"x","vendorId":id,"categoryId":id})
+invalid("LibraryDelete",{"assetId":id,"expectedRevision":1,"requestId":rid,"deleteFiles":True})
+invalid("LibraryDeleteResult",{"id":id,"revision":1,"deleted":False})
 for route,methods in paths.items():
     assert methods["post"]["security"]==([] if route=="/api/v1/system/ready" else [{"WorkshopBearer":[]}]),route
-print(f"PASS: 16 POST paths, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")
+print(f"PASS: 18 POST paths, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")

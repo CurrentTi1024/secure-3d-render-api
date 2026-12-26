@@ -26,7 +26,7 @@
 | job_execute_log | 每次正式attempt一行，stable requestId=此id，dispatchId每次preaccept epoch、executionId实际实例、安全grant与terminal、fence/lease、admit/release、receipt_key |
 | job_runtime_config | global/image_video/text，总量与时间窗口、独立source protocol/admission gate，Text不限制provider Pod单笔 |
 | assets | team模型/assembly的逻辑ID、状态、revision、真实6/7分配key、manifest及独立source依赖 |
-| robot_library_assets | Admin共享目录、vendor/category、model和views manifest、可见状态与审查 |
+| robot_library_assets | Admin 共享目錄／metadata 修改、vendor/category、manifest、可見及軟刪、revision 與 mutation receipt |
 | common_configs | public vendor/category字典（普通用户只安全投影）、其余Admin配置，不保存Secret |
 | asset_write_ops | 保存候选/fence/lease、原manifest/target manifest、原子pointer切换、失败恢复与GC |
 | surface_cut_intents（輔助） | 短期裁切意圖、workspace/actor/版本及伺服器 recipe |
@@ -111,3 +111,5 @@ flowchart LR
 ```
 
 全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許新的使用者寫入，Admin 亦不能越過隊伍限制。全站唯讀另凍結共享資源修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
+
+Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。Admin＋全站可寫驗證，與當前隊伍唯讀獨立。

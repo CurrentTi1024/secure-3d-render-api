@@ -1,7 +1,7 @@
 # Workshop Platform API 开发接口规范 · V2.4
 2026-12-24 ｜ HTTP API v1 ｜ 第四阶段平台剩余接口契约候选（待正式审查）
 
-**范围：** Image2CAD、Text2CAD、Render 私网与编辑器 open/frame/save 已在前三份独立文档定义。本文件补足平台身份/队伍、配置字典、运行配额、资产与 Robot Library、导入/存储预览、参赛衔接及内部就绪。共15个公开认证 POST 和1个仅内部 POST 探针，不新增公共 GET、GLB/URDF下载、Admin代报名。官网真实身份/报名接口仍由官网团队负责，而非杜撰路径。
+**范围：** Image2CAD、Text2CAD、Render 私网与编辑器 open/frame/save 已在前三份独立文档定义。本文件补足平台身份/队伍、配置字典、运行配额、资产与 Robot Library、导入/存储预览、参赛衔接及内部就绪。共17个公开认证 POST 和1个仅内部 POST 探针，不新增公共 GET、GLB/URDF下载、Admin代报名。官网真实身份/报名接口仍由官网团队负责，而非杜撰路径。
 
 ## 0. V2.3 → V2.4 变更总览
 
@@ -114,7 +114,7 @@ stateDiagram-v2
 `runtime/query/update` 管global/Image/Text的分发阈值、协议、gate；render同步请求资源由独立配置管理，不放入job表。只有Admin能修改，事务global→scope；gate关闭新建重试但允许旧队列排空，当前授权不回收，协议切换须来源cap=0且无活跃/queued/verify、真实兼容service准备，rate历史保留。Image legacy/callback及Text共用PG全局计数；callback Text无worker长期业务cap，实际供应商API-key并发由provider负责。Admin不能绕过真实stop而通过配置伪造release。
 报名衔接目前是官网提供受控 event/team context 并重新授权。平台只能返回本人允许的team模型选择与 `permissions.canSubmitRegistration`，已导出/已发布状态来自权威官网/PG published_ref。**没有平台报名提交API。** 前端挑选参赛/跳转需走实际官网约定路由（外部契约未提供），只提交id/revision，不给MinIO原始文件URL，不以Admin代团队报名。若官网需锁定published_ref，应由后续正式官网接口契约/权限及原子事务验收，不能伪造本repo已实现。
 
-## 3. Workshop Backend：15 个公开POST + 1 个内部探针
+## 3. Workshop Backend：17 个公开POST + 1 个内部探针
 | 模块 | 路径（/api/v1 前缀） | 权限 |
 |---|---|---|
 | Access | POST /access/context | 已验证官网身份，允许无活动workspace |
@@ -132,6 +132,8 @@ stateDiagram-v2
 | Robot Library | POST /library/upload | Admin |
 | Robot Library | POST /library/reference | Admin |
 | Robot Library | POST /library/visibility | Admin |
+| Robot Library | POST /library/update | Admin；共享目錄可寫 |
+| Robot Library | POST /library/delete | Admin；共享目錄可寫 |
 | Ops | POST /system/ready | 私网内部probe；不可浏览器 |
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
@@ -265,6 +267,42 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 ```
 任何真实PNG/源bytes/关节metadata无效失败502/422；不发“成功发布”而未完整。重复mutation按稳定receipt和权限，不二次发布。
 
+### 3.16 POST `/api/v1/library/update`
+
+僅真實 Admin、全站未唯讀且仍具有效授權；共享 Robot Library 不受當前隊伍唯讀限制（context.libraryAdmin=true）。修改名稱、廠商、分類、參考網址，不修改模型或預覽圖。管理者從獨立編輯 icon 開啟表單，以既有遠端廠商／分類選擇元件填值，儲存／取消；一般使用者不顯示管理入口。
+
+| 欄位 | 型別 | 約束 |
+|---|---|---|
+| assetId | UUID | 既有未軟刪 ready 目錄資產 |
+| expectedRevision | integer | 必須符合目前 revision |
+| requestId | UUIDv4 | 單次操作穩定識別 |
+| name | string | NFKC 後 trim；1..256 |
+| vendorId/categoryId | UUID | 兩個字典項目皆須 active |
+| referenceUrl | string/null | HTTP/HTTPS，沿用 reference 驗證；null 清除 |
+
+```json
+{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","expectedRevision":3,"requestId":"2b4fa203-7c0d-41b5-861a-14e9ba5a7780","name":"Robot A","vendorId":"173e6640-6534-41f2-bd68-ad099652de6d","categoryId":"98ec258e-fdfe-46ba-9e15-73a655140ca0","referenceUrl":"https://vendor.example.invalid/model"}
+```
+
+```json
+{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":4,"name":"Robot A","vendorId":"173e6640-6534-41f2-bd68-ad099652de6d","categoryId":"98ec258e-fdfe-46ba-9e15-73a655140ca0","referenceUrl":"https://vendor.example.invalid/model"}}
+```
+
+同廠商／分類內名稱使用 NFKC＋casefold＋空白合併比較，同名的 staging/ready 未刪項目不得重複（failed 保留款不佔名）；上傳及修改同一名稱以 PG advisory lock 串行核驗。保留原 published／unlisted 狀態，assetId、MinIO 原始上傳 path、model/preview manifest 及既有組裝 pin 不變，即使廠商、分類修改亦不搬動檔案。最後交易重新檢查 Admin grant、全站政策、字典活躍狀態、revision。確切最新 requestId/Fingerprint 重放原 receipt；同一 requestId 不同輸入或 revision 過時回業務 409，刷新目錄再操作。異常參數 422，失授權 403，不存在／已刪 404。
+
+### 3.17 POST `/api/v1/library/delete`
+
+管理者使用獨立垃圾桶 icon，顯示模型名稱及「刪除」確認，取消為安全預設；不向一般使用者解釋後端軟刪機制。操作需要同上 Admin／全站可寫、明確目標、expectedRevision 及 requestId。管理刪除與 unlist 不同：刪除後所有普通及 Admin 目錄、詳情、預覽及新選擇都不可見，不得再次 publish。
+
+```json
+{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","expectedRevision":4,"requestId":"028824c4-c9fe-4aba-a4ee-92f75247fadb"}
+```
+
+```json
+{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":5,"deleted":true}}
+```
+
+同一交易設 visible=false、deleted_by/deleted_at、visibility actor/time，遞增 revision 並保存更新者及最新 mutation receipt。正確最新重放可自已刪 row 得到原 receipt；其他已刪請求 404，revision 衝突或同 requestId 不同輸入 409。現有 PG row、MinIO bytes、model/preview manifest 與已儲存組裝引用保留；不觸發物理清理，不使歷史組裝失效。現有 robot_library_assets 欄位即足夠，不新增 migration 或資料表。
 ### H · POST `/api/v1/system/ready` — 仅内部运维探针
 请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。实际公司网关只允许可信probe工作负载，不能用通配/public route绕过认证。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
 
