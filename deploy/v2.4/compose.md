@@ -47,7 +47,7 @@ docker compose ps
 初始化工具只建立新 `.env`，用密碼學 RNG 產生 PG、MinIO、內部服務密鑰與合成身份憑證，不輸出密鑰、不修改已存在的 `.env`。亦可手動複製 `.env.local.example` 到 `.env`，替換示例 IP 和所有 `REPLACE_...`，同時設定 `DATABASE_URL` 使用同一個 PG 密碼。以後啟動直接 `docker compose up -d`；程式碼有變才加 `--build`。若在不同名稱的 worktree，改 `.env` 的 `FRONTEND_CONTEXT` / `RENDER_CONTEXT`。
 
 - Web 使用 `WORKSHOP_ORIGIN`（例如 `http://192.168.1.10:8080`），必須與 `WEB_PORT` 和分享的 URL 一致；`HOST_BIND_IP=0.0.0.0` 僅代表 Web 監聽全部主機介面，不是分享網址。若平台支援，可用 `--bind <同一 LAN_IP>` 只監聽指定網卡。前端所有業務 API 都是同源相對路徑，無須硬編譯 IP；要換機器就改 `.env` 三項、重建/重啟配置即可。主機容器以 `0.0.0.0` 監聽；容器內部健康檢查用 localhost，不是給同學連的網址。
-- 合成身份只接受自己 `.env` 內的隨機 `WORKSHOP_FIXTURE_TOKEN`，使用者手動輸入，前端只保留記憶體；非 admin，不會自動登入，也不使用官方帳密。只分享給可信同學及合成測試資料。HTTP LAN 不加密，勿放真實模型、公司 Token 或私密資料，不向 Internet 開防火牆或轉發。未授權使用者不能取得受保護模型；fixture 圖片/影片僅是合成示意，不是實際模型生成效果。
+- 本機隔離合成測試使用真正 OAuth2 Proxy + Dex；透過登入頁以合成帳號登入，不在工作台輸入 token。只分享給可信同學及合成測試資料；HTTP LAN 不加密，勿使用真實模型、公司憑證或私密資料，勿對 Internet 開放。fixture 圖片及影片只是合成示意。
 - 本機預設使用本機已驗證的 `workshop-v2-minio:2025-10-15`（由 Render 的已定版 `benchmarks/minio-test.Dockerfile` 以 Go 1.24 與固定 source tag 建立）。官方 registry 拉取在此環境未成功；全新的機器若沒有此映像，先依可用網路建置一次，或設定 `MINIO_IMAGE` 為已驗證兼容映像：
 
 ```powershell
@@ -58,15 +58,7 @@ docker build -t workshop-v2-minio:2025-10-15 -f ../secure-3d-render/benchmarks/m
 - Render 1 CPU / 2GiB memory+swap limit，單 native admission，完整幾何完整性校驗和七視角；`WORKSHOP_SURFACE_EDIT=0` 預設關閉。僅有經資格確認的部署才改 `1`（API + Render 同步），閉合實體挖空不是功能。此配置不是正式容量 SLA。
 - 若 Windows Docker Desktop 在 `0.0.0.0` publish 健康但實體 LAN IP 仍無法連線，先檢查 Docker Desktop host listener、公司網路 ACL 和 Windows 防火牆（不自動變更）。本次驗收曾透過只綁指定 LAN IP 的臨時 TCP relay 轉到內部 Docker Web port，瀏覽器仍使用實際 LAN IP origin；此為 Windows 網路問題的測試 workaround，不是 Compose 必要服務、不適用於公司上線、也不表示其他 LAN 客戶端已核准通行。Linux 正常網路部署不需要 relay。
 
-Windows **僅合成 fixture** 的可重現臨時 workaround：若 Docker 已確認 loopback Web 健康、直接 LAN port 仍失敗，可將 `.env` 的 `WEB_PORT=52960` 當作內部 Docker port、`WORKSHOP_ORIGIN=http://192.168.1.10:52962` 當作真正公開給同學的 URL（換成自己的 LAN IP）；重新執行 `docker compose up -d` 後，用已安裝 Node 執行：
-
-```powershell
-$env:WORKSHOP_COMPOSE_FIXTURE='1'
-node tests/compose/windows-fixture-lan-relay.mjs 192.168.1.10 52962 52960
-```
-
-relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime marker、限 32 連線且 依 runtime-config 前端等待時間 +15 秒、最少 180 秒、上限 1515 秒的 idle timeout，不修改防火牆；按 Ctrl+C 結束。瀏覽器實際 URL 為 LAN IP:52962，內部 loopback 只作本機轉送。絕不以此 helper 代理正式 API、Render 或公司登入。若其他同學的機器仍無法連，需要運營者確認同一網段、ACL 和正式核准的 inbound rule，絕不隨意對全網開放。
-
+本機端到端瀏覽器驗收必須以真正 OAuth2 Proxy + Dex 的隔離設定啟動，詳見 [OAuth2 fixture](../../tests/compose/oauth2/README.md)。此 fixture 為 loopback-only，不使用 LAN relay；分享給同學應配置經核准的代理、可達主機名與 HTTPS，而非公開隔離測試帳密和 Cookie。
 
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
 
@@ -74,9 +66,9 @@ relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime
 
 複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins、WORKSHOP_INTERNAL_API_KEY / IMAGE_CAD_BROWSER_API_KEY（Vault 同步 Secret 或核准的本機秘密注入）、WORKSHOP_ENV=production、真實公司 identity factory 與離線權威 roster JSON。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
 
-`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端正式環境透過 IMAGE_CAD_BROWSER_API_KEY 注入 window.workshopDeployment.imageCadBrowserApiKey 傳專用公開 A-only X-API-Key；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback；公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie，Image2CAD A 路由必須忽略且不得使用、記錄或轉發。不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。若使用獨立 Nginx Web，保留既有 trusted gateway proof：外部 gateway 清除使用者自帶 X-Workshop-Gateway-Key 再注入核准 WORKSHOP_GATEWAY_SHARED_SECRET，Web 直接代理 A 並轉送 browser key，移除 Authorization/Cookie；本機合成 fixture 唯一可繞 gate，仍不可繞 A-only key。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
+`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端正式環境透過 IMAGE_CAD_BROWSER_API_KEY 注入 window.workshopDeployment.imageCadBrowserApiKey 傳專用公開 A-only X-API-Key；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback；公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie，Image2CAD A 路由必須忽略且不得使用、記錄或轉發。不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。若使用獨立 Nginx Web，保留既有 trusted gateway proof：外部 gateway 清除使用者自帶 X-Workshop-Gateway-Key 再注入核准 WORKSHOP_GATEWAY_SHARED_SECRET，Web 直接代理 A 並轉送 browser key，移除 Authorization/Cookie；本機合成測試不得繞過 OAuth2 Proxy，且 A-only key 仍必須存在。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
 
-公司前端設定 WORKSHOP_AUTH_MODE=proxy（runtime window.workshopDeployment.authMode="proxy"）：C 請求不自行帶 Authorization，由已登入的 OAuth2 Proxy 注入正式 Bearer，Workshop API 仍逐次驗證。預設 token 模式保留既有 token bridge；切換不改權限規則。
+前端統一經 OAuth2 Proxy 登入並使用同源 Cookie；C 路由由 Proxy 注入正式 Bearer，Workshop API 仍逐次驗證。無手動 token 登入。
 
 公司 DB 不會由 `docker compose up` 初始化或修改 schema，需先由 DBA 進行受控 migration/role grant/preflight、legacy reconciliation、有權威來源的 roster sync、protocol cutover（依 [Image2CAD](../../docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) / [Text2CAD](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) runbook），公司 Bucket 必須已建且 private。不要使用 local-prepare 對公司資料庫；對已運行的 schema 先備份、審查並按 migration owner 權限執行。受控 migration 指令（由 DBA 透過環境注入專有連線，不把密碼寫在命令列）：
 

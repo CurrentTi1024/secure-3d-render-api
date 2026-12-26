@@ -24,7 +24,7 @@ Do not treat successful local synthetic tests as production qualification.
 The three repositories share the current V2.4 release and a single [Compose guide](deploy/v2.4/compose.md).
 For a disposable trusted LAN, run `python scripts/init-local-compose.py --host <LAN_IP>`,
 then `docker compose up -d --build`. The generated ignored `.env` owns the host and
-credentials. Do not use synthetic fixture identity or unencrypted HTTP with official/company data.
+credentials. Local synthetic identity is real OAuth2 Proxy + Dex; use the [OAuth2 Proxy + Dex fixture](tests/compose/oauth2/README.md) for browser end-to-end login, not direct Web access; the browser has no manual token login. Never use synthetic identity or unencrypted HTTP with official/company data.
 For approved company PG/MinIO and official identity/providers, use `.env.company.example`
 and the reviewed external migration/preflight route; no local storage starts. See the
 [actual integrated Compose acceptance](docs/v2.4/Compose_Integrated_Verification_20261224.md).

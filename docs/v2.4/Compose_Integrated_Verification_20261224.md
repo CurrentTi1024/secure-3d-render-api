@@ -39,7 +39,7 @@ Latest local-tested app images at build time: API manifest `sha256:ba07fd9b38f83
 
 ## Reproduction
 
-See the deployment Compose guide and `tests/compose/acceptance.mjs` for complete executable test. Supply `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (actual configured private LAN HTTP origin), `WORKSHOP_FIXTURE_TOKEN` (random synthetic fixture token, separately supplied), `WORKSHOP_E2E_FRONTEND` (frontend checkout with playwright-core installed), `WORKSHOP_E2E_VIDEO` (synthetic MP4 path, e.g. generate 20 frames at 25fps in API container via FFmpeg), optional `WORKSHOP_E2E_REPORT` and `WORKSHOP_E2E_SCREENSHOT`. Do not target production/company. The helper `tests/compose/windows-fixture-lan-relay.mjs` is optional only for Windows desktop whose Docker published port cannot reach its LAN IP; never use with nonfixture credentials. The harness includes the exact accepted-Text replay assertion for future reruns (separately executed on the successful external stack during this run).
+Historical 2026-12-24 acceptance used the former synthetic manual login configuration, now superseded. To rerun current browser authentication, use [OAuth2 Proxy + Dex fixture](../../tests/compose/oauth2/README.md); do not replay historical token setup. The historical results above remain unchanged and do not prove the new proxy-only behavior.
 
 These timings represent small deterministic synthetic inputs and not provider latency, service throughput, or production SLA. Review the independent native and browser regression gates and deployment runbook before deploying real service integrations.
 
@@ -90,7 +90,7 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 
 配額測試執行實際 PostgreSQL 與 V2.4 callback 狀態機，模型／儲存使用測試替身，並非四台實際 AI Pod 的推論效能測試。長等待由真實 Chromium、Nginx、API、兩 Worker、Render、PG、MinIO 的另一組隔離 Compose 與合成 provider 驗證，啟動後同時執行兩個檢查，兩個請求皆只送一次、無生成 job。原使用者測試站不受影響。
 
-重現長等待：在明確合成 fixture 環境中使用與 acceptance.mjs 相同的 `WORKSHOP_COMPOSE_FIXTURE`、`WORKSHOP_E2E_ORIGIN`、`WORKSHOP_E2E_FRONTEND`、`WORKSHOP_FIXTURE_TOKEN`，執行 `node tests/compose/prompt-check-long.mjs`。故障指令僅存在合成 provider，不是正式服務 prompt。
+歷史長等待重現設定已由現行 OAuth2 Proxy + Dex fixture 取代；依現行測試指引執行。故障指令只存在合成 provider，不是正式服務 prompt。
 
 ### 同事聯調上線清單
 

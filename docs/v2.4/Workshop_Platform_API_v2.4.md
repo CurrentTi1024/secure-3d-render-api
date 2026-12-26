@@ -22,11 +22,11 @@ Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工�
 
 ### 1.2 HTTP、路径与身份
 公开所有 `POST /api/v1/{feature}/{function}`，请求参数在body；只有运维私网POST /api/v1/system/ready 不走浏览器授权，Render私网GET /health 已见第三份文档。API网关路由采用明确白名单而非/job/* or /api/v1/*，绝不暴露 generation provider B/D、Render、PG/MinIO、内部探针。HTTPS，same-origin / CSRF/私网边界按正式部署验收，不信任用户自报角色/队伍、任意转发header。
-公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、可选 actorName 与 isAdmin；认证服务不需要提供 team IDs 或默认队伍。以 NT 查询 PG 已匯入且 active 的官方名單，只有一隊時自動進入，多隊或普通成員零隊時返回 activeWorkspaceId:null（多隊選擇、零隊無權限）。管理员必须显式选目标workspace才能跨队编辑；即使是真Admin，只有本人实际团队成员可submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
+公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、可选 actorName 与 isAdmin；认证服务不需要提供 team IDs 或默认队伍。以 NT 查询 PG 已匯入且 active 的官方名單，預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊仍可切換；未屬隊伍的 Admin 預設第一個 active 隊伍（委派需 grant fence），顯式授權 workspace 優先。沒有任何可用隊伍時 context 回空 workspaces、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false；其他 C 路由於解析請求 body 前拒絕（HTTP200 code=403），前端不呈現工具、Robot Library 或可直達功能。頂部持續顯示目前隊伍；本人實際隊伍成員方可 submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
 
 公開瀏覽器 C 與官網 Bearer 契約保持不變；私網 Image2CAD、Text2CAD、Render 的伺服器間 X-API-Key 認證見各自 API 文檔，不可由瀏覽器攜帶、配置或接收。唯一公開 A-only ImageCAD browser key 不屬於私網憑據，OAuth2 Proxy 登入後直接路由至 Image2CAD；見 Image2CAD 契約。官網 gate 與工作區授權不可被內部密鑰替代。
 
-前端 runtime authMode 預設 token（瀏覽器已有官方 Bearer）；公司 proxy 模式瀏覽器不設定 Authorization，OAuth2 Proxy 驗證 Cookie 後由可信 upstream 注入官方 Bearer 至 C 路由。API 的驗證要求仍為且僅為一個官方 Bearer，不接受瀏覽器自報角色或身分 Header。
+前端統一使用同源 Cookie，OAuth2 Proxy 驗證登入後向 C 路由注入官方 Bearer。瀏覽器不設定 Authorization，也沒有手動 token 登入。API 仍驗證唯一官方 Bearer，不接受自報身份／角色 Header。
 
 ### 1.3 数据、幂等、序列化
 JSON UTF-8 lowerCamelCase，拒绝重复key、未知字段、非有限数、非法surrogate；语法损坏400，合法字段不符业务422。所有新 mutation 带 canonical UUIDv4（旧已保存幂等记录的normalized UUID回放先按现有receipt核对，不强制重新生成旧ID）和适用expectedRevision 0..2^53−1。规范指纹包括实际actor、操作、workspace/目标资源、规范正文；相同资源范围已持久key/指纹回原结果（config/runtime/asset mutation是目标资源级最新receipt；不同资源相同UUID可以独立执行，但绝不能借用别的成功结果；creation ID实际按scope/actor/requestId确定，不假称全局UUID去重），跨actor/目标/不同指纹不可借用，过时revision409；同一资源仅记录最近一次mutation receipt时，更早request重放不能保证返回历史快照，应明确 stale409并刷新，禁止伪造长期日志。新建upload由 deterministic stable ID和creation receipt追踪；未确认提交不换新ID。现有 `asset_write_ops` 负责编辑覆盖（见第三份契约），PG row locks按固定顺序，object候选先校验再原子publish，不能用新stamp改变既定数据。
@@ -112,7 +112,7 @@ stateDiagram-v2
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
 ### 3.1 POST `/api/v1/access/context` — 获取当前权限及队伍
-请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool。WorkspaceOption{id,teamName,role:{canRead,canEdit,canSubmitRegistration}}。角色来自已驗證官方身分；workspace成員關係僅來自PG已匯入名單，actorName為展示用且可為null。詳見 Official_Roster_Import.md。
+请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool。WorkspaceOption{id,teamName,role:{canRead,canEdit,canSubmitRegistration}}。角色来自已驗證官方身分；workspace 成員關係僅來自 PG 已匯入名單，actorName 為展示用且可為 null。預設第一個本人符合資格的 active 隊伍（排序 official_team_id ASC COLLATE C, id），Admin 無本人隊伍則預設第一個 active 隊伍且跨隊受 grant fence；顯式授權 workspace 優先，預期 workspace header 綁定預設結果，變更回 409。無資格回空隊伍、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false，其他 C 端點於 body 解析前回業務 403。詳見 Official_Roster_Import.md。
 ```json
 {"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false}}
 ```

@@ -4,8 +4,8 @@
 
 - 官網 Token 由真實部署的 WORKSHOP_IDENTITY_FACTORY 驗證；只需要官方 NT 與已驗證 Admin 布林值，姓名為選填顯示資料。不可由使用者 Header、舊 PG Admin 紀錄、部門或 NT 字樣推論 Admin。
 - 官方 verifier 回傳 OfficialClaims(nt=..., is_admin=..., name=...)；舊 team_ids/default_team_id 參數只為相容呼叫端，完全忽略，不影響成員資格。
-- PG workshop.team_workspaces 中 is_active 且 member_nt 包含該 NT 的紀錄是唯一成員名單。只有一個已授權隊伍時自動進入；兩隊以上需明確選擇；零隊普通成員可取得空 context 但不得存取工作區。
-- 管理員可指定任一 active 工作區做授權管理/編輯，但只有自己實際加入的隊伍可報名；既有角色撤銷水位與交易內活躍名單再驗證不變。
+- PG workshop.team_workspaces 中 is_active 且 member_nt 包含該 NT 的紀錄是唯一成員名單。預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換，頁首始終標示目前隊伍。無可用隊伍僅可查 context（空 workspaces、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false），其他 C 路由於 body 解析前拒絕 HTTP200 code=403；前端不顯示工作台、Robot Library 或可直達頁面。
+- 無本人隊伍的管理員預設第一個 active 隊伍，亦可指定任一 active 工作區做授權管理/編輯，但只有自己實際加入的隊伍可報名；既有角色撤銷水位與交易內活躍名單再驗證不變。
 - POST /api/v1/access/context 新增 actorName（string 或 null），從已驗證官方姓名取值；不可用於權限判定。保留 actorNt 作為稽核及顯示 fallback。
 
 ## 離線匯入：部署者執行一次
