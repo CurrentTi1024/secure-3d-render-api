@@ -164,6 +164,10 @@ A fresh serial run against the isolated signed OAuth2 fixture passed all four br
 
 Synthetic Image2CAD/Text2CAD providers simulate the agreed contract; this is not a test of the company's real AI services or proxy. The local PostgreSQL, MinIO, Render, Chromium and official OAuth2/Dex services are real.
 
+## Inline taxonomy search and creation
+
+Final frontend `04345ff` was rebuilt in Docker, then the actual signed OAuth2 `library-admin.mjs` gate passed all ten phases. Upload and edit each searched existing vendor/category via the real remote query, excluded duplicate Add, created two distinct new entries in place through the real config API, and automatically selected them. The fullwidth vendor lookup sent the canonical keyword; excess whitespace in a new category normalized to the persisted display name. The upload form published the actual seven-view URDF; editing persisted the new classification and filters/editor tree reflected it. Forged member creation and site-frozen administrator creation were rejected. The previous deletion/pin/reopen checks and flag restoration also passed. Actual ignored screenshots: `20-library-upload-taxonomy.png`, `13-library-edit.png`.
+
 ## Official references
 
 - [OAuth2 Proxy v7.14 behavior](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/behaviour/)

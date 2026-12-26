@@ -87,18 +87,18 @@ async function editorItem(p,category,vendor,name){
   const item=sub.getByRole("button",{name,exact:true});await item.waitFor({timeout:30000});
   await item.scrollIntoViewIfNeeded();return item;
 }
-async function searchPick(p,picker,group,existing){
+async function searchPick(p,picker,group,existing,query=existing.displayName){
   const box=picker.getByRole("combobox");
   const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===existing.displayName,{timeout:30000});
-  await box.fill(existing.displayName);assert.equal((await response).status(),200);
+  await box.fill(query);assert.equal((await response).status(),200);
   await picker.getByRole("option",{name:existing.displayName,exact:true}).waitFor({timeout:30000});
   assert.equal(await picker.locator(".library-taxonomy-add").count(),0,"Do not offer duplicate creation");
   await picker.getByRole("option",{name:existing.displayName,exact:true}).click();assert.equal(await box.inputValue(),existing.displayName);
 }
-async function createPick(p,picker,group,name){
+async function createPick(p,picker,group,name,query=name){
   const box=picker.getByRole("combobox");
   const search=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
-  await box.fill(name);assert.equal((await search).status(),200);
+  await box.fill(query);assert.equal((await search).status(),200);
   const add=picker.locator(".library-taxonomy-add");await add.waitFor({timeout:30000});
   const creating=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/upsert")&&r.request().postDataJSON()?.displayName===name,{timeout:30000});
   await add.click();const resp=await creating;assert.equal(resp.status(),200);const result=await resp.json();assert.equal(result.code,0,JSON.stringify(result));
@@ -119,9 +119,9 @@ try {
   const form=admin.p.locator("form.library-admin-form");await form.waitFor({timeout:30000});
   await form.locator('input[required]').fill(originalName);
   const uploadVendor=form.locator(".library-taxonomy-picker").nth(0),uploadCategory=form.locator(".library-taxonomy-picker").nth(1);
-  await searchPick(admin.p,uploadVendor,"vendor",existingVendor);await searchPick(admin.p,uploadCategory,"category",existingCategory);
+  await searchPick(admin.p,uploadVendor,"vendor",existingVendor,existingVendor.displayName.replace(/[!-~]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xFEE0)));await searchPick(admin.p,uploadCategory,"category",existingCategory);
   const oldVendor=await createPick(admin.p,uploadVendor,"vendor","OAuth Vendor A "+suffix);
-  const oldCategory=await createPick(admin.p,uploadCategory,"category","OAuth Category A "+suffix);
+  const oldCategory=await createPick(admin.p,uploadCategory,"category","OAuth Category A "+suffix,"  OAuth   Category   A  "+suffix+"  ");
   assert.equal(new URL(admin.p.url()).pathname,"/library/upload");
   await form.locator('input[type=url]').fill(referenceOld);
   await form.locator('input[type=file]').setInputFiles({name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf});
