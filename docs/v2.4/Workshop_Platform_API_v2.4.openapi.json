@@ -1197,6 +1197,85 @@
                         "pageSize": 9
                       }
                     }
+                  },
+                  "emptyLibrary": {
+                    "summary": "No matching assets; displayable options show zero count.",
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [],
+                        "total": 0,
+                        "page": 1,
+                        "pageSize": 9,
+                        "categories": [
+                          {
+                            "id": "98ec258e-fdfe-46ba-9e15-73a655140ca0",
+                            "slug": "arm",
+                            "displayName": "Robot Arm",
+                            "count": 0
+                          }
+                        ],
+                        "vendors": [
+                          {
+                            "id": "173e6640-6534-41f2-bd68-ad099652de6d",
+                            "slug": "vendor-a",
+                            "displayName": "Vendor A",
+                            "count": 0
+                          }
+                        ],
+                        "vendorFacets": []
+                      }
+                    }
+                  },
+                  "filteredLibraryFacets": {
+                    "summary": "Selected category + vendor can match zero while each independent facet has nonzero alternatives.",
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [],
+                        "total": 0,
+                        "page": 1,
+                        "pageSize": 9,
+                        "categories": [
+                          {
+                            "id": "98ec258e-fdfe-46ba-9e15-73a655140ca0",
+                            "slug": "arm",
+                            "displayName": "Robot Arm",
+                            "count": 0
+                          },
+                          {
+                            "id": "a32b0940-5acd-4f1e-8f28-0592129a8027",
+                            "slug": "gripper",
+                            "displayName": "Gripper",
+                            "count": 5
+                          }
+                        ],
+                        "vendors": [
+                          {
+                            "id": "173e6640-6534-41f2-bd68-ad099652de6d",
+                            "slug": "vendor-a",
+                            "displayName": "Vendor A",
+                            "count": 0
+                          },
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "slug": "vendor-b",
+                            "displayName": "Vendor B",
+                            "count": 8
+                          }
+                        ],
+                        "vendorFacets": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "slug": "vendor-b",
+                            "displayName": "Vendor B",
+                            "count": 8
+                          }
+                        ]
+                      }
+                    }
                   }
                 }
               }
@@ -1266,7 +1345,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "For library scope, counts are independent faceted totals on full filtered data in the same PostgreSQL snapshot as items/total: categories apply selected vendors but ignore category; vendors apply category but ignore vendors. Both apply keyword/excludeAssetId and authorized ready nondeleted visibility; admin includeUnlisted includes ready unlisted, never staging/failed. vendorFacets=vendors with count>0. Historical inactive taxonomy retained only if referenced by currently visible authorized ready asset. Pagination never affects counts."
       }
     },
     "/api/v1/asset/detail": {
@@ -3646,12 +3726,19 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Full authorized filtered-set count, independent of page size and own facet selection."
           }
         },
         "required": [
           "id",
           "slug",
-          "displayName"
+          "displayName",
+          "count"
         ],
         "additionalProperties": false
       },
@@ -4255,19 +4342,22 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Option"
-            }
+            },
+            "description": "All displayable category options including zero counts; counts use keyword, excludeAssetId and selected vendors, ignoring category."
           },
           "vendors": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Option"
-            }
+            },
+            "description": "All displayable vendor options including zero counts; counts use keyword, excludeAssetId and selected category, ignoring vendors."
           },
           "vendorFacets": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Option"
-            }
+            },
+            "description": "Subset of vendors with count>0; same counts and ordering. Clear incompatible vendor selections when category changes."
           }
         },
         "required": [

@@ -50,6 +50,8 @@ invalid("LibraryReference",{"assetId":id,"referenceUrl":"javascript:alert(1)","e
 invalid("LibraryUpdate",{"assetId":id,"expectedRevision":1,"requestId":rid,"name":"x","vendorId":id,"categoryId":id})
 invalid("LibraryDelete",{"assetId":id,"expectedRevision":1,"requestId":rid,"deleteFiles":True})
 invalid("LibraryDeleteResult",{"id":id,"revision":1,"deleted":False})
+invalid("Option",{"id":id,"slug":"arm","displayName":"Arm"})
+invalid("Option",{"id":id,"slug":"arm","displayName":"Arm","count":-1})
 for route,methods in paths.items():
     assert methods["post"]["security"]==([] if route=="/api/v1/system/ready" else [{"WorkshopBearer":[]}]),route
 print(f"PASS: 18 POST paths, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")

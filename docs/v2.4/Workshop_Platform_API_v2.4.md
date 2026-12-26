@@ -199,8 +199,8 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```json
 {"scope":"library","keyword":"gripper","page":1,"pageSize":18,"categoryId":null,"vendorIds":[]}
 ```
-成功 data `{items:AssetSummary[],total,page,pageSize}`。scope=library 额外 `categories,vendors,vendorFacets` 类型 Option{id,slug,displayName}[]。vendorFacets根据category+keyword+exclude及可读发布状态统计、独立于已选vendor与当前页；前端切类别后清理不在当前facet中的厂商选择，普通模型分页从PG当前一致snapshot。Admin查看未发布目录是明确筛选选项，不默认混入所有普通用户目录。当前真实实现仅visible && ready，导致Admin刷新无法找回unlisted稿件，本契约用小范围includeUnlisted扩展并同步detail/preview权限，而非增新API；items/total/facets及历史标签的可见性条件必须同一snapshot一致。explicit flag须scope library并当前Admin观察guard，普通用户的默认查询不含unlisted数量/状态/厂商facets，且该flag不可透传editor/source打开。Admin列表能显示有权限的真实metadata，不泄露模型。普通关键词不用于SQL pattern，不返回跨workspace记录。
-资产scope=single/assembly均已saved&未软删、未published，scope=published为已发布资产（当前只读，非所有队伍公共排行）。公开共享Robot Library不要求工作区，标准素材用户不可改源尺寸。分页查询总量/facets consistency，以实际数据库状态为准。
+成功 data `{items:AssetSummary[],total,page,pageSize}`。scope=library 额外 `categories,vendors,vendorFacets` 类型 Option{id,slug,displayName,count}[]，count 為非負整數。分類 badges＝完整可讀資產依 keyword、excludeAssetId、已選 vendors 過濾，忽略目前 category；廠商 badges＝依 keyword、excludeAssetId、已選 category 過濾，忽略目前 vendors。categories/vendors 包含可顯示字典選項及零筆 count；vendorFacets 為同 vendors 結果中 count>0 的選項。各維度「全部」數字為該維度 counts 的總和，不是當頁筆數，且可與另一維度「全部」不同。items/total 同時套用兩維度條件；分頁不影響 counts。切換分類後清除不在目前 vendorFacets 中的廠商選擇，搜尋/篩選回第一頁；所有數字、items 與分類標籤皆在同一 PG 一致性 snapshot 取得。Admin 顯式 includeUnlisted 才含 ready unlisted；一般使用者只統計 ready、published、未軟刪的資料，staging/failed/已刪均排除。已停用字典僅在目前可讀 ready 素材仍引用時保留標籤及計數。includeUnlisted 須 scope=library 並驗證當前 Admin grant，不可透傳 editor/source。Admin列表能显示有权限的真实metadata，不泄露模型。普通关键词不用于SQL pattern，不返回跨workspace记录。
+资产scope=single/assembly均已saved&未软删、未published，scope=published为已发布资产（当前只读，非所有队伍公共排行）。Robot Library 為共享目錄，不綁個別隊伍資料，但仍需具參賽資格的 active workspace，标准素材用户不可改源尺寸。分页查询总量/facets consistency，以实际数据库状态为准。
 
 ### 3.8 POST `/api/v1/asset/detail` — 获取授权元数据
 | 字段 | 类型 | 必填 |
