@@ -212,20 +212,65 @@ try {
   assert.equal(await revisedCard.locator('a[href="'+referenceNew+'"]').count(),1);
   assert.equal(await revisedCard.getByTestId("library-edit").count(),0);assert.equal(await revisedCard.getByTestId("library-delete").count(),0);
   const categoryDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id,{timeout:30000});
-  await member.p.locator(".library-category-filter").getByRole("radio",{name:newCategory.displayName,exact:true}).click();
+  await member.p.locator(".library-category-filter").getByRole("radio",{name:new RegExp("^"+newCategory.displayName+"(?:\\s|$)")}).click();
   await categoryDone;
   await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
   const vendorDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(newVendor.id),{timeout:30000});
-  await member.p.locator(".vendor-filter").getByRole("button",{name:newVendor.displayName,exact:true}).click();
+  await member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+newVendor.displayName+"(?:\\s|$)")}).click();
   await vendorDone;
   await revisedCard.waitFor({timeout:30000});
-  assert.equal(await member.p.locator(".vendor-filter").getByRole("button",{name:newVendor.displayName,exact:true}).getAttribute("aria-pressed"),"true");
+  assert.equal(await member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+newVendor.displayName+"(?:\\s|$)")}).getAttribute("aria-pressed"),"true");
   await member.p.screenshot({path:path.join(evidenceDir,"14-library-edited-filters.png")});
   await member.p.goto(origin+"/editor/new?lang=zh-TW",{waitUntil:"domcontentloaded"});
   await editorItem(member.p,newCategory.displayName,newVendor.displayName,newName);
   assert.equal(await member.p.locator(".stage-source-list").getByRole("button",{name:originalName,exact:true}).count(),0);
   await member.p.screenshot({path:path.join(evidenceDir,"15-library-editor-taxonomy.png")});
   console.log("PASS public catalog search, metadata/facets, browser category/vendor filters and editor tree use edited metadata");
+
+  // Independently filtered facet counts are across the complete visible set, not a page.
+  const prefix="OAuthFacet-"+suffix;
+  const seeds=[];
+  async function seed(name,vendor,category,visible,deleted=false){
+    const r=await admin.ctx.request.post(origin+"/api/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name,vendorId:vendor.id,categoryId:category.id,requestId:randomUUID(),mediaSha256:sha}});assert.equal(r.status(),200);const data=await r.json();assert.equal(data.code,0,JSON.stringify(data).slice(0,400));
+    const item=await detail(admin.ctx,data.data.id,true);let rev=item.revision;
+    if(item.visible!==visible){const result=await call(admin.ctx,"library/visibility",{assetId:item.id,expectedRevision:rev,requestId:randomUUID(),visible});rev=result.revision;}
+    if(deleted){const res=await call(admin.ctx,"library/delete",{assetId:item.id,expectedRevision:rev,requestId:randomUUID()});rev=res.revision;}
+    seeds.push({id:item.id,revision:rev,deleted});return item.id;
+  }
+  for(let i=0;i<10;i++)await seed(prefix+"-"+i,i<5||i>=8?oldVendor:newVendor,i<8?oldCategory:newCategory,true);
+  await seed(prefix+"-hidden",newVendor,oldCategory,false);
+  await seed(prefix+"-deleted",newVendor,newCategory,true,true);
+  const filteredList=(ctx,extra={})=>call(ctx,"asset/list",{scope:"library",keyword:prefix,page:1,pageSize:9,vendorIds:[],...extra});
+  const count=(result,key,option)=>result[key].find(x=>x.id===option.id)?.count;
+  const first=await filteredList(member.ctx), second=await filteredList(member.ctx,{page:2});
+  assert.equal(first.total,10);assert.equal(first.items.length,9);assert.equal(second.items.length,1);assert.deepEqual(second.vendors,first.vendors);assert.deepEqual(second.categories,first.categories);
+  assert.equal(count(first,"categories",oldCategory),8);assert.equal(count(first,"categories",newCategory),2);assert.equal(count(first,"vendors",oldVendor),7);assert.equal(count(first,"vendors",newVendor),3);
+  const byA=await filteredList(member.ctx,{categoryId:oldCategory.id,vendorIds:[oldVendor.id]});assert.equal(byA.total,5);assert.equal(count(byA,"categories",oldCategory),5);assert.equal(count(byA,"categories",newCategory),2);assert.equal(count(byA,"vendors",oldVendor),5);assert.equal(count(byA,"vendors",newVendor),3);
+  const zero=await filteredList(member.ctx,{categoryId:newCategory.id});assert.equal(count(zero,"vendors",newVendor),0);assert.equal(count(zero,"vendorFacets",newVendor),undefined);
+  const byKeyword=await filteredList(member.ctx,{keyword:prefix+"-0"});assert.equal(byKeyword.total,1);assert.equal(count(byKeyword,"categories",oldCategory),1);assert.equal(count(byKeyword,"vendors",oldVendor),1);
+  const hidden=await filteredList(admin.ctx,{includeUnlisted:true});assert.equal(hidden.total,11);assert.equal(count(hidden,"categories",oldCategory),9);assert.equal(count(hidden,"vendors",newVendor),4);
+  await deny(member.ctx,"asset/list",{scope:"library",keyword:prefix,page:1,pageSize:9,vendorIds:[],includeUnlisted:true},403);
+  await searchCatalog(member.p,prefix);
+  const categoryButton=(c)=>member.p.locator(".library-category-filter").getByRole("radio",{name:new RegExp("^"+c.displayName+"(?:\\s|$)")});
+  const vendorButton=(v)=>member.p.locator(".vendor-filter").getByRole("button",{name:new RegExp("^"+v.displayName+"(?:\\s|$)")});
+  await categoryButton(oldCategory).waitFor({timeout:30000});
+  assert.equal((await categoryButton(oldCategory).locator(".segmented-count").innerText()).trim(),"8");
+  assert.equal((await categoryButton(newCategory).locator(".segmented-count").innerText()).trim(),"2");
+  assert.equal((await vendorButton(oldVendor).locator(".vendor-count").innerText()).trim(),"7");
+  assert.equal((await vendorButton(newVendor).locator(".vendor-count").innerText()).trim(),"3");
+  await member.p.screenshot({path:path.join(evidenceDir,"22-library-facet-counts.png")});
+  const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await categoryButton(oldCategory).click();await categoryA;
+  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  const vendorA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(oldVendor.id),{timeout:30000});await vendorButton(oldVendor).click();await vendorA;
+  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  const categoryB=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id&&!r.request().postDataJSON()?.vendorIds?.length,{timeout:30000});await categoryButton(newCategory).click();await categoryB;
+  await member.p.waitForFunction(()=>document.querySelector(".vendor-filter")?.getAttribute("aria-busy")==="false",{},{timeout:30000});
+  assert.notEqual(await vendorButton(oldVendor).getAttribute("aria-pressed"),"true");assert.equal(await vendorButton(newVendor).count(),0);
+  await member.p.screenshot({path:path.join(evidenceDir,"23-library-facet-reset.png")});
+  // Remove the temporary matrix from normal public catalog; keep only immutable soft-delete records.
+  for(const seedItem of seeds.filter(x=>!x.deleted)) await call(admin.ctx,"library/delete",{assetId:seedItem.id,expectedRevision:seedItem.revision,requestId:randomUUID()});
+  assert.equal((await filteredList(member.ctx)).total,0);assert.equal((await filteredList(admin.ctx,{includeUnlisted:true})).total,0);
+  console.log("PASS real 12-asset count matrix: full pagination, same-dimension independence, search/visibility/deletion, signed category switch resets vendor; temporary assets soft deleted");
 
   // Global freeze explicitly blocks even signed admin shared mutations and hides their controls.
   setFlags(false,true);
