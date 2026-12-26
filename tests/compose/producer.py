@@ -39,6 +39,10 @@ MAX_FIXTURE_BYTES = 2 * 1024**2
 MAX_SESSIONS = 32
 MAX_EXECUTIONS = 512
 SESSION_TTL = timedelta(minutes=10)
+PUBLIC_A_ROUTES = frozenset({
+    "/api/v1/image/segment", "/api/v1/video/upload", "/api/v1/video/segment",
+    "/api/v1/video/propagate", "/api/v1/video/masks", "/api/v1/video/close",
+})
 BUCKET = "workshop-local"
 KEY = re.compile(
     r"robotic_workshop/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*"
@@ -205,7 +209,21 @@ def make_app(scope):
             retries={"max_attempts": 2},
         ),
     )
+    from workshop_api.internal_auth import configured_key, matches_key
+    api_key = configured_key("WORKSHOP_INTERNAL_API_KEY")
+    source = "image_video" if scope == "image" else "text"
+    browser_key = configured_key("IMAGE_CAD_BROWSER_API_KEY") if scope == "image" else None
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def require_key(request, call_next):
+        path = request.url.path
+        browser_route = scope == "image" and path in PUBLIC_A_ROUTES
+        expected = browser_key if browser_route else api_key
+        if path != "/health" and not matches_key(request.headers, expected):
+            return JSONResponse(failure(403, "Private API key required."), status_code=403)
+        return await call_next(request)
+
     sessions = {}
     uploads = {}
     executions = {}
@@ -215,10 +233,10 @@ def make_app(scope):
     failed_prompts: set[str] = set()
 
     def no_browser_credentials(request):
-        return not any(
+        is_a = scope == "image" and request.url.path in PUBLIC_A_ROUTES
+        return (is_a or "authorization" not in request.headers) and not any(
             h in request.headers
             for h in (
-                "authorization",
                 "cookie",
                 "proxy-authorization",
                 "x-workspace-id",
@@ -229,7 +247,7 @@ def make_app(scope):
 
     def callback(data):
         with httpx.Client(timeout=20, trust_env=False) as c:
-            response = c.post(callback_url, json=data)
+            response = c.post(callback_url, json=data, headers={"X-API-Key": api_key, "X-Provider-Source": source})
             response.raise_for_status()
             return response.json()
 

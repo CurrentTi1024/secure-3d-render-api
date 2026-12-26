@@ -39,7 +39,7 @@ class RenderWithFrame(RenderStub):
 
 
 def test_imported_opaque_assembly_sources_and_opt_in_http(db_urls, monkeypatch, tmp_path):
-    monkeypatch.setenv("WORKER_TOKEN", "test-worker-token")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("LOCAL_DEMO", "1")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api.main import create_app

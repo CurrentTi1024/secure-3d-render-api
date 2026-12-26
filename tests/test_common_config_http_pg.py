@@ -15,7 +15,7 @@ pytest_plugins = ("test_postgresql_expand",)
 
 def test_post_config_remote_search_and_admin_lifecycle(db_urls, monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_DEMO", "1")
-    monkeypatch.setenv("WORKER_TOKEN", "unused-config-test-token")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api.main import create_app
 

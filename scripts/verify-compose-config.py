@@ -77,10 +77,8 @@ def verify(local):
         assert worker["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "1"
         assert worker["command"] == ["python", "-m", "workshop_api.bootstrap", "--scope", scope]
         assert worker["depends_on"]["api"]["condition"] == "service_healthy"
-        assert (
-            not worker["environment"]["WORKER_TOKEN"]
-            and not worker["environment"]["WORKSHOP_FIXTURE_TOKEN"]
-        )
+        assert worker["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
+        assert not worker["environment"]["WORKSHOP_FIXTURE_TOKEN"]
     render = services["render"]
     assert int(render["mem_limit"]) >= 2 * 1024**3 and int(render["memswap_limit"]) == int(
         render["mem_limit"]
@@ -90,7 +88,9 @@ def verify(local):
     assert (
         render["environment"]["GLB_SURFACE_EDIT"] == api["environment"]["WORKSHOP_SURFACE_EDIT"]
     )
-    assert render["environment"]["WORKER_TOKEN"] == api["environment"]["WORKER_TOKEN"]
+    assert render["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
+    assert {k for k in web["environment"] if k.endswith("_API_KEY")} == {"IMAGE_CAD_BROWSER_API_KEY"}
+    assert all(services[n]["environment"]["WORKSHOP_ENV"] == ("development" if local else "production") for n in CORE)
     if local:
         assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/workshop_local")
         assert api["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
@@ -109,13 +109,13 @@ def verify(local):
         )
         for name, scope in (("image-fixture", "IMAGE"), ("text-fixture", "TEXT")):
             fixture = services[name]
-            address = fixture["networks"]["backend"]["ipv4_address"]
-            assert api["environment"][f"{scope}_CAD_CALLBACK_TRUSTED_CIDRS"] == address + "/32"
+            assert fixture["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
             assert (
                 fixture["environment"]["WORKSHOP_CALLBACK_URL"]
                 == "http://api-private:8000/api/v1/job/callback"
             )
             assert "WORKSHOP_FIXTURE_TOKEN" not in fixture["environment"]
+        assert services["image-fixture"]["environment"]["IMAGE_CAD_BROWSER_API_KEY"] == web["environment"]["IMAGE_CAD_BROWSER_API_KEY"]
     else:
         assert api["environment"]["MINIO_ENDPOINT_URL"].startswith("https://")
         assert api["environment"]["WORKSHOP_ORIGIN"].startswith("https://")

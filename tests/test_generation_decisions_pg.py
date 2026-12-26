@@ -18,7 +18,7 @@ BASE = "/api/generation/v1"
 
 
 def test_decision_requires_member_and_replays_without_a_second_mutation(db_urls, monkeypatch, tmp_path):
-    monkeypatch.setenv("WORKER_TOKEN", "isolated-testing")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("LOCAL_DEMO", "1")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api.main import create_app

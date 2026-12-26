@@ -160,7 +160,7 @@ def test_private_preview_uses_canonical_render_wire_contract():
     def reply(request):
         assert str(request.url) == "http://render.test/api/v1/render/preview-views"
         assert request.method == "POST"
-        assert request.headers["Authorization"].startswith("Bearer ")
+        assert bool(request.headers["X-API-Key"])
         body = request.read()
         assert b"X-Render-Asset-Sha256:" in body
         assert b"X-Render-Asset-Bytes: 20" in body

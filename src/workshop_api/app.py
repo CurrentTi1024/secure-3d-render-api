@@ -89,10 +89,10 @@ def _strict_json(data):
 class V23Boundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
-    def __init__(self, app, *, origin, identity, routes=(), callback_network=None):
+    def __init__(self, app, *, origin, identity, routes=(), callback_keys=None):
         self.app, self.origin, self.identity = app, origin, identity
         self.routes = frozenset(routes)
-        self.callback_network = callback_network
+        self.callback_keys = callback_keys
         # Local per-process admission for large request spooling. No AI job quota here.
         self.spool_slots = asyncio.Semaphore(2)
         # Body slots are released before handlers run (including long prompt checks).
@@ -172,8 +172,8 @@ class V23Boundary:
         private_callback = path == "/api/v1/job/callback"
         if private_callback:
             source_scope = (
-                self.callback_network.resolve(scope, headers)
-                if path in self.routes and self.callback_network is not None
+                self.callback_keys.resolve(scope, headers)
+                if path in self.routes and self.callback_keys is not None
                 else None
             )
             if source_scope is None:
@@ -356,7 +356,7 @@ def create_v23_app(
     routers: Sequence[APIRouter],
     resources=(),
     readiness_checker=None,
-    callback_network=None,
+    callback_keys=None,
     allow_fixture_lan_http=False,
 ) -> FastAPI:
     """Build from injected identity, database and storage. Refuse mismatched DB at startup."""
@@ -395,7 +395,7 @@ def create_v23_app(
         origin=origin,
         identity=identity,
         routes=registered,
-        callback_network=callback_network,
+        callback_keys=callback_keys,
     )
 
     @app.exception_handler(RequestValidationError)

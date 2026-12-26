@@ -75,6 +75,7 @@ def test_private_transport_and_credentials():
         async def handler(request):
             nonlocal count
             count += 1
+            assert request.headers.get("X-API-Key") == "test-internal"
             assert str(request.url) == "https://private.invalid/api/v1/generation/prompt-check"
             assert json.loads(request.content) == {
                 "requestId": str(reqid),
@@ -99,6 +100,7 @@ def test_private_transport_and_credentials():
                 "Cookie": "session=x",
                 "X-Workspace-Id": "internal",
                 "X-Expected-Workspace-Id": "old",
+                "X-API-Key": "untrusted-browser-key",
             },
         ) as client:
             checker = PromptChecker("https://private.invalid", client=client)

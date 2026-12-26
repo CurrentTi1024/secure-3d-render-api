@@ -458,7 +458,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     sock = socket.create_connection((native_url.hostname, native_url.port), timeout=3)
                     sock.sendall(
                         ("POST /api/v1/render/frame HTTP/1.1\r\n"
-                         f"Host: {native_url.netloc}\r\nAuthorization: Bearer {native_token}\r\n"
+                         f"Host: {native_url.netloc}\r\nX-API-Key: {native_token}\r\n"
                          "Content-Type: multipart/form-data; boundary=hold\r\nContent-Length: 100\r\n\r\n--hold\r\n").encode()
                     )
                     try:
@@ -466,7 +466,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                             end = time.monotonic() + 3
                             while time.monotonic() < end:
                                 r = probe.post(render_url + "/api/v1/render/frame",
-                                               headers={"Authorization":"Bearer " + native_token}, json={})
+                                               headers={"X-API-Key":native_token}, json={})
                                 if r.status_code == 503 and r.json().get("message") == "Render worker busy":
                                     return sock
                                 time.sleep(0.05)

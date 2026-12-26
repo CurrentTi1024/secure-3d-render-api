@@ -50,7 +50,7 @@ def test_v1_wire_exact_parts(canonical, action, files, payload):
     def handle(request):
         base = "/api/v1/render/" if canonical else "/api/render/v1/"
         assert request.url.path == base + action and request.method == "POST"
-        assert request.headers["Authorization"] == "Bearer " + TOKEN
+        assert request.headers["X-API-Key"] == TOKEN
         wire_parts(request, files)
         return httpx.Response(200, json={"code": 0, "message": "OK", "data": payload})
 
@@ -60,7 +60,7 @@ def test_v1_wire_exact_parts(canonical, action, files, payload):
 
 
 def test_legacy_wire_exact_parts(monkeypatch):
-    monkeypatch.setenv("WORKER_TOKEN", TOKEN)
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", TOKEN)
     legacy = importlib.import_module("workshop_api.render_client")
     files = {"asset": b"glTF\r\n\x00\xff"}
 

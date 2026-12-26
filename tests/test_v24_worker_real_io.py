@@ -31,7 +31,7 @@ from workshop_api.generation_routes import generation_v23_router
 from workshop_api.generation_service import GenerationV23Service, row
 from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.v24_callback import CallbackNetwork, create_callback_router
+from workshop_api.v24_callback import CallbackKeys, create_callback_router
 from workshop_api.v24_generation_worker import GenerationV24Worker, Image2CADCallbackProvider
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +78,7 @@ def test_v24_real_callback_http_and_storage():
         response = httpx.post(
             state["callback_origin"] + "/api/v1/job/callback",
             json=event,
+            headers={"X-API-Key": "test-internal", "X-Provider-Source": "image_video"},
             timeout=10,
             trust_env=False,
         )
@@ -126,6 +127,7 @@ def test_v24_real_callback_http_and_storage():
                         "Proxy-Authorization",
                     )
                 )
+                assert self.headers.get("X-API-Key") == "test-internal"
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 assert set(body) == {"requestId", "dispatchId", "sourceType", "input", "output"}
                 assert body["sourceType"] == "image"
@@ -243,7 +245,7 @@ def test_v24_real_callback_http_and_storage():
                 create_callback_router(service),
             ],
             resources=(),
-            callback_network=CallbackNetwork("127.0.0.1/32"),
+            callback_keys=CallbackKeys("test-internal", sources=("image_video",), mode="development"),
         )
         # Actual loopback HTTP for callbacks as well as provider dispatch; both API
         # handlers and SQLAlchemy connections remain on one event loop.

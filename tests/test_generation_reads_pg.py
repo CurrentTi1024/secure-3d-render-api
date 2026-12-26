@@ -17,7 +17,7 @@ BASE = "/api/generation/v1"
 
 
 def test_workspace_scope_and_actual_queue_pagination(db_urls, monkeypatch, tmp_path):
-    monkeypatch.setenv("WORKER_TOKEN", "isolated-testing")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("LOCAL_DEMO", "1")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api.main import create_app

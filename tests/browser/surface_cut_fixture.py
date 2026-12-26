@@ -93,7 +93,7 @@ async def main(check_origin=None):
         return None
 
     identity = OfficialIdentityAdapter(db, verify)
-    checker = PromptChecker(check_origin, allow_loopback=True) if check_origin else None
+    checker = PromptChecker(check_origin, allow_loopback=True, api_key="synthetic-interview-provider-"+"x"*32) if check_origin else None
     generation = GenerationV23Service(
         db, store, text_enabled=bool(checker), text_callback_enabled=bool(checker),
         prompt_check_required=bool(checker), prompt_checker=checker,
@@ -187,6 +187,7 @@ class SyntheticPromptHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/api/v1/generation/prompt-check"
         assert self.headers.get("Authorization") is None and self.headers.get("Cookie") is None
+        assert self.headers.get("X-API-Key") == "synthetic-interview-provider-"+"x"*32
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert {"requestId", "messages"} <= set(body) <= {"requestId", "messages", "locale"}
         from workshop_api.v24_prompt_check import validate_messages

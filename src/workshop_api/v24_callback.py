@@ -1,6 +1,5 @@
 """Private V2.4 execution authority. No upstream status query."""
 
-import ipaddress
 import logging
 import math
 import re
@@ -10,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .generation_input import digest
 from .generation_service import jsonstr, row, run
+from .internal_auth import matches_key, validate_key
 
 PATH = "/api/v1/job/callback"
 IDS = {"requestId", "dispatchId", "executionId"}
@@ -21,76 +21,30 @@ LOG = logging.getLogger(__name__)
 SOURCE_SCOPES = frozenset({"image_video", "text"})
 
 
-class CallbackNetwork:
-    """Resolve identity only from a trusted, source-specific network peer.
+class CallbackKeys:
+    """Authenticate the internal trust domain and constrain callback source labels."""
 
-    Production must isolate actual peers by ingress/listener and NetworkPolicy;
-    the application never trusts headers or request IDs to determine the source.
-    """
+    def __init__(self, key, *, sources=("image_video", "text"), mode=None):
+        self.key = validate_key(key, name="WORKSHOP_INTERNAL_API_KEY", mode=mode)
+        self.sources = frozenset(sources)
+        if not self.sources or not self.sources <= SOURCE_SCOPES:
+            raise ValueError("Invalid callback source configuration.")
 
-    def __init__(self, image_cidrs="", text_cidrs=""):
-        self.networks = {
-            source: tuple(
-                ipaddress.ip_network(v.strip(), strict=True)
-                for v in cidrs.split(",")
-                if v.strip()
-            )
-            for source, cidrs in (("image_video", image_cidrs), ("text", text_cidrs))
-        }
-        all_networks = tuple(net for group in self.networks.values() for net in group)
-        mapped = ipaddress.ip_network("::ffff:0:0/96")
-        if not all_networks or any(
-            net.prefixlen < (24 if net.version == 4 else 64)
-            or net.is_global
-            or (net.version == 6 and net.overlaps(mapped))
-            for net in all_networks
-        ):
-            raise ValueError("Explicit private callback networks are required.")
-        if any(
-            image.version == text.version and image.overlaps(text)
-            for image in self.networks["image_video"]
-            for text in self.networks["text"]
-        ):
-            raise ValueError("Callback source networks must not overlap.")
-
-    def resolve(self, scope, headers):
-        if any(
-            headers.getlist(h)
-            for h in (
-                "authorization",
-                "cookie",
-                "origin",
-                "sec-fetch-site",
-                "forwarded",
-                "x-forwarded-for",
-                "x-real-ip",
-                "x-workspace-id",
-                "x-expected-workspace-id",
-                "x-forwarded-host",
-                "x-forwarded-proto",
-                "x-forwarded-port",
-                "x-workshop-callback-source",
-                "x-provider-source",
-            )
-        ):
+    def resolve(self, _scope, headers):
+        # Dedicated provider endpoint: browser credentials cannot be substituted.
+        if any(headers.getlist(h) for h in (
+            "authorization", "cookie", "origin", "sec-fetch-site",
+            "x-workspace-id", "x-expected-workspace-id",
+            "x-workshop-callback-source",
+        )):
             return None
-        try:
-            peer = ipaddress.ip_address(scope["client"][0])
-            # A dual-stack listener can represent IPv4 as IPv6; use one canonical
-            # source identity and forbid mapped IPv6 network declarations above.
-            if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped is not None:
-                peer = peer.ipv4_mapped
-            matched = [
-                source
-                for source, nets in self.networks.items()
-                if any(peer in net for net in nets)
-            ]
-            return matched[0] if len(matched) == 1 else None
-        except (KeyError, IndexError, TypeError, ValueError):
+        sources = headers.getlist("x-provider-source")
+        if len(sources) != 1:
             return None
+        source = sources[0]
+        return source if source in self.sources and matches_key(headers, self.key) else None
 
     def allows(self, scope, headers):
-        """Legacy predicate; only resolve() supplies an authenticated source."""
         return self.resolve(scope, headers) is not None
 
 

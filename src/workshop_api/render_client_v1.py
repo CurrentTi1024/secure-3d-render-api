@@ -13,6 +13,7 @@ import httpx
 from anyio import from_thread
 from fastapi import HTTPException
 
+from .internal_auth import validate_key
 from .render_request import verified_render_parts
 from .render_response import (
     BINARY_ACTIONS,
@@ -239,10 +240,9 @@ class PostRenderClient:
             or url.fragment
             or url.username
             or url.password
-            or not token.isascii()
-            or len(token) < 24
         ):
-            raise ValueError("Invalid Render origin or worker token.")
+            raise ValueError("Invalid Render origin or API key.")
+        validate_key(token, name="WORKSHOP_INTERNAL_API_KEY")
         self._client = client
         self._origin = str(url).rstrip("/")
         self._canonical = canonical
@@ -251,7 +251,7 @@ class PostRenderClient:
         self._slots = BoundedSemaphore(io_slots)
         if hard_deadline and not _retry_deadline(client.timeout, 0):
             raise ValueError("Render requires finite read and write deadlines.")
-        self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
+        self._headers = {"X-API-Key": token, "Accept-Encoding": "identity"}
 
     def surface_cut(self, action, raw, **options):
         """No retry; reuse the same hard deadline and shared private IO admission."""

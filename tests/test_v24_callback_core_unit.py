@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.datastructures import Headers
 
-from workshop_api.v24_callback import CallbackNetwork, callback_fingerprint, validate_event
+from workshop_api.v24_callback import CallbackKeys, callback_fingerprint, validate_event
 from workshop_api.v24_generation_worker import admission_window
 
 
@@ -49,15 +49,19 @@ def test_png_limit_and_identity_precede_release():
     assert err.value.status_code == 422
 
 
-def test_private_callback_peer_rejects_forwarding_and_browser_headers():
-    network = CallbackNetwork("127.0.0.1/32")
+def test_private_callback_key_rejects_browser_and_duplicate_headers():
+    network = CallbackKeys("test-internal", sources=("image_video",), mode="development")
     scope = {"client": ("127.0.0.1", 1234)}
-    assert network.allows(scope, Headers())
-    assert not network.allows({"client": ("127.0.0.2", 1234)}, Headers())
-    for header in ("origin", "authorization", "x-forwarded-for", "forwarded", "x-workspace-id", "x-expected-workspace-id"):
-        assert not network.allows(scope, Headers({header: "127.0.0.1"}))
+    auth = {"X-API-Key": "test-internal", "X-Provider-Source": "image_video"}
+    assert network.allows(scope, Headers(auth))
+    assert network.allows({"client": ("192.0.2.51", 1234)}, Headers(auth))
+    assert not network.allows(scope, Headers())
+    assert not network.allows(scope, Headers({**auth, "X-API-Key": "wrong"}))
+    assert not network.allows(scope, Headers(raw=[(b"x-api-key", b"test-internal"), (b"x-api-key", b"test-internal"), (b"x-provider-source", b"image_video")]))
+    for header in ("origin", "authorization", "x-workspace-id", "x-expected-workspace-id"):
+        assert not network.allows(scope, Headers({**auth, header: "127.0.0.1"}))
     with pytest.raises(ValueError):
-        CallbackNetwork("10.0.0.0/8")
+        CallbackKeys("test-internal", mode="production")
 
 
 def test_rolling_start_ledger_preserves_future_and_boundaries():

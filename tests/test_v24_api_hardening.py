@@ -165,7 +165,7 @@ def test_public_body_lane_cannot_starve_callback_lane(monkeypatch):
         path = "/api/v1/job/detail"
         boundary = app_module.V23Boundary(
             downstream, origin="http://127.0.0.1", identity=Identity(),
-            routes=[callback,path], callback_network=network
+            routes=[callback,path], callback_keys=network
         )
 
         for _ in range(16):

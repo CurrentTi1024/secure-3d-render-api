@@ -21,6 +21,7 @@ from .generated_delivery import _glb, _urdf_package
 from .generation_input import digest, strict_json
 from .generation_service import MIME, jsonstr, row, run
 from .generation_worker import InvalidDelivery
+from .internal_auth import configured_key, validate_key
 from .protected_png import validate_provider_preview
 
 TERMINAL = {"succeeded", "failed"}
@@ -57,6 +58,7 @@ class Image2CADProvider:
         self,
         origin,
         *,
+        api_key=None,
         durable_exact_replay=False,
         replay_seconds=600,
         allow_loopback=False,
@@ -82,6 +84,8 @@ class Image2CADProvider:
             or (allow_compose_fixture and p.hostname == expected_host and p.port == 8080)
         ):
             raise ValueError("HTTP is restricted to isolated local providers.")
+        self.api_key = (configured_key("WORKSHOP_INTERNAL_API_KEY")
+                        if api_key is None else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY"))
         self.origin = origin.rstrip("/")
         self.durable_exact_replay = bool(durable_exact_replay)
         self.replay_seconds = min(max(int(replay_seconds), 1), 600)
@@ -114,8 +118,11 @@ class Image2CADProvider:
                     "X-Expected-Workspace-Id",
                     "X-Workshop",
                     "Proxy-Authorization",
+                    "X-API-Key",
+                    "X-Provider-Source",
                 ):
                     request.headers.pop(header, None)
+                request.headers["X-API-Key"] = self.api_key
                 response = await self.client.send(
                     request, stream=True, auth=None, follow_redirects=False
                 )

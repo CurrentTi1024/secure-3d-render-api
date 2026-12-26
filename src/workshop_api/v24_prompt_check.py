@@ -9,6 +9,7 @@ import httpx
 from fastapi import HTTPException
 
 from .generation_input import strict_json
+from .internal_auth import configured_key, validate_key
 
 LOCALES = frozenset(
     {
@@ -107,6 +108,7 @@ class PromptChecker:
         self,
         origin,
         *,
+        api_key=None,
         allow_loopback=False,
         allow_compose_fixture=False,
         ca_file=None,
@@ -132,6 +134,7 @@ class PromptChecker:
             or not 0 < deadline_seconds <= MAX_PROMPT_CHECK_DEADLINE_SECONDS
         ):
             raise ValueError("Invalid Text2CAD prompt-check private origin or deadline.")
+        self.api_key = configured_key("WORKSHOP_INTERNAL_API_KEY") if api_key is None else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY")
         self.url = origin.rstrip("/") + "/api/v1/generation/prompt-check"
         self.deadline_seconds = deadline_seconds
         self._owned = client is None
@@ -163,8 +166,11 @@ class PromptChecker:
                     "X-Expected-Workspace-Id",
                     "X-Workshop",
                     "Proxy-Authorization",
+                    "X-API-Key",
+                    "X-Provider-Source",
                 ):
                     request.headers.pop(header, None)
+                request.headers["X-API-Key"] = self.api_key
                 response = await self.client.send(
                     request, stream=True, auth=None, follow_redirects=False
                 )

@@ -23,13 +23,14 @@ from .db import V23Database, configured_database_profile
 from .generation_input import FFprobeDecoder
 from .generation_routes import generation_v23_router
 from .generation_service import GenerationV23Service, row
+from .internal_auth import configured_key
 from .object_store import V23ObjectStore
 from .platform.identity import OfficialIdentityAdapter
 from .platform.metadata import create_metadata_router
 from .preflight import assert_legacy_cutover
 from .receipt_worker import GenerationV23Worker, Image2CADProvider
 from .render_client_v1 import PostRenderClient
-from .v24_callback import CallbackNetwork, create_callback_router
+from .v24_callback import CallbackKeys, create_callback_router
 from .v24_generation_worker import (
     GenerationV24Worker,
     Image2CADCallbackProvider,
@@ -196,7 +197,7 @@ def create_app():
     renderer = PostRenderClient(
         render_http,
         origin=required("RENDER_URL"),
-        token=required("WORKER_TOKEN"),
+        token=configured_key("WORKSHOP_INTERNAL_API_KEY"),
         canonical=True,
         strict=os.getenv("WORKSHOP_RENDER_V24_STRICT", "0") == "1",
         hard_deadline=True,
@@ -205,6 +206,7 @@ def create_app():
     prompt_checker = (
         PromptChecker(
             check_origin,
+            api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
             deadline_seconds=configured_prompt_check_deadline(),
             allow_loopback=local_test(),
             allow_compose_fixture=compose_fixture(),
@@ -218,20 +220,12 @@ def create_app():
     text_enabled = text_protocol() == "callback_v24"
     if text_enabled:
         required("TEXT_CAD_URL")
-    image_peers = (
-        (
-            os.getenv("IMAGE_CAD_CALLBACK_TRUSTED_CIDRS", "").strip()
-            or os.getenv("WORKSHOP_CALLBACK_TRUSTED_CIDRS", "").strip()
-        )
-        if image_enabled
-        else ""
-    )
-    text_peers = required("TEXT_CAD_CALLBACK_TRUSTED_CIDRS") if text_enabled else ""
-    if image_enabled and not image_peers:
-        raise RuntimeError("Missing IMAGE_CAD_CALLBACK_TRUSTED_CIDRS.")
     callback_enabled = image_enabled or text_enabled
-    callback_network = (
-        CallbackNetwork(image_cidrs=image_peers, text_cidrs=text_peers)
+    callback_keys = (
+        CallbackKeys(
+            configured_key("WORKSHOP_INTERNAL_API_KEY"),
+            sources=tuple(source for source, enabled in (("image_video", image_enabled), ("text", text_enabled)) if enabled),
+        )
         if callback_enabled
         else None
     )
@@ -272,7 +266,7 @@ def create_app():
             *([prompt_checker] if prompt_checker else []),
         ),
         readiness_checker=readiness,
-        callback_network=callback_network,
+        callback_keys=callback_keys,
         allow_fixture_lan_http=compose_fixture(),
     )
 
@@ -300,6 +294,7 @@ async def run_worker(scope):
             )
             provider = provider_type(
                 required("IMAGE_CAD_URL"),
+                api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
                 durable_exact_replay=os.getenv("IMAGE_CAD_DURABLE_REPLAY") == "1",
                 allow_loopback=local_test(),
                 allow_compose_fixture=compose_fixture(),
@@ -310,6 +305,7 @@ async def run_worker(scope):
                 worker_type = GenerationV24Worker
                 provider = Text2CADCallbackProvider(
                     required("TEXT_CAD_URL"),
+                    api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
                     allow_loopback=local_test(),
                     allow_compose_fixture=compose_fixture(),
                     ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,

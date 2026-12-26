@@ -33,7 +33,7 @@ from workshop_api.generation_service import GenerationV23Service, row
 from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
 from workshop_api.platform.metadata import create_metadata_router
-from workshop_api.v24_callback import CallbackNetwork, create_callback_router
+from workshop_api.v24_callback import CallbackKeys, create_callback_router
 from workshop_api.v24_generation_worker import (
     GenerationV24Worker,
     Image2CADCallbackProvider,
@@ -102,11 +102,11 @@ def test_text_callback_real_io():
     state = {"requests": [], "owners": {}, "mode": "claim", "errors": [], "origin": None}
 
     def callback(event, source):
-        bind = "127.0.0.2" if source == "text" else "127.0.0.1"
-        with httpx.Client(
-            transport=httpx.HTTPTransport(local_address=bind), trust_env=False, timeout=10
-        ) as client:
-            response = client.post(state["origin"] + "/api/v1/job/callback", json=event)
+        with httpx.Client(trust_env=False, timeout=10) as client:
+            response = client.post(
+                state["origin"] + "/api/v1/job/callback", json=event,
+                headers={"X-API-Key": "test-internal", "X-Provider-Source": "text" if source == "text" else "image_video"}
+            )
         assert response.status_code == 200, response.text
         return response.json()
 
@@ -267,8 +267,8 @@ def test_text_callback_real_io():
                 create_metadata_router(db, identity, store),
             ],
             resources=(),
-            callback_network=CallbackNetwork(
-                image_cidrs="127.0.0.1/32", text_cidrs="127.0.0.2/32"
+            callback_keys=CallbackKeys(
+                "test-internal", mode="development"
             ),
         )
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

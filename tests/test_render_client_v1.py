@@ -31,7 +31,7 @@ def response(code=0, message="OK", data=None, *, status=200, headers=None):
 def test_errors(reply, expected, retry):
     def handle(req):
         assert str(req.url) == ORIGIN + "/api/render/v1/frame"
-        assert req.method == "POST" and req.headers["Authorization"] == "Bearer " + TOKEN
+        assert req.method == "POST" and req.headers["X-API-Key"] == TOKEN
         return reply
 
     with httpx.Client(transport=httpx.MockTransport(handle), follow_redirects=True) as client:

@@ -12,7 +12,7 @@ from starlette.datastructures import Headers
 
 from workshop_api import v24_callback, v24_reconcile
 from workshop_api.app import V23Boundary
-from workshop_api.v24_callback import CallbackNetwork, validate_event
+from workshop_api.v24_callback import CallbackKeys, validate_event
 
 
 def terminal(model_mime):
@@ -31,35 +31,27 @@ def terminal(model_mime):
     }
 
 
-def test_trusted_source_is_resolved_only_from_disjoint_peer():
-    network = CallbackNetwork("127.0.0.1/32,fd00:1::/64", "127.0.0.2/32,fd00:2::/64")
-    for peer, expected in [
-        ("127.0.0.1", "image_video"),
-        ("127.0.0.2", "text"),
-        ("::ffff:127.0.0.2", "text"),
-        ("fd00:1::1", "image_video"),
-        ("fd00:2::1", "text"),
-        ("127.0.0.3", None),
+def test_trusted_source_is_resolved_only_from_verified_internal_key():
+    key, browser = "i" * 32, "b" * 32
+    network = CallbackKeys(key, mode="production")
+    scope = {"client": ("203.0.113.7", 1234)}
+    for supplied, source, expected in [
+        (key, "image_video", "image_video"), (key, "text", "text"),
+        (browser, "image_video", None), (browser, "text", None),
+        ("wrong", "image_video", None), (key, "invalid", None),
     ]:
-        assert network.resolve({"client": (peer, 1234)}, Headers()) == expected
-    for header in (
-        "authorization",
-        "x-forwarded-for",
-        "x-provider-source",
-        "x-workshop-callback-source",
-    ):
-        assert (
-            network.resolve({"client": ("127.0.0.2", 1234)}, Headers({header: "image_video"}))
-            is None
-        )
-    for a, b in [
-        ("10.0.0.0/24", "10.0.0.5/32"),
-        ("fd00:1::/64", "fd00:1::1/128"),
-        ("127.0.0.1/32", "::ffff:127.0.0.1/128"),
-        ("8.8.8.8/32", ""),
-    ]:
-        with pytest.raises(ValueError):
-            CallbackNetwork(a, b)
+        assert network.resolve(scope, Headers({"X-API-Key": supplied, "X-Provider-Source": source})) == expected
+    assert network.resolve(scope, Headers({"X-API-Key": key})) is None
+    assert network.resolve(scope, Headers({"X-Provider-Source": "text"})) is None
+    for header in ("authorization", "x-workshop-callback-source"):
+        assert network.resolve(scope, Headers({"X-API-Key": key, "X-Provider-Source": "text", header: "spoof"})) is None
+    assert network.resolve(scope, Headers(raw=[(b"x-api-key",key.encode()),(b"x-provider-source",b"text"),(b"x-provider-source",b"image_video")])) is None
+    with pytest.raises(ValueError):
+        CallbackKeys("test-internal", mode="production")
+    dev = CallbackKeys("test-internal", mode="development")
+    assert dev.resolve(scope, Headers({"X-API-Key": "test-internal", "X-Provider-Source": "text"})) == "text"
+    single = CallbackKeys(key, sources=("image_video",), mode="production")
+    assert single.resolve(scope, Headers({"X-API-Key": key, "X-Provider-Source": "text"})) is None
 
 
 def test_text_model_mime_wire_schema_is_source_specific():
@@ -126,17 +118,17 @@ def test_http_boundary_passes_verified_source_not_client_assertion(monkeypatch):
         origin="http://public.example",
         identity=None,
         routes=[v24_callback.PATH],
-        callback_network=CallbackNetwork("127.0.0.1/32", "127.0.0.2/32"),
+        callback_keys=CallbackKeys("i"*32, mode="production"),
     )
     event = terminal("application/zip")
 
     async def scenario():
         for ip, expected, headers in [
-            ("127.0.0.1", 200, {}),
-            ("127.0.0.2", 200, {}),
+            ("192.0.2.1", 200, {"X-API-Key": "i"*32, "X-Provider-Source": "image_video"}),
+            ("192.0.2.1", 200, {"X-API-Key": "i"*32, "X-Provider-Source": "text"}),
             ("127.0.0.3", 403, {}),
-            ("127.0.0.2", 403, {"x-workshop-callback-source": "image_video"}),
-            ("127.0.0.2", 403, {"authorization": "Bearer spoof"}),
+            ("127.0.0.2", 403, {"X-API-Key": "b"*32, "X-Provider-Source": "text"}),
+            ("127.0.0.2", 403, {"X-API-Key": "i"*32, "X-Provider-Source": "text", "authorization": "Bearer spoof"}),
         ]:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=(ip, 1234)),

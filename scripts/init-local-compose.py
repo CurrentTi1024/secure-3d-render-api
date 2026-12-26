@@ -37,7 +37,6 @@ def prepare(root, host, port, bind="0.0.0.0"):
     env = env.replace("REPLACE_WITH_RANDOM_HEX_PASSWORD", secrets.token_hex(16))
     env = env.replace("REPLACE_WITH_RANDOM_ACCESS_KEY", secrets.token_hex(12))
     env = env.replace("REPLACE_WITH_RANDOM_SECRET_KEY", secrets.token_hex(24))
-    env = env.replace("REPLACE_WITH_RANDOM_32_PLUS_CHAR_RENDER_TOKEN", secrets.token_hex(24))
     if "REPLACE_" in env:
         raise RuntimeError("Unexpected unresolved local template value.")
     for name in ("adapters", "certs", "cutover"):

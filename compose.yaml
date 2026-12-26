@@ -21,19 +21,18 @@ x-api-env: &api-env
   WORKSHOP_LEGACY_CUTOVER_EVIDENCE: ${WORKSHOP_LEGACY_CUTOVER_EVIDENCE:-}
   WORKSHOP_LEGACY_CUTOVER_REPORT: ${WORKSHOP_LEGACY_CUTOVER_REPORT:-}
   RENDER_URL: http://render:8921
-  WORKER_TOKEN: ${WORKER_TOKEN:?Set a strong private Render bearer in .env}
+  WORKSHOP_ENV: ${WORKSHOP_ENV:-production}
+  WORKSHOP_INTERNAL_API_KEY: ${WORKSHOP_INTERNAL_API_KEY:?Set private Workshop API key}
   WORKSHOP_RENDER_V24_STRICT: '1'
   WORKSHOP_SEVEN_VIEWS: '1'
   WORKSHOP_SURFACE_EDIT: ${WORKSHOP_SURFACE_EDIT:-0}
   IMAGE_CAD_PROTOCOL: ${IMAGE_CAD_PROTOCOL:-callback_v24}
   IMAGE_CAD_URL: ${IMAGE_CAD_URL:?Set private Image2CAD origin}
-  IMAGE_CAD_CALLBACK_TRUSTED_CIDRS: ${IMAGE_CAD_CALLBACK_TRUSTED_CIDRS:?Set exact trusted private source CIDRs}
   IMAGE_CAD_DURABLE_REPLAY: ${IMAGE_CAD_DURABLE_REPLAY:-0}
   TEXT_CAD_PROTOCOL: ${TEXT_CAD_PROTOCOL:-callback_v24}
   TEXT_CAD_URL: ${TEXT_CAD_URL:?Set private Text2CAD origin}
   TEXT_CAD_PROMPT_CHECK_URL: ${TEXT_CAD_PROMPT_CHECK_URL:?Set private Prompt Check origin}
   WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS: ${WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS:-300}
-  TEXT_CAD_CALLBACK_TRUSTED_CIDRS: ${TEXT_CAD_CALLBACK_TRUSTED_CIDRS:?Set distinct trusted private source CIDRs}
   PYTHONPATH: /app/src:/run/workshop-adapters
 
 x-api: &api
@@ -64,13 +63,15 @@ services:
     environment:
       WORKSHOP_API_ORIGIN: http://api:8000
       WORKSHOP_IMAGE_ORIGIN: ${IMAGE_CAD_URL}
+      IMAGE_CAD_BROWSER_API_KEY: ${IMAGE_CAD_BROWSER_API_KEY:?Set public browser A-only key}
+      WORKSHOP_GATEWAY_SHARED_SECRET: ${WORKSHOP_GATEWAY_SHARED_SECRET:-}
+      WORKSHOP_IMAGE_CA_FILE: ${WORKSHOP_IMAGE_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+      WORKSHOP_ENV: ${WORKSHOP_ENV:-production}
       WORKSHOP_PUBLIC_ORIGIN: ${WORKSHOP_ORIGIN}
       WORKSHOP_FIXTURE_MODE: ${WORKSHOP_FIXTURE_MODE:-0}
       WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS: ${WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS:-300}
       WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS: ${WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS:-}
       WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS: ${WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS:-}
-      WORKSHOP_GATEWAY_SHARED_SECRET: ${WORKSHOP_GATEWAY_SHARED_SECRET:-}
-      WORKSHOP_IMAGE_CA_FILE: ${WORKSHOP_IMAGE_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
     volumes:
       - ${WORKSHOP_CERT_DIR:-./.local/certs}:/run/workshop-certs:ro
     ports:
@@ -109,7 +110,6 @@ services:
       WORKSHOP_PG_POOL_SIZE: ${WORKSHOP_IMAGE_WORKER_PG_POOL_SIZE:-2}
       WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
-      WORKER_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, image_video]
     depends_on:
       api: {condition: service_healthy}
@@ -124,7 +124,6 @@ services:
       WORKSHOP_PG_POOL_SIZE: ${WORKSHOP_TEXT_WORKER_PG_POOL_SIZE:-2}
       WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
-      WORKER_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, text]
     depends_on:
       api: {condition: service_healthy}
@@ -136,7 +135,8 @@ services:
     image: ${RENDER_IMAGE:-workshop-render:v2.4-compose}
     build: ${RENDER_CONTEXT:-../secure-3d-render}
     environment:
-      WORKER_TOKEN: ${WORKER_TOKEN}
+      WORKSHOP_ENV: ${WORKSHOP_ENV:-production}
+      WORKSHOP_INTERNAL_API_KEY: ${WORKSHOP_INTERNAL_API_KEY}
       RENDER_REQUIRE_ASSET_INTEGRITY: '1'
       GLB_SURFACE_EDIT: ${WORKSHOP_SURFACE_EDIT:-0}
       RENDER_DEVICE: cpu
@@ -210,6 +210,9 @@ services:
     profiles: [fixture]
     environment:
       WORKSHOP_COMPOSE_FIXTURE: '1'
+      WORKSHOP_ENV: ${WORKSHOP_ENV:-production}
+      WORKSHOP_INTERNAL_API_KEY: ${WORKSHOP_INTERNAL_API_KEY}
+      IMAGE_CAD_BROWSER_API_KEY: ${IMAGE_CAD_BROWSER_API_KEY}
       MINIO_ENDPOINT_URL: ${MINIO_ENDPOINT_URL}
       MINIO_BUCKET: ${MINIO_BUCKET}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -220,8 +223,7 @@ services:
     volumes: [./tests/compose:/compose-fixtures:ro]
     networks:
       edge: {}
-      backend:
-        ipv4_address: ${IMAGE_FIXTURE_IP:-172.31.247.10}
+      backend: {}
     depends_on:
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
@@ -236,6 +238,8 @@ services:
     profiles: [fixture]
     environment:
       WORKSHOP_COMPOSE_FIXTURE: '1'
+      WORKSHOP_ENV: ${WORKSHOP_ENV:-production}
+      WORKSHOP_INTERNAL_API_KEY: ${WORKSHOP_INTERNAL_API_KEY}
       MINIO_ENDPOINT_URL: ${MINIO_ENDPOINT_URL}
       MINIO_BUCKET: ${MINIO_BUCKET}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -245,8 +249,7 @@ services:
     command: [python, /compose-fixtures/producer.py, --scope, text]
     volumes: [./tests/compose:/compose-fixtures:ro]
     networks:
-      backend:
-        ipv4_address: ${TEXT_FIXTURE_IP:-172.31.247.11}
+      backend: {}
     depends_on:
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
