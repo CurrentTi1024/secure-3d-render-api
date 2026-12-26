@@ -87,6 +87,24 @@ async function editorItem(p,category,vendor,name){
   const item=sub.getByRole("button",{name,exact:true});await item.waitFor({timeout:30000});
   await item.scrollIntoViewIfNeeded();return item;
 }
+async function searchPick(p,picker,group,existing){
+  const box=picker.getByRole("combobox");
+  const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===existing.displayName,{timeout:30000});
+  await box.fill(existing.displayName);assert.equal((await response).status(),200);
+  await picker.getByRole("option",{name:existing.displayName,exact:true}).waitFor({timeout:30000});
+  assert.equal(await picker.locator(".library-taxonomy-add").count(),0,"Do not offer duplicate creation");
+  await picker.getByRole("option",{name:existing.displayName,exact:true}).click();assert.equal(await box.inputValue(),existing.displayName);
+}
+async function createPick(p,picker,group,name){
+  const box=picker.getByRole("combobox");
+  const search=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
+  await box.fill(name);assert.equal((await search).status(),200);
+  const add=picker.locator(".library-taxonomy-add");await add.waitFor({timeout:30000});
+  const creating=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/upsert")&&r.request().postDataJSON()?.displayName===name,{timeout:30000});
+  await add.click();const resp=await creating;assert.equal(resp.status(),200);const result=await resp.json();assert.equal(result.code,0,JSON.stringify(result));
+  await add.waitFor({state:"hidden",timeout:30000});assert.equal(await box.inputValue(),name);
+  assert.equal(await box.getAttribute("aria-expanded"),"false");return {id:result.data.id,displayName:name};
+}
 const suffix=String(Date.now()), originalName="OAuthLibraryOriginal-"+suffix, newName="OAuthLibraryUpdated-"+suffix, assemblyName="OAuthLibraryPin-"+suffix;
 try {
   const admin=await login("local-fixture-admin@example.test"), member=await login("local-fixture-member@example.test");
@@ -94,13 +112,24 @@ try {
   const adminContext=await call(admin.ctx,"access/context"), memberContext=await call(member.ctx,"access/context");
   assert(adminContext.isAdmin&&adminContext.libraryAdmin);assert(memberContext.permissions.canEdit&&!memberContext.isAdmin);
   const memberSpace=memberContext.activeWorkspaceId;assert(memberSpace);
-  const oldVendor=await taxonomy(admin.ctx,"vendor","OAuth Vendor A "+suffix,"oauth-vendor-a-"+suffix);
-  const oldCategory=await taxonomy(admin.ctx,"category","OAuth Category A "+suffix,"oauth-category-a-"+suffix);
-  const newVendor=await taxonomy(admin.ctx,"vendor","OAuth Vendor B "+suffix,"oauth-vendor-b-"+suffix);
-  const newCategory=await taxonomy(admin.ctx,"category","OAuth Category B "+suffix,"oauth-category-b-"+suffix);
+  const existingVendor=await taxonomy(admin.ctx,"vendor","OAuth Search Vendor "+suffix,"oauth-vendor-existing-"+suffix);
+  const existingCategory=await taxonomy(admin.ctx,"category","OAuth Search Category "+suffix,"oauth-category-existing-"+suffix);
   const referenceOld="https://example.test/robot/original-"+suffix, referenceNew="https://example.test/robot/updated-"+suffix;
-  const upload=await admin.ctx.request.post(origin+"/api/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name:originalName,vendorId:oldVendor.id,categoryId:oldCategory.id,referenceUrl:referenceOld,requestId:randomUUID(),mediaSha256:sha}});
+  await admin.p.bringToFront();await admin.p.goto(origin+"/library/upload?lang=zh-TW",{waitUntil:"domcontentloaded"});
+  const form=admin.p.locator("form.library-admin-form");await form.waitFor({timeout:30000});
+  await form.locator('input[required]').fill(originalName);
+  const uploadVendor=form.locator(".library-taxonomy-picker").nth(0),uploadCategory=form.locator(".library-taxonomy-picker").nth(1);
+  await searchPick(admin.p,uploadVendor,"vendor",existingVendor);await searchPick(admin.p,uploadCategory,"category",existingCategory);
+  const oldVendor=await createPick(admin.p,uploadVendor,"vendor","OAuth Vendor A "+suffix);
+  const oldCategory=await createPick(admin.p,uploadCategory,"category","OAuth Category A "+suffix);
+  assert.equal(new URL(admin.p.url()).pathname,"/library/upload");
+  await form.locator('input[type=url]').fill(referenceOld);
+  await form.locator('input[type=file]').setInputFiles({name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf});
+  await admin.p.screenshot({path:path.join(evidenceDir,"20-library-upload-taxonomy.png")});
+  const uploading=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/upload")&&r.request().method()==="POST",{timeout:180000});
+  await form.locator('button[type=submit]').click();const upload=await uploading;
   assert.equal(upload.status(),200);const up=await upload.json();assert.equal(up.code,0,JSON.stringify(up).slice(0,500));const id=up.data.id;
+  console.log("PASS signed upload searches existing taxonomy then creates and auto-selects new vendor/category without leaving form");
   let uploaded=await detail(admin.ctx,id,true);
   if(!uploaded.visible)await call(admin.ctx,"library/visibility",{assetId:id,expectedRevision:uploaded.revision,requestId:randomUUID(),visible:true});
   const published=await detail(member.ctx,id,false);assert.equal(published.name,originalName);
@@ -119,7 +148,7 @@ try {
   const dependency=pins.find(x=>x.assetId===id);assert(dependency);assert.equal(dependency.sha256,sha);assert.notEqual(dependency.key,before.modelKey);assert.deepEqual([...dependency.instanceIds].sort(),["robot-a","robot-b"]);
   console.log("PASS actual assembly save pins both instances and immutable native URDF bytes");
 
-  const editBody={assetId:id,expectedRevision:published.revision,requestId:randomUUID(),name:newName,vendorId:newVendor.id,categoryId:newCategory.id,referenceUrl:referenceNew};
+  const editBody={assetId:id,expectedRevision:published.revision,requestId:randomUUID(),name:newName,vendorId:oldVendor.id,categoryId:oldCategory.id,referenceUrl:referenceNew};
   await deny(member.ctx,"library/update",editBody,403);
   await deny(member.ctx,"library/delete",{assetId:id,expectedRevision:published.revision,requestId:randomUUID()},403);
   // Team-only readonly: admin shared library actions remain available, even in the explicitly selected frozen team.
@@ -132,16 +161,13 @@ try {
   await original.getByTestId("library-edit").click();
   const dialog=admin.p.getByTestId("library-edit-dialog");await dialog.waitFor({timeout:30000});
   await dialog.getByTestId("library-edit-name").fill(newName);
-  const vendor=dialog.getByTestId("library-edit-vendor").getByRole("combobox");
-  await vendor.fill(newVendor.displayName);
-  await dialog.getByRole("option",{name:newVendor.displayName,exact:true}).waitFor({timeout:30000});
-  // Real keyboard selection through the asynchronous combobox.
-  await vendor.press("ArrowDown");await vendor.press("Enter");
-  assert.equal(await vendor.inputValue(),newVendor.displayName);
-  const category=dialog.getByTestId("library-edit-category").getByRole("combobox");
-  await category.fill(newCategory.displayName);
-  await dialog.getByRole("option",{name:newCategory.displayName,exact:true}).click();
-  assert.equal(await category.inputValue(),newCategory.displayName);
+  const vendorPicker=dialog.getByTestId("library-edit-vendor"),categoryPicker=dialog.getByTestId("library-edit-category");
+  await searchPick(admin.p,vendorPicker,"vendor",existingVendor);await searchPick(admin.p,categoryPicker,"category",existingCategory);
+  const newVendor=await createPick(admin.p,vendorPicker,"vendor","OAuth Vendor B "+suffix);
+  const newCategory=await createPick(admin.p,categoryPicker,"category","OAuth Category B "+suffix);
+  await deny(member.ctx,"config/upsert",{group:"vendor",key:"forged-"+suffix,displayName:"Forged "+suffix,value:{},requestId:randomUUID()},403);
+  await dialog.waitFor({timeout:30000});
+  console.log("PASS signed edit searches existing taxonomy then creates and auto-selects different vendor/category; member cannot create");
   await dialog.getByTestId("library-edit-reference").fill(referenceNew);
   await admin.p.screenshot({path:path.join(evidenceDir,"13-library-edit.png")});
   const editResult=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/update")&&r.request().method()==="POST",{timeout:30000});
@@ -188,6 +214,7 @@ try {
   // Global freeze explicitly blocks even signed admin shared mutations and hides their controls.
   setFlags(false,true);
   const globalAdmin=await call(admin.ctx,"access/context",{},memberSpace);assert.equal(globalAdmin.readOnly,true);assert.equal(globalAdmin.libraryAdmin,false);
+  await deny(admin.ctx,"config/upsert",{group:"category",key:"frozen-"+suffix,displayName:"Frozen "+suffix,value:{},requestId:randomUUID()},403,memberSpace);
   await deny(admin.ctx,"library/update",{...editBody,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
   await deny(admin.ctx,"library/delete",{assetId:id,expectedRevision:revised.revision,requestId:randomUUID()},403,memberSpace);
   await searchCatalog(admin.p,newName,memberSpace);const frozen=card(admin.p,newName);await frozen.waitFor({timeout:30000});
