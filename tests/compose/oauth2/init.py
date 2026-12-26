@@ -2,9 +2,9 @@
 import argparse
 import base64
 import ipaddress
-from pathlib import Path
 import re
 import secrets
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser(description=__doc__)

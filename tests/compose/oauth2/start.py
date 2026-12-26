@@ -1,9 +1,9 @@
 """One-command disposable official OAuth2 Proxy/Dex browser stack."""
 import argparse
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 folder = Path(__file__).parent
