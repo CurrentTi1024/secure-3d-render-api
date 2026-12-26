@@ -98,12 +98,18 @@ async function readonlyContext(ctx,expectedActor,workspaceId){
   assert.deepEqual(c.permissions,{canRead:true,canEdit:false,canSubmitRegistration:false});
   return c;
 }
+let normalTitle;
 async function readonlyHome(p,file){
   await p.goto(origin+"/?lang=zh-TW",{waitUntil:"domcontentloaded"});
   await p.getByTestId("workspace-readonly-home").waitFor({timeout:30000});
   await p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
   const writeLabels=["Image/Video to CAD","Text to CAD","開始組裝","匯入現場模型","前往複賽報名","挑選參賽"];
   for(const label of writeLabels){assert.equal(await p.getByRole("button",{name:label,exact:true}).count(),0,label);assert.equal(await p.getByRole("link",{name:label,exact:true}).count(),0,label);}
+  const home=p.getByTestId("workspace-readonly-home");
+  assert.equal(await home.locator(".readonly-workbench-entries button").count(),3,"Three browse-only entries");
+  assert.equal(await home.locator(".readonly-recent,.workbench-step,.workbench-step-row").count(),0,"No invented history or editable workflow steps");
+  assert(normalTitle);assert.equal(await home.locator(".workbench-title h1").innerText(),"\u5de5\u4f5c\u81fa","Read-only title shares normal title structure with browse-only wording");
+  assert.equal(await home.locator(".readonly-home-mode").count(),1,"Read-only mode visible beside title");
   if(file)await p.screenshot({path:path.join(evidenceDir,file)});
 }
 const mutatingRoutes=["job/create","job/text-create","job/retry","job/decide","asset/import","asset/rename","asset/delete","editor/open","editor/frame","editor/save","editor/surface-cut-source","editor/surface-cut-preview","editor/surface-cut-apply","editor/surface-cut-cancel"];
@@ -116,6 +122,8 @@ try{
   const initialAdmin=await call(admin.ctx,"access/context");
   const initialOther=await call(other.ctx,"access/context");
   assert(initialMember.permissions.canEdit&&initialMember.permissions.canSubmitRegistration);
+  await member.p.locator(".workbench-title h1").waitFor({timeout:30000}); normalTitle=await member.p.locator(".workbench-title h1").innerText();
+  await member.p.screenshot({path:path.join(evidenceDir,"24-normal-workbench.png")});
   assert(initialAdmin.isAdmin&&initialAdmin.libraryAdmin);
   assert.equal(initialAdmin.readOnly,false);
   assert.equal(initialAdmin.permissions.canEdit,false,"Implicit foreign admin default is inspect-only, not a frozen team");
@@ -157,6 +165,11 @@ try{
   const teamFrozenAdmin=await readonlyContext(admin.ctx,"local-fixture-admin",initialMember.activeWorkspaceId);
   assert.equal(teamFrozenAdmin.libraryAdmin,true,"Team-only freeze does not disable shared library administration");
   await readonlyHome(member.p,"08-readonly-home.png");
+  for(const [index,route] of [[0,"/models"],[1,"/tasks"],[2,"/library"]]){
+    await member.p.getByTestId("workspace-readonly-home").locator(".readonly-workbench-entries button").nth(index).click();
+    await member.p.waitForURL(u=>u.pathname===route,{timeout:30000});await member.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
+    await readonlyHome(member.p);
+  }
   for(const route of ["/generate/image","/generate/text","/editor/new","/editor/models/"+asset.id,"/registration","/models?import=1","/workshop-live-demo.html?demo=1"]){
     await member.p.goto(origin+route,{waitUntil:"domcontentloaded"});
     await member.p.getByTestId("workspace-readonly-badge").waitFor({timeout:30000});
