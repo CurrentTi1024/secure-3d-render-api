@@ -31,7 +31,7 @@ flowchart LR
 | text-worker | `python -m workshop_api.bootstrap --scope text` | 否 |
 | render | 8921 private POST，原生健康檢查 | 否 |
 
-本機 `local` profile 另有 PG16、MinIO、一次性 `local-prepare`；`fixture` profile 只供合成測試，另啟 image/text 兩個固定 IP 合成 provider（不是 AI 推論服務）。公司兩種 profile 均不啟用，只有上述五服務。Backend 與 edge bridge 隔離；callback 以來源對應的 X-API-Key 認證，不以固定 IP/CIDR 白名單認證；API 不信任轉送 header，Web 禁止私有 callback/execute/receipt/Prompt Check/Render/ready 路徑，HTTP API 使用精確 POST 路徑。App 進程啟動只驗 schema/協議/授權設定，不自動 migration。
+本機 `local` profile 另有 PG16、MinIO、一次性 `local-prepare`；`fixture` profile 只供合成測試，另啟 image/text 兩個固定 IP 合成 provider（不是 AI 推論服務）。公司兩種 profile 均不啟用，只有上述五服務。Backend 與 edge bridge 隔離；callback 以共用 X-API-Key 及來源列舉、PG fence 驗證，不以固定 IP/CIDR 白名單認證；API 不信任轉送 header，Web 禁止私有 callback/execute/receipt/Prompt Check/Render/ready 路徑，HTTP API 使用精確 POST 路徑。App 進程啟動只驗 schema/協議/授權設定，不自動 migration。
 
 ## 1. 本機（同一個可信 LAN；合成資料測試）
 
@@ -72,9 +72,11 @@ relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime
 
 私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。
 
-複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins、WORKSHOP_INTERNAL_API_KEY / WORKSHOP_INTERNAL_API_KEY / WORKSHOP_INTERNAL_API_KEY（Vault 同步 Secret 或核准的本機秘密注入）、WORKSHOP_ENV=production、真實公司 identity/roster factories。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
+複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins、WORKSHOP_INTERNAL_API_KEY / IMAGE_CAD_BROWSER_API_KEY（Vault 同步 Secret 或核准的本機秘密注入）、WORKSHOP_ENV=production、真實公司 identity factory 與離線權威 roster JSON。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
 
-`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端以 `VITE_IMAGE_CAD_BROWSER_API_KEY`（公司靜態 Vite build）或 `IMAGE_CAD_BROWSER_API_KEY`（Docker Web 執行期注入 window.workshopDeployment.imageCadBrowserApiKey）傳專用公開 A-only X-API-Key；不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。若使用獨立 Nginx Web，保留既有 trusted gateway proof：外部 gateway 清除使用者自帶 X-Workshop-Gateway-Key 再注入核准 WORKSHOP_GATEWAY_SHARED_SECRET，Web 直接代理 A 並轉送 browser key，移除 Authorization/Cookie；本機合成 fixture 唯一可繞 gate，仍不可繞 A-only key。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
+`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端正式環境透過 IMAGE_CAD_BROWSER_API_KEY 注入 window.workshopDeployment.imageCadBrowserApiKey 傳專用公開 A-only X-API-Key；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback；公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie，Image2CAD A 路由必須忽略且不得使用、記錄或轉發。不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。若使用獨立 Nginx Web，保留既有 trusted gateway proof：外部 gateway 清除使用者自帶 X-Workshop-Gateway-Key 再注入核准 WORKSHOP_GATEWAY_SHARED_SECRET，Web 直接代理 A 並轉送 browser key，移除 Authorization/Cookie；本機合成 fixture 唯一可繞 gate，仍不可繞 A-only key。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
+
+公司前端設定 WORKSHOP_AUTH_MODE=proxy（runtime window.workshopDeployment.authMode="proxy"）：C 請求不自行帶 Authorization，由已登入的 OAuth2 Proxy 注入正式 Bearer，Workshop API 仍逐次驗證。預設 token 模式保留既有 token bridge；切換不改權限規則。
 
 公司 DB 不會由 `docker compose up` 初始化或修改 schema，需先由 DBA 進行受控 migration/role grant/preflight、legacy reconciliation、有權威來源的 roster sync、protocol cutover（依 [Image2CAD](../../docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) / [Text2CAD](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) runbook），公司 Bucket 必須已建且 private。不要使用 local-prepare 對公司資料庫；對已運行的 schema 先備份、審查並按 migration owner 權限執行。受控 migration 指令（由 DBA 透過環境注入專有連線，不把密碼寫在命令列）：
 
@@ -82,7 +84,8 @@ relay 僅綁明確 RFC1918 IP、要求目標 Web 回傳健康與 fixture runtime
 # 已設定 WORKSHOP_MIGRATION_DATABASE_URL 至 host 環境，且確認目標及備份。
 docker compose run --rm --no-deps -e WORKSHOP_MIGRATION_DATABASE_URL -e WORKSHOP_DATABASE_CA_FILE=/run/workshop-certs/company-ca.pem api python -m alembic upgrade head
 docker compose run --rm --no-deps api python -m workshop_api.preflight
-docker compose run --rm --no-deps api python -m workshop_api.roster_sync
+docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro api python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75
+docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro api python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply
 # 已完成兩條 callback 來源與路由資格驗證後：
 docker compose up -d --build
 docker compose ps

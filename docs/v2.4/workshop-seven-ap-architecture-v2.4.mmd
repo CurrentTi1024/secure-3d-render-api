@@ -17,7 +17,7 @@ flowchart LR
   M[("私有 MinIO<br/>GLB／URDF ZIP + 7 張 PNG<br/>執行收據、來源引用")]
   C[("選用衍生快取<br/>HMAC／TTL／範圍<br/>預設關閉")]
   F -->|"所有公開 POST"| G
-  G -->|"Bearer／授權 API"| B
+  G -->|"Proxy 注入 Bearer；API 驗證 NT"| B
   G -.->|"分割互動直連（公開 A-only Key）"| I
   B <-->|"同步私有渲染（X-API-Key）<br/>已驗證模型檔與 PNG"| R
   B <-->|"短資料庫交易"| P

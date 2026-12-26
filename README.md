@@ -42,7 +42,8 @@ the API/worker/preflight/roster commands together in the deployment manifest.
 # Dedicated migration principal, one-time controlled migration.
 python -m alembic upgrade head
 python -m workshop_api.preflight
-python -m workshop_api.roster_sync
+python -m workshop_api.roster_sync --file roster.json --expect-count 75  # dry-run
+python -m workshop_api.roster_sync --file roster.json --expect-count 75 --apply
 # API and independent worker processes/containers, not three extra services.
 python -m uvicorn workshop_api.bootstrap:create_app --factory --host 0.0.0.0 --port 8000 --no-proxy-headers
 python -m workshop_api.bootstrap --scope image_video

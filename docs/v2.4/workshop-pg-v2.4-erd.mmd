@@ -12,9 +12,11 @@ erDiagram
   TEAM_WORKSPACES {
     uuid id PK
     text official_team_id UK
+    text team_name
     text_array member_nt
     bigint roster_revision
     bool is_active
+    timestamptz roster_updated_at
   }
   WORKSPACE_ROLE_GRANTS {
     uuid id PK

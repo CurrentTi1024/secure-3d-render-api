@@ -20,7 +20,7 @@
 核心schema `workshop`。当前 V2.4 migration0004在job_execute_log/job_runtime_config补dispatch/receipt/rate/window；0005实际六/七视角兼容和downgrade guard；0006将Text独立protocol/admission scope加入同配置行；Stage4 migration0007仅在workspace_role_grants增加`observed_at`时间顺序字段（实际schema以最终migration为准）。仍九张核心 domain 表；GLB 0008 新增短期裁切意图輔助表，0009 新增短期 PromptCheck 對話輔助表，不以額外隊列表重複權威。
 | 表 | 权威职责 |
 |---|---|
-| team_workspaces | 正式team映射、active roster、成员和单调同步版本 |
+| team_workspaces | 離線權威名單匯入；teamId 對應 workspace、teamName、member_nt、roster_revision、is_active |
 | workspace_role_grants | 官网Admin已观察授权/撤销，negative guard和observation watermark；非独立身份来源 |
 | generation_jobs | 用户任务、workspace、标准化input、状态决策；用户重试同job |
 | job_execute_log | 每次正式attempt一行，stable requestId=此id，dispatchId每次preaccept epoch、executionId实际实例、安全grant与terminal、fence/lease、admit/release、receipt_key |
@@ -82,7 +82,7 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 ### 部署配置与切换门槛
 - 延用现有 deploy/v2.4 基础部署样板（API + 两个 Worker 容器；副本数可配置）、独立 Render；部署前执行受控 Alembic upgrade head 至 0009_prompt_check_conversations，备份/恢复与旧资料迁移 preflight 按该目录 README。
 - Image/Text 各自通过 `IMAGE_CAD_PROTOCOL` / `TEXT_CAD_PROTOCOL`（默认 `receipt_v23`）和 PG `job_runtime_config.provider_protocol` 协调切换；API、同 source Worker 和PG配置必须一致。先关闭该source admission并确认无未终态许可，完成对方真实claim/terminal/receipt、幂等、忙碌与故障验收后再以变更窗口切换至 `callback_v24`；不同source可独立切换。
-- 私網認證：私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 `IMAGE_CAD_URL` / `TEXT_CAD_URL`採用真實上游地址，不得暴露到公共瀏覽器。六個 A 互動路由依既有 OAuth2 Proxy 登入／ACL 直接轉送 Image2CAD，前端以獨立公開 IMAGE_CAD_BROWSER_API_KEY（Vite VITE_IMAGE_CAD_BROWSER_API_KEY，Docker runtime imageCadBrowserApiKey）送 X-API-Key；非秘密或認證，不得替代私網 key；沒有 Workshop Backend relay。官網 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY` 對接，不得替換成測試 SSO。
+- 私網認證：私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 `IMAGE_CAD_URL` / `TEXT_CAD_URL`採用真實上游地址，不得暴露到公共瀏覽器。六個 A 互動路由依既有 OAuth2 Proxy 登入／ACL 直接轉送 Image2CAD，前端以獨立公開 IMAGE_CAD_BROWSER_API_KEY（正式 runtime window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback）送 X-API-Key；非秘密或認證，不得替代私網 key；沒有 Workshop Backend relay。官網 token verifier 仍由 `WORKSHOP_IDENTITY_FACTORY` 對接，不得替換成測試 SSO。
 - `WORKSHOP_RENDER_V24_STRICT` 默认0，正式Render版本和私网端到端一致性通过后设1；初始目标2GiB/Pod、1CPU保障、单native context admission，实测目标环境再确定副本与SLA。先通过已记录的真实压测/错误恢复及正式环境故障和长soak测试。
 ### Text2CAD 多輪需求引導（0009）
 前端每輪送完整 messages；平台短交易驗證對話 id、scope/actor、最近 requestId 與歷史摘要，釋放 PG 連線後等待無狀態的私網 PromptCheck（通常 10–60 秒，沒有生成 permit）。question／confirm 只保存可信回覆，不建立 Job；最近一次真實 confirm + user y + 上游 stage=passed / passed=true 才重新授權並原子建立固定 URDF Job，Worker 只收到已確認的 Prompt。
@@ -91,3 +91,6 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 
 ### GLB 裁切短期意圖（0008）
 新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin grant 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心九表與生成併發不變，PromptCheck 另以 0009 短期對話輔助表保護可信確認。
+
+### 官網身份與離線隊伍名單（V2.4）
+公司前端 runtime authMode=proxy（獨立 Web 環境變數 WORKSHOP_AUTH_MODE=proxy）不自行附 C 路由 Authorization，由 OAuth2 Proxy 注入正式 Bearer；API 照常驗證。預設 token 模式保留既有 token bridge。官網正式驗證僅提供 NT、is_admin 與可選 name；舊 team_ids/default_team_id 不參與授權。API 對已匯入的 PG team_workspaces active member_nt 查詢 NT，唯一隊伍預設，多隊顯式選擇，非成員無參賽資格；Admin 可顯式跨隊但不可代隊報名。access/context actorName 可為 null。權威名單透過受控 CLI 檔案匯入：python -m workshop_api.roster_sync --file roster.json --expect-count 75（dry-run），確認後加 --apply 原子生效；逐隊 teamId/teamName/revision/memberNt/isActive，不新增 PG 表或公開匯入 API。參見 [名單匯入](Official_Roster_Import.md)。
