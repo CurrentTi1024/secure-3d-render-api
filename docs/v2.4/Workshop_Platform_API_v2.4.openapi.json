@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Remaining Platform API",
     "version": "2.4.0",
-    "description": "Preliminary design candidate, 17 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately. Effective readOnly is global OR team; access context exposes it with edit/submission false. User mutations return HTTP 200 code 403 when frozen; global also blocks shared admin writes. Internal callbacks finish; unadmitted queued jobs pause. No stage/date API."
+    "description": "Preliminary design candidate, 18 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately. Effective readOnly is global OR team; access context exposes it with edit/submission false. User mutations return HTTP 200 code 403 when frozen; global also blocks shared admin writes. Internal callbacks finish; unadmitted queued jobs pause. No stage/date API."
   },
   "servers": [
     {
@@ -2763,6 +2763,180 @@
         "description": "Real admin + writable global policy. Atomic soft-delete, hide catalog/detail/preview/new selection including admin; set visible false, deletion and visibility audit fields, revision, receipt. Keep PG row, MinIO and pinned saved assemblies; no physical cleanup. Exact latest replay from deleted row; other deleted calls 404, stale/changed-ID 409."
       }
     },
+    "/api/v1/library/replace": {
+      "post": {
+        "operationId": "library_replace",
+        "summary": "library/replace",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryReplace"
+              },
+              "example": {
+                "file": "@arm.7z",
+                "assetId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "expectedRevision": 5,
+                "requestId": "2b4fa203-7c0d-41b5-861a-14e9ba5a7780",
+                "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "name": "Robot A",
+                "vendorId": "173e6640-6534-41f2-bd68-ad099652de6d",
+                "categoryId": "98ec258e-fdfe-46ba-9e15-73a655140ca0",
+                "referenceUrl": "https://vendor.example.invalid/model"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LibraryReplaceResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "revision": 6,
+                        "name": "Robot A",
+                        "vendorId": "173e6640-6534-41f2-bd68-ad099652de6d",
+                        "categoryId": "98ec258e-fdfe-46ba-9e15-73a655140ca0",
+                        "referenceUrl": "https://vendor.example.invalid/model",
+                        "format": "7z",
+                        "visible": true,
+                        "status": "published",
+                        "ready": true
+                      }
+                    }
+                  },
+                  "conflict": {
+                    "value": {
+                      "code": 409,
+                      "message": "The object has changed. Refresh before saving.",
+                      "data": null
+                    }
+                  },
+                  "cleanupBacklog": {
+                    "value": {
+                      "code": 503,
+                      "message": "Previous upload cleanup must finish before retrying.",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "description": "Shared catalog admin and writable global policy. Multipart model+metadata replaced atomically with same ID and storage root; candidate fence reserved before external IO, expires after 15 minutes. Complete validated original, metadata, seven PNGs, manifest then final authorization/taxonomy/name/revision CAS. Publication preserved. Old immutable creation prefix retired with one hour grace; no deletion while current or pinned; legacy unknown retained. Retirement ledger cap 16, reserve requires fewer than 15 entries; otherwise 503; exact latest replay, stale/changed request conflict 409. No raw response."
+      }
+    },
     "/api/v1/system/ready": {
       "post": {
         "operationId": "system_ready",
@@ -4985,6 +5159,173 @@
           "deleted"
         ],
         "additionalProperties": false
+      },
+      "LibraryReplace": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Actual GLB/expanded URDF/ZIP/7z bytes <=32MiB; example @ denotes form file."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "vendorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Canonical lowercase UUIDv4 for new mutation; normalize only already-persisted legacy receipt before replay."
+          },
+          "mediaSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "file",
+          "name",
+          "vendorId",
+          "categoryId",
+          "requestId",
+          "mediaSha256",
+          "assetId",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "LibraryReplaceResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "referenceUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "format": "uri",
+                "pattern": "^https?://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "NFKC trimmed 1..256; canonical uniqueness NFKC casefold + collapsed whitespace per vendor/category among nondeleted staging/ready items."
+          },
+          "vendorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "enum": [
+              "glb",
+              "urdf",
+              "zip",
+              "7z"
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "published",
+              "unlisted"
+            ]
+          },
+          "ready": {
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "vendorId",
+          "categoryId",
+          "referenceUrl",
+          "format",
+          "visible",
+          "status",
+          "ready"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "visible": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "const": "published"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "status": {
+                  "const": "unlisted"
+                }
+              }
+            }
+          }
+        ]
       }
     }
   }
