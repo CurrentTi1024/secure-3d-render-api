@@ -45,7 +45,7 @@ jobs:
       - name: Verify one-click Compose profiles and isolation boundaries
         run: |
           python scripts/verify-compose-config.py
-          python -m pytest -q tests/test_compose_deployment.py tests/compose/test_producer.py
+          python -m pytest -q tests/test_internal_auth.py tests/test_compose_deployment.py tests/compose/test_producer.py
       - name: Build pinned disposable fixtures
         run: |
           docker build -t workshop-render-ci .ci/render
