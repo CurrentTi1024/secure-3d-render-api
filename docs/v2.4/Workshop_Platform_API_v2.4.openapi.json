@@ -132,6 +132,70 @@
                         "readOnly": true
                       }
                     }
+                  },
+                  "implicitForeignAdmin": {
+                    "summary": "Admin default foreign team without explicit selection; no editing grant although not policy-frozen",
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "actorNt": "NT001",
+                        "isAdmin": true,
+                        "workspaces": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "teamName": "Team A",
+                            "role": {
+                              "canRead": true,
+                              "canEdit": true,
+                              "canSubmitRegistration": false
+                            },
+                            "readOnly": false
+                          }
+                        ],
+                        "activeWorkspaceId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "permissions": {
+                          "canRead": true,
+                          "canEdit": false,
+                          "canSubmitRegistration": false
+                        },
+                        "libraryAdmin": true,
+                        "actorName": "Member A",
+                        "readOnly": false
+                      }
+                    }
+                  },
+                  "selectedForeignAdmin": {
+                    "summary": "Same writable foreign team explicitly selected by authorized admin; no delegated submission",
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "actorNt": "NT001",
+                        "isAdmin": true,
+                        "workspaces": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "teamName": "Team A",
+                            "role": {
+                              "canRead": true,
+                              "canEdit": true,
+                              "canSubmitRegistration": false
+                            },
+                            "readOnly": false
+                          }
+                        ],
+                        "activeWorkspaceId": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "permissions": {
+                          "canRead": true,
+                          "canEdit": true,
+                          "canSubmitRegistration": false
+                        },
+                        "libraryAdmin": true,
+                        "actorName": "Member A",
+                        "readOnly": false
+                      }
+                    }
                   }
                 }
               }
@@ -2539,7 +2603,8 @@
             "maxLength": 256
           },
           "role": {
-            "$ref": "#/components/schemas/Permission"
+            "$ref": "#/components/schemas/Permission",
+            "description": "Capabilities if this workspace is explicitly selected; not current context permissions."
           },
           "readOnly": {
             "type": "boolean",
@@ -2585,7 +2650,7 @@
             }
           },
           "activeWorkspaceId": {
-            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first active with delegation grant. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other C routes are forbidden (HTTP 200 code 403); permissions and libraryAdmin false.",
+            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first accessible active team for READ ONLY in permissions (canEdit=false). Explicitly select that workspace via X-Workspace-Id and pass current grant fence and read-only policy before delegated writes. Own-team default may write if not frozen. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other C routes are forbidden (HTTP 200 code 403); permissions and libraryAdmin false.",
             "anyOf": [
               {
                 "type": "string",
@@ -2597,7 +2662,8 @@
             ]
           },
           "permissions": {
-            "$ref": "#/components/schemas/Permission"
+            "$ref": "#/components/schemas/Permission",
+            "description": "Effective permissions for the current selection. For implicit foreign admin default, canEdit=false even when readOnly=false and workspace option role.canEdit=true; explicit selection required for write delegation. Own default can edit if writable."
           },
           "libraryAdmin": {
             "type": "boolean"
