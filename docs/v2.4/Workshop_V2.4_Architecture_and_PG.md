@@ -23,7 +23,7 @@
 | team_workspaces | 離線權威名單匯入；teamId 對應 workspace、teamName、member_nt、roster_revision、is_active |
 | workspace_role_grants | 官网Admin已观察授权/撤销，negative guard和observation watermark；非独立身份来源 |
 | generation_jobs | 用户任务、workspace、标准化input、状态决策；用户重试同job |
-| job_execute_log | 每次正式attempt一行，stable requestId=此id，dispatchId每次preaccept epoch、executionId实际实例、安全grant与terminal、fence/lease、admit/release、receipt_key |
+| job_execute_log | 每次正式attempt一行，stable requestId=此id，dispatchId每次preaccept epoch、executionId实际实例、安全grant与terminal、fence/lease、admit/release、receipt_key，requested_by 與 nullable readonly_bypass_admin_grant_id FK（0011） |
 | job_runtime_config | global/image_video/text，总量与时间窗口、独立source protocol/admission gate，Text不限制provider Pod单笔 |
 | assets | team模型/assembly的逻辑ID、状态、revision、真实6/7分配key、manifest及独立source依赖 |
 | robot_library_assets | Admin 共享目錄／metadata 修改、vendor/category、manifest、可見及軟刪、revision 與 mutation receipt |

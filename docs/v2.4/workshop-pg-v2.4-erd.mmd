@@ -2,6 +2,7 @@ erDiagram
   TEAM_WORKSPACES ||--o{ GENERATION_JOBS : "所屬"
   TEAM_WORKSPACES ||--o{ ASSETS : "所屬"
   GENERATION_JOBS ||--o{ JOB_EXECUTE_LOG : "執行重試"
+  WORKSPACE_ROLE_GRANTS o|--o{ JOB_EXECUTE_LOG : "唯讀派發原始授權"
   JOB_EXECUTE_LOG o|--o| ASSETS : "預留資產"
   ASSETS ||--o{ ASSET_WRITE_OPS : "保護覆寫"
   COMMON_CONFIGS ||--o{ ROBOT_LIBRARY_ASSETS : "廠商"
@@ -42,6 +43,8 @@ erDiagram
     uuid id PK
     uuid job_id FK
     int attempt_no
+    text requested_by
+    uuid readonly_bypass_admin_grant_id FK
     text state
     text provider_state
     text execute_fingerprint
