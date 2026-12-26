@@ -1498,7 +1498,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/api/v1/editor/frame": {
@@ -1693,7 +1694,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/api/v1/editor/save": {
@@ -1872,7 +1874,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/health": {

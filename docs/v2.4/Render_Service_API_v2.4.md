@@ -23,8 +23,10 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 | 通道 | 调用关系 | Path | 身份 |
 |---|---|---|---|
 | R | Workshop API → Render Service | POST /api/v1/render/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
-| C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 仅官网 Bearer token；可选 workspace scope |
+| C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 官網 Bearer＋workspace scope＋目前 canEdit=true；Proxy 注入，不由瀏覽器設定 |
 | H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
+
+C 的即時 editor/open、editor/frame、editor/save 統一要求目前 permissions.canEdit=true；未獲編輯權（全站或隊伍唯讀、隱式外隊 Admin 等）全部回 HTTP 200 code=403，不能透過 open/frame 取得即時渲染。僅已儲存七視角 asset/job preview 仍按 canRead 授權，不觸發即時渲染。
 
 POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無內部 key 作為路徑參數。R 的所有私網業務動作，Workshop API 使用固定 HTTPS Render origin 並注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；缺失、無效、重複密鑰回 HTTP 401。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
@@ -129,6 +131,8 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 | 3.2.8 | /api/v1/render/export | multipart options + N assets | raw GLB（精确） |
 | 3.2.9 | /api/v1/render/demo | application/json | raw GLB（LOCAL_DEMO=1才启用） |
 | H | GET /health | 无 | ready/backend；不对浏览器开放 |
+
+
 
 每个 multipart 的 options JSON 和文件 part 名组合作为整体契约。示例中的 `@asset.glb` 表示实际分段二进制，不是字符串文件路径；PNG base64 在示意 JSON 用 `<PNG>` 代替，不是有效图片 payload，验收使用真实产物。private path action 不由浏览器指定，Backend 固定映射。任何 JSON 结果必须 code/message/data，不允许直接含 debug/stack/paths，raw GLB 只用于内部处理。
 

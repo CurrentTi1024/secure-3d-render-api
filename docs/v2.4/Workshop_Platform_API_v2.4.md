@@ -48,7 +48,7 @@ OAuth2 Proxy 是唯一瀏覽器登入入口，同源 Cookie 由 Proxy 驗證；C
 
 - context 回傳有效 readOnly，每個 WorkspaceOption 也回傳其有效 readOnly。唯讀隊伍 canRead=true；canEdit=false、canSubmitRegistration=false（管理員亦不可越過）。注意 readOnly 只代表全站或隊伍凍結，與 Admin 尚未顯式選擇外隊時的 canEdit=false 不同；可寫外隊不因預設只讀而標為凍結。全站唯讀另關閉 libraryAdmin 與共享管理寫入。
 - 前端持續顯示目前隊伍及「唯讀模式」；左下角隊伍列為簡潔的下拉選單，目前隊伍綠色勾選，隊伍多時可搜尋及捲動；管理員標記緊鄰使用者名稱，不在選單重複個人資料。可查看工作台歷史、我的模型／組裝、七視角、任務中心及 Robot Library；隱藏生成、匯入、編輯、儲存、刪除與參賽提交等純寫入入口。強制直達寫入頁改走相應讀取頁。
-- 後端在各使用者寫入及最終交易核驗 PG 唯讀狀態，拒絕 HTTP 200 code=403。全站唯讀亦禁止公共設定管理與 Robot Library 寫入等共享 Admin 操作；保留身份與 roster、PG 權限驗證。只讀行為不被禁止。
+- 後端在各使用者寫入及最終交易核驗 PG 唯讀狀態，拒絕 HTTP 200 code=403。全站唯讀亦禁止公共設定管理與 Robot Library 寫入等共享 Admin 操作；保留身份與 roster、PG 權限驗證。已儲存七視角（asset/job preview）與歷史讀取維持。即時 3D 編輯器 open/frame/save 屬受保護的編修流程，全部要求目前 permissions.canEdit=true，即使只旋轉或量測；凍結或未顯式選定外隊的 Admin 直接呼叫也回 HTTP200 code=403。裁切 capability 對無編輯權的使用者回 enabled:false，不開啟裁切工作流。平台無報名寫入端點；官網外部參賽提交應獨立遵守 canSubmitRegistration 及自身期限，不可僅依畫面隱藏。
 - 主動凍結只暫停尚未 admission 的 queued generation；已有 admission 的執行、內部回呼、核驗及對帳仍安全完成，解除後照常處理 queue。不刪除資料、不取消已執行任務。
 - 公司 OAuth2 Proxy 的六個 A 直接 Image2CAD 路由仍只經登入及公開專用 key，不查 Workshop PG，不可能藉此建立或保存新生成 Job；C 才是持久化寫入權威。唯讀前端不進入 A 操作頁。
 - 全站設定存在 common_configs 保留組 workshop_policy、key read_only、value_json={"readOnly":false}；不得透過通用公開配置查詢或修改。隊伍開關為 team_workspaces.read_only。受控操作見 [部署指南](../../deploy/v2.4/README.md)。

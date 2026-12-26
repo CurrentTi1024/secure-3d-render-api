@@ -10,7 +10,7 @@ POST /api/v1/access/context 加入 data.features.surfaceCut（boolean，預設 f
 
 | 路徑（相同前綴） | Request | data（成功） |
 |---|---|---|
-| surface-cut-capability | assetId, expectedRevision | {enabled:false}；或 {enabled:true,boundsMinM,boundsMaxM} |
+| surface-cut-capability | assetId, expectedRevision | {enabled:false}（包括無目前 canEdit 權限）；或 {enabled:true,boundsMinM,boundsMaxM} |
 | surface-cut-source（新） | assetId, expectedRevision, view（六向正交） | assetId, revision, view, projectionId, width, height, spanM, centerM, right, up, depthMaxMm, imagePng, boundsMinM, boundsMaxM |
 | surface-cut-preview（V2） | assetId, expectedRevision, selectionView, projectionId, selection, depthMm, through, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
 | surface-cut-preview（既有 V1） | assetId, expectedRevision, cutterMinM, cutterMaxM, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |

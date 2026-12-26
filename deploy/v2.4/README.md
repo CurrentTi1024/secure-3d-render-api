@@ -133,4 +133,4 @@ RETURNING config_group, config_key, value_json, revision;
 ROLLBACK;
 ```
 
-全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；全站共享 Admin 寫入也拒絕；已有執行或核驗、回呼照常完成，未 admission 的排隊任務停留，解除唯讀後恢復處理。歷史預覽與七視角仍可用，不變更模型、任務結果或配額設定。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。
+全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；全站共享 Admin 寫入也拒絕；已有執行或核驗、回呼照常完成，未 admission 的排隊任務停留，解除唯讀後恢復處理。已儲存的歷史預覽與七視角（asset/job preview）仍可用，live editor/open、frame、save 需要 canEdit；凍結後回 HTTP200 code=403，裁切 capability enabled:false。不變更模型、任務結果或配額設定。平台沒有參賽提交寫入端點；外部官網須獨立遵守 canSubmitRegistration。0010 降版在任一唯讀旗標仍啟用時拒絕，避免默默重開寫入；勿以降版解除凍結。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。
