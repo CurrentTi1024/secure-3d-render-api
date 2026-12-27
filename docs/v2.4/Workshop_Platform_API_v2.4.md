@@ -21,8 +21,8 @@
 Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工作台、生成/任务、模型库、编辑器、报名衔接。平台API持久化团队资源和Admin目录，调取同一PG真状态与授权MinIO内容，所有模型二进制只留服务端。以官方team ID对应workspace UUID为权限边界，不加event namespace。注册身份不是平台对象状态；公开报名接口由官网架构提供。
 
 ### 1.2 HTTP、路径与身份
-公开所有 `POST /api/v1/{feature}/{function}`，请求参数在body；只有运维私网POST /api/v1/system/ready 不走浏览器授权，Render私网GET /health 已见第三份文档。API网关路由采用明确白名单而非/job/* or /api/v1/*，绝不暴露 generation provider B/D、Render、PG/MinIO、内部探针。HTTPS，same-origin / CSRF/私网边界按正式部署验收，不信任用户自报角色/队伍、任意转发header。
-公开C接口 `Authorization: Bearer <official token>` exactly once，token有限可见ASCII无任何控制字符/DEL/空格，`X-Workspace-Id` optional canonical UUID（不是官方team ID、不是可信角色声明），选定scope需实际有效；header仅 canonical lowercase UUID（`str(UUID(x))==x`且非nil）；重复/非法header拒绝403，未授权ID禁止fallback。官网官方token经注入 `WORKSHOP_IDENTITY_FACTORY` 验证，真实 actorNt、可选 actorName 与 isAdmin；认证服务不需要提供 team IDs 或默认队伍。以 NT 查询 PG 已匯入且 active 的官方名單，預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊仍可切換；無本人隊伍的 Admin 預設第一個可讀 active 隊伍，只能讀取（permissions.canEdit=false）；跨隊寫入必須先經下拉選單顯式選定該 workspace（X-Workspace-Id），同時符合當前 grant fence 與唯讀政策。預設本人隊伍可依原權限寫入。顯式授權 workspace 優先。沒有任何可用隊伍時 context 回空 workspaces、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false；即使 context 帶合法格式的顯式 workspace 選擇，零隊仍回此空 context，不洩露隊伍；有 eligible 隊伍但選擇未授權者仍 403。其他 C 路由於解析請求 body 前拒絕（HTTP200 code=403），前端不呈現工具、Robot Library 或可直達功能。頂部持續顯示目前隊伍；本人實際隊伍成員方可 submit registration。角色观察表仅负向撤销guard，不能把PG旧admin记录当成身份授权；所有写事务/长I/O后fresh token + 同actor/workspace及PG recheck，正式SSO未提供时fail-closed，禁止demo身份生产开启。
+所有業務接口 POST，Workbench 路徑 /api/workbench/v1/{feature}/{function}；Image2CAD /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render /api/render/v1。私網 callback /api/workbench/v1/internal/job-callback、readiness /system/ready、Render GET /health 不公開。OAuth2 Proxy 只轉送已批准公開 feature prefix：access/job/asset/editor/library/config/runtime/role 以及 Image2CAD image/video。禁止將整個 AP prefix 或 internal/system/reconstruction 暴露。
+公開 C 請求僅接收 OAuth2 Proxy 注入且經 WORKSHOP_IDENTITY_FACTORY 驗證的 Bearer。上游僅提供 user_id、NT、姓名、部門 ID、部門名稱；角色與隊伍一概不採用上游 claim。本地 PG user_roles role=0 超級管理員、1 一般管理員、無列普通使用者；隊伍資格僅來自 team_workspaces active 名單。預設本人第一支 active 隊伍；無本人隊伍的管理員僅預設讀取第一支隊伍，跨隊寫入需明確 X-Workspace-Id。無資格回空工作區，其他 workspace 路由 403；超級管理員 role 管理不受隊伍限制。本人實際隊伍成員才能提交參賽。長 I/O 後重新驗證相同 user_id、NT、workspace 以及本地 role create_time；正式 SSO 未連接時 fail closed。
 
 公開瀏覽器 C 與官網 Bearer 契約保持不變；私網 Image2CAD、Text2CAD、Render 的伺服器間 X-API-Key 認證見各自 API 文檔，不可由瀏覽器攜帶、配置或接收。唯一公開 A-only ImageCAD browser key 不屬於私網憑據，OAuth2 Proxy 登入後直接路由至 Image2CAD；見 Image2CAD 契約。官網 gate 與工作區授權不可被內部密鑰替代。
 
@@ -39,7 +39,7 @@ OAuth2 Proxy 是唯一瀏覽器登入入口，同源 Cookie 由 Proxy 驗證；C
 | 使用者 ID | WORKSHOP_USER_ID_HEADER | X-User-ID |
 | 部門 | WORKSHOP_USER_DEPARTMENT_HEADER | X-User-Department |
 
-部署將這四個 header 名稱寫入公開 runtime `window.workshopDeployment.identityHeaders={nt,name,id,department}`；只配置名稱，不配置使用者資訊或秘密。相同 NT（忽略大小寫）的有效非空 response 值更新目前顯示；缺失欄位保留既有值。資料只存在記憶體。若 NT 改變或不符合已驗證 actorNt，立即取消舊工作區請求與結果、重新載入並重新呼叫 /api/v1/access/context，由正式 Bearer 驗證 actorNt 及 PG roster 重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示 header 永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。
+部署將這四個 header 名稱寫入公開 runtime `window.workshopDeployment.identityHeaders={nt,name,id,department}`；只配置名稱，不配置使用者資訊或秘密。相同 NT（忽略大小寫）的有效非空 response 值更新目前顯示；缺失欄位保留既有值。資料只存在記憶體。若 NT 改變或不符合已驗證 actorNt，立即取消舊工作區請求與結果、重新載入並重新呼叫 /api/workbench/v1/access/context，由正式 Bearer 驗證 actorNt 及 PG roster 重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示 header 永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。
 
 公司 OAuth2 Proxy 不需因此修改；先以實際同源 API response 確認名稱與可讀性。若部署現有標準 X-Auth-Request-User 確為 NT，可按實況將 NT 映射為該名稱。官方 OAuth2 Proxy 7.14 支援 [set-xauthrequest](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/overview/#header-options) 及 [injectResponseHeaders](https://oauth2-proxy.github.io/oauth2-proxy/7.14.x/configuration/alpha-config/#how-to-inject-custom-headers)；兩者屬不同配置模式，不混用；不應開啟向瀏覽器回傳 access token 或 Authorization 的選項。所需欄位必須確實位於瀏覽器可見的同源 response，而非只出現在上游 request；不為此引入 CORS 或新的身份查詢 API。未確認的公司欄位名稱保留為部署變數。隔離 OAuth2 Proxy + Dex 實機探測：成功 context response 的 X-Auth-Request-User 為 Dex opaque subject，不等於 actorNt；X-Auth-Request-Email 存在，Preferred-Username、Groups 與 Authorization response header 不存在。這證明應先確認 claim 語義，不可盲目將標準 User header 當 NT；此為本機 fixture 探測，非公司設定證據。
 ### 1.2.2 參賽隊伍與全站唯讀
@@ -96,7 +96,7 @@ sequenceDiagram
 ```
 
 ### 2.2 PG/MinIO 与资产来源
-沿用9张domain表（`common_configs,job_runtime_config,team_workspaces,generation_jobs,job_execute_log,assets,robot_library_assets,asset_write_ops,workspace_role_grants`）；PG字段与实际 migration 0002 v23→0006回调来源扩展，workspace_id FK team_workspaces。Robot Library不依赖普通队伍拥有者，Admin单独管理，共享只读。团队资产来源AI生成、user导入、assembly；明确输入关节/尺寸/来源。存储对象key由PG分配在配置的私有bucket，模型和正交/iso图片manifest真实字节hash/size/type，候选/原保留/依赖指针均服务端有权访问，客户端只拿asset id/revision。不根据用户name拼任意路径/中文folder，不新增event namespace。现有实际 import作为 assembly 时以一个原生源依赖+assembly_json表示，不能假装一个文件内每个mesh是可独立拆解的多物体编辑；用户如需多部件需分别导入或在编辑器加入多个实际source。GLB格式不表示单体/组装类型，用户分类由kind选项决定。
+現行 9 張核心 + 2 輔助表；0012 將 schema 改為 workbench，workspace_role_grants 由 user_roles 取代，舊角色觀察不轉移；詳見架構與部署 cutover。
 ### 2.3 状态
 ```mermaid
 stateDiagram-v2
@@ -115,7 +115,7 @@ stateDiagram-v2
 报名衔接目前是官网提供受控 event/team context 并重新授权。平台只能返回本人允许的team模型选择与 `permissions.canSubmitRegistration`，已导出/已发布状态来自权威官网/PG published_ref。**没有平台报名提交API。** 前端挑选参赛/跳转需走实际官网约定路由（外部契约未提供），只提交id/revision，不给MinIO原始文件URL，不以Admin代团队报名。若官网需锁定published_ref，应由后续正式官网接口契约/权限及原子事务验收，不能伪造本repo已实现。
 
 ## 3. Workshop Backend：17 个公开POST + 1 个内部探针
-| 模块 | 路径（/api/v1 前缀） | 权限 |
+| 模块 | 路径（/api/workbench/v1 前缀） | 权限 |
 |---|---|---|
 | Access | POST /access/context | 已验证官网身份，允许无活动workspace |
 | Common Config | POST /config/query | 通用用户仅vendor/category活跃；Admin可查非公开配置 |
@@ -137,14 +137,14 @@ stateDiagram-v2
 | Ops | POST /system/ready | 私网内部probe；不可浏览器 |
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
-### 3.1 POST `/api/v1/access/context` — 获取当前权限及队伍
-请求JSON `{}`（拒绝额外参数）。已验证bearer，workspace非必选。返回：actorNt string,actorName string|null,isAdmin bool,workspaces WorkspaceOption[],activeWorkspaceId UUID|null,permissions Permission,libraryAdmin bool,readOnly bool。WorkspaceOption{id,teamName,readOnly,role:{canRead,canEdit,canSubmitRegistration}}。每個 WorkspaceOption.role.canEdit 代表明確選定後可用的潛在編輯權限，不等於本次 context.permissions.canEdit；無本人隊伍 Admin 的隱式預設外隊，readOnly=false、option.role.canEdit=true，但 context.permissions.canEdit=false，選定同一隊伍以顯式 header 重新取得 context 後才可編輯。角色来自已驗證官方身分；workspace 成員關係僅來自 PG 已匯入名單，actorName 為展示用且可為 null。預設第一個本人符合資格的 active 隊伍（排序 official_team_id ASC COLLATE C, id），Admin 無本人隊伍則預設第一個可讀 active 隊伍（permissions.canEdit=false）；需顯式選定 workspace 並通過 grant fence 才可跨隊寫入；本人隊伍預設可依原權限寫入；顯式授權 workspace 優先，預期 workspace header 綁定預設結果，變更回 409。無資格回空隊伍、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false，其他 C 端點於 body 解析前回業務 403。詳見 Official_Roster_Import.md。
+### 3.1 POST `/api/workbench/v1/access/context` — 获取当前权限及队伍
+請求 JSON {}。已驗證 Bearer，workspace 可選。回 actorNt、actorUserId、actorName、actorDepartmentId、actorDepartmentName、isAdmin、role (0/1/null)、isSuperAdmin、workspaces、activeWorkspaceId、permissions、libraryAdmin、readOnly。兩種管理員不受唯讀限制；本人隊伍成員關係與顯式選隊規則不變。無資格者回空隊伍；role API 超級管理員例外。
 ```json
-{"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","readOnly":false,"role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false,"readOnly":false}}
+{"code":0,"message":"Success","data":{"actorNt":"NT001","actorName":"Member A","isAdmin":false,"workspaces":[{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","teamName":"Team A","readOnly":false,"role":{"canRead":true,"canEdit":true,"canSubmitRegistration":true}}],"activeWorkspaceId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","permissions":{"canRead":true,"canEdit":true,"canSubmitRegistration":true},"libraryAdmin":false,"readOnly":false,"actorUserId":"user-example","actorDepartmentId":null,"actorDepartmentName":null,"role":null,"isSuperAdmin":false}}
 ```
 空权限无默认workspace时返回空active及全部false，不能在前端伪造默认Admin。401无/无效Token，403非法/越权workspace，503官方验证/PG不可用。
 
-### 3.2 POST `/api/v1/config/query` — 查询通用配置
+### 3.2 POST `/api/workbench/v1/config/query` — 查询通用配置
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
 | page,pageSize | int | 否 | 共用Page |
@@ -153,7 +153,7 @@ stateDiagram-v2
 | includeInactive | bool | 否 | 默认false；仅Admin可true |
 请求 `{"group":"vendor","keyword":"Universal","page":1,"pageSize":9}`。成功 data `{items:ConfigItem[],total,page,pageSize}`。普通客户端仅得到 vendor/category 对外安全字段（id/group/key/displayName/value严格投影成 `{displayName}`/revision/active），不要把管理员塞进通用JSON的任意密钥、内部URL、私有配置返回普通用户。Admin查所有groups也禁止把密钥存common config（部署Secret专管），限制value 8KiB且合法JSON。现有响应普通用户直接返回value_json需审查并最小修正安全投影。
 
-### 3.3 POST `/api/v1/config/upsert` — 新增/更新
+### 3.3 POST `/api/workbench/v1/config/upsert` — 新增/更新
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | id | UUID/null | 更新 | 创建省略 |
@@ -166,13 +166,13 @@ stateDiagram-v2
 | requestId | UUIDv4 | 是 | 幂等 |
 请求 `{"group":"vendor","key":"ur","displayName":"Universal Robots","value":{},"active":true,"requestId":"2b4fa203-7c0d-41b5-861a-14e9ba5a7780"}`。成功data ConfigItem{id,group,key,displayName,value,revision,active}。同group key唯一，vendor/category规范display name去重，即使停用也不可重复；更新只能修改value/name/active，不改key或group。Admin身份、group advisory lock+revision+receipt按现有逻辑，真实撤销时fail-closed。已引用库素材的厂商类别停用后保留历史显示和现有发布素材可读，不允许新上传/发布绑定失效配置。
 
-### 3.4 POST `/api/v1/config/delete`
+### 3.4 POST `/api/workbench/v1/config/delete`
 请求 `{id:UUID,expectedRevision:int,requestId:UUIDv4}`。仅Admin，按group锁及revision，软禁用，不删除数据库referenced行或历史库素材。成功 `{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":1,"active":false}}`。普通用户查询不返回inactive，已见当前库需要的历史显示标签仍可通过asset facets投影。不因配置停用强制删除已保存组装。
 
-### 3.5 POST `/api/v1/runtime/query`
+### 3.5 POST `/api/workbench/v1/runtime/query`
 JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text），各为RuntimeItem{scope,revision,...RuntimeSettings}。配置不暴露AI key或真实机器credentials，不提供假并发数据。actual running/queued计数另由job list/metrics权威计算，不由配置maxActive推断。
 
-### 3.6 POST `/api/v1/runtime/update`
+### 3.6 POST `/api/workbench/v1/runtime/update`
 | 字段 | 类型 | 必填 |
 |---|---|---|
 | scope | global/image_video/text | 是 |
@@ -185,7 +185,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```
 成功 data=修改后完整RuntimeItem。锁global后目标scope、receipt幂等+revision、约束cross-fields：2heartbeat<lease，busyBase≤busyMax，executeDeadline<dispatchGrantWindow；source admissionOpen/protocol仅适用image_video/text。已授权名额只由权威实际停止释放，降低cap不杀任务、不强行释放，停止新admission但已有queued可排空；maxActive=0不能在queued/active仍在时切protocol。只有旧与目标均admissionOpen=false且scope maxActive=0、无上传/queued/unfinished/verify，完成可信发布运维外部联调后事务CAS；gate关闭保持正数cap先正常drain，随后归零切换。配置接口不能自行验证同事部署完成；经外部正式release证据后再恢复cap/打开gate，保留rolling历史，Text自身切换不重置Image窗口；window扩大仅按文档保守屏障。禁止用Admin配置endpoint绕过正式上游验证；实际UI显示当前模式/配额和变更风险。运行参数详见5.2和生成文档。
 
-### 3.7 POST `/api/v1/asset/list` — 模型／Robot Library 列表
+### 3.7 POST `/api/workbench/v1/asset/list` — 模型／Robot Library 列表
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | scope | single/assembly/library/published | 是 | 不混合工作区与共享库；published当前官网已发布只读资产 |
@@ -202,7 +202,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 成功 data `{items:AssetSummary[],total,page,pageSize}`。scope=library 额外 `categories,vendors,vendorFacets` 类型 Option{id,slug,displayName,count}[]，count 為非負整數。分類 badges＝完整可讀資產依 keyword、excludeAssetId、已選 vendors 過濾，忽略目前 category；廠商 badges＝依 keyword、excludeAssetId、已選 category 過濾，忽略目前 vendors。categories/vendors 包含可顯示字典選項及零筆 count；vendorFacets 為同 vendors 結果中 count>0 的選項。各維度「全部」數字為該維度 counts 的總和，不是當頁筆數，且可與另一維度「全部」不同。items/total 同時套用兩維度條件；分頁不影響 counts。切換分類後清除不在目前 vendorFacets 中的廠商選擇，搜尋/篩選回第一頁；所有數字、items 與分類標籤皆在同一 PG 一致性 snapshot 取得。Admin 顯式 includeUnlisted 才含 ready unlisted；一般使用者只統計 ready、published、未軟刪的資料，staging/failed/已刪均排除。已停用字典僅在目前可讀 ready 素材仍引用時保留標籤及計數。includeUnlisted 須 scope=library 並驗證當前 Admin grant，不可透傳 editor/source。Admin列表能显示有权限的真实metadata，不泄露模型。普通关键词不用于SQL pattern，不返回跨workspace记录。
 资产scope=single/assembly均已saved&未软删、未published，scope=published为已发布资产（当前只读，非所有队伍公共排行）。Robot Library 為共享目錄，不綁個別隊伍資料，但仍需具參賽資格的 active workspace，标准素材用户不可改源尺寸。分页查询总量/facets consistency，以实际数据库状态为准。
 
-### 3.8 POST `/api/v1/asset/detail` — 获取授权元数据
+### 3.8 POST `/api/workbench/v1/asset/detail` — 获取授权元数据
 | 字段 | 类型 | 必填 |
 |---|---|---|
 | assetId | UUID | 是 |
@@ -212,7 +212,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 成功 AssetDetail=AssetSummary加适用dimensionsMm、baseDimensionsMm（仅可验证时）、links[]、controls[]、jointPreset{}。对Library从实际authorized metadata JSON（私有，≤256KiB、字节SHA）读取安全标量，按rig信息验证后返回，不传文件路径/raw。真实历史无部分维度/关节允许省略而不是假数值。可用views数组只能根据已验证完整manifest为6/7或[]；部分分配/已提交manifest异常在list fail-closed为空（不虚构完整集），detail/preview明确502；缺失未分配iso仍404且不访问MinIO。无效存在的metadata不是“缺省”：真实dimensions有限正向量、rig.link/control名称/唯一性、default/limit及jointPreset已知控制范围、stats一致，异常502；真正不存在字段才省略，禁止透传任意private嵌套结构。用户当前授权与revision在对象读取完成之后再fresh复查。
 请求 `{"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}`。失败404not found/deleted/不可见、403workspace scope/非法unlisted、409revision变更、502坏metadata或存储完整性；普通用户不能通过状态码区分其他队伍的存在性。若显式Admin `includeUnlisted=true` 必须 source=library、同交易当前admin observation仍有效；普通用户true→403，默认false维持现有目录。detail/preview长I/O完成后fresh同actor+当前admin role或workspace roster读权限锁复验。
 
-### 3.9 POST `/api/v1/asset/preview` — 受保护单张PNG
+### 3.9 POST `/api/workbench/v1/asset/preview` — 受保护单张PNG
 | 字段 | 类型 | 必填 |
 |---|---|---|
 | assetId | UUID | 是 |
@@ -227,7 +227,7 @@ JSON `{}`，Admin-only。成功 data.items长度3（global/image_video/text）�
 ```
 HTTP200 raw image/png; private,no-store/nosniff。缩略图最多320×224按等比缩小，full原实际图（新模型512×360单帧完整PNG；历史安全边界按原图约束，不无证据强制改为七视角或假图）。API定位PG实际分配的view key，核对descriptor byte length/SHA/MIME及PNG实际decode；若view在实际preview_keys未分配（例如旧6请求iso），明确404且不访问MinIO；若已分配但desc损坏或bytes不符为502，不伪装视图缺失。未授权不读取MinIO；读图后fresh token+同资产revision及manifest再次核对，变化409。返回错误为JSON envelope，浏览器按类型区分；只发PNG，不发模型包。滚轮放大及6/7组件基于availableViews动态排列。
 
-### 3.10 POST `/api/v1/asset/import` — 上传自己的模型
+### 3.10 POST `/api/workbench/v1/asset/import` — 上传自己的模型
 C、multipart/form-data，准确file part长度/实际sha。字段：
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -238,14 +238,14 @@ C、multipart/form-data，准确file part长度/实际sha。字段：
 | mediaSha256 | string | 是 | 64 lowercase hex，实际原始bytes |
 示例multipart：file=@arm-description.zip，name=Wafer Transfer Arm, kind=single, requestId=上述UUID，mediaSha256=真实hash非示例字符串。成功 `{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":0}}`。32MiB上限、归档实际magic、依赖验证、Render保存新的7图或兼容flag0，上传/解析/存储失败不发布部分资产。将file导入kind=assembly时以单源的有效assembly.json及独立pin存储，而非把网格猜测成多物体。稳定creation_id受实际workspace+actor+requestId约束；PG候选创建gate/fence/lease，同一内容重复返回原result，改变指纹409；失败原候选按GC清理。用户主体不能把库标为自有模型绕过身份，所有图及metadata真实保存成功才返回业务成功。
 
-### 3.11 POST `/api/v1/asset/rename`
+### 3.11 POST `/api/workbench/v1/asset/rename`
 请求 `{assetId:UUID,name:string(suffix≤128),expectedRevision:int,requestId:UUIDv4}`；同workspace写权限，非锁定或已发布。使用当前kind补 SINGLE-/ASSEMBLY- 前缀，规范化检查唯一性及保留名字符号，用户只输入后半段；历史资产不重新生成文件名/MinIO路径。PG recheck workspace+lock_names+target revision，已有asset_write_ops未结束返回409，避免与保存覆盖竞争。结果 `{id,revision}`，相同最近mutation重放返回receipt，旧于当前最近receipt的请求按版本冲突，不无限扩展历史。名称不改变源文件或既有组装实际依赖。
 
-### 3.12 POST `/api/v1/asset/delete`
+### 3.12 POST `/api/workbench/v1/asset/delete`
 请求 `{assetId,expectedRevision,requestId}`。同workspace写权限、未published，软删除。事务revision+1，deleted_at/actor记录，在用户目录/新引用/预览不可见；保留DB记录和现有MinIO bytes（不可因软删直接物理删除），已经保存的独立assembly pin继续合法可用。后端有受控GC仅针对无引用的候选和真正已规定生命周期资源，不把普通用户软删除等同物理清除。删除后旧资源详情授权404；已确认相同删除重放可返回既存receipt（不能变为可查看/恢复），其他操作不复活。UI垃圾桶与常用操作分开，confirm文案只“删除”，不对用户展示后端软删/版本管理。
 成功 data `{id,revision,deleted:true}` 已按真实代码核对。
 
-### 3.13 POST `/api/v1/library/upload`
+### 3.13 POST `/api/workbench/v1/library/upload`
 **Admin，multipart**
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -257,9 +257,9 @@ C、multipart/form-data，准确file part长度/实际sha。字段：
 | referenceUrl | string/null | 否 | ≤2048，绝对HTTP/HTTPS URL，无用户名/密码/control/backslash；后端只保存不访问URL |
 管理员远程query/新增vendor/category（3.2/3.3），选择已持久ID后再上传。`library/upload`不接受团队workspace资源归属，不向普通用户默认公开。由Render真实解析native档/七图（flag0兼容）、保存原file、metadata JSON及可选衍生GLB（私网），final fresh Admin+启用分类/厂商确认及creation fence提交；返回 `{"id":UUID,"revision":0,"status":"unlisted","ready":true}`。UI需显式发布且可重新进入稿件目录（通过Admin includeUnlisted）。真实未完成/未验证稿件不可发布。标准模型后续用户不能改尺寸，但能选择实例pose和合法native关节。MinIO真实命名/route层级以现有配置和服务端生成ASCII key为准；模型路径/MinIO secret不发给FE，不使用中文显示名做任意path。
 
-### 3.14 POST `/api/v1/library/reference`
+### 3.14 POST `/api/workbench/v1/library/reference`
 Admin，`{assetId,referenceUrl:string|null,expectedRevision,requestId}`；允许修改已验证unlisted或published库模型外部介绍URL，null清空。HTTP/HTTPS绝对URI，无user:password、control/backslash、非法port，最大2048。后端不发fetch/HEAD，外链UI以安全新tab隔离（显示真实domain、rel noopener/noreferrer），防止javascript/data及任意本地路径。事务锁revision及当前合法Admin，结果 `{id,revision,referenceUrl}`。
-### 3.15 POST `/api/v1/library/visibility`
+### 3.15 POST `/api/workbench/v1/library/visibility`
 Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿件并确认后 publish visible=true：API实际校验所有manifest（原model及6/7预览精确集合和分配键）与extras存储字节/类型/hash，当前启用vendor/category，真实ready；重新验证Admin、同资产manifest/extra/format及revision、vendorId/categoryId未变、实际启用且仍Admin当前观察锁后事务更新；unlist=false仅更改可见状态，不删除底层模型和已保存组装自己的pin；普通用户新查询/新加入拒绝。
 成功
 ```json
@@ -267,7 +267,7 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 ```
 任何真实PNG/源bytes/关节metadata无效失败502/422；不发“成功发布”而未完整。重复mutation按稳定receipt和权限，不二次发布。
 
-### 3.16 POST `/api/v1/library/update`
+### 3.16 POST `/api/workbench/v1/library/update`
 
 僅真實 Admin 且仍具有效授權；共享 Robot Library 不受全站或當前隊伍唯讀限制（context.libraryAdmin=true）。修改名稱、廠商、分類、參考網址，不修改模型或預覽圖。管理者從獨立編輯 icon 開啟表單，以既有遠端廠商／分類選擇元件填值，儲存／取消；一般使用者不顯示管理入口。
 
@@ -290,7 +290,7 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 
 同廠商／分類內名稱使用 NFKC＋casefold＋空白合併比較，同名的 staging/ready 未刪項目不得重複（failed 保留款不佔名）；上傳及修改同一名稱以 PG advisory lock 串行核驗。保留原 published／unlisted 狀態，assetId、MinIO 原始上傳 path、model/preview manifest 及既有組裝 pin 不變，即使廠商、分類修改亦不搬動檔案。最後交易重新檢查 Admin grant、全站政策、字典活躍狀態、revision。確切最新 requestId/Fingerprint 重放原 receipt；同一 requestId 不同輸入或 revision 過時回業務 409，刷新目錄再操作。異常參數 422，失授權 403，不存在／已刪 404。
 
-### 3.17 POST `/api/v1/library/delete`
+### 3.17 POST `/api/workbench/v1/library/delete`
 
 管理者使用獨立垃圾桶 icon，顯示模型名稱及「刪除」確認，取消為安全預設；不向一般使用者解釋後端軟刪機制。操作需要同上有效 Admin 授權、明確目標、expectedRevision 及 requestId。管理刪除與 unlist 不同：刪除後所有普通及 Admin 目錄、詳情、預覽及新選擇都不可見，不得再次 publish。
 
@@ -303,7 +303,7 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 ```
 
 同一交易設 visible=false、deleted_by/deleted_at、visibility actor/time，遞增 revision 並保存更新者及最新 mutation receipt。正確最新重放可自已刪 row 得到原 receipt；其他已刪請求 404，revision 衝突或同 requestId 不同輸入 409。現有 PG row、MinIO bytes、model/preview manifest 與已儲存組裝引用保留；不觸發物理清理，不使歷史組裝失效。現有 robot_library_assets 欄位即足夠，不新增 migration 或資料表。
-### H · POST `/api/v1/system/ready` — 仅内部运维探针
+### H · POST `/api/workbench/v1/system/ready` — 仅内部运维探针
 请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。实际公司网关只允许可信probe工作负载，不能用通配/public route绕过认证。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
 
 ## 4. 嵌套类型、参数及实际边界
@@ -351,7 +351,7 @@ RuntimeItem = scope + revision + 上表非null完整字段；global mode字段�
 
 ## 5. 生产实施机制
 ### 5.1 身份与PG锁
-每次公开访问真实token官网校验；含long I/O的导入、库发布、资产detail/preview及editor save在返回/最终事务前fresh verify或事务内 roster/Admin observation guard。跨队管理员显式workspace，上游撤销/离队后禁止继续；所有configuration mutating Admin endpoint需要当前Admin观察状态最终recheck，不能仅信请求开始时的布尔值。Role观察数据只能减权限不增权限。所有Admin mutation、unlisted显式读（查询、详情、PNG最后回读）在实际事务中先检查当前admin observation FOR SHARE或等价锁、再资源锁；普通workspace读同事务检查NT与active PG roster，长I/O后fresh token同actor/workspace并在最终交易锁复验。当前adapter存在较慢的旧正向Admin响应比后来的负向响应晚到重新grant竞态：在IdP请求开始前从PG取统一时间watermark，观察按actor advisory lock核对最近已持久的验证开始时刻watermark；即使未见active grant，负观察也须留下有界否决watermark而非直接return；旧请求开始于已观测的较新验证之前且后到的正claim不得重新打开grant；只有能证明同一个未中断且已生效的当前grant时，才允许本次请求沿用该grant。最小migration0007只在现有workspace_role_grants增加 `observed_at timestamptz NOT NULL DEFAULT clock_timestamp()`（历史以coalesce(revoked_at,granted_at)迁移，按nt/role/observed_at索引若实测查询需要），不添表；授权/撤销实际事件时间仍保留原 granted_at/revoked_at。IdP请求开始前从PG取得start timestamp，网络调用在DB事务外；完成后始终先拿actor advisory lock，读取最新observed_at与当前active。若start<=最新observed_at，旧观察不改表。仅当正claim、最近记录尚未撤销且granted_at < start < observed_at时，本请求沿用同一个当前grant；旧负claim、相等时间戳或开始于当前grant生效前的正claim均不获Admin权限，不能借用撤销后新grant或取消后来已合法授权。新正且active更新observed_at，无active则新增实际grant；新负且active真实撤销并更新observed_at，无active已有撤销行更新最近否决watermark而非无限insert；从未有行则仅一条明确标记deny-observation、granted_at=revoked_at同一DB时刻的非active墓碑（不声称真实授予），后续更新watermark而不追加；新regrant保留旧否决记录，latest overall watermark仍防较早正claim恢复权限。审计函数返回effective_admin，Principal和可跨团队查询使用effective而不是raw isAdmin；实际当前own-team普通成员权限独立。统一事务guard在角色锁/业务锁顺序一致时校验当前Admin有效，downgrade停全写入并拒绝安全水位历史丢失。测试两个replica延迟true→后发false、后发true重授予→旧true到达、旧false→新true、从未Admin否决墓碑、同一grant的parallel true逆序完成、撤销/重新授权的旧true及时间戳相等fail closed；合法新授权可正常恢复。此为本地观测竞态防护，不证明IdP返回线性一致；真实上游fresh/no stale缓存或官方单调role/revision需正式联调验收，无法保证时关闭Admin写入口。无正式认证环境时fail closed；实际 website resolver由同事交付，本机用隔离模拟负向权限测，明确标识未测真实SSO。
+身份驗證完成後從 PG 查本地角色；不存在上游角色觀察或 watermark 寫入。交易內按 policy→role→workspace/asset 順序鎖定，role 必須仍存在且 create_time 等於請求初次取得的授權世代。撤銷並重新新增同 NT 會使舊授權失效。Worker 唯讀 bypass 同樣檢查 requested_by 與 create_time；舊 grant 欄位不回填。
 
 ### 5.2 配置、运行许可及幂等
 config group/key及display名称约束以PG advisory lock+唯一索引；普通用户不能读任意public group内管理员误填的秘密，采用字段白名单而不是浏览器隐藏。runtime更新只对合法组合、同事务global→targetscope，共享window并发限制；保持Text源切换独立、Image来源保留已有计数，不能为恢复未知任务强制释放名额。数据库现有9表与receipt字段足够，不引入不必要队列/分布式锁；具体历史idempotency仅最近mutation或持久创建/保存receipt，现有实现不是无限期所有变更重放。明确测试多Pod重复同key、同scope跨role、CAS conflict、lost ACK。
@@ -389,8 +389,18 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 
 ### GLB 編修功能查詢相容擴充
 
-`POST /api/v1/access/context` 的 `data.features.surfaceCut` 為選填布林功能旗標，表示後端是否已啟用表面裁切並且現行 workspace 可編輯。尚不代表任一資產都可裁切；仍須以 Surface Cut API 的 capability、資產來源、revision、授權及原生資源檢核為準。舊客戶端須將缺少旗標視為 false。原始模型不回傳瀏覽器；實體挖空不在本次生產契約。
+`POST /api/workbench/v1/access/context` 的 `data.features.surfaceCut` 為選填布林功能旗標，表示後端是否已啟用表面裁切並且現行 workspace 可編輯。尚不代表任一資產都可裁切；仍須以 Surface Cut API 的 capability、資產來源、revision、授權及原生資源檢核為準。舊客戶端須將缺少旗標視為 false。原始模型不回傳瀏覽器；實體挖空不在本次生產契約。
 
 
 ### 模型名稱預檢（生成任務）
 建立任務前，工作區名稱鎖序列化比對既有儲存、上傳中及待驗收模型名稱；重複名稱回傳 HTTP 200、code=409、message="This model name is already in use in the workspace."。名稱比較採 NFKC、空白正規化、casefold。原 requestId 重放不受新名稱檢查影響。Text2CAD 在 promptCheck 前檢查並於真正排程時再驗證。
+
+## 角色管理（僅超級管理員）
+
+| POST | Body | data |
+|---|---|---|
+| /api/workbench/v1/role/list | {} | {items: Role[]} |
+| /api/workbench/v1/role/create | {nt} | Role |
+| /api/workbench/v1/role/delete | {nt,expectedCreateTime} | {nt,deleted:true} |
+
+Role = {nt,role,updateNt,createTime,updateTime}；role 為 0/1。新增固定 role=1；重複 409，刪除要求原始 UTC createTime，角色變更 409、不存在 404、role0 不可經 API 刪除 403。首次 role0 由 DBA 明確授權。所有錯誤遵循共用 envelope。

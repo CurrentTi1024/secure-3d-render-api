@@ -6,7 +6,7 @@
 ## 0. V2.3 → V2.4 变更总览
 | 项 | 既有已实现 V2.3/Stage1 | V2.4 设计方向 |
 |---|---|---|
-| 调用 | POST /api/v1/render/{action}，私網 HTTP | 无新公共几何暴露，严格分 action 的 request/response |
+| 调用 | POST /api/render/v1/{action}，私網 HTTP | 无新公共几何暴露，严格分 action 的 request/response |
 | 视角 | 6正交；Stage1 新 privacy route preview-views 七图 | 保留历史六和编辑器既有 iso 轨道；新增真实等角七图当前已通过本机试验，非模型生成 API |
 | 画布 | VTK offscreen PNG，前景/背景层与 server selection | 准确区分 display proxy vs exact pick/measure；禁止假距离、过时图闪、几何泄露 |
 | 面数 | 静态 display源1.5M/场景3M原始→1M展示；exact源1M/场景1.5M | 基于实测保留资源门槛、清楚解释同一场景 display/exact 差别，无未经验证升限 |
@@ -22,8 +22,8 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 
 | 通道 | 调用关系 | Path | 身份 |
 |---|---|---|---|
-| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
-| C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 官網 Bearer＋workspace scope＋目前 canEdit=true；Proxy 注入，不由瀏覽器設定 |
+| R | Workshop API → Render Service | POST /api/render/v1/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
+| C | Browser → Workshop API | POST /api/workbench/v1/editor/open、frame、save | 官網 Bearer＋workspace scope＋目前 canEdit=true；Proxy 注入，不由瀏覽器設定 |
 | H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
 
 C 的即時 editor/open、editor/frame、editor/save 統一要求目前 permissions.canEdit=true；未獲編輯權（非 Admin 全站或隊伍唯讀、隱式外隊 Admin 等）全部回 HTTP 200 code=403，不能透過 open/frame 取得即時渲染。僅已儲存七視角 asset/job preview 仍按 canRead 授權，不觸發即時渲染。
@@ -121,22 +121,22 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 
 | ID | Path | 输入 | 成功 |
 |---|---|---|---|
-| 3.2.1 | /api/v1/render/inspect | multipart options + 一 GLB | dimensions，私网 optional interaction proxy |
-| 3.2.2 | /api/v1/render/resize | multipart options + 单 GLB | raw GLB |
-| 3.2.3 | /api/v1/render/rig | multipart file URDF/ZIP/7z | links, controls |
-| 3.2.4 | /api/v1/render/urdf | multipart file URDF/ZIP/7z | raw GLB；默认姿态导出 |
-| 3.2.5 | /api/v1/render/frame | multipart options + N assets | PNG/camera/layers，或精确 distance |
-| 3.2.6 | /api/v1/render/preview-six | multipart options + N assets | 6 个 PNG base64 |
-| 3.2.7 | /api/v1/render/preview-views | multipart options + N assets | 7 个 PNG base64 |
-| 3.2.8 | /api/v1/render/export | multipart options + N assets | raw GLB（精确） |
-| 3.2.9 | /api/v1/render/demo | application/json | raw GLB（LOCAL_DEMO=1才启用） |
+| 3.2.1 | /api/render/v1/inspect | multipart options + 一 GLB | dimensions，私网 optional interaction proxy |
+| 3.2.2 | /api/render/v1/resize | multipart options + 单 GLB | raw GLB |
+| 3.2.3 | /api/render/v1/rig | multipart file URDF/ZIP/7z | links, controls |
+| 3.2.4 | /api/render/v1/urdf | multipart file URDF/ZIP/7z | raw GLB；默认姿态导出 |
+| 3.2.5 | /api/render/v1/frame | multipart options + N assets | PNG/camera/layers，或精确 distance |
+| 3.2.6 | /api/render/v1/preview-six | multipart options + N assets | 6 个 PNG base64 |
+| 3.2.7 | /api/render/v1/preview-views | multipart options + N assets | 7 个 PNG base64 |
+| 3.2.8 | /api/render/v1/export | multipart options + N assets | raw GLB（精确） |
+| 3.2.9 | /api/render/v1/demo | application/json | raw GLB（LOCAL_DEMO=1才启用） |
 | H | GET /health | 无 | ready/backend；不对浏览器开放 |
 
 
 
 每个 multipart 的 options JSON 和文件 part 名组合作为整体契约。示例中的 `@asset.glb` 表示实际分段二进制，不是字符串文件路径；PNG base64 在示意 JSON 用 `<PNG>` 代替，不是有效图片 payload，验收使用真实产物。private path action 不由浏览器指定，Backend 固定映射。任何 JSON 结果必须 code/message/data，不允许直接含 debug/stack/paths，raw GLB 只用于内部处理。
 
-### 3.2.1 · POST `/api/v1/render/inspect` · 单静态模型尺寸
+### 3.2.1 · POST `/api/render/v1/inspect` · 单静态模型尺寸
 
 **R | multipart/form-data | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>**
 
@@ -154,7 +154,7 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 {"code":0,"message":"OK","data":{"dimensions":[1000.0,1800.0,800.0]}}
 ```
 dimensions 是原静态模型在其坐标系的 extents mm，四位小数。可选 interactionProxy 生成私网 GLB base64（proxy, originalFaces, proxyFaces 三项全有或全无），只有较小且通过原bounds校验时返回；不作定位/量测权威，**绝不可由 Workspace API 转发给浏览器**。可不返回 optional proxy（未减少或无效），不是错误。正式 C 编辑器 display 使用 preview/frame server-render，不需要这个私有 proxy。失败例 HTTP200 code422 Invalid model/triangle budget；错误消息按实际 render 统一英语映射。
-### 3.2.2 · POST `/api/v1/render/resize` · 单静态模型几何尺寸调整
+### 3.2.2 · POST `/api/render/v1/resize` · 单静态模型几何尺寸调整
 
 | 字段 | 必填 | 类型与规则 |
 |---|---|---|
@@ -165,7 +165,7 @@ dimensions 是原静态模型在其坐标系的 extents mm，四位小数。可�
 {"dimensions":[1000,1800,800]}
 ```
 成功 HTTP200 model/gltf-binary、完整≤32MiB GLB，normalized world extents 与目标一致（测试数值容差，grounded Y pivot），只返回私有 API，用户原记录由 save 工作流原子覆盖。无其它输出字段；失败 HTTP200 JSON code422（非法尺寸、退化模型、精确 budget），不会修改源。
-### 3.2.3 · POST `/api/v1/render/rig` · URDF 关节结构
+### 3.2.3 · POST `/api/render/v1/rig` · URDF 关节结构
 
 **R | multipart | 仅 file part，一个扩展 URDF 或标准 ZIP/完整未加密7z（Render原生7z在内部安全规范化，无需API先转码；Text生成交付仍特定ZIP）**，无 options。
 成功 data：links string[]，controls[]（可驱动、非 mimic 独立 slider），每个 name、type=revolute/continuous/prismatic、lower/upper/default 均 SI rad 或 m；continuous 初始 [-π,π] 且受 mimic 合法范围。fixed/锁定关节无 slider。
@@ -174,10 +174,10 @@ dimensions 是原静态模型在其坐标系的 extents mm，四位小数。可�
 {"code":0,"message":"OK","data":{"links":["base_link","jaw_link"],"controls":[{"name":"jaw_joint","type":"prismatic","lower":0,"upper":0.03,"default":0}]}}
 ```
 若多关节无独立控制，controls 可空，links 必须真实非空。拒绝多根、循环、未知依赖/URDF joint type、非法范围/mimic、恶意压缩包。失败 code422 "URDF — ...安全英文错误"；不泄露任意 host 路径。
-### 3.2.4 · POST `/api/v1/render/urdf` · Native URDF 转静态 GLB
+### 3.2.4 · POST `/api/render/v1/urdf` · Native URDF 转静态 GLB
 
 multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认合法姿态的真实 GLB（内部使用；需要可动关节时仍保存原URDF档案及依赖）。成功 raw GLB≤32MiB。转换不包含实时关节控制，不能替代用户资产原文件。失败 JSON，无外部资源下载。
-### 3.2.5 · POST `/api/v1/render/frame` · 权威画布帧及精确 pick/measure
+### 3.2.5 · POST `/api/render/v1/frame` · 权威画布帧及精确 pick/measure
 
 **R | multipart options+同 scene asset aliases，action 对应允许字段集合；inspect/resize 在任何 native decode 之前确认恰好一个GLB part**
 
@@ -218,20 +218,20 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 {"code":0,"message":"OK","data":{"distance":142.857}}
 ```
 单点 no surface 为 code422 No surface，Workshop 转为 hit:null；双点任一未命中明确失败，请重新选择；无假距离。display与 exact使用同一用户 pose/camera；预算不足明确422并提示缩小场景，而非用低面代理代替精确量测。
-### 3.2.6 · POST `/api/v1/render/preview-six` · 旧六向预览
+### 3.2.6 · POST `/api/render/v1/preview-six` · 旧六向预览
 multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span/selected/空 points=[]；view=orbit 仍需有限 azimuth+elevation，非零span仍需center，selected若非空仍需真实scene ID；不接受非空 points），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
-### 3.2.7 · POST `/api/v1/render/preview-views` · 七向
+### 3.2.7 · POST `/api/render/v1/preview-views` · 七向
 
-> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/v1/render/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動 1000×700 不變。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
+> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/render/v1/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動 1000×700 不變。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
 
 请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
 {"code":0,"message":"OK","data":{"views":{"front":"<PNG>","back":"<PNG>","left":"<PNG>","right":"<PNG>","top":"<PNG>","bottom":"<PNG>","iso":"<PNG>"},"approximate":false,"originalTriangles":12000,"renderedTriangles":12000,"dimensionsMm":[1000,1800,800]}}
 ```
 同一总8MiB JSON上限，两端验证7/6 exact keys、完整PNG及实际尺寸；仅新导入/编辑存储 path 采用7，实际已存6通过 availableViews继续读取。批量生成模型七图由生成 provider 完成，不跨用本 API。
-### 3.2.8 · POST `/api/v1/render/export` · 精确组装静态结果
+### 3.2.8 · POST `/api/render/v1/export` · 精确组装静态结果
 multipart options nodes/rigs；禁止 display LOD、interactionProxy/pick/camera/selection；遵守 exact 源/场景预算，返回私网 raw GLB≤32MiB。导出为静态当下姿态；不声称保留 URDF 可动关节。组合 authoritative assembly_json+pin仍存，export derived 可选，在预算不满足时不会造成虚假几何保存。
-### 3.2.9 · POST `/api/v1/render/demo` · 本机开发专用接口
+### 3.2.9 · POST `/api/render/v1/demo` · 本机开发专用接口
 JSON `{"name":"chamber"}` 或 arm/block，只有 LOCAL_DEMO=1；正式服务禁用（404）。返回私网 GLB fixture，前端正式 demo 动画只能使用保护图或内嵌静态示意，禁止下载样例。
 ### H · GET `/health`
 仅私网 Kubernetes probe。ready/后端字符串实际由 runtime VTK warmup 决定，而非假成功。HTTP200 {code:0,message:"OK",data:{ready:true,backend:"cpu"}} 示意 backend 具体实际名称；未就绪 HTTP503，api gateway 不能向公网上开放该路径。
@@ -242,11 +242,11 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 
 | ID | Path | 功能 |
 |---|---|---|
-| 4.2.1 | /api/v1/editor/open | 打开自己队伍模型/组装、源 metadata/pins |
-| 4.2.2 | /api/v1/editor/frame | 绘制/选中/量测共享 authoritative frame |
-| 4.2.3 | /api/v1/editor/save | 保存覆盖或新建 assembly |
+| 4.2.1 | /api/workbench/v1/editor/open | 打开自己队伍模型/组装、源 metadata/pins |
+| 4.2.2 | /api/workbench/v1/editor/frame | 绘制/选中/量测共享 authoritative frame |
+| 4.2.3 | /api/workbench/v1/editor/save | 保存覆盖或新建 assembly |
 
-### 4.2.1 · POST `/api/v1/editor/open` · 打开模型
+### 4.2.1 · POST `/api/workbench/v1/editor/open` · 打开模型
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -258,7 +258,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 {"assetId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","source":"workspace"}
 ```
 成功 data：`{asset:AssetMetadata,scene:Scene,sources:SourceMetadata[],editable:boolean}`。asset 包含 id/kind/source/name/format/revision/availableViews/calibrated/locked/editable/createdAt/updatedAt；动态 metadata包含 dimensionsMm、links/controls/jointPreset、display triangle stats（适用才有）。单体 scene.instances恰好一项、原始姿态0，使用实际默认 joint preset；组装解析 authority JSON，逐个绑定历史分配的 pins，不能偷偷使用不同 revision；sources数组与scene.instances顺序稳定、逐项1:1，不能仅按assetId索引共享ID的不同pins；baseDimensionsMm只在可信未校准基准可得时随元数据提供，不伪造历史基准。sources是每个实例可供编辑的受保护元数据，不暴露 raw/storage key；SourceMeta.kind=single，只能引用实际单体GLB/URDF/ZIP/7z，不能把嵌套assembly当 material source。历史pin的instance.name为空时允许 SourceMeta.name 为空（AssetMeta模型名仍非空），FE可用真实已有标签回退，不伪造来源名、revision或availableViews。已存6图实际可读，不补假图。若源缺 metadata，API 内部调用 rig/preview-six 仅为建立 metadata，并验证返回真实状态；保存用7图当前配置。读完后 fresh identity+revision复验。失败：403 scope/库打开、404不存在/删除、409模型已变化、502无效持久化/渲染结果。新建工作台画布默认空，前端无需此接口构造空 scene，第一项加入后才 render。
-### 4.2.2 · POST `/api/v1/editor/frame` · 场景画布 / 精确选中 / 量测
+### 4.2.2 · POST `/api/workbench/v1/editor/frame` · 场景画布 / 精确选中 / 量测
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -293,7 +293,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 {"code":0,"message":"Success","data":{"frameSeq":44,"calibrated":true,"distanceMm":142.857}}
 ```
 后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA PNG+有限且可重放相机和真实display/exact stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，完成每实例独立授权/manifest验证后，重复的已验证相同bytes+format可dedup wire alias而保留独立pose/scale/preset/metadata、仍计实例faces；不能仅按pin instance或公共assetId盲目合并不同文件；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端仅对当前仍是最新的幂等frame意图执行最多一次带jitter退避（例如250–1000ms，并校验/限制Retry-After≤2s；不得循环），camera/scene/selection generation变化取消等待重试；每次私网调用至多一次经确认的precompute integrity retry，不叠加无限重试；HTTP503 transport由Axios处理，业务503独立显示，取消不触发保存。
-### 4.2.3 · POST `/api/v1/editor/save` · 新建组合或覆盖原模型
+### 4.2.3 · POST `/api/workbench/v1/editor/save` · 新建组合或覆盖原模型
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -459,3 +459,5 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 - 私有 Render 正規 HTTPS/固定 origin 回傳 HTTP 503、單一 Retry-After: 1、JSON 精確 envelope `{"code":503,"message":"Render worker busy","data":null}`（沒有其他拒絕 reason）表示尚未開始 native compute。僅前景作業的純計算呼叫最多重送 3 次，退避 1/1.5/2 秒加 0–0.25 秒 jitter，共用原有 save deadline，不與 integrity retry 疊加。
 - 任意 503、timeout、socket reset、compute timeout、格式不符、其他 private reason 不可重送；不自動重送公開 editor/save mutation。容量仍耗盡時保留既有 revision 與相同 requestId，使用者可手動再試，禁止偽造成功。
 - GLB 校準時若已驗證的原始模型只能因明確 exact export 面數、vertex/texture 或 32MiB 衍生檔案上限拒絕，保留原始 GLB 並儲存 authoritative scale、重新產生預覽，後續組裝沿用原始依賴與 scale。一般 unsupported/格式錯誤仍拒絕。實際模型幾何裁切不適用此 fallback。
+
+私有 Render 核心 9 POST + 裁切 feature 4 POST（surface-cut-capability/source/preview/derive，見 surface-cut-feature-contract.md）以及運維 GET /health。Workbench editor 路徑以本 AP prefix 送往 Workbench backend。

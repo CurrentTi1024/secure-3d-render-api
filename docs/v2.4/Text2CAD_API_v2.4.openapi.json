@@ -21,7 +21,7 @@
     }
   ],
   "paths": {
-    "/api/v1/generation/execute": {
+    "/api/text2cad/v1/generation/execute": {
       "post": {
         "operationId": "text_generation_execute",
         "tags": [
@@ -197,7 +197,7 @@
         ]
       }
     },
-    "/api/v1/job/text-create": {
+    "/api/workbench/v1/job/text-create": {
       "post": {
         "operationId": "job_text_create",
         "tags": [
@@ -438,7 +438,7 @@
         ]
       }
     },
-    "/api/v1/job/list": {
+    "/api/workbench/v1/job/list": {
       "post": {
         "operationId": "job_list",
         "tags": [
@@ -644,7 +644,7 @@
         ]
       }
     },
-    "/api/v1/job/detail": {
+    "/api/workbench/v1/job/detail": {
       "post": {
         "operationId": "job_detail",
         "tags": [
@@ -819,7 +819,7 @@
         ]
       }
     },
-    "/api/v1/job/retry": {
+    "/api/workbench/v1/job/retry": {
       "post": {
         "operationId": "job_retry",
         "tags": [
@@ -987,7 +987,7 @@
         ]
       }
     },
-    "/api/v1/job/preview": {
+    "/api/workbench/v1/job/preview": {
       "post": {
         "operationId": "job_preview",
         "tags": [
@@ -1122,7 +1122,7 @@
         ]
       }
     },
-    "/api/v1/job/decide": {
+    "/api/workbench/v1/job/decide": {
       "post": {
         "operationId": "job_decide",
         "tags": [
@@ -1292,7 +1292,7 @@
         ]
       }
     },
-    "/api/v1/job/callback": {
+    "/api/workbench/v1/internal/job-callback": {
       "post": {
         "operationId": "job_callback",
         "tags": [
@@ -1548,7 +1548,7 @@
         ]
       }
     },
-    "/api/v1/generation/prompt-check": {
+    "/api/text2cad/v1/generation/prompt-check": {
       "post": {
         "operationId": "textPromptCheck",
         "tags": [

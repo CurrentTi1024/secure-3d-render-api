@@ -11,7 +11,7 @@
     }
   ],
   "paths": {
-    "/api/v1/render/inspect": {
+    "/api/render/v1/inspect": {
       "post": {
         "operationId": "api_v1_render_inspect",
         "summary": "inspect",
@@ -181,7 +181,7 @@
         }
       }
     },
-    "/api/v1/render/resize": {
+    "/api/render/v1/resize": {
       "post": {
         "operationId": "api_v1_render_resize",
         "summary": "resize",
@@ -320,7 +320,7 @@
         }
       }
     },
-    "/api/v1/render/rig": {
+    "/api/render/v1/rig": {
       "post": {
         "operationId": "api_v1_render_rig",
         "summary": "rig",
@@ -483,7 +483,7 @@
         }
       }
     },
-    "/api/v1/render/urdf": {
+    "/api/render/v1/urdf": {
       "post": {
         "operationId": "api_v1_render_urdf",
         "summary": "urdf",
@@ -607,7 +607,7 @@
         }
       }
     },
-    "/api/v1/render/frame": {
+    "/api/render/v1/frame": {
       "post": {
         "operationId": "api_v1_render_frame",
         "summary": "frame",
@@ -774,7 +774,7 @@
         }
       }
     },
-    "/api/v1/render/preview-six": {
+    "/api/render/v1/preview-six": {
       "post": {
         "operationId": "api_v1_render_preview_six",
         "summary": "preview-six",
@@ -932,7 +932,7 @@
         }
       }
     },
-    "/api/v1/render/preview-views": {
+    "/api/render/v1/preview-views": {
       "post": {
         "operationId": "api_v1_render_preview_views",
         "summary": "preview-views",
@@ -1090,7 +1090,7 @@
         }
       }
     },
-    "/api/v1/render/export": {
+    "/api/render/v1/export": {
       "post": {
         "operationId": "api_v1_render_export",
         "summary": "export",
@@ -1230,7 +1230,7 @@
         }
       }
     },
-    "/api/v1/render/demo": {
+    "/api/render/v1/demo": {
       "post": {
         "operationId": "api_v1_render_demo",
         "summary": "demo",
@@ -1356,7 +1356,7 @@
         }
       }
     },
-    "/api/v1/editor/open": {
+    "/api/workbench/v1/editor/open": {
       "post": {
         "operationId": "api_v1_editor_open",
         "summary": "Editor open",
@@ -1502,7 +1502,7 @@
         "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
-    "/api/v1/editor/frame": {
+    "/api/workbench/v1/editor/frame": {
       "post": {
         "operationId": "api_v1_editor_frame",
         "summary": "Editor frame",
@@ -1698,7 +1698,7 @@
         "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
-    "/api/v1/editor/save": {
+    "/api/workbench/v1/editor/save": {
       "post": {
         "operationId": "api_v1_editor_save",
         "summary": "Editor save",

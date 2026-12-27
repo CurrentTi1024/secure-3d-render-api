@@ -24,14 +24,14 @@
 
 | 通道 | 调用方 → 接收方 | API | 认证 |
 |---|---|---|---|
-| B | Text Worker → Text2CAD Service | POST /api/v1/generation/execute | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不轉發瀏覽器 token |
-| B2 | Workshop API → Text2CAD Service | POST /api/v1/generation/prompt-check | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不公開、不轉發瀏覽器 token |
-| C | Browser → Workshop API | POST /api/v1/job/text-create、list、detail、retry、preview、decide | 官网 Authorization: Bearer；可选 X-Workspace-Id |
-| D | Text2CAD → Workshop API | POST /api/v1/job/callback | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）＋ X-Provider-Source: text；非瀏覽器接口 |
+| B | Text Worker → Text2CAD Service | POST /api/text2cad/v1/generation/execute | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不轉發瀏覽器 token |
+| B2 | Workshop API → Text2CAD Service | POST /api/text2cad/v1/generation/prompt-check | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不公開、不轉發瀏覽器 token |
+| C | Browser → Workshop API | POST /api/workbench/v1/job/text-create、list、detail、retry、preview、decide | 官网 Authorization: Bearer；可选 X-Workspace-Id |
+| D | Text2CAD → Workshop API | POST /api/workbench/v1/internal/job-callback | 私網 X-API-Key（WORKSHOP_INTERNAL_API_KEY）＋ X-Provider-Source: text；非瀏覽器接口 |
 
-全為 POST，路徑 /api/v1/{feature}/{function}，參數在 body。C 按官網 Bearer 驗證 actor NT、Admin 與可選姓名（前端只送同源 Cookie，OAuth2 Proxy 注入 Authorization Bearer，前端不取得或輸入 token）；隊伍歸屬只由已匯入的 PG active roster 依 NT 查得（舊 token team_ids 忽略），預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換；無本人隊伍的 Admin 預設第一個可讀 active 隊伍；必須顯式選擇該 workspace（X-Workspace-Id）且符合 grant fence 才可跨隊寫入；已驗證 Admin 不受全站或隊伍唯讀限制，禁止代隊報名。無可用隊伍時只可看 context，其他 C 路由回 HTTP200 code=403，前端不顯示工作台或 Robot Library。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+全為 POST，路徑 /api/workbench/v1/{feature}/{function}，參數在 body。C 按官網 Bearer 驗證 actor NT、Admin 與可選姓名（前端只送同源 Cookie，OAuth2 Proxy 注入 Authorization Bearer，前端不取得或輸入 token）；隊伍歸屬只由已匯入的 PG active roster 依 NT 查得（舊 token team_ids 忽略），預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換；無本人隊伍的 Admin 預設第一個可讀 active 隊伍；必須顯式選擇該 workspace（X-Workspace-Id）且符合 grant fence 才可跨隊寫入；已驗證 Admin 不受全站或隊伍唯讀限制，禁止代隊報名。無可用隊伍時只可看 context，其他 C 路由回 HTTP200 code=403，前端不顯示工作台或 Robot Library。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
-B（Worker execute）與 B2（Workshop API PromptCheck）使用固定 TEXT_CAD_URL / TEXT_CAD_PROMPT_CHECK_URL 的私網 HTTPS Origin，伺服器端注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；不轉發瀏覽器 Bearer/Cookie。共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
+B（Worker execute）與 B2（Workshop API PromptCheck）使用固定 TEXT_CAD_URL / TEXT_CAD_PROMPT_CHECK_URL 的私網 HTTPS Origin，伺服器端注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；不轉發瀏覽器 Bearer/Cookie。共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/workbench/v1/job/* public wildcard。
 
 K8s NetworkPolicy／私網入口只提供網路隔離，必須與應用密鑰認證同時存在；禁止假稱來源 IP 即可信身份。
 
@@ -150,10 +150,10 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 
 | ID | Method & Path | 功能 | 调用者 |
 |---|---|---|---|
-| 3.2.1 | POST /api/v1/generation/execute | 快速分发一次固定 URDF 生成（历史 GLB 兼容） | Text Worker |
-| 3.2.2 | POST /api/v1/generation/prompt-check | 生成前描述品质检查 | Workshop Backend |
+| 3.2.1 | POST /api/text2cad/v1/generation/execute | 快速分发一次固定 URDF 生成（历史 GLB 兼容） | Text Worker |
+| 3.2.2 | POST /api/text2cad/v1/generation/prompt-check | 生成前描述品质检查 | Workshop Backend |
 
-### 3.2.1 · POST `/api/v1/generation/execute` · 快速分发文本模型生成
+### 3.2.1 · POST `/api/text2cad/v1/generation/execute` · 快速分发文本模型生成
 
 **通道 B | application/json | 私網 Text2CAD Service | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>**
 
@@ -246,7 +246,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 
 **业务执行规则。** Text Worker 先在 PG 预占 global、text permit 与共享速率窗口后才发短 HTTP；provider 不必有本地一任务限制，只需确认已接收、真实能以受控 API key 执行。provider 创建一次性 executionId，按请求计算摘要，然后调用 D claim；只在明确得到 grant 后启动一次生成。先收到 claim 后收到 execute ACK、ACK 丢失或重复请求均不能重启计算。如果未取得 grant 不得执行，即使本地仍有 payload。明确 preclaim BUSY、授予窗口超时且 PG 证明未授权才能退回队列，保留同 requestId/输入/输出，下一次换 dispatchId；其它情况永远不能只凭短超时或 429 释放已授权 permit。短 ACK 非最终结果，也不等所有 LLM 请求完成。真实长期任务由 D callback 更新。
 
-### 3.2.2 · POST `/api/v1/generation/prompt-check` · 多輪需求引導
+### 3.2.2 · POST `/api/text2cad/v1/generation/prompt-check` · 多輪需求引導
 
 **通道 B2 | application/json | 私網 Text2CAD Service | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不接觸瀏覽器。**
 
@@ -255,7 +255,7 @@ URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generate
 | 項目 | 規格 |
 |---|---|
 | Method | POST |
-| Path | `/api/v1/generation/prompt-check` |
+| Path | `/api/text2cad/v1/generation/prompt-check` |
 | Content-Type | application/json（UTF-8） |
 | 呼叫方 | Workshop Backend → Text2CAD Service |
 | 執行方式 | 同步回傳當輪結果；上游無狀態，不建立 Job、不啟動 CAD 生成 |
@@ -523,15 +523,15 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 
 | ID | POST 路径 | 通道 | 作用 |
 |---|---|---|---|
-| 4.2.1 | /api/v1/job/text-create | C | 多輪需求引導，最終確認且通過才建 Job |
-| 4.2.2 | /api/v1/job/list | C | 公共分页/筛选/统计 |
-| 4.2.3 | /api/v1/job/detail | C | 公共详情 |
-| 4.2.4 | /api/v1/job/retry | C | 原任务安全重试 |
-| 4.2.5 | /api/v1/job/preview | C | 指定预览 |
-| 4.2.6 | /api/v1/job/decide | C | 储存/废弃 |
-| 4.2.7 | /api/v1/job/callback | D | 共享启动授权、执行状态和终态 |
+| 4.2.1 | /api/workbench/v1/job/text-create | C | 多輪需求引導，最終確認且通過才建 Job |
+| 4.2.2 | /api/workbench/v1/job/list | C | 公共分页/筛选/统计 |
+| 4.2.3 | /api/workbench/v1/job/detail | C | 公共详情 |
+| 4.2.4 | /api/workbench/v1/job/retry | C | 原任务安全重试 |
+| 4.2.5 | /api/workbench/v1/job/preview | C | 指定预览 |
+| 4.2.6 | /api/workbench/v1/job/decide | C | 储存/废弃 |
+| 4.2.7 | /api/workbench/v1/internal/job-callback | D | 共享启动授权、执行状态和终态 |
 
-### 4.2.1 · POST `/api/v1/job/text-create` · 多輪建模需求確認與建立任務
+### 4.2.1 · POST `/api/workbench/v1/job/text-create` · 多輪建模需求確認與建立任務
 
 **通道 C | application/json | Authorization: Bearer**
 
@@ -646,7 +646,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 
 **前端交互。** 原頁面左側由初始名稱＋描述輸入、填入範例切換成逐輪問答；右側固定名稱、原始描述、可展開問答紀錄。question 階段按 Markdown 原順序渲染；single/multi fenced code 變成單／多選元件，始終有自由輸入；confirm 階段完整 Prompt 在左側，固定 i18n 的兩個確認按鈕，N 展開文字欄，Y 送出 y。等待顯示小機器人動效與真實等待提示，無假百分比，保留輸入與原 requestId 安全重試；取消或離開忽略遲到回覆，重新開始用新 conversationId。僅合法 passed 且真實 data.job 符合收據驗證才轉到任務中心。18 語系、移動端、減少動態效果；前端每輪 390 秒，Gateway ≥360 秒，逾時不等於通過。
 
-### 4.2.2 · POST `/api/v1/job/list` · 公共任务中心分页筛选与状态统计
+### 4.2.2 · POST `/api/workbench/v1/job/list` · 公共任务中心分页筛选与状态统计
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -743,7 +743,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-### 4.2.3 · POST `/api/v1/job/detail` · 公共任务详情
+### 4.2.3 · POST `/api/workbench/v1/job/detail` · 公共任务详情
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -816,7 +816,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-### 4.2.4 · POST `/api/v1/job/retry` · 原任务安全重试
+### 4.2.4 · POST `/api/workbench/v1/job/retry` · 原任务安全重试
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -875,7 +875,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-### 4.2.5 · POST `/api/v1/job/preview` · 读取指定执行版本的单张预览
+### 4.2.5 · POST `/api/workbench/v1/job/preview` · 读取指定执行版本的单张预览
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -914,7 +914,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-### 4.2.6 · POST `/api/v1/job/decide` · 保存或废弃指定执行
+### 4.2.6 · POST `/api/workbench/v1/job/decide` · 保存或废弃指定执行
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -975,7 +975,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 ```
 
 
-### 4.2.7 · POST `/api/v1/job/callback` · 公共内部启动授权及执行结果回调
+### 4.2.7 · POST `/api/workbench/v1/internal/job-callback` · 公共内部启动授权及执行结果回调
 
 **通道 D | application/json | Text2CAD → Workshop API；X-API-Key: <WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source: text**
 
@@ -1262,8 +1262,8 @@ flowchart LR
 | 人工恢复 | 受限审计 runbook/CLI，receipt 优先，独立证明特定执行永不恢复计算/写入，操作留痕、同事务 CAS |
 
 ### 6.4 Text2CAD 同事实现清单
-- 提供私网 POST /api/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；返回 stage/passed/feedback（Markdown string），只在看過最後規格且 Y 後通過；由平台驗證可信歷史，真實失敗不可偽造通過。
-- 提供约定私网 POST /api/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。
+- 提供私网 POST /api/text2cad/v1/generation/prompt-check，独立检查 I/O 并发与 API Key 配额；返回 stage/passed/feedback（Markdown string），只在看過最後規格且 Y 後通過；由平台驗證可信歷史，真實失敗不可偽造通過。
+- 提供约定私网 POST /api/text2cad/v1/generation/execute，短时间响应，后台并发生成。不同 Pod 可同时处理多个 job；不得把每 Pod1 当成强制架构限制；但必须有本地 CPU/内存/临时空间及 provider API key 资源预算，不能无限启动线程。
 - 未授权不调用模型/API key/执行工具；claim 前如确定受理不了返回明确 busy，取得授权后持久事件与真实停止证据。多个重复候选仅一个执行获得原子许可；任何旧 epoch 都不能启动。
 - 以 actual received payload 计算 checksum，遵循重复请求语义；SDK/LLM API-key 密钥由 provider 秘密配置和轮换，Workshop 不接触。
 - 新任务真实生成标准 URDF ZIP；旧已受理 GLB 按原格式兼容、完成尺寸/mesh/默认关节姿态检查，七视图真实渲染，不把生成过程调用平台 Render Service。严格按已分配 keys 条件创建，成功 receipt 后 callback；failed 在物理停止之后。

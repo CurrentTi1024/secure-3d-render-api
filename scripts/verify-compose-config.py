@@ -96,7 +96,7 @@ def verify(local):
     assert {k for k in web["environment"] if k.endswith("_API_KEY")} == {"IMAGE_CAD_BROWSER_API_KEY"}
     assert all(services[n]["environment"]["WORKSHOP_ENV"] == ("development" if local else "production") for n in CORE)
     if local:
-        assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/workshop_local")
+        assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/robotic-3d-workbench")
         assert api["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
         assert (
             services["minio"]["environment"]["MINIO_ROOT_USER"]
@@ -116,7 +116,7 @@ def verify(local):
             assert fixture["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
             assert (
                 fixture["environment"]["WORKSHOP_CALLBACK_URL"]
-                == "http://api-private:8000/api/v1/job/callback"
+                == "http://api-private:8000/api/workbench/v1/internal/job-callback"
             )
             assert "WORKSHOP_FIXTURE_TOKEN" not in fixture["environment"]
         assert services["image-fixture"]["environment"]["IMAGE_CAD_BROWSER_API_KEY"] == web["environment"]["IMAGE_CAD_BROWSER_API_KEY"]

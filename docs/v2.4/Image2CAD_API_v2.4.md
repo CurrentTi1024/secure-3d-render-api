@@ -38,7 +38,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 
 ### 1.2 HTTP、路径与调用通道
 
-**业务接口全部 POST，禁止 GET。** 路径沿用此份 V2.1 已约定的 `/api/v1/{module}/{function}`，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ `/api/v1`，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C 路径不变；C 仅增加 iso 预览枚举与可用视角元数据。不得混用 V2.3 provider receipt 与 V2.4 callback。
+**业务接口全部 POST，禁止 GET。** 路径沿用此份 V2.1 已约定的 `/api/workbench/v1/{module}/{function}`，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ `/api/workbench/v1`，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C 路径不变；C 仅增加 iso 预览枚举与可用视角元数据。不得混用 V2.3 provider receipt 与 V2.4 callback。
 
 | 通道 | 调用关系 | 认证与网络边界 |
 |---|---|---|
@@ -51,7 +51,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 
 通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在六個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 WORKSHOP_INTERNAL_API_KEY 重用。正式環境由部署端以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback。正式未配置不採 fallback；明確 development 可用 test-browser。Image2CAD 僅允許此 key 訪問六個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；C 路由僅使用同源 Cookie，由 OAuth2 Proxy 注入正式 Bearer，Workshop API 仍驗證。前端不取得或輸入 Bearer。部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie；Image2CAD A 路由必須忽略兩者、不使用／記錄／轉發，私網路由仍拒絕瀏覽器授權標頭。獨立 Docker Nginx 保留原 trusted-gateway gate：清除使用者自帶的 X-Workshop-Gateway-Key，由外部 gateway 注入 approved WORKSHOP_GATEWAY_SHARED_SECRET，A 直接代理 Image2CAD 並保留專用 browser key，移除 Authorization/Cookie；本機隔離合成環境也使用真正 OAuth2 Proxy + Dex 驗證；不允許繞過登入。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 能力標識，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入共用 WORKSHOP_INTERNAL_API_KEY。
 
-共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/v1/job/* public wildcard。
+共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/workbench/v1/job/* public wildcard。
 
 通道 C 維持官方 Authorization: Bearer 及現有 workspace scope。可選 X-Workspace-Id 僅選擇已授權範圍，無唯一或官網權威預設隊伍則業務422要求選擇；未授權 ID 禁止 fallback。真實 Admin 可明確指定有效隊伍跨隊讀取、保存與生成，保留實際 NT，不得代替成員報名。所有 A/B/C/D 回應 no-store。正式開啟前須聯調真實網關隔離、密鑰注入、直接訪問拒絕、偽造／錯誤密鑰、跨來源回呼拒絕、DoS 與計算配額。
 
@@ -265,16 +265,16 @@ stateDiagram-v2
 
 | 编号 | POST Endpoint | 通道 | 用途 |
 |---|---|---|---|
-| 3.2.1 | `/api/v1/image/segment` | A | 图片点选及修正 |
-| 3.2.2 | `/api/v1/video/upload` | A | 视频上传与初始化 |
-| 3.2.3 | `/api/v1/video/segment` | A | 视频关键帧点选及修正 |
-| 3.2.4 | `/api/v1/video/propagate` | A | 双向传播及自动选择16帧 |
-| 3.2.5 | `/api/v1/video/masks` | A | 按需读取预览 Mask 批次 |
-| 3.2.6 | `/api/v1/video/close` | A | 主动释放视频会话 |
-| 3.2.7 | `/api/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
+| 3.2.1 | `/api/image2cad/v1/image/segment` | A | 图片点选及修正 |
+| 3.2.2 | `/api/image2cad/v1/video/upload` | A | 视频上传与初始化 |
+| 3.2.3 | `/api/image2cad/v1/video/segment` | A | 视频关键帧点选及修正 |
+| 3.2.4 | `/api/image2cad/v1/video/propagate` | A | 双向传播及自动选择16帧 |
+| 3.2.5 | `/api/image2cad/v1/video/masks` | A | 按需读取预览 Mask 批次 |
+| 3.2.6 | `/api/image2cad/v1/video/close` | A | 主动释放视频会话 |
+| 3.2.7 | `/api/image2cad/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
 
 
-### 3.2.1 · POST `/api/v1/image/segment` · 图片点选及修正
+### 3.2.1 · POST `/api/image2cad/v1/image/segment` · 图片点选及修正
 
 
 **通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -333,7 +333,7 @@ stateDiagram-v2
 ```
 
 
-### 3.2.2 · POST `/api/v1/video/upload` · 视频上传与初始化
+### 3.2.2 · POST `/api/image2cad/v1/video/upload` · 视频上传与初始化
 
 
 **通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -417,7 +417,7 @@ stateDiagram-v2
 ```
 
 
-### 3.2.3 · POST `/api/v1/video/segment` · 视频关键帧点选及修正
+### 3.2.3 · POST `/api/image2cad/v1/video/segment` · 视频关键帧点选及修正
 
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -512,7 +512,7 @@ stateDiagram-v2
 ```
 
 
-### 3.2.4 · POST `/api/v1/video/propagate` · 双向传播及自动选择16帧
+### 3.2.4 · POST `/api/image2cad/v1/video/propagate` · 双向传播及自动选择16帧
 
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -674,7 +674,7 @@ stateDiagram-v2
 ```
 
 
-### 3.2.5 · POST `/api/v1/video/masks` · 按需读取预览 Mask 批次
+### 3.2.5 · POST `/api/image2cad/v1/video/masks` · 按需读取预览 Mask 批次
 
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -746,7 +746,7 @@ stateDiagram-v2
 ```
 
 
-### 3.2.6 · POST `/api/v1/video/close` · 主动释放视频会话
+### 3.2.6 · POST `/api/image2cad/v1/video/close` · 主动释放视频会话
 
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
@@ -796,7 +796,7 @@ videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统
 
 
 
-### 3.2.7 · POST `/api/v1/reconstruction/execute` · 快速分发一次生成
+### 3.2.7 · POST `/api/image2cad/v1/reconstruction/execute` · 快速分发一次生成
 
 **通道 B | application/json | 僅 Workshop Worker 私網呼叫；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不轉發瀏覽器 Authorization。**
 
@@ -903,16 +903,16 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 
 | 编号 | POST Endpoint | 通道 | 用途 |
 |---|---|---|---|
-| 4.2.1 | `/api/v1/job/create` | C | 确认生成，完整输入后才入队 |
-| 4.2.2 | `/api/v1/job/list` | C | 公共任务中心分页筛选与状态统计 |
-| 4.2.3 | `/api/v1/job/detail` | C | 公共任务详情 |
-| 4.2.4 | `/api/v1/job/retry` | C | 原任务安全重试 |
-| 4.2.5 | `/api/v1/job/preview` | C | 读取指定执行版本的单张预览 |
-| 4.2.6 | `/api/v1/job/decide` | C | 保存或废弃指定执行 |
-| 4.2.7 | `/api/v1/job/callback` | D | 内部原子启动授权与执行事件；浏览器不可访问 |
+| 4.2.1 | `/api/workbench/v1/job/create` | C | 确认生成，完整输入后才入队 |
+| 4.2.2 | `/api/workbench/v1/job/list` | C | 公共任务中心分页筛选与状态统计 |
+| 4.2.3 | `/api/workbench/v1/job/detail` | C | 公共任务详情 |
+| 4.2.4 | `/api/workbench/v1/job/retry` | C | 原任务安全重试 |
+| 4.2.5 | `/api/workbench/v1/job/preview` | C | 读取指定执行版本的单张预览 |
+| 4.2.6 | `/api/workbench/v1/job/decide` | C | 保存或废弃指定执行 |
+| 4.2.7 | `/api/workbench/v1/internal/job-callback` | D | 内部原子启动授权与执行事件；浏览器不可访问 |
 
 
-### 4.2.1 · POST `/api/v1/job/create` · 确认生成，完整输入后才入队
+### 4.2.1 · POST `/api/workbench/v1/job/create` · 确认生成，完整输入后才入队
 
 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。
 
@@ -1068,7 +1068,7 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 ```
 
 ```bash
-curl -X POST "$ORIGIN/api/v1/job/create" \
+curl -X POST "$ORIGIN/api/workbench/v1/job/create" \
   -H "Authorization: Bearer $TOKEN" \
   -F requestId=3f837f9a-de59-460d-a899-f66be787b366 -F name=LoadPort -F sourceType=image \
   -F mediaSha256="$MEDIA_SHA256" \
@@ -1123,7 +1123,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.2 · POST `/api/v1/job/list` · 公共任务中心分页筛选与状态统计
+### 4.2.2 · POST `/api/workbench/v1/job/list` · 公共任务中心分页筛选与状态统计
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -1220,7 +1220,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.3 · POST `/api/v1/job/detail` · 公共任务详情
+### 4.2.3 · POST `/api/workbench/v1/job/detail` · 公共任务详情
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -1294,7 +1294,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.4 · POST `/api/v1/job/retry` · 原任务安全重试
+### 4.2.4 · POST `/api/workbench/v1/job/retry` · 原任务安全重试
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -1353,7 +1353,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.5 · POST `/api/v1/job/preview` · 读取指定执行版本的单张预览
+### 4.2.5 · POST `/api/workbench/v1/job/preview` · 读取指定执行版本的单张预览
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -1392,7 +1392,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.6 · POST `/api/v1/job/decide` · 保存或废弃指定执行
+### 4.2.6 · POST `/api/workbench/v1/job/decide` · 保存或废弃指定执行
 
 
 **通道 C | application/json | 仅此通道要求 Authorization: Bearer token**
@@ -1453,7 +1453,7 @@ curl -X POST "$ORIGIN/api/v1/job/create" \
 ```
 
 
-### 4.2.7 · POST `/api/v1/job/callback` · 内部启动授权及执行结果回调
+### 4.2.7 · POST `/api/workbench/v1/internal/job-callback` · 内部启动授权及执行结果回调
 
 **通道 D | application/json | 私網 X-API-Key: <WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source: image_video，不接收瀏覽器 Bearer；JSON ≤64 KiB。** 平台按 requestId 查原 attempt 和真实队伍，不接受调用者自报 teamId。该端点在未满足可信网络隔离时禁止生产开放。
 
@@ -1852,7 +1852,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
-| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/v1/render/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
+| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/render/v1/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
 
 V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。
 

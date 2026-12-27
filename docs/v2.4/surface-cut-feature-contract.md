@@ -4,9 +4,9 @@
 
 ## 1. 公開 API
 
-所有路徑為 POST /api/v1/editor/{function}，使用既有 Authorization Bearer 和可選 X-Workspace-Id，沿用 code/message/data、private no-store 與 nosniff。瀏覽器只收到受保護 PNG 與非機密數值，不回傳 GLB、MinIO URI、物件鍵、私有摘要、Worker 密鑰或令牌。會員及明確選擇 active workspace 的 Administrator 需重新確認現行權限，記錄實際 NT。
+所有路徑為 POST /api/workbench/v1/editor/{function}，使用既有 Authorization Bearer 和可選 X-Workspace-Id，沿用 code/message/data、private no-store 與 nosniff。瀏覽器只收到受保護 PNG 與非機密數值，不回傳 GLB、MinIO URI、物件鍵、私有摘要、Worker 密鑰或令牌。會員及明確選擇 active workspace 的 Administrator 需重新確認現行權限，記錄實際 NT。
 
-POST /api/v1/access/context 加入 data.features.surfaceCut（boolean，預設 false、須具當前 workspace 編輯權）。此為入口提示，不代表單一模型資格或授權憑證。
+POST /api/workbench/v1/access/context 加入 data.features.surfaceCut（boolean，預設 false、須具當前 workspace 編輯權）。此為入口提示，不代表單一模型資格或授權憑證。
 
 | 路徑（相同前綴） | Request | data（成功） |
 |---|---|---|
@@ -67,14 +67,14 @@ sequenceDiagram
 
 ## 3. PG migration 與隔離
 
-0008_surface_cut_intents 基於 0007_v24_role_watermark，新增一張 ephemeral 表：id、asset_id、workspace_id、actor_nt、admin_grant_id（可空、只記錄 delegated preview 時的 grant ID）、source_revision、source_sha、derived_sha、recipe、result_faces、created_at、expires_at。每 actor/workspace 一筆，PG 時鐘五分鐘到期，最後完成的預覽取代先前者。既有 asset_write_ops 是唯一 durable save ledger，不新增使用者歷史版本。Apply 比對現行 delegated grant ID；角色撤銷後重新授權不能沿用舊 previewId。
+0008_surface_cut_intents 基於 0007_v24_role_watermark，新增一張 ephemeral 表：id、asset_id、workspace_id、actor_nt、admin_role_create_time（可空、只記錄 delegated preview 時的 grant ID）、source_revision、source_sha、derived_sha、recipe、result_faces、created_at、expires_at。每 actor/workspace 一筆，PG 時鐘五分鐘到期，最後完成的預覽取代先前者。既有 asset_write_ops 是唯一 durable save ledger，不新增使用者歷史版本。Apply 比對現行 delegated grant ID；角色撤銷後重新授權不能沿用舊 previewId。
 
 API 不跨 IO 鎖住 PG；不確定 commit-response 失敗不刪候選。Image Worker 既有 maintenance 每次刪除 ≤64 過期 intent，不碰模型物件。讀原 GLB 須 verified bucket/bytes/sha/mime；每 process 最多兩筆，與 V2.4 private HTTP slot 及 60s hard deadline 共享。Cut capability/preview/derive 和 apply-owned seven preview 都不自動重試，以 durable apply receipt 為準。
 
 ## 4. 部署及驗收
 
 - WORKSHOP_SURFACE_EDIT 與 Render GLB_SURFACE_EDIT 預設 0，兩端 matching feature code 才能啟用。
-- 使用遷移角色執行 alembic upgrade head 到 0008。新增 API role SELECT/INSERT/UPDATE/DELETE、Image worker role SELECT/DELETE 到 workshop.surface_cut_intents；其餘授權不變。此 ephemeral 表不納入歷史業務 reconciliation，legacy cutover 報告的 migrationHeads 由部署方更新。
+- 使用遷移角色執行 alembic upgrade head 到 0012。新增 API role SELECT/INSERT/UPDATE/DELETE、Image worker role SELECT/DELETE 到 workbench.surface_cut_intents；其餘授權不變。此 ephemeral 表不納入歷史業務 reconciliation，legacy cutover 報告的 migrationHeads 由部署方更新。
 - 降級先關閉兩端入口及 drain 所有 asset_write_ops；0008 downgrade 拒絕活躍 cut-owned asset write（其他舊 migration 防護保留），之後僅刪 ephemeral 表，已儲存模型不復原。
 - 正式啟用前需真實 Fab GLB corpus、資源/故障、目標 IAM/TLS/SSO/K8s，以及 native child 安全隔離（獨立容器、無 secret 掛載、唯讀、最小 capability、network deny 等）；不把相同 UID/RLIMIT 宣稱為完整安全邊界。
 - 既有單元與真實跨模組驗證見最終實測紀錄。
@@ -92,7 +92,7 @@ erDiagram
    uuid workspace_id FK
    uuid asset_id FK
    text actor_nt
-   uuid admin_grant_id
+   timestamptz admin_role_create_time
    bigint source_revision
    text source_sha
    text derived_sha
@@ -117,3 +117,5 @@ erDiagram
 | 實體挖空 | 僅 Render 獨立 Manifold 幾何研究、無 production route。此功能預設關閉。 |
 
 獨立分支本機 release gate 已完成。正式公司 SSO、真實 Image/Video→CAD 生成服務、權限/IAM/TLS、目標 K8s 與 Fab corpus/長時間負載，以及正式安全隔離仍須部署方驗收，不能以 synthetic E2E 代替。
+
+私網 Render POST /api/render/v1/{surface-cut-capability,surface-cut-source,surface-cut-preview,surface-cut-derive}；沿用私網 X-API-Key，不經公開 OAuth2 upstream。

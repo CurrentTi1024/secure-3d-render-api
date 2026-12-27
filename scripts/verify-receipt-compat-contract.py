@@ -14,7 +14,7 @@ F=FormatChecker()
 def check(schema,data):
     Draft202012Validator({**schema,"components":spec["components"]},format_checker=F).validate(data)
 def validate(name,data):check({"$ref":"#/components/schemas/"+name},data)
-def endpoint(path):return spec["paths"]["/api/v1/"+path]["post"]
+def endpoint(path):return spec["paths"][(("/api/image2cad/v1/" if path.startswith(("image/","video/","reconstruction/")) else "/api/workbench/v1/")+path)]["post"]
 def req(path):
     d=next(iter(endpoint(path)["requestBody"]["content"].values()))
     return copy(d["example"])

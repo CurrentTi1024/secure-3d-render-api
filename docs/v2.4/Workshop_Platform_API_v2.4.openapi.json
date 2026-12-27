@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Robotic Workshop Remaining Platform API",
+    "title": "Robotic 3D Workbench Platform API",
     "version": "2.4.0",
-    "description": "Preliminary design candidate, 17 authenticated POST and 1 private readiness probe. Image/Text job generation and Render/editor paths documented separately. Effective readOnly is global OR team; access context exposes it with edit/submission false. User mutations return HTTP 200 code 403 when frozen; global also blocks shared admin writes. Internal callbacks finish; unadmitted queued jobs pause. No stage/date API."
+    "description": "V2.4 Workbench backend: 20 authenticated POST paths and one private readiness probe. Verified roles come from local PG user_roles (0 super administrator, 1 administrator). Read-only policy excludes administrators. Role management is global, never a workspace grant. Image/Text job and Render/editor endpoints documented separately."
   },
   "servers": [
     {
@@ -11,7 +11,7 @@
     }
   ],
   "paths": {
-    "/api/v1/access/context": {
+    "/api/workbench/v1/access/context": {
       "post": {
         "operationId": "access_context",
         "summary": "access/context",
@@ -98,7 +98,12 @@
                         },
                         "libraryAdmin": false,
                         "actorName": "Member A",
-                        "readOnly": false
+                        "readOnly": false,
+                        "actorUserId": "user-example",
+                        "actorDepartmentId": null,
+                        "actorDepartmentName": null,
+                        "role": null,
+                        "isSuperAdmin": false
                       }
                     }
                   },
@@ -129,7 +134,12 @@
                         },
                         "libraryAdmin": false,
                         "actorName": "Member A",
-                        "readOnly": true
+                        "readOnly": true,
+                        "actorUserId": "user-example",
+                        "actorDepartmentId": null,
+                        "actorDepartmentName": null,
+                        "role": null,
+                        "isSuperAdmin": false
                       }
                     }
                   },
@@ -161,7 +171,12 @@
                         },
                         "libraryAdmin": true,
                         "actorName": "Member A",
-                        "readOnly": false
+                        "readOnly": false,
+                        "actorUserId": "user-example",
+                        "actorDepartmentId": null,
+                        "actorDepartmentName": null,
+                        "role": 1,
+                        "isSuperAdmin": false
                       }
                     }
                   },
@@ -193,7 +208,12 @@
                         },
                         "libraryAdmin": true,
                         "actorName": "Member A",
-                        "readOnly": false
+                        "readOnly": false,
+                        "actorUserId": "user-example",
+                        "actorDepartmentId": null,
+                        "actorDepartmentName": null,
+                        "role": 1,
+                        "isSuperAdmin": false
                       }
                     }
                   }
@@ -269,7 +289,7 @@
         "description": " Membership is resolved exclusively by verified NT in active imported PG roster. In proxy runtime mode OAuth2 Proxy injects verified official Bearer; API always verifies it."
       }
     },
-    "/api/v1/config/query": {
+    "/api/workbench/v1/config/query": {
       "post": {
         "operationId": "config_query",
         "summary": "config/query",
@@ -429,7 +449,7 @@
         ]
       }
     },
-    "/api/v1/config/upsert": {
+    "/api/workbench/v1/config/upsert": {
       "post": {
         "operationId": "config_upsert",
         "summary": "config/upsert",
@@ -584,7 +604,7 @@
         ]
       }
     },
-    "/api/v1/config/delete": {
+    "/api/workbench/v1/config/delete": {
       "post": {
         "operationId": "config_delete",
         "summary": "config/delete",
@@ -730,7 +750,7 @@
         ]
       }
     },
-    "/api/v1/runtime/query": {
+    "/api/workbench/v1/runtime/query": {
       "post": {
         "operationId": "runtime_query",
         "summary": "runtime/query",
@@ -934,7 +954,7 @@
         ]
       }
     },
-    "/api/v1/runtime/update": {
+    "/api/workbench/v1/runtime/update": {
       "post": {
         "operationId": "runtime_update",
         "summary": "runtime/update",
@@ -1099,7 +1119,7 @@
         ]
       }
     },
-    "/api/v1/asset/list": {
+    "/api/workbench/v1/asset/list": {
       "post": {
         "operationId": "asset_list",
         "summary": "asset/list",
@@ -1349,7 +1369,7 @@
         "description": "For library scope, counts are independent faceted totals on full filtered data in the same PostgreSQL snapshot as items/total: categories apply selected vendors but ignore category; vendors apply category but ignore vendors. Both apply keyword/excludeAssetId and authorized ready nondeleted visibility; admin includeUnlisted includes ready unlisted, never staging/failed. vendorFacets=vendors with count>0. Historical inactive taxonomy retained only if referenced by currently visible authorized ready asset. Pagination never affects counts."
       }
     },
-    "/api/v1/asset/detail": {
+    "/api/workbench/v1/asset/detail": {
       "post": {
         "operationId": "asset_detail",
         "summary": "asset/detail",
@@ -1525,7 +1545,7 @@
         ]
       }
     },
-    "/api/v1/asset/preview": {
+    "/api/workbench/v1/asset/preview": {
       "post": {
         "operationId": "asset_preview",
         "summary": "asset/preview",
@@ -1643,7 +1663,7 @@
         ]
       }
     },
-    "/api/v1/asset/import": {
+    "/api/workbench/v1/asset/import": {
       "post": {
         "operationId": "asset_import",
         "summary": "asset/import",
@@ -1790,7 +1810,7 @@
         ]
       }
     },
-    "/api/v1/asset/rename": {
+    "/api/workbench/v1/asset/rename": {
       "post": {
         "operationId": "asset_rename",
         "summary": "asset/rename",
@@ -1936,7 +1956,7 @@
         ]
       }
     },
-    "/api/v1/asset/delete": {
+    "/api/workbench/v1/asset/delete": {
       "post": {
         "operationId": "asset_delete",
         "summary": "asset/delete",
@@ -2082,7 +2102,7 @@
         ]
       }
     },
-    "/api/v1/library/upload": {
+    "/api/workbench/v1/library/upload": {
       "post": {
         "operationId": "library_upload",
         "summary": "library/upload",
@@ -2232,7 +2252,7 @@
         ]
       }
     },
-    "/api/v1/library/reference": {
+    "/api/workbench/v1/library/reference": {
       "post": {
         "operationId": "library_reference",
         "summary": "library/reference",
@@ -2379,7 +2399,7 @@
         ]
       }
     },
-    "/api/v1/library/visibility": {
+    "/api/workbench/v1/library/visibility": {
       "post": {
         "operationId": "library_visibility",
         "summary": "library/visibility",
@@ -2528,7 +2548,7 @@
         ]
       }
     },
-    "/api/v1/library/update": {
+    "/api/workbench/v1/library/update": {
       "post": {
         "operationId": "library_update",
         "summary": "library/update",
@@ -2689,7 +2709,7 @@
         "description": "Real admin + writable global policy; team read-only does not bar shared library management. Recheck authorization, active taxonomy, revision and serialized normalized unique name. Keep publication state, model bytes, manifest, immutable original object key, and saved assembly pins. Exact latest request replay; stale/changed-ID 409; missing/deleted 404."
       }
     },
-    "/api/v1/library/delete": {
+    "/api/workbench/v1/library/delete": {
       "post": {
         "operationId": "library_delete",
         "summary": "library/delete",
@@ -2843,7 +2863,7 @@
         "description": "Real admin + writable global policy. Atomic soft-delete, hide catalog/detail/preview/new selection including admin; set visible false, deletion and visibility audit fields, revision, receipt. Keep PG row, MinIO and pinned saved assemblies; no physical cleanup. Exact latest replay from deleted row; other deleted calls 404, stale/changed-ID 409."
       }
     },
-    "/api/v1/system/ready": {
+    "/api/workbench/v1/system/ready": {
       "post": {
         "operationId": "system_ready",
         "summary": "system/ready",
@@ -2948,6 +2968,363 @@
         },
         "description": "Private operational probe only; gateway must deny."
       }
+    },
+    "/api/workbench/v1/role/list": {
+      "post": {
+        "operationId": "role_list",
+        "summary": "Local super administrator role/list",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleListRequest"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RoleList"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [
+                          {
+                            "nt": "NT001",
+                            "role": 1,
+                            "updateNt": "SUPER001",
+                            "createTime": "2026-12-27T10:00:00Z",
+                            "updateTime": "2026-12-27T10:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Verified local role=0 only. No workspace required. Role 1 management only; role 0 is DBA bootstrap and cannot be removed by API."
+      }
+    },
+    "/api/workbench/v1/role/create": {
+      "post": {
+        "operationId": "role_create",
+        "summary": "Local super administrator role/create",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleTarget"
+              },
+              "example": {
+                "nt": "NT001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LocalRole"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "nt": "NT001",
+                        "role": 1,
+                        "updateNt": "SUPER001",
+                        "createTime": "2026-12-27T10:00:00Z",
+                        "updateTime": "2026-12-27T10:00:00Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Verified local role=0 only. No workspace required. Role 1 management only; role 0 is DBA bootstrap and cannot be removed by API."
+      }
+    },
+    "/api/workbench/v1/role/delete": {
+      "post": {
+        "operationId": "role_delete",
+        "summary": "Local super administrator role/delete",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleDelete"
+              },
+              "example": {
+                "nt": "NT001",
+                "expectedCreateTime": "2026-12-27T10:00:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/RoleDeleteResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "nt": "NT001",
+                        "deleted": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Verified local role=0 only. No workspace required. Role 1 management only; role 0 is DBA bootstrap and cannot be removed by API."
+      }
     }
   },
   "components": {
@@ -3045,7 +3422,7 @@
             }
           },
           "activeWorkspaceId": {
-            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first accessible active team for READ ONLY in permissions (canEdit=false). Explicitly select that workspace via X-Workspace-Id and pass current grant fence and read-only policy before delegated writes. Own-team default may write if not frozen. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other C routes are forbidden (HTTP 200 code 403); permissions and libraryAdmin false.",
+            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first accessible active team for READ ONLY in permissions (canEdit=false). Explicitly select that workspace via X-Workspace-Id and pass current local role incarnation and read-only policy before delegated writes. Own-team default may write if not frozen. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other workspace C routes are forbidden; super administrator role management is global (HTTP 200 code 403); permissions and libraryAdmin false.",
             "anyOf": [
               {
                 "type": "string",
@@ -3079,6 +3456,40 @@
           "readOnly": {
             "type": "boolean",
             "description": "Effective global OR workspace read-only; read permission preserved. On no eligible context, global value only; permissions all false."
+          },
+          "actorUserId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "actorDepartmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "actorDepartmentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "enum": [
+              0,
+              1,
+              null
+            ]
+          },
+          "isSuperAdmin": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3089,7 +3500,12 @@
           "activeWorkspaceId",
           "permissions",
           "libraryAdmin",
-          "readOnly"
+          "readOnly",
+          "role",
+          "isSuperAdmin",
+          "actorUserId",
+          "actorDepartmentId",
+          "actorDepartmentName"
         ],
         "additionalProperties": false
       },
@@ -5074,6 +5490,115 @@
           "revision",
           "deleted"
         ],
+        "additionalProperties": false
+      },
+      "RoleTarget": {
+        "type": "object",
+        "properties": {
+          "nt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "nt"
+        ],
+        "additionalProperties": false
+      },
+      "RoleDelete": {
+        "type": "object",
+        "properties": {
+          "nt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "expectedCreateTime": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "nt",
+          "expectedCreateTime"
+        ],
+        "additionalProperties": false
+      },
+      "LocalRole": {
+        "type": "object",
+        "properties": {
+          "nt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "role": {
+            "enum": [
+              0,
+              1
+            ]
+          },
+          "updateNt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "nt",
+          "role",
+          "updateNt",
+          "createTime",
+          "updateTime"
+        ],
+        "additionalProperties": false
+      },
+      "RoleList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalRole"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "RoleDeleteResult": {
+        "type": "object",
+        "properties": {
+          "nt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "deleted": {
+            "const": true
+          }
+        },
+        "required": [
+          "nt",
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "RoleListRequest": {
+        "type": "object",
+        "properties": {},
+        "required": [],
         "additionalProperties": false
       }
     }

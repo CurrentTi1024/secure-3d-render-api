@@ -42,7 +42,7 @@ def accept(name,value):
     global positive_count
     assert v({"$ref":"#/components/schemas/"+name}).is_valid(value), name
     positive_count+=1
-frame=json.loads(paths["/api/v1/render/frame"]["post"]["requestBody"]["content"]["multipart/form-data"]["example"]["options"])
+frame=json.loads(paths["/api/render/v1/frame"]["post"]["requestBody"]["content"]["multipart/form-data"]["example"]["options"])
 reject("FrameOptions",{**frame,"points":[[0.2,0.2]]})
 reject("FrameOptions",{**frame,"view":"orbit"})
 reject("FrameOptions",{**frame,"span":100})
@@ -66,7 +66,7 @@ reject("LegacyPreviewSixOptions",{**legacy,"points":[[0.1,0.1]]})
 reject("LegacyPreviewSixOptions",{**legacy,"view":"orbit"})
 reject("LegacyPreviewSixOptions",{**legacy,"span":100})
 reject("PreviewOptions",legacy)
-public=copy.deepcopy(paths["/api/v1/editor/frame"]["post"]["requestBody"]["content"]["application/json"]["example"])
+public=copy.deepcopy(paths["/api/workbench/v1/editor/frame"]["post"]["requestBody"]["content"]["application/json"]["example"])
 accept("EditorFrame",{**public,"exactDisplay":True})
 reject("EditorFrame",{**public,"exactDisplay":True,"points":[[0.1,0.1]]})
 reject("EditorFrame",{**public,"draftId":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","draftRevision":None})
@@ -84,6 +84,6 @@ for route,methods in paths.items():
     if route=="/health":
         assert methods["get"]["security"]==[]
     else:
-        expected="RenderApiKey" if route.startswith("/api/v1/render/") else "WorkshopBearer"
+        expected="RenderApiKey" if route.startswith("/api/render/v1/") else "WorkshopBearer"
         assert methods["post"]["security"]==[{expected:[]}],route
 print(f"PASS: 12 POST + private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")

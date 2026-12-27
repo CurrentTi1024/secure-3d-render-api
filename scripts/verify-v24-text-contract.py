@@ -30,15 +30,15 @@ for path,methods in doc["paths"].items():
                 assert v.is_valid(ex),(path,mime,[x.message for x in v.iter_errors(ex)])
                 count+=1
 assert len(doc["paths"])==9
-execute=doc["paths"]["/api/v1/generation/execute"]["post"]["requestBody"]["content"]["application/json"]["example"]
-callback=doc["paths"]["/api/v1/job/callback"]["post"]["requestBody"]["content"]["application/json"]["examples"]
+execute=doc["paths"]["/api/text2cad/v1/generation/execute"]["post"]["requestBody"]["content"]["application/json"]["example"]
+callback=doc["paths"]["/api/workbench/v1/internal/job-callback"]["post"]["requestBody"]["content"]["application/json"]["examples"]
 canon={k:v for k,v in execute.items() if k!="dispatchId"}
 assert hashlib.sha256(json.dumps(canon,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()==callback["claim"]["value"]["requestSha256"]
 assert len(set([execute["output"]["modelKey"],execute["output"]["receiptKey"],*execute["output"]["views"].values()]))==9
 def invalid(name,value):
     assert not validator({"$ref":"#/components/schemas/"+name}).is_valid(value),name
 v=validator({"$ref":"#/components/schemas/TextCreateRequest"})
-create=doc["paths"]["/api/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["example"]
+create=doc["paths"]["/api/workbench/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["example"]
 for content in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
     assert v.is_valid({**create,"messages":[{"role":"user","content":content}]})
 for content in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
@@ -77,9 +77,9 @@ security=doc["components"]["securitySchemes"]
 assert security["TextApiKey"]["type"] == "apiKey" and security["TextApiKey"]["in"] == "header" and security["TextApiKey"]["name"] == "X-API-Key"
 for route,methods in doc["paths"].items():
     op=methods["post"]
-    expected="TextApiKey" if (route.startswith("/api/v1/generation/") or route=="/api/v1/job/callback") else "WorkshopBearer"
+    expected="TextApiKey" if (route.startswith("/api/text2cad/v1/generation/") or route=="/api/workbench/v1/internal/job-callback") else "WorkshopBearer"
     assert op["security"] == [{expected:[]}],route
-cb=doc["paths"]["/api/v1/job/callback"]["post"]
+cb=doc["paths"]["/api/workbench/v1/internal/job-callback"]["post"]
 source=[param for param in cb["parameters"] if param["name"]=="X-Provider-Source"]
 assert len(source)==1 and source[0]["in"]=="header" and source[0]["required"] is True and source[0]["schema"]["const"]=="text"
 assert "403" in cb["responses"]

@@ -6,7 +6,7 @@
     "description": "Isolated feature branch, disabled by default. Workspaces, immutable source revisions, canonical orthographic projection and intent-bound surface clipping; no browser GLB. V1 compatibility retained during rollout, V2 uses rectangle/ellipse/polygon with physical depth. See Markdown cross-field and image constraints."
   },
   "paths": {
-    "/api/v1/editor/surface-cut-capability": {
+    "/api/workbench/v1/editor/surface-cut-capability": {
       "post": {
         "operationId": "surfaceCutCapability",
         "security": [
@@ -174,7 +174,7 @@
         "description": "Caller without current canEdit (frozen or implicit foreign admin) receives enabled:false."
       }
     },
-    "/api/v1/editor/surface-cut-preview": {
+    "/api/workbench/v1/editor/surface-cut-preview": {
       "post": {
         "operationId": "surfaceCutPreview",
         "security": [
@@ -341,7 +341,7 @@
         }
       }
     },
-    "/api/v1/editor/surface-cut-cancel": {
+    "/api/workbench/v1/editor/surface-cut-cancel": {
       "post": {
         "operationId": "surfaceCutCancel",
         "security": [
@@ -508,7 +508,7 @@
         }
       }
     },
-    "/api/v1/editor/surface-cut-apply": {
+    "/api/workbench/v1/editor/surface-cut-apply": {
       "post": {
         "operationId": "surfaceCutApply",
         "security": [
@@ -675,7 +675,7 @@
         }
       }
     },
-    "/api/v1/editor/surface-cut-source": {
+    "/api/workbench/v1/editor/surface-cut-source": {
       "post": {
         "operationId": "surfaceCutSource",
         "security": [

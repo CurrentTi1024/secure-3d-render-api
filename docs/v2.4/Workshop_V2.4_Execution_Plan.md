@@ -87,7 +87,7 @@
 ### 第二輪：部署、信任邊界與設定
 
 - [x] Docker Compose v5.3.1 解析兩個模板；local 10 服務（5 核心 + 2 storage + 1 init + 2 explicit fixture），company 僅 5 核心、無本機 PG/MinIO/init/provider；唯一 Web host port，Backend private、callback 源 `/32` 不重疊。API、workers 啟動不執行 migration，local-prepare 嚴格限定本機 service/DB/bucket。既有外部 schema 由 DBA controlled migration、preflight/roster 與兩源切換。
-- [x] 本機 Compose plaintext 例外精確限 `postgres:5432/workshop_local`、`minio:9000/workshop-local`；僅合成 fixture mode 許可明確 RFC1918 IPv4 HTTP browser origin，必須同時使用合成身份與兩個指定 fixture provider origins；禁止使用 fixture mode 呼叫真實外部服務。正常公司路徑必須 HTTPS/TLS、官方 identity adapter、外部 gateway 授權，Web 永不代理 callback/Render/receipt/private health。
+- [x] 本機 Compose plaintext 例外精確限 `postgres:5432/robotic-3d-workbench`、`minio:9000/workshop-local`；僅合成 fixture mode 許可明確 RFC1918 IPv4 HTTP browser origin，必須同時使用合成身份與兩個指定 fixture provider origins；禁止使用 fixture mode 呼叫真實外部服務。正常公司路徑必須 HTTPS/TLS、官方 identity adapter、外部 gateway 授權，Web 永不代理 callback/Render/receipt/private health。
 - [x] 配置初始化工具 `scripts/init-local-compose.py --host <LAN_IP>` 不掃描網路、不同 host 由運營者決定；產生隔離隨機憑證，拒絕覆寫已存在 `.env`；測試 5 core 同名分支即可由同一 compose 啟動。Node/Render image contexts 可切換；本機 MinIO source-built tag 已在本機可用，官方 registry pull 本機回應 401，未當作成功驗收。
 
 ### 第三輪：最新三倉完整端到端

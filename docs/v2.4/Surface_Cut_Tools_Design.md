@@ -50,7 +50,7 @@ N=R×U 朝相機。從模型最靠外的平面往 −N 延伸指定深度，建�
 - **表面裁切不生成孔壁、底面，也不一定得到封閉實體**。布林實體挖空另列受控功能，只有封閉且符合拓撲條件、驗證材質及結果後才可開放。
 
 ## 3. API 草案（沿用 V2.4）
-所有公開接口 POST `/api/v1/editor/{function}`、code/message/data。既有 capability / cancel / apply 不增加必須欄位；保留既有矩形 V1 regression，正式新 UI 使用 surface-prism-v2。預設功能關閉，正式合併前驗證。無新增 PG 表。
+所有公開接口 POST `/api/workbench/v1/editor/{function}`、code/message/data。既有 capability / cancel / apply 不增加必須欄位；保留既有矩形 V1 regression，正式新 UI 使用 surface-prism-v2。預設功能關閉，正式合併前驗證。無新增 PG 表。
 
 | Interface | Request / data | 目的 |
 |---|---|---|
