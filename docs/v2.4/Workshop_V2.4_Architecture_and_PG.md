@@ -87,7 +87,7 @@ active以app实际已预占且未权威释放permit计数，不是HTTP连接数�
 ### Text2CAD 多輪需求引導（0009）
 前端每輪送完整 messages；平台短交易驗證對話 id、scope/actor、最近 requestId 與歷史摘要，釋放 PG 連線後等待無狀態的私網 PromptCheck（通常 10–60 秒，沒有生成 permit）。question／confirm 只保存可信回覆，不建立 Job；最近一次真實 confirm + user y + 上游 stage=passed / passed=true 才重新授權並原子建立固定 URDF Job，Worker 只收到已確認的 Prompt。
 
-`workshop.prompt_check_conversations` 欄位：id UUID PK、workspace_id FK、actor_nt、model_name、locale、last_request_id、request_ids（最多 65）、input_sha、history_sha、response JSONB、created_at、expires_at（24 小時滾動有效）；唯一 (workspace_id,actor_nt,last_request_id)，expiry index，逾期有界 GC。舊已受理 Job 持久收據仍以原 requestId 與指紋驗證重放。短期對話表非生成隊列，七 AP 不變；新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。
+`workbench.prompt_check_conversations` 欄位：id UUID PK、workspace_id FK、actor_nt、model_name、locale、last_request_id、request_ids（最多 65）、input_sha、history_sha、response JSONB、created_at、expires_at（24 小時滾動有效）；唯一 (workspace_id,actor_nt,last_request_id)，expiry index，逾期有界 GC。舊已受理 Job 持久收據仍以原 requestId 與指紋驗證重放。短期對話表非生成隊列，七 AP 不變；新模式缺少 checker 時拒絕新 Text 提交，正式上游、Gateway timeout、權限與故障測試是開啟條件。
 
 ### GLB 裁切短期意圖（0008）
 新表 `surface_cut_intents` 以 workspace/actor 唯一，儲存 asset/revision、source/derived SHA、伺服器 recipe、result_faces、admin_role_create_time 及最多5分鐘的有效期限；預覽不建立可見模型版本，確定套用時重新授權並使用原有 asset_write_ops + CAS 原子覆寫，已保存組裝 pin 保留。裁切功能預設關閉，實體挖空未開放。核心九表與生成併發不變，PromptCheck 另以 0009 短期對話輔助表保護可信確認。

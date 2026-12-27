@@ -18,21 +18,21 @@ The job table is user lifecycle and the execution log is the worker lifecycle. A
 SELECT j.source_type, j.input_state, latest.state AS latest_attempt_state,
        a.state AS asset_state, count(*) AS jobs,
        EXTRACT(epoch FROM clock_timestamp()-min(j.created_at)) AS oldest_age_s
-FROM workshop.generation_jobs j
+FROM workbench.generation_jobs j
 LEFT JOIN LATERAL (
-  SELECT id, state FROM workshop.job_execute_log e
+  SELECT id, state FROM workbench.job_execute_log e
   WHERE (e.job_id,e.workspace_id)=(j.id,j.workspace_id)
   ORDER BY e.attempt_no DESC LIMIT 1
 ) latest ON true
-LEFT JOIN workshop.assets a ON (a.attempt_id,a.workspace_id)=(latest.id,j.workspace_id)
+LEFT JOIN workbench.assets a ON (a.attempt_id,a.workspace_id)=(latest.id,j.workspace_id)
 GROUP BY j.source_type,j.input_state,latest.state,a.state;
 
 SELECT j.source_type, e.state, count(*) AS attempts,
        count(*) FILTER (WHERE e.admitted_at IS NOT NULL AND e.released_at IS NULL) AS active_ai_permits,
        count(*) FILTER (WHERE e.lease_until < clock_timestamp() AND e.finished_at IS NULL) AS expired_leases,
        count(*) FILTER (WHERE e.observed_state IN ('unknown','transport_error') AND e.released_at IS NULL) AS unreconciled
-FROM workshop.job_execute_log e
-JOIN workshop.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
+FROM workbench.job_execute_log e
+JOIN workbench.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
 WHERE e.finished_at IS NULL
 GROUP BY j.source_type,e.state;
 
@@ -40,8 +40,8 @@ SELECT j.source_type, count(*) AS finished_attempts,
        count(*) FILTER (WHERE e.state='failed') AS failed_attempts,
        percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM e.finished_at-e.admitted_at))
          FILTER (WHERE e.admitted_at IS NOT NULL) AS p95_attempt_s
-FROM workshop.job_execute_log e
-JOIN workshop.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
+FROM workbench.job_execute_log e
+JOIN workbench.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
 WHERE e.finished_at >= clock_timestamp()-interval '1 hour'
 GROUP BY j.source_type;
 ```
