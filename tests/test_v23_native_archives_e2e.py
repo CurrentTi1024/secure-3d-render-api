@@ -307,18 +307,25 @@ def test_native_archive_calibration_and_pins():
                     return raw
 
                 primitive = fixture_xml(False)
-                visual = fixture_xml(True)
+                visual = fixture_xml(True).replace(
+                    b"</geometry></visual></link>",
+                    b'</geometry></visual><collision><geometry><mesh filename="package://kit/meshes/arm.stl"/>'
+                    b"</geometry></collision></link>",
+                ).replace(b"arm.glb", b"arm.GLB")
                 glb = fixture_glb(trimesh)
-                zipped = archive_bytes({"kit/robot.urdf": visual, "kit/meshes/arm.glb": glb})
-                seven = archive_bytes(
-                    {"kit/robot.urdf": visual, "kit/meshes/arm.glb": glb}, seven=True
-                )
+                stl = trimesh.creation.box(extents=[.2, .05, .08]).export(file_type="stl")
+                packaged = {
+                    "kit/robot.urdf": visual, "kit/meshes/arm.GLB": glb,
+                    "kit/meshes/arm.stl": stl,
+                }
+                zipped = archive_bytes(packaged)
+                seven = archive_bytes(packaged, seven=True)
                 bad_traversal = archive_bytes(
                     {"safe.urdf": primitive, "../escaped.txt": b"bad"}
                 )
                 bad_missing = archive_bytes({"kit/robot.urdf": visual})
                 bad_external = archive_bytes(
-                    {"kit/robot.urdf": visual, "kit/meshes/arm.glb": external_glb(glb)}
+                    {**packaged, "kit/meshes/arm.GLB": external_glb(glb)}
                 )
                 invalid_archives = (
                     ("invalid.zip", bad_traversal, "application/zip"),
@@ -339,7 +346,7 @@ def test_native_archive_calibration_and_pins():
                     (
                         "invalid.urdf",
                         visual.replace(
-                            b"package://kit/meshes/arm.glb", b"https://example.invalid/arm.glb"
+                            b"package://kit/meshes/arm.GLB", b"https://example.invalid/arm.glb"
                         ),
                         "application/xml",
                     ),
@@ -357,6 +364,15 @@ def test_native_archive_calibration_and_pins():
                         for state, manifest, error, owner in failures
                     )
                 assert not s3admin.list_objects_v2(Bucket=bucket).get("Contents")
+
+                # The same public import route accepts ordinary GLB bytes irrespective
+                # of a client's extension casing or generic MIME hint.
+                imported_glb = upload("Static GLB", "STATIC.GLB", glb, "application/octet-stream")
+                static = stored(imported_glb["id"])
+                assert static["format"] == "glb"
+                assert s3_bytes(static["file_manifest"]["model"]) == glb
+                assert static["file_manifest"]["model"]["contentType"] == "model/gltf-binary"
+                all_previews(imported_glb["id"], imported_glb["revision"])
 
                 saved = []
                 for label, fmt, filename, raw, mime in (

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from workshop_api.render_client_v1 import PostRenderClient
+from workshop_api.render_client_v1 import PostRenderClient, error_payload
 from workshop_api.render_request import verified_render_parts
 
 TOKEN = "synthetic-render-test-token-32chars"
@@ -126,3 +126,46 @@ def test_json_only_actions_have_no_integrity_headers():
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as native:
         assert PostRenderClient(native, origin=ORIGIN, token=TOKEN).call("health")["ready"]
+
+
+@pytest.mark.parametrize(("raw", "name", "mime"), [
+    (b"glTF\x00", "part.glb", "model/gltf-binary"),
+    (b"PK\x03\x04", "part.zip", "application/zip"),
+    (b"7z\xbc\xaf\x27\x1c", "part.7z", "application/x-7z-compressed"),
+    (b"\xef\xbb\xbf  <robot/>", "part.urdf", "application/xml"),
+    (b"not a model", "part.bin", "application/octet-stream"),
+])
+def test_multipart_container_metadata_is_derived_from_bytes(raw, name, mime):
+    def handle(request):
+        message = BytesParser(policy=policy.default).parsebytes(
+            b"Content-Type: " + request.headers["Content-Type"].encode("ascii")
+            + b"\r\nMIME-Version: 1.0\r\n\r\n" + request.read()
+        )
+        part = next(p for p in message.iter_parts() if p.get_filename())
+        assert part.get_filename() == name
+        assert part.get_content_type() == mime
+        assert part.get_payload(decode=True) == raw
+        wire_parts(request, {"asset": raw})
+        return httpx.Response(200, json={"code": 0, "message": "OK", "data": {"dimensions": [1, 2, 3]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        PostRenderClient(client, origin=ORIGIN, token=TOKEN, canonical=True).call(
+            "inspect", {"asset": raw}
+        )
+    assert verified_render_parts({"asset": raw}, content_type="application/octet-stream")[
+        "asset"
+    ][:3] == (name, raw, "application/octet-stream")
+
+
+@pytest.mark.parametrize("message", [
+    "GLB is not a complete binary glTF 2.0 model.",
+    "GLB uses unsupported extensions; export an uncompressed static GLB with standard materials.",
+    "GLB has external resources; embed buffers and PNG/JPEG textures.",
+    "GLB uses animation, skinning, morph targets or sparse accessors; export a static mesh.",
+    "GLB contains unsupported geometry; export triangulated surface meshes.",
+    "GLB texture budget exceeded",
+])
+def test_known_glb_model_diagnostics_are_not_erased(message):
+    failure = error_payload(422, message)
+    assert failure.status_code == 422 and failure.detail == message
+    assert error_payload(422, "private /data/file.gltf stack").detail == "Unsupported model or scene."

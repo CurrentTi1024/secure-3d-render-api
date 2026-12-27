@@ -9,6 +9,23 @@ _MAX_ASSET_BYTES = 32 * 1024**2
 _MAX_SCENE_BYTES = 64 * 1024**2
 
 
+def _render_file_metadata(raw: bytes) -> tuple[str, str]:
+    """Safe synthetic multipart names, never user-controlled names or MIME types.
+
+    This identifies the likely container only. Render still validates all bytes,
+    dependencies and limits; no signature match grants format acceptance.
+    """
+    if raw.startswith(b"glTF"):
+        return "part.glb", "model/gltf-binary"
+    if raw.startswith(b"PK\x03\x04"):
+        return "part.zip", "application/zip"
+    if raw.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "part.7z", "application/x-7z-compressed"
+    if raw[:4096].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+        return "part.urdf", "application/xml"
+    return "part.bin", "application/octet-stream"
+
+
 def verified_render_parts(files, *, content_type=None):
     """Hash exactly the immutable bytes passed to HTTPX; no model-sized copy."""
     parts = tuple(files.items())
@@ -22,13 +39,14 @@ def verified_render_parts(files, *, content_type=None):
         raise HTTPException(413, "The model exceeds the rendering input limit.")
     return {
         key: (
-            "part.glb",
+            filename,
             raw,
-            content_type,
+            content_type or detected_type,
             {
                 "X-Render-Asset-Sha256": hashlib.sha256(raw).hexdigest(),
                 "X-Render-Asset-Bytes": str(len(raw)),
             },
         )
         for key, raw in parts
+        for filename, detected_type in (_render_file_metadata(raw),)
     }
