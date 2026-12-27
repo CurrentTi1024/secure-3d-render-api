@@ -65,9 +65,9 @@ namespace。注册身份不是平台对象状态；公开报名接口由官网�
 /api/workbench/v1/{feature}/{function}；Image2CAD
 /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render
 /api/render/v1。私網 callback
-/api/workbench/v1/internal/job-callback、readiness
-/system/ready、Render GET /health 不公開。OAuth2 Proxy 只轉送已批准公開
-feature prefix：access/job/asset/editor/library/config/runtime/role 以及
+/api/workbench/v1/internal/job-callback、readiness /system/ready、Render
+GET /health 不公開。OAuth2 Proxy 只轉送已批准公開 feature
+prefix：access/job/asset/editor/library/config/runtime/role/team 以及
 Image2CAD image/video。禁止將整個 AP prefix 或
 internal/system/reconstruction 暴露。 公開 C 請求僅接收 OAuth2 Proxy
 注入且經 WORKSHOP_IDENTITY_FACTORY 驗證的 Bearer。上游僅提供
@@ -131,10 +131,9 @@ NT（忽略大小寫）的有效非空 response
 值更新目前顯示；缺失欄位保留既有值。資料只存在記憶體。若 NT
 改變或不符合已驗證
 actorNt，立即取消舊工作區請求與結果、重新載入並重新呼叫
-/api/workbench/v1/access/context，由正式 Bearer 驗證 actorNt
-及 PG roster
-重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示 header
-永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。</p>
+/api/workbench/v1/access/context，由正式 Bearer 驗證 actorNt 及 PG
+roster 重新判定；身份未確認前不套用舊隊伍權限或其他使用者欄位。顯示
+header 永不授予身份、Admin 或隊伍權限，actorName 仍可為 null。</p>
 <p>公司 OAuth2 Proxy 不需因此修改；先以實際同源 API response
 確認名稱與可讀性。若部署現有標準 X-Auth-Request-User 確為 NT，可按實況將
 NT 映射為該名稱。官方 OAuth2 Proxy 7.14 支援 <a
@@ -395,8 +394,7 @@ Backend：17 个公开POST + 1 个内部探针</h2>
 </tbody>
 </table>
 <p>所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。</p>
-<h3
-id="31-post-apirobotic-3d-workbenchv1accesscontext--获取当前权限及队伍">3.1
+<h3 id="31-post-apiworkbenchv1accesscontext--获取当前权限及队伍">3.1
 POST <code>/api/workbench/v1/access/context</code> —
 获取当前权限及队伍</h3>
 <p>請求 JSON {}。已驗證 Bearer，workspace 可選。回
@@ -406,9 +404,8 @@ API 超級管理員例外。</p>
 <div class="sourceCode" id="cb3"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="st">&quot;Success&quot;</span><span class="fu">,</span><span class="dt">&quot;data&quot;</span><span class="fu">:{</span><span class="dt">&quot;actorNt&quot;</span><span class="fu">:</span><span class="st">&quot;NT001&quot;</span><span class="fu">,</span><span class="dt">&quot;actorName&quot;</span><span class="fu">:</span><span class="st">&quot;Member A&quot;</span><span class="fu">,</span><span class="dt">&quot;isAdmin&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;workspaces&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;d16091e1-d7f9-4a12-b23d-10fe265fdab0&quot;</span><span class="fu">,</span><span class="dt">&quot;teamName&quot;</span><span class="fu">:</span><span class="st">&quot;Team A&quot;</span><span class="fu">,</span><span class="dt">&quot;readOnly&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;role&quot;</span><span class="fu">:{</span><span class="dt">&quot;canRead&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;canEdit&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;canSubmitRegistration&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">}}</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;activeWorkspaceId&quot;</span><span class="fu">:</span><span class="st">&quot;d16091e1-d7f9-4a12-b23d-10fe265fdab0&quot;</span><span class="fu">,</span><span class="dt">&quot;permissions&quot;</span><span class="fu">:{</span><span class="dt">&quot;canRead&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;canEdit&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;canSubmitRegistration&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">},</span><span class="dt">&quot;libraryAdmin&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;readOnly&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;actorUserId&quot;</span><span class="fu">:</span><span class="st">&quot;user-example&quot;</span><span class="fu">,</span><span class="dt">&quot;actorDepartmentId&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;actorDepartmentName&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;role&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;isSuperAdmin&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}}</span></span></code></pre></div>
 <p>空权限无默认workspace时返回空active及全部false，不能在前端伪造默认Admin。401无/无效Token，403非法/越权workspace，503官方验证/PG不可用。</p>
-<h3 id="32-post-apirobotic-3d-workbenchv1configquery--查询通用配置">3.2
-POST <code>/api/workbench/v1/config/query</code> —
-查询通用配置</h3>
+<h3 id="32-post-apiworkbenchv1configquery--查询通用配置">3.2 POST
+<code>/api/workbench/v1/config/query</code> — 查询通用配置</h3>
 <table>
 <thead>
 <tr class="header">
@@ -453,9 +450,8 @@ vendor/category 对外安全字段（id/group/key/displayName/value严格投影�
 <code>{displayName}</code>/revision/active），不要把管理员塞进通用JSON的任意密钥、内部URL、私有配置返回普通用户。Admin查所有groups也禁止把密钥存common
 config（部署Secret专管），限制value
 8KiB且合法JSON。现有响应普通用户直接返回value_json需审查并最小修正安全投影。</p>
-<h3 id="33-post-apirobotic-3d-workbenchv1configupsert--新增更新">3.3
-POST <code>/api/workbench/v1/config/upsert</code> —
-新增/更新</h3>
+<h3 id="33-post-apiworkbenchv1configupsert--新增更新">3.3 POST
+<code>/api/workbench/v1/config/upsert</code> — 新增/更新</h3>
 <table>
 <thead>
 <tr class="header">
@@ -523,20 +519,20 @@ key唯一，vendor/category规范display
 name去重，即使停用也不可重复；更新只能修改value/name/active，不改key或group。Admin身份、group
 advisory
 lock+revision+receipt按现有逻辑，真实撤销时fail-closed。已引用库素材的厂商类别停用后保留历史显示和现有发布素材可读，不允许新上传/发布绑定失效配置。</p>
-<h3 id="34-post-apirobotic-3d-workbenchv1configdelete">3.4 POST
+<h3 id="34-post-apiworkbenchv1configdelete">3.4 POST
 <code>/api/workbench/v1/config/delete</code></h3>
 <p>请求
 <code>{id:UUID,expectedRevision:int,requestId:UUIDv4}</code>。仅Admin，按group锁及revision，软禁用，不删除数据库referenced行或历史库素材。成功
 <code>{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":1,"active":false}}</code>。普通用户查询不返回inactive，已见当前库需要的历史显示标签仍可通过asset
 facets投影。不因配置停用强制删除已保存组装。</p>
-<h3 id="35-post-apirobotic-3d-workbenchv1runtimequery">3.5 POST
+<h3 id="35-post-apiworkbenchv1runtimequery">3.5 POST
 <code>/api/workbench/v1/runtime/query</code></h3>
 <p>JSON <code>{}</code>，Admin-only。成功
 data.items长度3（global/image_video/text），各为RuntimeItem{scope,revision,...RuntimeSettings}。配置不暴露AI
 key或真实机器credentials，不提供假并发数据。actual
 running/queued计数另由job
 list/metrics权威计算，不由配置maxActive推断。</p>
-<h3 id="36-post-apirobotic-3d-workbenchv1runtimeupdate">3.6 POST
+<h3 id="36-post-apiworkbenchv1runtimeupdate">3.6 POST
 <code>/api/workbench/v1/runtime/update</code></h3>
 <table>
 <thead>
@@ -575,10 +571,9 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb4-1"><a href="
 data=修改后完整RuntimeItem。锁global后目标scope、receipt幂等+revision、约束cross-fields：2heartbeat&lt;lease，busyBase≤busyMax，executeDeadline&lt;dispatchGrantWindow；source
 admissionOpen/protocol仅适用image_video/text。已授权名额只由权威实际停止释放，降低cap不杀任务、不强行释放，停止新admission但已有queued可排空；maxActive=0不能在queued/active仍在时切protocol。只有旧与目标均admissionOpen=false且scope
 maxActive=0、无上传/queued/unfinished/verify，完成可信发布运维外部联调后事务CAS；gate关闭保持正数cap先正常drain，随后归零切换。配置接口不能自行验证同事部署完成；经外部正式release证据后再恢复cap/打开gate，保留rolling历史，Text自身切换不重置Image窗口；window扩大仅按文档保守屏障。禁止用Admin配置endpoint绕过正式上游验证；实际UI显示当前模式/配额和变更风险。运行参数详见5.2和生成文档。</p>
-<h3
-id="37-post-apirobotic-3d-workbenchv1assetlist--模型robot-library-列表">3.7
-POST <code>/api/workbench/v1/asset/list</code> — 模型／Robot
-Library 列表</h3>
+<h3 id="37-post-apiworkbenchv1assetlist--模型robot-library-列表">3.7
+POST <code>/api/workbench/v1/asset/list</code> — 模型／Robot Library
+列表</h3>
 <table>
 <thead>
 <tr class="header">
@@ -658,10 +653,8 @@ pattern，不返回跨workspace记录。
 Library 為共享目錄，不綁個別隊伍資料，但仍需具參賽資格的 active
 workspace，标准素材用户不可改源尺寸。分页查询总量/facets
 consistency，以实际数据库状态为准。</p>
-<h3
-id="38-post-apirobotic-3d-workbenchv1assetdetail--获取授权元数据">3.8
-POST <code>/api/workbench/v1/asset/detail</code> —
-获取授权元数据</h3>
+<h3 id="38-post-apiworkbenchv1assetdetail--获取授权元数据">3.8 POST
+<code>/api/workbench/v1/asset/detail</code> — 获取授权元数据</h3>
 <table>
 <thead>
 <tr class="header">
@@ -700,10 +693,8 @@ scope/非法unlisted、409revision变更、502坏metadata或存储完整性；�
 <code>includeUnlisted=true</code> 必须 source=library、同交易当前admin
 observation仍有效；普通用户true→403，默认false维持现有目录。detail/preview长I/O完成后fresh同actor+当前admin
 role或workspace roster读权限锁复验。</p>
-<h3
-id="39-post-apirobotic-3d-workbenchv1assetpreview--受保护单张png">3.9
-POST <code>/api/workbench/v1/asset/preview</code> —
-受保护单张PNG</h3>
+<h3 id="39-post-apiworkbenchv1assetpreview--受保护单张png">3.9 POST
+<code>/api/workbench/v1/asset/preview</code> — 受保护单张PNG</h3>
 <table>
 <thead>
 <tr class="header">
@@ -753,10 +744,8 @@ key，核对descriptor byte
 length/SHA/MIME及PNG实际decode；若view在实际preview_keys未分配（例如旧6请求iso），明确404且不访问MinIO；若已分配但desc损坏或bytes不符为502，不伪装视图缺失。未授权不读取MinIO；读图后fresh
 token+同资产revision及manifest再次核对，变化409。返回错误为JSON
 envelope，浏览器按类型区分；只发PNG，不发模型包。滚轮放大及6/7组件基于availableViews动态排列。</p>
-<h3
-id="310-post-apirobotic-3d-workbenchv1assetimport--上传自己的模型">3.10
-POST <code>/api/workbench/v1/asset/import</code> —
-上传自己的模型</h3>
+<h3 id="310-post-apiworkbenchv1assetimport--上传自己的模型">3.10 POST
+<code>/api/workbench/v1/asset/import</code> — 上传自己的模型</h3>
 <p>C、multipart/form-data，准确file part长度/实际sha。字段： | 字段 |
 类型 | 必填 | 说明 | |---|---|---|---| | file | binary | 是 | GLB /
 扩展URDF / ZIP / 未加密7z ≤32MiB | | name | string | 是 |
@@ -767,7 +756,7 @@ hex，实际原始bytes |
 示例multipart：file=@arm-description.zip，name=Wafer Transfer Arm,
 kind=single, requestId=上述UUID，mediaSha256=真实hash非示例字符串。成功
 <code>{"code":0,"message":"Success","data":{"id":"d16091e1-d7f9-4a12-b23d-10fe265fdab0","revision":0}}</code>。32MiB上限、归档实际magic、依赖验证、Render保存新的7图或兼容flag0，上传/解析/存储失败不发布部分资产。将file导入kind=assembly时以单源的有效assembly.json及独立pin存储，而非把网格猜测成多物体。稳定creation_id受实际workspace+actor+requestId约束；PG候选创建gate/fence/lease，同一内容重复返回原result，改变指纹409；失败原候选按GC清理。用户主体不能把库标为自有模型绕过身份，所有图及metadata真实保存成功才返回业务成功。</p>
-<h3 id="311-post-apirobotic-3d-workbenchv1assetrename">3.11 POST
+<h3 id="311-post-apiworkbenchv1assetrename">3.11 POST
 <code>/api/workbench/v1/asset/rename</code></h3>
 <p>请求
 <code>{assetId:UUID,name:string(suffix≤128),expectedRevision:int,requestId:UUIDv4}</code>；同workspace写权限，非锁定或已发布。使用当前kind补
@@ -776,14 +765,14 @@ SINGLE-/ASSEMBLY-
 recheck workspace+lock_names+target
 revision，已有asset_write_ops未结束返回409，避免与保存覆盖竞争。结果
 <code>{id,revision}</code>，相同最近mutation重放返回receipt，旧于当前最近receipt的请求按版本冲突，不无限扩展历史。名称不改变源文件或既有组装实际依赖。</p>
-<h3 id="312-post-apirobotic-3d-workbenchv1assetdelete">3.12 POST
+<h3 id="312-post-apiworkbenchv1assetdelete">3.12 POST
 <code>/api/workbench/v1/asset/delete</code></h3>
 <p>请求
 <code>{assetId,expectedRevision,requestId}</code>。同workspace写权限、未published，软删除。事务revision+1，deleted_at/actor记录，在用户目录/新引用/预览不可见；保留DB记录和现有MinIO
 bytes（不可因软删直接物理删除），已经保存的独立assembly
 pin继续合法可用。后端有受控GC仅针对无引用的候选和真正已规定生命周期资源，不把普通用户软删除等同物理清除。删除后旧资源详情授权404；已确认相同删除重放可返回既存receipt（不能变为可查看/恢复），其他操作不复活。UI垃圾桶与常用操作分开，confirm文案只“删除”，不对用户展示后端软删/版本管理。
 成功 data <code>{id,revision,deleted:true}</code> 已按真实代码核对。</p>
-<h3 id="313-post-apirobotic-3d-workbenchv1libraryupload">3.13 POST
+<h3 id="313-post-apiworkbenchv1libraryupload">3.13 POST
 <code>/api/workbench/v1/library/upload</code></h3>
 <p><strong>Admin，multipart</strong> | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---| | file | binary | 是 | 合法GLB/URDF/ZIP/7z≤32MiB | |
@@ -799,12 +788,12 @@ fence提交；返回
 <code>{"id":UUID,"revision":0,"status":"unlisted","ready":true}</code>。UI需显式发布且可重新进入稿件目录（通过Admin
 includeUnlisted）。真实未完成/未验证稿件不可发布。标准模型后续用户不能改尺寸，但能选择实例pose和合法native关节。MinIO真实命名/route层级以现有配置和服务端生成ASCII
 key为准；模型路径/MinIO secret不发给FE，不使用中文显示名做任意path。</p>
-<h3 id="314-post-apirobotic-3d-workbenchv1libraryreference">3.14 POST
+<h3 id="314-post-apiworkbenchv1libraryreference">3.14 POST
 <code>/api/workbench/v1/library/reference</code></h3>
 <p>Admin，<code>{assetId,referenceUrl:string|null,expectedRevision,requestId}</code>；允许修改已验证unlisted或published库模型外部介绍URL，null清空。HTTP/HTTPS绝对URI，无user:password、control/backslash、非法port，最大2048。后端不发fetch/HEAD，外链UI以安全新tab隔离（显示真实domain、rel
 noopener/noreferrer），防止javascript/data及任意本地路径。事务锁revision及当前合法Admin，结果
 <code>{id,revision,referenceUrl}</code>。</p>
-<h3 id="315-post-apirobotic-3d-workbenchv1libraryvisibility">3.15 POST
+<h3 id="315-post-apiworkbenchv1libraryvisibility">3.15 POST
 <code>/api/workbench/v1/library/visibility</code></h3>
 <p>Admin，<code>{assetId,visible:bool,expectedRevision,requestId}</code>。查看未发布稿件并确认后
 publish
@@ -813,7 +802,7 @@ visible=true：API实际校验所有manifest（原model及6/7预览精确集合�
 <div class="sourceCode" id="cb7"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="st">&quot;Success&quot;</span><span class="fu">,</span><span class="dt">&quot;data&quot;</span><span class="fu">:{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;d16091e1-d7f9-4a12-b23d-10fe265fdab0&quot;</span><span class="fu">,</span><span class="dt">&quot;revision&quot;</span><span class="fu">:</span><span class="dv">1</span><span class="fu">,</span><span class="dt">&quot;visible&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;status&quot;</span><span class="fu">:</span><span class="st">&quot;published&quot;</span><span class="fu">,</span><span class="dt">&quot;ready&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">}}</span></span></code></pre></div>
 <p>任何真实PNG/源bytes/关节metadata无效失败502/422；不发“成功发布”而未完整。重复mutation按稳定receipt和权限，不二次发布。</p>
-<h3 id="316-post-apirobotic-3d-workbenchv1libraryupdate">3.16 POST
+<h3 id="316-post-apiworkbenchv1libraryupdate">3.16 POST
 <code>/api/workbench/v1/library/update</code></h3>
 <p>僅真實 Admin 且仍具有效授權；共享 Robot Library
 不受全站或當前隊伍唯讀限制（context.libraryAdmin=true）。修改名稱、廠商、分類、參考網址，不修改模型或預覽圖。管理者從獨立編輯
@@ -873,7 +862,7 @@ manifest 及既有組裝 pin
 grant、全站政策、字典活躍狀態、revision。確切最新 requestId/Fingerprint
 重放原 receipt；同一 requestId 不同輸入或 revision 過時回業務
 409，刷新目錄再操作。異常參數 422，失授權 403，不存在／已刪 404。</p>
-<h3 id="317-post-apirobotic-3d-workbenchv1librarydelete">3.17 POST
+<h3 id="317-post-apiworkbenchv1librarydelete">3.17 POST
 <code>/api/workbench/v1/library/delete</code></h3>
 <p>管理者使用獨立垃圾桶
 icon，顯示模型名稱及「刪除」確認，取消為安全預設；不向一般使用者解釋後端軟刪機制。操作需要同上有效
@@ -891,9 +880,8 @@ receipt。正確最新重放可自已刪 row 得到原 receipt；其他已刪請
 bytes、model/preview manifest
 與已儲存組裝引用保留；不觸發物理清理，不使歷史組裝失效。現有
 robot_library_assets 欄位即足夠，不新增 migration 或資料表。</p>
-<h3 id="h--post-apirobotic-3d-workbenchv1systemready--仅内部运维探针">H
-· POST <code>/api/workbench/v1/system/ready</code> —
-仅内部运维探针</h3>
+<h3 id="h--post-apiworkbenchv1systemready--仅内部运维探针">H · POST
+<code>/api/workbench/v1/system/ready</code> — 仅内部运维探针</h3>
 <p>请求空body/{}，非公共Client API；现有实际方法执行
 <code>db.check_schema()</code> 及部署注入 readiness_checker；成功HTTP200
 <code>{code:0,message:"Success",data:{ready:true}}</code>，失败HTTP503。需检查部署
@@ -1214,5 +1202,41 @@ workspace."。名稱比較採 NFKC、空白正規化、casefold。原 requestId
 0/1。新增固定 role=1；重複 409，刪除要求原始 UTC createTime，角色變更
 409、不存在 404、role0 不可經 API 刪除 403。首次 role0 由 DBA
 明確授權。所有錯誤遵循共用 envelope。</p>
+<h2 id="隊伍管理兩種本地管理員">隊伍管理（兩種本地管理員）</h2>
+<p>角色 0/1 可在沒有選定工作區時查詢 active
+隊伍及修改唯讀。無隊伍新增、名稱/成員編輯、刪除或 reactivation
+API；隊伍名單仍用既有官方匯入流程。</p>
+<table>
+<thead>
+<tr class="header">
+<th>POST</th>
+<th>Body</th>
+<th>data</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>/api/workbench/v1/team/list</td>
+<td>{keyword?,page?,pageSize?}</td>
+<td>{items:TeamDTO[],total,page,pageSize}</td>
+</tr>
+<tr class="even">
+<td>/api/workbench/v1/team/set-readonly</td>
+<td>{id,expectedRevision,expectedReadOnly,readOnly}</td>
+<td>TeamDTO</td>
+</tr>
+</tbody>
+</table>
+<p>TeamDTO =
+{id,teamId,teamName,memberNt,revision,readOnly,isActive,updatedAt}。keyword
+0–128 字元，搜尋 ID、隊伍名稱及成員 NT（不區分大小寫；字面搜尋）；page
+1–100000（預設1）；pageSize 1–100（預設20），依 teamId 與 id
+排序。readOnly 為布林，expectedReadOnly
+必須傳送原本取得的狀態。expectedRevision 為官方 roster_revision，不是
+policy version。交易依 policy→role→roster 鎖定後核對兩個
+precondition；不一致 409，未找到/已停用 404，無本地管理員權限
+403。相同目標值且 precondition 成立，不寫入。成功修改只改
+read_only，不改 roster_revision、roster_updated_at、隊伍資料或任務。官方
+roster import 繼續保留現有 read_only。</p>
 
 </main></body></html>

@@ -28,6 +28,7 @@ from .object_store import V23ObjectStore
 from .platform.identity import OfficialIdentityAdapter
 from .platform.metadata import create_metadata_router
 from .platform.roles import create_role_router
+from .platform.teams import create_team_router
 from .preflight import assert_legacy_cutover
 from .receipt_worker import GenerationV23Worker, Image2CADProvider
 from .render_client_v1 import PostRenderClient
@@ -235,6 +236,7 @@ def create_app():
         generation_v23_router(generation, identity_dependency(identity)),
         create_metadata_router(db, identity, objects, surface_cut_enabled=surface_cut_enabled),
         create_role_router(db, identity),
+        create_team_router(db, identity),
         create_surface_cut_router(db, identity, objects, renderer, enabled=surface_cut_enabled),
         create_editor_router(
             db,

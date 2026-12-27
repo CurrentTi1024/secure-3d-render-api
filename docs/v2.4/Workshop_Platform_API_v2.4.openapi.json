@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic 3D Workbench Platform API",
     "version": "2.4.0",
-    "description": "V2.4 Workbench backend: 20 authenticated POST paths and one private readiness probe. Verified roles come from local PG user_roles (0 super administrator, 1 administrator). Read-only policy excludes administrators. Role management is global, never a workspace grant. Image/Text job and Render/editor endpoints documented separately."
+    "description": "V2.4 Workbench backend: 22 authenticated POST paths and one private readiness probe. Verified roles come from local PG user_roles (0 super administrator, 1 administrator). Read-only policy excludes administrators. Role and team-readonly management are global, independent of selected workspaces. Team create, delete and member edits are not exposed. Image/Text job and Render/editor endpoints documented separately."
   },
   "servers": [
     {
@@ -3325,6 +3325,262 @@
         },
         "description": "Verified local role=0 only. No workspace required. Role 1 management only; role 0 is DBA bootstrap and cannot be removed by API."
       }
+    },
+    "/api/workbench/v1/team/list": {
+      "post": {
+        "operationId": "team_list",
+        "summary": "Local administrator team/list",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamListRequest"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/TeamListResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "items": [
+                          {
+                            "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                            "teamId": "TEAM01",
+                            "teamName": "Team A",
+                            "memberNt": [
+                              "NT001"
+                            ],
+                            "revision": 3,
+                            "readOnly": false,
+                            "isActive": true,
+                            "updatedAt": "2026-12-27T10:00:00Z"
+                          }
+                        ],
+                        "total": 1,
+                        "page": 1,
+                        "pageSize": 20
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Local role 0/1, independent of selected workspace. Active teams only. Query by ID/name/member NT. Read-only toggle compares authoritative roster revision and expected current readOnly under row lock; changes only read_only, no roster revision/timestamp or membership mutation. Stale 409, inactive/missing 404."
+      }
+    },
+    "/api/workbench/v1/team/set-readonly": {
+      "post": {
+        "operationId": "team_set_readonly",
+        "summary": "Local administrator team/set-readonly",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamReadOnlyRequest"
+              },
+              "example": {
+                "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                "expectedRevision": 3,
+                "expectedReadOnly": false,
+                "readOnly": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/TeamDTO"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "failure": {
+                    "value": {
+                      "code": 422,
+                      "message": "Invalid request parameters.",
+                      "data": null
+                    }
+                  },
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
+                        "teamId": "TEAM01",
+                        "teamName": "Team A",
+                        "memberNt": [
+                          "NT001"
+                        ],
+                        "revision": 3,
+                        "readOnly": true,
+                        "isActive": true,
+                        "updatedAt": "2026-12-27T10:00:00Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "description": "Local role 0/1, independent of selected workspace. Active teams only. Query by ID/name/member NT. Read-only toggle compares authoritative roster revision and expected current readOnly under row lock; changes only read_only, no roster revision/timestamp or membership mutation. Stale 409, inactive/missing 404."
+      }
     }
   },
   "components": {
@@ -5599,6 +5855,148 @@
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+      },
+      "TeamListRequest": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "maxLength": 128,
+            "default": ""
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "TeamReadOnlyRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expectedReadOnly": {
+            "type": "boolean"
+          },
+          "readOnly": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "expectedRevision",
+          "expectedReadOnly",
+          "readOnly"
+        ],
+        "additionalProperties": false
+      },
+      "TeamDTO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "teamId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "teamName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "memberNt": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "maxItems": 1000,
+            "uniqueItems": true
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "isActive": {
+            "const": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Authoritative roster timestamp; unchanged by read-only toggle."
+          }
+        },
+        "required": [
+          "id",
+          "teamId",
+          "teamName",
+          "memberNt",
+          "revision",
+          "readOnly",
+          "isActive",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "TeamListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamDTO"
+            },
+            "maxItems": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
         "additionalProperties": false
       }
     }

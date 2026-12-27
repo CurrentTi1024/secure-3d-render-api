@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy import text
 
 from workshop_api.access_policy import global_read_only
-from workshop_api.ap_paths import ACCESS_CONTEXT, ROLE_PATHS
+from workshop_api.ap_paths import ACCESS_CONTEXT, GLOBAL_ADMIN_PATHS
 
 
 @dataclass(frozen=True)
@@ -232,7 +232,7 @@ class OfficialIdentityAdapter:
             role = role_row["role"] if role_row else None
             admin_role_create_time = role_row["create_time"] if role_row else None
             effective_admin = role in (0,1)
-            rows = (
+            rows = [] if request.scope.get("path") in GLOBAL_ADMIN_PATHS else (
                 (
                     await session.execute(
                         text("""
@@ -252,7 +252,7 @@ class OfficialIdentityAdapter:
                 .all()
             )
         own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
-        if request.scope.get("path") in ROLE_PATHS:
+        if request.scope.get("path") in GLOBAL_ADMIN_PATHS:
             row = None  # Global role administration is independent of team selection.
         elif selected is not None:
             row = next((r for r in rows if r["id"] == selected), None)

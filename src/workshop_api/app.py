@@ -24,7 +24,7 @@ from sqlalchemy.exc import TimeoutError as DBTimeout
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
-from .ap_paths import ROLE_PATHS
+from .ap_paths import GLOBAL_ADMIN_PATHS, ROLE_PATHS, TEAM_PATHS
 from .generation_input import validate_unicode_scalars
 from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
 from .v24_upload_boundary import boundary_from_type, spool_and_forward
@@ -225,7 +225,9 @@ class V23Boundary:
             # use their independent authentication above.
             if path in ROLE_PATHS and not principal.is_super_admin:
                 return await reject(403, "Super administrator access is required.", transport=False)
-            if path not in ROLE_PATHS and path != "/api/workbench/v1/access/context" and (
+            if path in TEAM_PATHS and (not principal.is_admin or principal.role not in (0,1)):
+                return await reject(403, "Administrator access is required.", transport=False)
+            if path not in GLOBAL_ADMIN_PATHS and path != "/api/workbench/v1/access/context" and (
                 not principal.workspace_id or not principal.can_read
             ):
                 return await reject(403, "No eligible workspace.", transport=False)

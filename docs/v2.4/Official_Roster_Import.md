@@ -50,3 +50,4 @@ Dry-run 不修改 DB；apply 重新驗證資料，依 teamId 順序在同一交�
 注意：CLI 只是一個受控匯入入口，不自行驗證匯出檔來源；部署者必須先確認官方資料與相符版本。禁止把名單、Token 或角色欄位置入公開資料、Git 或瀏覽器。CLI 僅輸出統計，不列印 NT 名單。既有 WORKSHOP_ROSTER_FACTORY 方式仍可由官方整合層提供可信快照；不需要時直接使用離線檔案模式。
 
 名單資格與唯讀獨立：已參賽但停止建立作品的隊伍維持 isActive=true，經核准以 team_workspaces.read_only=true 保留歷史查看；不要用 isActive=false 代替唯讀。全站與隊伍開關詳見 [部署指南](../../deploy/v2.4/README.md)。
+隊伍管理頁僅查詢及更新 read_only；不提供新增或刪除隊伍、修改名稱或成員。read_only 更新不改官方 roster_revision 或 roster_updated_at，既有官方名單匯入流程保持不變。

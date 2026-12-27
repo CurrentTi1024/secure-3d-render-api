@@ -111,7 +111,7 @@ docker compose down
 
 | Prefix | Upstream |
 |---|---|
-| /api/workbench/v1/{access,job,asset,editor,library,config,runtime,role}/ | Workbench backend:8000（公開 POST；Bearer 由 OAuth2 Proxy 注入） |
+| /api/workbench/v1/{access,job,asset,editor,library,config,runtime,role,team}/ | Workbench backend:8000（公開 POST；Bearer 由 OAuth2 Proxy 注入） |
 | /api/image2cad/v1/{image,video}/ | Image2CAD（公開 A-only） |
 | 其他 /api/* | 404（不回 SPA） |
 | / | Frontend:8080（靜態資源與 React deep links） |

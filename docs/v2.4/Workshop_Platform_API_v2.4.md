@@ -21,7 +21,7 @@
 Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工作台、生成/任务、模型库、编辑器、报名衔接。平台API持久化团队资源和Admin目录，调取同一PG真状态与授权MinIO内容，所有模型二进制只留服务端。以官方team ID对应workspace UUID为权限边界，不加event namespace。注册身份不是平台对象状态；公开报名接口由官网架构提供。
 
 ### 1.2 HTTP、路径与身份
-所有業務接口 POST，Workbench 路徑 /api/workbench/v1/{feature}/{function}；Image2CAD /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render /api/render/v1。私網 callback /api/workbench/v1/internal/job-callback、readiness /system/ready、Render GET /health 不公開。OAuth2 Proxy 只轉送已批准公開 feature prefix：access/job/asset/editor/library/config/runtime/role 以及 Image2CAD image/video。禁止將整個 AP prefix 或 internal/system/reconstruction 暴露。
+所有業務接口 POST，Workbench 路徑 /api/workbench/v1/{feature}/{function}；Image2CAD /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render /api/render/v1。私網 callback /api/workbench/v1/internal/job-callback、readiness /system/ready、Render GET /health 不公開。OAuth2 Proxy 只轉送已批准公開 feature prefix：access/job/asset/editor/library/config/runtime/role/team 以及 Image2CAD image/video。禁止將整個 AP prefix 或 internal/system/reconstruction 暴露。
 公開 C 請求僅接收 OAuth2 Proxy 注入且經 WORKSHOP_IDENTITY_FACTORY 驗證的 Bearer。上游僅提供 user_id、NT、姓名、部門 ID、部門名稱；角色與隊伍一概不採用上游 claim。本地 PG user_roles role=0 超級管理員、1 一般管理員、無列普通使用者；隊伍資格僅來自 team_workspaces active 名單。預設本人第一支 active 隊伍；無本人隊伍的管理員僅預設讀取第一支隊伍，跨隊寫入需明確 X-Workspace-Id。無資格回空工作區，其他 workspace 路由 403；超級管理員 role 管理不受隊伍限制。本人實際隊伍成員才能提交參賽。長 I/O 後重新驗證相同 user_id、NT、workspace 以及本地 role create_time；正式 SSO 未連接時 fail closed。
 
 公開瀏覽器 C 與官網 Bearer 契約保持不變；私網 Image2CAD、Text2CAD、Render 的伺服器間 X-API-Key 認證見各自 API 文檔，不可由瀏覽器攜帶、配置或接收。唯一公開 A-only ImageCAD browser key 不屬於私網憑據，OAuth2 Proxy 登入後直接路由至 Image2CAD；見 Image2CAD 契約。官網 gate 與工作區授權不可被內部密鑰替代。
@@ -404,3 +404,14 @@ API：按现有routes补齐一致schema和admin unlisted query/detail/preview、
 | /api/workbench/v1/role/delete | {nt,expectedCreateTime} | {nt,deleted:true} |
 
 Role = {nt,role,updateNt,createTime,updateTime}；role 為 0/1。新增固定 role=1；重複 409，刪除要求原始 UTC createTime，角色變更 409、不存在 404、role0 不可經 API 刪除 403。首次 role0 由 DBA 明確授權。所有錯誤遵循共用 envelope。
+
+## 隊伍管理（兩種本地管理員）
+
+角色 0/1 可在沒有選定工作區時查詢 active 隊伍及修改唯讀。無隊伍新增、名稱/成員編輯、刪除或 reactivation API；隊伍名單仍用既有官方匯入流程。
+
+| POST | Body | data |
+|---|---|---|
+| /api/workbench/v1/team/list | {keyword?,page?,pageSize?} | {items:TeamDTO[],total,page,pageSize} |
+| /api/workbench/v1/team/set-readonly | {id,expectedRevision,expectedReadOnly,readOnly} | TeamDTO |
+
+TeamDTO = {id,teamId,teamName,memberNt,revision,readOnly,isActive,updatedAt}。keyword 0–128 字元，搜尋 ID、隊伍名稱及成員 NT（不區分大小寫；字面搜尋）；page 1–100000（預設1）；pageSize 1–100（預設20），依 teamId 與 id 排序。readOnly 為布林，expectedReadOnly 必須傳送原本取得的狀態。expectedRevision 為官方 roster_revision，不是 policy version。交易依 policy→role→roster 鎖定後核對兩個 precondition；不一致 409，未找到/已停用 404，無本地管理員權限 403。相同目標值且 precondition 成立，不寫入。成功修改只改 read_only，不改 roster_revision、roster_updated_at、隊伍資料或任務。官方 roster import 繼續保留現有 read_only。

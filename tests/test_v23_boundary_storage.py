@@ -358,6 +358,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
     from workshop_api.platform.metadata import create_metadata_router
     from workshop_api.platform.roles import create_role_router
     from workshop_api.platform.surface_cut import create_surface_cut_router
+    from workshop_api.platform.teams import create_team_router
     from workshop_api.v24_callback import create_callback_router
 
     docs = Path(__file__).resolve().parents[1] / "docs" / "v2.4"
@@ -394,12 +395,13 @@ def test_composed_canonical_route_inventory_matches_current_contract():
             create_editor_router(db, identity, storage, SimpleNamespace()),
             create_surface_cut_router(db, identity, storage, SimpleNamespace()),
             create_role_router(db, identity),
+            create_team_router(db, identity),
             create_callback_router(generation),
         ],
     )
     # Schema inventory includes callback; ingress/middleware must keep it private.
     routes = app.openapi()["paths"]
-    assert len(routes) == len(expected) == 36
+    assert len(routes) == len(expected) == 38
     assert set(routes) == expected
     assert all(set(methods) == {"post"} for methods in routes.values())
 
