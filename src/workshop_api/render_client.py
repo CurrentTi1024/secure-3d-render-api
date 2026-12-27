@@ -4,6 +4,7 @@ import os
 import httpx
 from fastapi import HTTPException
 
+from .internal_auth import configured_key
 from .render_request import verified_render_parts
 from .render_response import (
     BINARY_ACTIONS,
@@ -13,9 +14,9 @@ from .render_response import (
     validate_render_data,
 )
 
-TOKEN = os.environ["WORKER_TOKEN"]
+TOKEN = configured_key("WORKSHOP_INTERNAL_API_KEY")
 URL = os.getenv("RENDER_URL", "http://127.0.0.1:8921")
-client = httpx.Client(timeout=45, trust_env=False, headers={"Authorization": "Bearer " + TOKEN})
+client = httpx.Client(timeout=45, trust_env=False, headers={"X-API-Key": TOKEN})
 
 
 def worker(op, files=None, **opts):

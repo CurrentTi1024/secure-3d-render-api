@@ -135,16 +135,20 @@ def test_admin_observation_order_and_grant_fence(dsn):
             assert not (await task).is_admin
             assert newest.admin_grant_id != regranted.admin_grant_id
             regranted = newest
-            # Parallel positive: the earlier completion arriving after the newer
-            # start is stale, but there is still only one active actual grant.
+            # Parallel positives within the same uninterrupted, already-issued
+            # grant may finish in reverse order, without borrowing a new grant
+            # or moving the newest observation watermark backward.
             old_started.clear()
             release_old.clear()
             task = asyncio.create_task(a.resolve(request("old-true")))
             await asyncio.wait_for(old_started.wait(), 5)
             newest = await b.resolve(request("true", workspace))
+            watermark_before = (await check_rows())[-1]["observed_at"]
             release_old.set()
-            assert not (await task).is_admin
+            delayed = await task
+            assert delayed.is_admin and delayed.admin_grant_id == regranted.admin_grant_id
             assert newest.admin_grant_id == regranted.admin_grant_id
+            assert (await check_rows())[-1]["observed_at"] == watermark_before
             for check in (
                 lambda c: recheck_admin(c, p),
                 lambda c: recheck_workspace(c, p),
@@ -215,12 +219,11 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
         second = V23Database(dsn, allow_local_plaintext=True)
         actor = "guard-member"
         a_id, b_id = uuid4(), uuid4()
-        state = {"default": "A"}
 
         async def verify(token):
             if token == "guard-admin":
                 return OfficialClaims("guard-admin", True, (), None)
-            return OfficialClaims(actor, False, ("A", "B"), state["default"])
+            return OfficialClaims(actor, False, ("B",), "B", name="Guard member")
 
         def expected(ident, token="guard-member"):
             return Request({"type": "http", "headers": [
@@ -236,22 +239,27 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
                     await session.execute(
                         text("""INSERT INTO workshop.team_workspaces
                         (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:id,:team,:team,ARRAY[CAST(:nt AS text)],1)"""),
-                        {"id": ident, "team": team, "nt": actor},
+                        VALUES(:id,:team,:team,CAST(:members AS text[]),1)"""),
+                        {"id": ident, "team": team, "members": [actor] if team == "A" else []},
                     )
             original = expected(a_id)
             principal = await a.resolve(original)
             assert principal.workspace_id == a_id and not principal.explicit_workspace
-            state["default"] = "B"
-            for verify_again in (lambda: a.resolve_fresh(original), lambda: b.resolve(expected(a_id))):
-                with pytest.raises(HTTPException) as caught:
-                    await verify_again()
-                assert caught.value.status_code == 409
+            assert principal.actor_name == "Guard member"
+            # An additional later-sorted membership preserves the current deterministic default.
+            async with second.transaction() as session:
+                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
+            assert (await a.resolve(request("guard-member"))).workspace_id == a_id
+            assert (await a.resolve_fresh(original)).workspace_id == a_id
+            async with first.transaction() as session:
+                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
             assert (await b.resolve(expected(b_id))).workspace_id == b_id
             with pytest.raises(HTTPException) as denied:
-                await b.resolve(expected(a_id, token="guard-admin"))
+                await b.resolve(expected(a_id))
             assert denied.value.status_code == 409
-            # Explicit administrator delegation still requires the real selector.
+            implicit_admin = await b.resolve(expected(a_id, token="guard-admin"))
+            assert implicit_admin.can_read and not implicit_admin.can_edit
+            # Explicit administrator delegation can choose any active team.
             admin = await b.resolve(request("guard-admin", a_id))
             assert admin.is_admin and admin.explicit_workspace and admin.can_edit
         finally:
@@ -290,8 +298,9 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
             ("/api/v1/asset/list", {"scope": "library", "includeUnlisted": True}),
             ("/api/v1/config/query", {"group": "vendor", "includeInactive": True}),
         ]
-        arrived = asyncio.Event()
-        release = asyncio.Event()
+        rounds = 3 if role_change == "refresh" else 1
+        arrived = [asyncio.Event() for _ in range(rounds)]
+        release = [asyncio.Event() for _ in range(rounds)]
         snapshots, guard_attempts, failures = [], [], []
         tasks = []
 
@@ -329,15 +338,16 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
                     if "FROM workshop.workspace_role_grants" in query and "FOR SHARE" in query:
                         assert values["grant"] == principal.admin_grant_id
                         guard_attempts.append(values["grant"])
-                        if not release.is_set():
+                        round_index = (len(guard_attempts) - 1) // len(requests)
+                        if round_index < rounds:
                             # Establish the same database snapshot that the guard
                             # will use, but do not lock the role row yet.
                             snapshots.append(await self.session.scalar(
                                 text("SELECT pg_current_snapshot()::text")
                             ))
-                            if len(snapshots) == len(requests):
-                                arrived.set()
-                            await asyncio.wait_for(release.wait(), 10)
+                            if len(snapshots) == (round_index + 1) * len(requests):
+                                arrived[round_index].set()
+                            await asyncio.wait_for(release[round_index].wait(), 10)
                         try:
                             return await self.session.scalar(stmt, values, **kwargs)
                         except DBAPIError as error:
@@ -365,29 +375,30 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
                                          base_url="http://127.0.0.1") as client:
                 tasks.extend(asyncio.create_task(client.post(path, json=body, headers=headers))
                              for path, body in requests)
-                try:
-                    await asyncio.wait_for(arrived.wait(), 10)
-                except TimeoutError:
-                    early = [t.result().json() for t in tasks if t.done() and not t.cancelled()
-                             and t.exception() is None]
-                    raise AssertionError((len(snapshots), len(guard_attempts), early)) from None
-                if role_change == "refresh":
-                    renewed = await writer.resolve(request("admin", workspace))
-                    assert renewed.admin_grant_id == principal.admin_grant_id
-                else:
-                    denied = await writer.resolve(request("deny"))
-                    assert not denied.is_admin
-                    if role_change == "regrant":
+                for round_index in range(rounds):
+                    try:
+                        await asyncio.wait_for(arrived[round_index].wait(), 10)
+                    except TimeoutError:
+                        early = [t.result().json() for t in tasks if t.done() and not t.cancelled()
+                                 and t.exception() is None]
+                        raise AssertionError((len(snapshots), len(guard_attempts), early)) from None
+                    if role_change == "refresh":
                         renewed = await writer.resolve(request("admin", workspace))
-                        assert renewed.admin_grant_id != principal.admin_grant_id
-                release.set()
+                        assert renewed.admin_grant_id == principal.admin_grant_id
+                    else:
+                        denied = await writer.resolve(request("deny"))
+                        assert not denied.is_admin
+                        if role_change == "regrant":
+                            renewed = await writer.resolve(request("admin", workspace))
+                            assert renewed.admin_grant_id != principal.admin_grant_id
+                    release[round_index].set()
                 results = await asyncio.wait_for(asyncio.gather(*tasks), 15)
 
-            # Four actual SQLSTATE 40001s; each handler reruns its guard once
-            # in a new transaction, preserving the original verified grant.
-            assert len(snapshots) == len(requests)
-            assert failures == ["40001"] * len(requests)
-            assert guard_attempts == [principal.admin_grant_id] * (2 * len(requests))
+            # Each wave forces four actual SQLSTATE 40001s; every fresh transaction
+            # must preserve the original verified grant.
+            assert len(snapshots) == rounds * len(requests)
+            assert failures == ["40001"] * (rounds * len(requests))
+            assert guard_attempts == [principal.admin_grant_id] * ((rounds + 1) * len(requests))
             for result in results:
                 assert result.status_code == 200, result.text
                 if role_change == "refresh":
@@ -425,7 +436,8 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
                                 assert result.json()["data"] is None
                 assert succeeded > 0
         finally:
-            release.set()
+            for event in release:
+                event.set()
             for task in tasks:
                 if not task.done():
                     task.cancel()

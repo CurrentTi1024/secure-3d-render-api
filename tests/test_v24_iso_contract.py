@@ -106,13 +106,20 @@ def test_render_and_editor_require_exact_seven():
     assert set(_views(bad)) == set(ORTHOGONAL_VIEWS)
 
     class FakeRenderer:
-        def call(self, action, _parts, **_options):
+        options = []
+
+        def call(self, action, _parts, **opts):
             assert action == "preview-views"
+            self.options.append(opts)
             return data
 
+    renderer = FakeRenderer()
     source = b"glTF\x02\x00\x00\x00\x14\x00\x00\x00" + b" " * 8
-    validator = RenderRobotUploadValidator(FakeRenderer(), display_proxy=True, seven_views=True)
+    validator = RenderRobotUploadValidator(renderer, display_proxy=True, seven_views=True)
     assert set(asyncio.run(validator.validate(source)).png_previews) == set(PREVIEW_VIEWS)
+    assert "catalogQuality" not in renderer.options[-1]
+    assert set(asyncio.run(validator.validate(source, catalog_quality=True)).png_previews) == set(PREVIEW_VIEWS)
+    assert renderer.options[-1]["catalogQuality"] is True
 
 
 def test_write_set_seven_distinct_objects():
@@ -153,7 +160,7 @@ def test_private_preview_uses_canonical_render_wire_contract():
     def reply(request):
         assert str(request.url) == "http://render.test/api/v1/render/preview-views"
         assert request.method == "POST"
-        assert request.headers["Authorization"].startswith("Bearer ")
+        assert bool(request.headers["X-API-Key"])
         body = request.read()
         assert b"X-Render-Asset-Sha256:" in body
         assert b"X-Render-Asset-Bytes: 20" in body

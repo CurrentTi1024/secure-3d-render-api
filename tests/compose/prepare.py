@@ -31,7 +31,7 @@ def local_config():
         raise RuntimeError("Set a fresh local PG password.")
     if any(
         not os.getenv(name) or "REPLACE" in os.environ[name]
-        for name in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "WORKER_TOKEN")
+        for name in ("MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "WORKSHOP_INTERNAL_API_KEY")
     ):
         raise RuntimeError("Set fresh local MinIO credentials and private Render token.")
     if os.getenv("WORKSHOP_FIXTURE_MODE") == "1":

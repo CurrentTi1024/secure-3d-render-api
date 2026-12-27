@@ -15,3 +15,7 @@
 ## 實際聯合驗收（2026-12-24）
 
 完整 API `4dadbb5d`／Render `a425321` 290/290 通過；真實私網 HTTP 合成 Checker 12 秒期間其他業務 API 可回應、PG pool checkout=0、未建立 Job，逾時後同 requestId 併發重放只建一個 URDF ZIP Job、七圖實際交付；失敗或無 Checker／無 callback_v24 均 fail closed。Frontend `a1023801` 以真實 Chromium 10 秒等待驗證動畫、低動態偏好、退回建議後修改、入列及遺失實際 Job 收據後同 ID 安全重試（6 POST）。正式 Checker／生成服務、SSO及目標部署尚待共同聯調。
+
+## 2026-12-26 多輪 PromptCheck 契約替換
+
+使用者確認原生 messages、明確 stage / passed / feedback string、18 語系、Markdown single/multi 選項與 Y/N 最終確認。前端維護完整歷史，後端以 0009 短期可信對話摘要及最近回覆驗證，避免竄改或越過確認。舊單輪執行證據為歷史驗收，不適用新契約；最新規格以 Text2CAD_API_v2.4.md 與 OpenAPI 為準。

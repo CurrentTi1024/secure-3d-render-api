@@ -6,7 +6,7 @@
 ## 0. V2.3 → V2.4 变更总览
 | 项 | 既有已实现 V2.3/Stage1 | V2.4 设计方向 |
 |---|---|---|
-| 调用 | POST /api/v1/render/{action}，私网 bearer WORKER_TOKEN | 无新公共几何暴露，严格分 action 的 request/response |
+| 调用 | POST /api/v1/render/{action}，私網 HTTP | 无新公共几何暴露，严格分 action 的 request/response |
 | 视角 | 6正交；Stage1 新 privacy route preview-views 七图 | 保留历史六和编辑器既有 iso 轨道；新增真实等角七图当前已通过本机试验，非模型生成 API |
 | 画布 | VTK offscreen PNG，前景/背景层与 server selection | 准确区分 display proxy vs exact pick/measure；禁止假距离、过时图闪、几何泄露 |
 | 面数 | 静态 display源1.5M/场景3M原始→1M展示；exact源1M/场景1.5M | 基于实测保留资源门槛、清楚解释同一场景 display/exact 差别，无未经验证升限 |
@@ -22,16 +22,15 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 
 | 通道 | 调用关系 | Path | 身份 |
 |---|---|---|---|
-| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私网固定 HTTPS origin；独立 WORKER_TOKEN 服务 bearer（24..512可见ASCII）；不透传浏览器 token |
-| C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 仅官网 Bearer token；可选 workspace scope |
+| R | Workshop API → Render Service | POST /api/v1/render/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
+| C | Browser → Workshop API | POST /api/v1/editor/open、frame、save | 官網 Bearer＋workspace scope＋目前 canEdit=true；Proxy 注入，不由瀏覽器設定 |
 | H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
 
-POST 所有业务参数在 body，R 与 C 拒绝任何 query string（HTTP400），无内部 key 作为路径参数。R 只允许 Workshop 服务身份进入、NetworkPolicy/网关 exact path、TLS验证，Render token 由 Secret 管理且不进日志/浏览器。不得公开 R/H 任何路由。C 统一 Axios，一个 verified workspace 安全边界；Admin 可以按有效目标队伍授权编辑，不能代报名。身份与当前 revision 在外部 Render/MinIO 读写后再次验证，旧 frame 或已撤销权限不得作为新的结果返回（已传输的 bytes 不可撤销）。
-### 1.3 序列化／完整性／幂等
-JSON UTF-8、lowerCamelCase，拒绝重复 key、非法孤立 surrogate（包括转义）、NaN/Infinity或非有限 exponent；语法/UTF8/Unicode scalar损坏 HTTP400，结构正确但未知字段/非法数值为业务422；有限数字单位明确，拒绝不正的比例与非法坐标。R 除 local demo 的 JSON 外使用 multipart/form-data：Content-Length 必填、identity content encoding，禁 chunked，资产部分名为独立 ASCII alias；options 是单一 JSON 字符串字段，不是多个字段。每个 asset part 必须包含 `X-Render-Asset-Bytes`（正整数）与 `X-Render-Asset-SHA256`（lowercase SHA256 为原始 part bytes 的精确 SHA256（64位小写十六进制））。既有 API 正常发送；新部署应要求 RENDER_REQUIRE_ASSET_INTEGRITY=1，旧临时兼容才允许省略两头。全体 multipart body 声明与实收、part parse size 与 spool read、part bytes SHA 三层一致；必需完整性头缺失或格式错误为业务422；声明总字节不符413，body慢408，断开400；仅已解析 part spool/声明 size/hash 实际不一致在 native compute 前拒绝 HTTP503 + X-Render-Reject-Reason: asset-integrity、Retry-After:1。API 仅对来自固定HTTPS origin、已验证TLS服务身份的精确信号（HTTP503且各只有一个 `X-Render-Reject-Reason: asset-integrity`、`Retry-After: 1`，MIME JSON，严格完整 envelope `{"code":503,"message":"Asset transfer integrity check failed","data":null}`）允许一次有界重送完全相同 bytes；任何重复/mismatch header、错误长度/编码、截断body、redirect、proxy合成503、普通busy503、未知timeout/socket reset都不能触发私网重送。受控代理必须保留可信上游信号，禁止伪造并剥离外部自报header。诊断环境选配 synthetic body hash/sequence，仅数字指标，不记录实际模型、ID、token、digest 值。Frame 用 frameSeq 表示客户端新旧请求，不是资源授权 ID；不持久化 frame。保存使用 requestId + assetId + expectedRevision + 规范指纹实现 CAS/幂等。
-### 1.4 统一响应、HTTP和 Axios
-成功 JSON：HTTP200 `{"code":0,"message":"OK","data":{...}}`（R）或 `message:"Success"`（Workshop C），失败 HTTP200 非0 code + 英文 message + data:null；R transport 401/404/405/413/408/429/503（真实语法损坏400；旧 multipart/options parser 将 malformed syntax 返回业务422，V2.4按明确分类修正并回归）；C权限403/资源404按统一业务错误，gateway transport独立。R 成功 message 严格 OK，C 成功 message 严格 Success；应用业务422统一 HTTP200，HTTP422不是应用业务契约（若网关自身异常返回，仍按 transport处理）。浏览器 axios：HTTP 错误 error；HTTP200 nonzero warning 原英文。R inspect/rig/frame/preview 返回 JSON；resize/export/urdf/demo 成功 raw GLB `Content-Type:model/gltf-binary`，只供 C 后端，不可浏览器下载；失败 JSON；C open/frame/save 全 JSON，画布图 PNG base64 而非 GLB。响应 no-store/nosniff；服务端严格检验 MIME、长度、数据和输出 shape。仅私有 Render diagnostics 能见协议 detail，日志无敏感路径/模型。
-### 1.5 资源、并发与超时预算（当前实测门槛）
+C 的即時 editor/open、editor/frame、editor/save 統一要求目前 permissions.canEdit=true；未獲編輯權（非 Admin 全站或隊伍唯讀、隱式外隊 Admin 等）全部回 HTTP 200 code=403，不能透過 open/frame 取得即時渲染。僅已儲存七視角 asset/job preview 仍按 canRead 授權，不觸發即時渲染。
+
+POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無內部 key 作為路徑參數。R 的所有私網業務動作，Workshop API 使用固定 HTTPS Render origin 並注入 `X-API-Key: <WORKSHOP_INTERNAL_API_KEY>`；缺失、無效、重複密鑰回 HTTP 401。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
+
+不得公開 R/H 任何路由；C 維持官網 Bearer＋已授權 workspace，Admin 可以按有效隊伍授權編輯、不能代報名。在 Render/MinIO 外部讀寫後再次驗證身份及當前 revision，禁止將已撤銷權限或過時 frame 當成新結果。
 
 | 项目 | 当前值/约束 |
 |---|---|
@@ -133,11 +132,13 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 | 3.2.9 | /api/v1/render/demo | application/json | raw GLB（LOCAL_DEMO=1才启用） |
 | H | GET /health | 无 | ready/backend；不对浏览器开放 |
 
+
+
 每个 multipart 的 options JSON 和文件 part 名组合作为整体契约。示例中的 `@asset.glb` 表示实际分段二进制，不是字符串文件路径；PNG base64 在示意 JSON 用 `<PNG>` 代替，不是有效图片 payload，验收使用真实产物。private path action 不由浏览器指定，Backend 固定映射。任何 JSON 结果必须 code/message/data，不允许直接含 debug/stack/paths，raw GLB 只用于内部处理。
 
 ### 3.2.1 · POST `/api/v1/render/inspect` · 单静态模型尺寸
 
-**R | multipart/form-data | WORKER_TOKEN**
+**R | multipart/form-data | X-API-Key: <WORKSHOP_INTERNAL_API_KEY>**
 
 | 字段 | 必填 | 类型与规则 |
 |---|---|---|
@@ -220,6 +221,9 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 ### 3.2.6 · POST `/api/v1/render/preview-six` · 旧六向预览
 multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span/selected/空 points=[]；view=orbit 仍需有限 azimuth+elevation，非零span仍需center，selected若非空仍需真实scene ID；不接受非空 points），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
 ### 3.2.7 · POST `/api/v1/render/preview-views` · 七向
+
+> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/v1/render/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動 1000×700 不變。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
+
 请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
 {"code":0,"message":"OK","data":{"views":{"front":"<PNG>","back":"<PNG>","left":"<PNG>","right":"<PNG>","top":"<PNG>","bottom":"<PNG>","iso":"<PNG>"},"approximate":false,"originalTriangles":12000,"renderedTriangles":12000,"dimensionsMm":[1000,1800,800]}}
@@ -379,7 +383,7 @@ Render Pods 按实际 CPU/GPU能力独立配置，无数据库连接，无固定
 | MinIO/PG失败 | 不发布或覆盖原 manifest，候选可恢复、只清理无引用且确定未提交对象 |
 
 ### 6.4 安全、观测与验收
-开放私网路由、token、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、明确区分 transport HTTP 与业务 code（HTTP200/code422/503不算成功）、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。记录opaque server trace关联、真实backend mismatch、integrity retry success/failure、frame stale/drop与队列延迟、pending save/lease age、candidate GC defer/error、source auth/revision conflict。告警依据实测baseline配置：持续busy/503、memory.peak接近limit/OOM/cgroup throttling、native stall、PG candidate/reconcile过龄、缓存超限/egress峰值；PG共享计数按source/global聚合，Render metrics按instance汇总；禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
+開放私網路由、X-API-Key、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、明确区分 transport HTTP 与业务 code（HTTP200/code422/503不算成功）、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。记录opaque server trace关联、真实backend mismatch、integrity retry success/failure、frame stale/drop与队列延迟、pending save/lease age、candidate GC defer/error、source auth/revision conflict。告警依据实测baseline配置：持续busy/503、memory.peak接近limit/OOM/cgroup throttling、native stall、PG candidate/reconcile过龄、缓存超限/egress峰值；PG共享计数按source/global聚合，Render metrics按instance汇总；禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
 ### 6.4A 输入与模型安全边界（严格执行）
 - Multipart options 必须从实际有界字段 bytes 严格 UTF-8 解码；不使用 Starlette 的 latin-1 fallback 来接受非法UTF8，charset仅UTF-8。拒绝重复 Content-Type/Content-Encoding/Content-Length、重复或歧义 part headers/name、非法 boundary 或 body终止/trailing content；合法escaped pair/原生Unicode接受，孤立surrogate/非法UTF8→HTTP400，合法结构字段不满足限额→业务422。身份/总大小准入在解析前。
 - ZIP/7z: 不向宿主路径解包。归档 canonical relative path 唯一（目录也参与重复检测），拒绝NUL/control、绝对/drive/URL/backslash/穿越root、symlink/hardlink/特殊文件及嵌套归档；仍允许有效 archive内相对依赖含`../`但归一化后不能超根，包依赖必须唯一可解析。合法未引用 license/readme无需当作mesh加载。压缩展开以实际 bounded streaming read/CRC而非只信declared size；超实际总/单文件预算立即停止。7z 使用有界子进程及RLIMIT/Windows Job Object、现有6秒parent timeout、限制内存/CPU/临时空间；parent stdout增量读取、最多64MiB+1MiB协议开销，超量 kill+reap，不能 subprocess.run 无限缓冲后校验。最小继承env、无主资产凭据及网络、服务容器低权限只读，不能仅因子进程隔离自称完整沙箱。
@@ -394,10 +398,10 @@ Render：严格 per-action schema、格式/资源验证和输出契约、候选�
 Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 Render Pod具备 preview-views 再 API+FE WORKSHOP_SEVEN_VIEWS=1；混合 service保留 flag0，不能伪造 iso。生产 LOCAL_DEMO off；完整性要求全调用方发送 headers后才强制1。所有用户历史6图/旧metadata仍可用，不回填假图；新资产实际7。旧无用户模型下载路径保持关闭。安全 path/response shape变化需要真实旧客户端兼容测试，不引入不可证实新协议字段。
 ### 7.1A 混合版本部署及回滚
 - 发布需要 Render、Workshop API、FE 同一兼容契约版本组合，不以“先 Render 后 FE”掩盖 exact span/center、stats/strict JSON 及 exactDisplay 不兼容。现有preview-six/正常旧display与6/7资产读取兼容；涉及严格exact旧client auto span=0、旧renderer不提供exact stat、旧C不识别exactDisplay，则配置发布能力或明确短暂maintenance/drain后原子切换全套，而非开放混合写入。新旧前端CDN缓存/旧tab必须 reload stale version，保存不支持请提示升级，不隐式丢请求指纹。
-- `WORKSHOP_SEVEN_VIEWS=0` 保持到每个 Render replica 真实私网token访问 preview-views、实际512×360七PNG及旧六回归均通过，才启用flag1；回滚先停止新功能/flag0并drain写入，保持已存七图仍实际可读；对存在真实七图的资产暂拒绝新保存直到支持七图的renderer恢复，绝不能用旧六图覆盖并保留过时ISO。FE→API→Render回滚仅在兼容证据满足时执行，禁止破坏性降级PG 0005/0006（存在ISO或写操作/回调证据的守卫必须保留）。不能删除新格式来伪装兼容。
+- `WORKSHOP_SEVEN_VIEWS=0` 保持到每个 Render replica 真實私網 X-API-Key 訪問 preview-views、实际512×360七PNG及旧六回归均通过，才启用flag1；回滚先停止新功能/flag0并drain写入，保持已存七图仍实际可读；对存在真实七图的资产暂拒绝新保存直到支持七图的renderer恢复，绝不能用旧六图覆盖并保留过时ISO。FE→API→Render回滚仅在兼容证据满足时执行，禁止破坏性降级PG 0005/0006（存在ISO或写操作/回调证据的守卫必须保留）。不能删除新格式来伪装兼容。
 - 单容器1 uvicorn worker+thread env，CPU明确配置 RENDER_DEVICE=cpu/LP_NUM_THREADS=1/VTK_SMP_MAX_THREADS=1；实际容器cpu/memory requests/limits与tmp emptyDir size/ephemeral storage、原生/代理缓存及I/O limiter一致。GPU部署必须检查实际VTK renderer/device，配置标签不等于GPU已用；请求GPU但实际fallback须fail readiness，故意CPU走独立配置。
 - startupProbe允许实测warmup+cold启动余量；GET /health仅私网readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall deadline（按每个native operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded grace后监督进程重启，禁止无限join/阻塞finalize；native thread本身不强杀。测试真实子进程故障、SIGTERM退出、新实例warmup恢复。
-- 当前 single WORKER_TOKEN 轮换使用协调维护窗口或经实测有界dual-token overlap再启用（未实现不声称有），不能因半数副本换密钥造成反复401。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
+- WORKSHOP_INTERNAL_API_KEY 使用協調維護窗口輪換，避免混用舊/新密鑰造成反覆認證失敗；不支援雙密鑰重疊。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
 
 ### 7.2 验收矩阵
 | 类 | 场景 |
@@ -448,3 +452,10 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 实际native fault probe：dense工作注入50ms compute timeout / 200ms stall budget，约346ms返回HTTP503“Render compute timed out”，无asset-integrity标志；native仍执行时readiness503、新admission503，随后真实llvmpipe恢复，OOMKilled=false。没有在此次故障探针实测客户断线（已有unit cancellation tests），K8s supervisor真实重启仍需G6。以上是本机G1–G5有限证据，不虚构正式上游和生产结果。
 
 **V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
+
+### 前景儲存、匯入與容量保護（公司聯調修正）
+
+- API 每個實例最多 2 個主動 editor I/O 與 2 個前景等待者；儲存、匯入、上傳最多等待 2 秒。互動 frame 保持快速拒絕；超額回傳 HTTP 503 / Retry-After: 1，不建立無界佇列。
+- 私有 Render 正規 HTTPS/固定 origin 回傳 HTTP 503、單一 Retry-After: 1、JSON 精確 envelope `{"code":503,"message":"Render worker busy","data":null}`（沒有其他拒絕 reason）表示尚未開始 native compute。僅前景作業的純計算呼叫最多重送 3 次，退避 1/1.5/2 秒加 0–0.25 秒 jitter，共用原有 save deadline，不與 integrity retry 疊加。
+- 任意 503、timeout、socket reset、compute timeout、格式不符、其他 private reason 不可重送；不自動重送公開 editor/save mutation。容量仍耗盡時保留既有 revision 與相同 requestId，使用者可手動再試，禁止偽造成功。
+- GLB 校準時若已驗證的原始模型只能因明確 exact export 面數、vertex/texture 或 32MiB 衍生檔案上限拒絕，保留原始 GLB 並儲存 authoritative scale、重新產生預覽，後續組裝沿用原始依賴與 scale。一般 unsupported/格式錯誤仍拒絕。實際模型幾何裁切不適用此 fallback。

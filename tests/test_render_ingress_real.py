@@ -39,7 +39,7 @@ def test_required_ingress_real_two_assets_and_negative_assertions():
         render = PostRenderClient(client, origin=origin, token=token, canonical=True)
         assert len(render.call("inspect", {"a": first})["dimensions"]) == 3
         assert render.call("frame", files, **opts)["image"].startswith("iVBORw0KGgo")
-        hdr = {"Authorization": "Bearer " + token}
+        hdr = {"X-API-Key": token}
 
         def inspect(parts, status, code):
             r = client.post(origin + "/api/v1/render/inspect", headers=hdr,

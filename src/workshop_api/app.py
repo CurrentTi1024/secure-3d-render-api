@@ -86,13 +86,27 @@ def _strict_json(data):
     return value
 
 
+_WORKSPACE_WRITES = frozenset({
+    "/api/v1/job/create", "/api/v1/job/text-create", "/api/v1/job/retry", "/api/v1/job/decide",
+    "/api/v1/asset/import", "/api/v1/asset/rename", "/api/v1/asset/delete", "/api/v1/editor/save",
+    "/api/v1/editor/open", "/api/v1/editor/frame",
+    "/api/v1/editor/surface-cut-source", "/api/v1/editor/surface-cut-preview",
+    "/api/v1/editor/surface-cut-cancel", "/api/v1/editor/surface-cut-apply",
+})
+_SHARED_WRITES = frozenset({
+    "/api/v1/config/upsert", "/api/v1/config/delete", "/api/v1/runtime/update",
+    "/api/v1/library/upload", "/api/v1/library/reference", "/api/v1/library/visibility",
+    "/api/v1/library/update", "/api/v1/library/delete",
+})
+
+
 class V23Boundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
-    def __init__(self, app, *, origin, identity, routes=(), callback_network=None):
+    def __init__(self, app, *, origin, identity, routes=(), callback_keys=None):
         self.app, self.origin, self.identity = app, origin, identity
         self.routes = frozenset(routes)
-        self.callback_network = callback_network
+        self.callback_keys = callback_keys
         # Local per-process admission for large request spooling. No AI job quota here.
         self.spool_slots = asyncio.Semaphore(2)
         # Body slots are released before handlers run (including long prompt checks).
@@ -172,8 +186,8 @@ class V23Boundary:
         private_callback = path == "/api/v1/job/callback"
         if private_callback:
             source_scope = (
-                self.callback_network.resolve(scope, headers)
-                if path in self.routes and self.callback_network is not None
+                self.callback_keys.resolve(scope, headers)
+                if path in self.routes and self.callback_keys is not None
                 else None
             )
             if source_scope is None:
@@ -205,6 +219,17 @@ class V23Boundary:
             if principal is None:
                 return await reject(401, "Authentication is required.")
             state["v23_principal"] = principal
+            # Context is the only public route for a verified but ineligible actor.
+            # Reject before reading/spooling any body; private callbacks and readiness
+            # use their independent authentication above.
+            if path != "/api/v1/access/context" and (
+                not principal.workspace_id or not principal.can_read
+            ):
+                return await reject(403, "No eligible workspace.", transport=False)
+            if path in _WORKSPACE_WRITES and not principal.can_edit:
+                return await reject(403, "This workspace is read-only.", transport=False)
+            if path in _SHARED_WRITES and getattr(principal, "global_read_only", False) and not principal.is_admin:
+                return await reject(403, "The workshop is read-only.", transport=False)
 
         if headers.getlist("content-encoding") not in ([], ["identity"]):
             return await reject(415, "Compressed requests are not supported.")
@@ -356,7 +381,7 @@ def create_v23_app(
     routers: Sequence[APIRouter],
     resources=(),
     readiness_checker=None,
-    callback_network=None,
+    callback_keys=None,
     allow_fixture_lan_http=False,
 ) -> FastAPI:
     """Build from injected identity, database and storage. Refuse mismatched DB at startup."""
@@ -395,7 +420,7 @@ def create_v23_app(
         origin=origin,
         identity=identity,
         routes=registered,
-        callback_network=callback_network,
+        callback_keys=callback_keys,
     )
 
     @app.exception_handler(RequestValidationError)

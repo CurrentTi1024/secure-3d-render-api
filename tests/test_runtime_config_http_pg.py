@@ -12,7 +12,7 @@ pytest_plugins = ("test_postgresql_expand",)
 
 def test_worker_runtime_config_hot_tuning_and_guardrails(db_urls, monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_DEMO", "1")
-    monkeypatch.setenv("WORKER_TOKEN", "unused-config-test-token")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api.main import create_app
 

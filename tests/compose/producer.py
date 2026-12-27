@@ -39,6 +39,10 @@ MAX_FIXTURE_BYTES = 2 * 1024**2
 MAX_SESSIONS = 32
 MAX_EXECUTIONS = 512
 SESSION_TTL = timedelta(minutes=10)
+PUBLIC_A_ROUTES = frozenset({
+    "/api/v1/image/segment", "/api/v1/video/upload", "/api/v1/video/segment",
+    "/api/v1/video/propagate", "/api/v1/video/masks", "/api/v1/video/close",
+})
 BUCKET = "workshop-local"
 KEY = re.compile(
     r"robotic_workshop/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*"
@@ -205,7 +209,21 @@ def make_app(scope):
             retries={"max_attempts": 2},
         ),
     )
+    from workshop_api.internal_auth import configured_key, matches_key
+    api_key = configured_key("WORKSHOP_INTERNAL_API_KEY")
+    source = "image_video" if scope == "image" else "text"
+    browser_key = configured_key("IMAGE_CAD_BROWSER_API_KEY") if scope == "image" else None
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def require_key(request, call_next):
+        path = request.url.path
+        browser_route = scope == "image" and path in PUBLIC_A_ROUTES
+        expected = browser_key if browser_route else api_key
+        if path != "/health" and not matches_key(request.headers, expected):
+            return JSONResponse(failure(403, "Private API key required."), status_code=403)
+        return await call_next(request)
+
     sessions = {}
     uploads = {}
     executions = {}
@@ -215,11 +233,12 @@ def make_app(scope):
     failed_prompts: set[str] = set()
 
     def no_browser_credentials(request):
-        return not any(
+        is_a = scope == "image" and request.url.path in PUBLIC_A_ROUTES
+        # OAuth2 Proxy forwards its signed-in session cookie and Authorization to A.
+        # A relies exclusively on its browser key; never store or forward these headers.
+        return (is_a or not any(h in request.headers for h in ("authorization", "cookie"))) and not any(
             h in request.headers
             for h in (
-                "authorization",
-                "cookie",
                 "proxy-authorization",
                 "x-workspace-id",
                 "x-expected-workspace-id",
@@ -229,7 +248,7 @@ def make_app(scope):
 
     def callback(data):
         with httpx.Client(timeout=20, trust_env=False) as c:
-            response = c.post(callback_url, json=data)
+            response = c.post(callback_url, json=data, headers={"X-API-Key": api_key, "X-Provider-Source": source})
             response.raise_for_status()
             return response.json()
 
@@ -426,41 +445,51 @@ def make_app(scope):
             body = await request.json()
             if (
                 not isinstance(body, dict)
-                or set(body) not in ({"requestId", "prompt"}, {"requestId", "prompt", "locale"})
+                or set(body) not in ({"requestId", "messages"}, {"requestId", "messages", "locale"})
                 or not no_browser_credentials(request)
                 or not uuid_ok(body.get("requestId"))
-                or not isinstance(body.get("prompt"), str)
-                or not 1 <= len(body["prompt"]) <= 32000
             ):
                 return failure(422, "Invalid synthetic fixture prompt")
-            if body["prompt"] == "Checker unavailable":
+            from workshop_api.v24_prompt_check import validate_messages
+            try:
+                messages = validate_messages(body["messages"])
+            except Exception:
+                return failure(422, "Invalid synthetic fixture history")
+            prompt, latest = messages[0]["content"], messages[-1]["content"]
+            first = len(messages) == 1
+            if first and prompt == "Checker unavailable":
                 return JSONResponse(
                     failure(503, "Synthetic checker unavailable."), status_code=503
                 )
-            if body["prompt"].startswith("Slow295 "):
+            if first and prompt.startswith("Slow295 "):
                 await asyncio.sleep(295)
-            elif body["prompt"].startswith("Slow310 "):
+            elif first and prompt.startswith("Slow310 "):
                 await asyncio.sleep(310)
-            elif body["prompt"].startswith("Slow60 "):
+            elif first and prompt.startswith("Slow60 "):
                 await asyncio.sleep(60)
-            elif body["prompt"].startswith("Slow80 "):
+            elif first and prompt.startswith("Slow80 "):
                 await asyncio.sleep(80)
-            elif body["prompt"].startswith("Slow"):
+            elif first and prompt.startswith("Slow"):
                 await asyncio.sleep(10)
             else:
                 await asyncio.sleep(1.5)
-            passed = (
-                not body["prompt"].startswith(("Needs", "Slow"))
-                and len(body["prompt"].strip()) >= 12
-            )
-            return success(
-                {
-                    "passed": passed,
-                    "feedback": []
-                    if passed
-                    else ["Describe the intended joint and dimensions."],
-                }
-            )
+            marker = chr(96) * 3
+            question = "### Describe the intended joint and dimensions.\n\n" + marker + "single\nA. Revolute joint\nB. Prismatic joint\n" + marker
+            if not first and latest == "y":
+                stage, feedback = "passed", ""
+            elif first and (prompt.startswith(("Needs", "Slow")) or len(prompt.strip()) < 12):
+                stage, feedback = "question", question
+            elif prompt.startswith("Needs multi") and len(messages) == 3:
+                stage, feedback = "question", "### Select requirements.\n\n" + marker + "multi\nA. Flexible surface\nB. Adjustable opening\n" + marker
+            elif prompt.startswith("Needs multi") and len(messages) == 5:
+                stage, feedback = "question", "### Describe flange dimensions."
+            else:
+                stage = "confirm"
+                feedback = "\n".join(
+                    msg["content"].removeprefix("n\n")
+                    for msg in messages if msg["role"] == "user"
+                )
+            return success({"stage": stage, "passed": stage == "passed", "feedback": feedback})
 
         app.post("/api/v1/generation/execute")(execute)
         return app
@@ -468,7 +497,7 @@ def make_app(scope):
     app.post("/api/v1/reconstruction/execute")(execute)
 
     async def form_input(request, fields):
-        # Browser uses an application/json Blob for points; manual clients may send a text part.
+        # Image2CAD expects points as a JSON-encoded multipart text field.
         async with request.form(max_files=2, max_fields=3, max_part_size=65536) as form:
             if set(form) != set(fields) or len(form.multi_items()) != len(fields):
                 raise ValueError("Invalid multipart fields")
@@ -484,10 +513,8 @@ def make_app(scope):
             points = None
             if "points" in fields:
                 part = form["points"]
-                if isinstance(part, UploadFile):
-                    part = await part.read(65537)
-                    if len(part) > 65536:
-                        raise ValueError("Points too large")
+                if not isinstance(part, str) or len(part.encode("utf-8")) > 65536:
+                    raise ValueError("Points must be a bounded JSON text field")
                 points = json.loads(part)
                 if not valid_points(points):
                     raise ValueError("Invalid points")

@@ -1,0 +1,174 @@
+{
+  "date": "2026-12-25",
+  "source": "local disposable synthetic fixture; no production upstream or company SSO accessed",
+  "revisions": {
+    "api_runtime": "d3c2f75",
+    "render": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "frontend": "025864b5ae09298944c1b2c540bc1c7f4e679e00",
+    "api_admin_role_repair": "7b891c65fb65f7529e7deaf0dae7ff767bb7a38c"
+  },
+  "browser": {
+    "steps": [
+      {
+        "name": "Official adapter fixture accepted as member",
+        "elapsedSeconds": 0.028
+      },
+      {
+        "name": "Authentication denied without token; private callback/provider/render routes not proxied",
+        "elapsedSeconds": 0.038
+      },
+      {
+        "name": "Shareable synthetic login prompt accepts token only in memory and resets on reload",
+        "elapsedSeconds": 1.037
+      },
+      {
+        "name": "Chromium accessed actual LAN HTTP through production gateway (insecure context)",
+        "elapsedSeconds": 1.205
+      },
+      {
+        "name": "Actual Text Prompt Check rejected then accepted, fixed URDF job",
+        "elapsedSeconds": 4.983
+      },
+      {
+        "name": "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+        "elapsedSeconds": 8.97
+      },
+      {
+        "name": "Actual LAN image upload SHA + segmentation + Image2CAD job",
+        "elapsedSeconds": 9.26
+      },
+      {
+        "name": "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+        "elapsedSeconds": 15.451
+      },
+      {
+        "name": "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+        "elapsedSeconds": 19.561
+      },
+      {
+        "name": "Mixed GLB + URDF assembly saved and reopened with actual Render",
+        "elapsedSeconds": 22.219
+      },
+      {
+        "name": "Provider failure then durable same-job retry and exact replay",
+        "elapsedSeconds": 27.255
+      },
+      {
+        "name": "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+        "elapsedSeconds": 28.076
+      },
+      {
+        "name": "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors",
+        "elapsedSeconds": 28.076
+      }
+    ],
+    "count": 13,
+    "canonicalPostRequests": 102,
+    "sameOrigin": true,
+    "browserErrors": [],
+    "browserBinaryLeak": []
+  },
+  "targetedPgGenerationAndProducer": {
+    "passed": 18,
+    "skipped": 1,
+    "skipReason": "Existing optional host ffmpeg/ffprobe test; actual video browser path independently passed in container"
+  },
+  "strictEditorAndMetadata": 36,
+  "promptCheck": 34,
+  "renderTransportAndIsoContract": 27,
+  "actualNativeAndCatalog": {
+    "passed": 3,
+    "seconds": 18.63,
+    "catalogResolution": [
+      768,
+      540
+    ],
+    "workspaceResolution": [
+      512,
+      360
+    ]
+  },
+  "notes": [
+    "Image segment points is JSON-encoded multipart text (no Blob/filename).",
+    "Browser camera orbit on generated GLB followed by size 150 and save, validates pose remains zero in native asset request.",
+    "Workspace name reservation is atomic, pre-prompt check and committed enqueue; no duplicate jobs created.",
+    "Independent admin read-race fix and expanded retry bound are validated by the full release gate."
+  ],
+  "fullReleaseGate": {
+    "testedRevision": "36aca7538d1ccf64a6a6565553d7752b51898a8b",
+    "renderRevision": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "passed": 422,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 207.9,
+    "renderCpu": 1,
+    "renderMemoryGiB": 2,
+    "oomKilled": false,
+    "warning": "Starlette test client deprecation only; no failure",
+    "database": "fresh isolated PostgreSQL 16",
+    "storage": "fresh isolated MinIO",
+    "cleanup": "all three release-test containers removed"
+  },
+  "concurrentReplayFollowup": {
+    "observedRemoteCi": {
+      "workflowRunId": 51771333277,
+      "failure": "tests/test_v24_text_real_io.py:774, concurrent same requestId retry after prompt timeout produced name conflict instead of receipt replay"
+    },
+    "deterministicReproduction": {
+      "test": "tests/test_v23_generation_pg.py::test_concurrent_same_request_replay_precedes_late_name_conflict",
+      "beforeFix": "actual PostgreSQL: first request paused after replay miss, second committed receipt before name check; first HTTPException 409 duplicate name",
+      "afterFix": "same ID both exact queued receipts, one persisted job, different ID same name conflicts, same ID different payload conflicts"
+    },
+    "lockOrder": "scope authorization → workspace name advisory transaction lock → global/source protocol → job; preflight releases all locks before HTTP Prompt Check; callback/worker never acquire name lock; decisions acquire name then decision/asset, no protocol",
+    "testedRevision": "660e1937a8888dc16f28137654985b77f8af586d",
+    "realPgGenerationTests": 14,
+    "promptCheckTests": 34,
+    "fullReleaseGate": {
+      "passed": 423,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 194.93,
+      "oomKilled": false,
+      "includesActualHttpPromptTimeoutConcurrentRetry": true,
+      "cleanup": "all fresh disposable fixtures removed"
+    }
+  },
+  "saveCapacityFollowup": {
+    "apiRuntimeCommit": "b75e7dc03fd327ad6f63192d11aa9c4c0730b573",
+    "renderRuntimeCommit": "9d6e4e5948749410261e80f15a69c089c4c2f9be",
+    "actualLocalReleaseGate": {
+      "passed": 428,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 207.88,
+      "isolatedPgMinioRender": true,
+      "renderCpu": 1,
+      "renderMemoryMiB": 2048,
+      "renderNativeInflight": 1,
+      "oom": false,
+      "cleaned": true
+    },
+    "actualStage4": {
+      "seconds": 13.33,
+      "twoApiReplicasConcurrentSave": "passed",
+      "persistentSaturationFiveConcurrentRequests": "five bounded 503; no saved asset; exact request replay succeeds after release",
+      "authenticNativeAdmissionBusy": true,
+      "publicMutationAutoRetry": false
+    },
+    "privateWireTests": {
+      "passed": 49,
+      "foregroundExplicitBusyMaxRetries": 3,
+      "arbitrary503NoRetry": true,
+      "backgroundNoBusyRetry": true,
+      "malformedBusyNoRetry": true
+    },
+    "logicalScale": {
+      "test": "injected explicit derived export limit with actual native preview + real PG/MinIO; preserved original source SHA, scale and assembly dependency pin; unknown unsupported error still rejects and revision unchanged",
+      "actualCompanyAsset": "not supplied"
+    },
+    "limits": "No new company-provider or target K8s acceptance. Capacity can still be exhausted. Existing real browser verification above used previous API runtime; final private save regression tested through actual API router with real isolated services."
+  }
+}

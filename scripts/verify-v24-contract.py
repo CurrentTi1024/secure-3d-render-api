@@ -42,6 +42,11 @@ assert len(doc["paths"])==14
 def negative(schema_name, val):
     v=validator({"$ref":"#/components/schemas/"+schema_name})
     assert not v.is_valid(val), schema_name
+# The current producer expects a text form field, not a filename-bearing Blob.
+segment=doc["paths"]["/api/v1/image/segment"]["post"]["requestBody"]["content"]["multipart/form-data"]["example"]
+parsed_points=json.loads(segment["points"])
+assert validator(schemas["ImageSegmentRequest"]["properties"]["points"]["contentSchema"]).is_valid(parsed_points)
+negative("ImageSegmentRequest", {**segment, "points": parsed_points})
 success=copy.deepcopy(callback["succeeded"]["value"])
 bad=copy.deepcopy(success); bad["files"][1]["bytes"]=9*1024*1024; negative("CallbackEvent",bad)
 bad=copy.deepcopy(success); bad["files"][2]=copy.deepcopy(bad["files"][1]); negative("CallbackEvent",bad)
@@ -54,4 +59,16 @@ bad=copy.deepcopy(summary); bad["availableViews"]=["front","back","left","right"
 bad=copy.deepcopy(summary); bad.pop("availableViews"); negative("JobSummary",bad)
 ack={k:success[k] for k in ("requestId","dispatchId","executionId","event")}; ack.update(applied=True,state="running"); negative("CallbackAck",ack)
 ack.update(applied=False,state="succeeded"); negative("CallbackAck",ack)
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 10 negative schema cases; exact claim digest and 9 distinct object keys verified.")
+# Verify private routes are never exposed as browser-bearer routes.
+security=doc["components"]["securitySchemes"]
+assert security["ImageApiKey"]["type"] == "apiKey" and security["ImageApiKey"]["in"] == "header" and security["ImageApiKey"]["name"] == "X-API-Key"
+assert security["ImageBrowserApiKey"]["type"]=="apiKey" and security["ImageBrowserApiKey"]["in"]=="header" and security["ImageBrowserApiKey"]["name"]=="X-API-Key"
+for route,methods in doc["paths"].items():
+    op=methods["post"]
+    expected="ImageBrowserApiKey" if route.startswith(("/api/v1/image/","/api/v1/video/")) else ("ImageApiKey" if route.startswith("/api/v1/reconstruction/") or route=="/api/v1/job/callback" else "WorkshopBearer")
+    assert op["security"] == [{expected:[]}],route
+cb=doc["paths"]["/api/v1/job/callback"]["post"]
+source=[param for param in cb["parameters"] if param["name"]=="X-Provider-Source"]
+assert len(source)==1 and source[0]["in"]=="header" and source[0]["required"] is True and source[0]["schema"]["const"]=="image_video"
+assert "403" in cb["responses"]
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 11 negative schema cases; exact claim digest and 9 distinct object keys verified.")

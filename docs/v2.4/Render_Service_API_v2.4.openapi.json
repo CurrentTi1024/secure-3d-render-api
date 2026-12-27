@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Render Service API",
     "version": "2.4.0",
-    "description": "Design candidate: nine private Render POST actions, three public authenticated editor POST paths, one operational private GET /health. Exact source geometry and display proxy separated. No browser raw geometry. Schemas will undergo ten review rounds."
+    "description": "Design candidate: nine private Render POST actions, three public authenticated editor POST paths, one operational private GET /health. Exact source geometry and display proxy separated. No browser raw geometry. Schemas will undergo ten review rounds. All private Render POST operations use X-API-Key; /health exempt, editor C still official bearer."
   },
   "servers": [
     {
@@ -23,7 +23,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -193,7 +193,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -332,7 +332,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -495,7 +495,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -619,7 +619,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -786,7 +786,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -944,7 +944,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1102,7 +1102,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1242,7 +1242,7 @@
         ],
         "security": [
           {
-            "RenderBearer": []
+            "RenderApiKey": []
           }
         ],
         "requestBody": {
@@ -1498,7 +1498,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/api/v1/editor/frame": {
@@ -1693,7 +1694,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/api/v1/editor/save": {
@@ -1872,7 +1874,8 @@
               "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
           }
-        ]
+        ],
+        "description": "Current permissions.canEdit=true required for live editor open/frame/save; if absent or frozen (including implicit foreign admin), HTTP 200 code 403. Stored asset/job seven-view previews use canRead and no live editor."
       }
     },
     "/health": {
@@ -1981,15 +1984,16 @@
   },
   "components": {
     "securitySchemes": {
-      "RenderBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "Private worker token, never browser."
-      },
       "WorkshopBearer": {
         "type": "http",
         "scheme": "bearer",
         "description": "Official website authentication."
+      },
+      "RenderApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Private WORKSHOP_INTERNAL_API_KEY, not a browser bearer. Health GET remains exempt. Shared private key: production 32..512 URL-safe ASCII; explicit development permits only test-internal or a strong key."
       }
     },
     "schemas": {
@@ -2032,7 +2036,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 100000
             },
             "minItems": 3,
@@ -2159,6 +2163,10 @@
             "not": {
               "const": "00000000-0000-0000-0000-000000000000"
             }
+          },
+          "catalogQuality": {
+            "type": "boolean",
+            "description": "Optional private catalog preview only. True requires exactly one node; outputs 768x540 RGBA or bounded 512x360 fallback."
           }
         },
         "required": [
@@ -2179,6 +2187,25 @@
               "properties": {
                 "interactionProxy": {
                   "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "catalogQuality"
+              ],
+              "properties": {
+                "catalogQuality": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "nodes": {
+                  "maxItems": 1
                 }
               }
             }
@@ -2492,7 +2519,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2808,7 +2835,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2926,7 +2953,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3545,7 +3572,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3602,7 +3629,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3705,7 +3732,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3762,7 +3789,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 1e-06,
+              "minimum": 0.000001,
               "maximum": 10000000000
             },
             "minItems": 3,

@@ -5,13 +5,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const origin = process.env.WORKSHOP_E2E_ORIGIN;
-const token = process.env.WORKSHOP_FIXTURE_TOKEN;
+const loginEmail = process.env.WORKSHOP_OAUTH_FIXTURE_EMAIL || "local-fixture-member@example.test";
+const loginPassword = process.env.WORKSHOP_OAUTH_FIXTURE_PASSWORD || "workshop-test-password";
 const feDir = process.env.WORKSHOP_E2E_FRONTEND;
 const videoPath = process.env.WORKSHOP_E2E_VIDEO;
 assert(process.env.WORKSHOP_COMPOSE_FIXTURE === "1", "Explicit synthetic fixture acceptance only");
-assert(origin && token && token.length >= 32 && feDir && videoPath);
+assert(origin && feDir && videoPath);
 const base = new URL(origin);
-assert(base.protocol === "http:" && /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./u.test(base.hostname), "Require actual private LAN address");
+const loopback = ["127.0.0.1","localhost"].includes(base.hostname);
+assert(base.protocol === "http:" && (loopback || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./u.test(base.hostname)), "Require isolated loopback or private LAN OAuth fixture");
 assert.equal(base.pathname, "/");
 const req = createRequire(path.resolve(feDir, "package.json"));
 const { chromium } = req("playwright-core");
@@ -24,11 +26,33 @@ const record = (name, data = {}) => {
   console.log("PASS", name, JSON.stringify(data));
 };
 const timeout = 120_000;
-const headers = { Authorization: "Bearer " + token };
-const request = async (key, value, auth = true, expect = 0) => {
+const browser=await chromium.launch({
+  ...(process.env.WORKSHOP_CHROMIUM ? {executablePath:process.env.WORKSHOP_CHROMIUM} : {channel:"chrome"}),
+  headless:true,args:["--no-proxy-server"]
+});
+const browserContext=await browser.newContext({viewport:{width:1440,height:900}});
+const page=await browserContext.newPage();
+const calls=[], errors=[], binaries=[], origins=new Set();
+try{
+await page.goto(base.href,{waitUntil:"domcontentloaded"});
+await page.locator('input[name="login"]').fill(loginEmail);
+await page.locator('input[name="password"]').fill(loginPassword);
+await page.locator('button[type="submit"]').click();
+await page.waitForURL(u=>u.pathname==="/dex/approval" || (u.origin===base.origin&&u.pathname==="/"),{timeout});
+if(new URL(page.url()).pathname==="/dex/approval") await page.getByRole("button",{name:"Grant Access"}).click();
+await page.waitForURL(u=>u.origin===base.origin&&u.pathname==="/",{timeout});
+const sessionCookies=(await browserContext.cookies(base.origin)).filter(c=>c.name.startsWith("_oauth2_proxy"));
+assert(sessionCookies.some(c=>c.name==="_oauth2_proxy"&&c.httpOnly),"Actual HttpOnly OAuth session required");
+const headers={Cookie:sessionCookies.map(c=>`${c.name}=${c.value}`).join("; ")};
+assert.equal(await page.evaluate(()=>Boolean(window.workshopIdentity)),false);
+assert.equal(await page.getByTestId("fixture-identity-gate").count(),0);
+record("Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity bridge");
+const browserKey=process.env.IMAGE_CAD_BROWSER_API_KEY; assert(browserKey==="test-browser");
+const isMedia=key=>/^(image|video)\//.test(key);
+const request = async (key, value, expect = 0) => {
   const raw = await fetch(new URL("/api/v1/" + key, base), {
     method: "POST",
-    headers: { ...(auth ? headers : {}), ...(value instanceof FormData ? {} : {"Content-Type":"application/json"}) },
+    headers: { ...headers, ...(isMedia(key) ? {"X-API-Key":browserKey}:{}), ...(value instanceof FormData ? {} : {"Content-Type":"application/json"}) },
     body: value instanceof FormData ? value : JSON.stringify(value),
     signal: AbortSignal.timeout(100_000),
   });
@@ -43,16 +67,16 @@ const context = await request("access/context", {});
 assert(context.activeWorkspaceId && context.permissions);
 assert.equal(context.isAdmin, false, "Fixture member, never auto-admin");
 const team = context.activeWorkspaceId;
-record("Official adapter fixture accepted as member", { workspace: team });
+record("Official OAuth adapter accepted signed member", { workspace: team });
 const unauthorized = await fetch(new URL("/api/v1/access/context", base), {
   method:"POST",headers:{"Content-Type":"application/json"},body:"{}",
 });
 assert(unauthorized.status === 401 || unauthorized.status === 403 || (await unauthorized.json()).code !== 0);
 for (const name of ["job/callback", "generation/execute", "render/frame"]) {
-  const out = await fetch(new URL("/api/v1/" + name, base), {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  const out = await fetch(new URL("/api/v1/" + name, base), {method:"POST",headers:{...headers,"Content-Type":"application/json"},body:"{}"});
   assert([403,404,405].includes(out.status), name + " exposed at web gateway: " + out.status);
 }
-record("Authentication denied without token; private callback/provider/render routes not proxied");
+record("Authentication denied without session; private callback/provider/render routes not proxied");
 
 const waitJob = async (jobId) => {
   let last;
@@ -80,38 +104,19 @@ const previewJob = async (job) => {
     assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   }
 };
-const browser=await chromium.launch({
-  ...(process.env.WORKSHOP_CHROMIUM ? {executablePath:process.env.WORKSHOP_CHROMIUM} : {channel:"chrome"}),
-  headless:true,args:["--no-proxy-server"]
-});
-const manualPage=await browser.newPage();
-await manualPage.goto(base.href,{waitUntil:"domcontentloaded"});
-const loginGate=manualPage.getByTestId("fixture-identity-gate");
-await loginGate.waitFor({timeout});
-await manualPage.locator("#workshop-test-token").fill(token);
-await loginGate.locator("button[type=submit]").click();
-await loginGate.waitFor({state:"hidden",timeout});
-assert.equal(await manualPage.evaluate(t=>Object.values(localStorage).includes(t)||Object.values(sessionStorage).includes(t)||document.cookie.includes(t),token),false);
-await manualPage.reload({waitUntil:"domcontentloaded"});
-await loginGate.waitFor({timeout});
-await manualPage.close();
-record("Shareable synthetic login prompt accepts token only in memory and resets on reload");
-
-const page=await browser.newPage({viewport:{width:1440,height:900}});
-const calls=[], errors=[], binaries=[], origins=new Set();
 page.on("pageerror", e=>errors.push(e.message));
 page.on("request", r=>{
   const u=new URL(r.url());
   if(/^https?:$/u.test(u.protocol)) origins.add(u.origin);
   if(u.pathname.startsWith("/api/")){
-    calls.push({path:u.pathname,method:r.method(),auth:r.headers().authorization==="Bearer "+token, expected:r.headers()["x-expected-workspace-id"]});
+    calls.push({path:u.pathname,method:r.method(),auth:Boolean(r.headers().authorization), expected:r.headers()["x-expected-workspace-id"],browserKey:r.headers()["x-api-key"]===browserKey,internalKey:r.headers()["x-api-key"]==="test-internal"});
   }
 });
 page.on("response", r=>{
   const ct=r.headers()["content-type"]||"";
   if(/model\/|application\/(octet-stream|zip)/iu.test(ct)) binaries.push(r.url());
 });
-await page.addInitScript(t=>window.workshopIdentity={getToken:()=>t},token);
+
 
 async function reviewAndEdit(job, joint=false){
   await previewJob(job);
@@ -136,54 +141,99 @@ async function reviewAndEdit(job, joint=false){
     await slider.press("End");
     assert((await frame).ok());
   } else {
+    // Regression: inspecting a newly generated GLB must orbit the camera,
+    // not persist an instance transform which single-model save prohibits.
+    const canvas=page.locator(".stage-assembly-canvas");
+    const beforeOrbit=await canvas.getAttribute("data-frame");
+    const bitmap=await canvas.locator('[data-frame-bitmap="composite"]').boundingBox();
+    assert(bitmap);
+    await page.mouse.move(bitmap.x+bitmap.width/2,bitmap.y+bitmap.height/2);
+    await page.mouse.down();
+    await page.mouse.move(bitmap.x+bitmap.width/2+45,bitmap.y+bitmap.height/2+16,{steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(before=>document.querySelector(".stage-assembly-canvas").getAttribute("data-frame")!==before,beforeOrbit,{timeout});
     const dimension=page.locator(".stage-assembly-editor .axes input").first();
     await dimension.waitFor({timeout});
     await dimension.fill("150"); await dimension.press("Tab");
   }
-  const saveButton=page.locator(".stage-assembly-editor footer button").last();
-  await page.waitForFunction(()=>!document.querySelector(".stage-assembly-editor footer button:last-child")?.disabled,{},{timeout});
+  const saveButton=page.locator(".stage-editor-footer button").last();
+  await page.waitForFunction(()=>!document.querySelector(".stage-editor-footer button:last-child")?.disabled,{},{timeout});
   const update=page.waitForResponse(r=>r.url().endsWith("/api/v1/editor/save"),{timeout});
   await saveButton.click();
-  const saved=await (await update).json();
+  const saveReceipt=await update;
+  const singleSave=saveReceipt.request().postDataJSON();
+  assert.equal(singleSave.kind,"single");
+  assert.deepEqual(singleSave.scene.instances[0].positionMm,[0,0,0]);
+  assert.deepEqual(singleSave.scene.instances[0].rotationDeg,[0,0,0]);
+  if(!joint) assert.equal(singleSave.scene.instances[0].dimensionsMm[0],150);
+  const saved=await saveReceipt.json();
   assert.equal(saved.code,0,JSON.stringify(saved).slice(0,500));
   await page.waitForURL(/\/models(?:\?|$)/u,{timeout});
   record(joint?"Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite":"Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",{jobId:job.jobId,assetId});
   return assetId;
 }
-try{
   await page.goto(new URL("/generate/text?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
-  assert.equal(await page.evaluate(()=>window.isSecureContext),false);
+  assert.equal(await page.evaluate(()=>window.isSecureContext),loopback);
   assert.equal(await page.evaluate(()=>typeof crypto.getRandomValues),"function");
-  record("Chromium accessed actual LAN HTTP through production gateway (insecure context)");
+  record("Chromium accessed OAuth-protected HTTP gateway", {secureContext:loopback});
   const name=page.locator(".model-name-control input");
   const prompt=page.locator(".generation-panel textarea");
-  const submit=page.locator(".generation-panel button.primary");
+  const submit=page.locator(".generation-submit");
   await name.waitFor({timeout});
   assert.equal(await page.getByRole("radio",{name:"GLB"}).count(),0);
   assert.equal(await page.getByRole("radio",{name:"URDF"}).count(),0);
   await name.fill(unique+"-Text");
-  await prompt.fill("Needs detail");
-  let result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout});
+  await prompt.fill("Needs multi: Robot gripper with one actuated hinge, base dimension 100 mm");
+  const isText=r=>r.url().endsWith("/api/v1/job/text-create");
+  const textResponse=()=>page.waitForResponse(isText,{timeout});
+  let result=textResponse();
   await submit.click();
   await page.locator("[data-phase=checking]").waitFor({timeout});
   await page.emulateMedia({reducedMotion:"reduce"});
   assert.equal(await page.locator(".prompt-check-bot").evaluate(el=>getComputedStyle(el).animationName),"none");
   await page.emulateMedia({reducedMotion:"no-preference"});
-  const rejected=await (await result).json();
-  assert.equal(rejected.code,0);
-  assert.equal(rejected.data.passed,false);
-  assert(!rejected.data.jobId);
-  await page.locator("[data-phase=rejected]").waitFor({timeout});
-  assert.equal(await prompt.inputValue(),"Needs detail");
-  await prompt.fill("Robot gripper with one actuated hinge, base dimension 100 mm");
-  result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout});
-  await submit.click();
-  const acceptedResponse=await result; const acceptedPayload=acceptedResponse.request().postDataJSON(); const accepted=await acceptedResponse.json();
-  assert.equal(accepted.code,0,JSON.stringify(accepted));
-  assert(accepted.data.jobId);
+  let response=await result, data=await response.json();
+  assert.equal(data.code,0);assert.equal(data.data.stage,"question");assert.equal(data.data.passed,false);assert(!data.data.job);
+  const conversation=response.request().postDataJSON().conversationId;
+  const history=[...response.request().postDataJSON().messages];
+  history.push({role:"assistant",content:data.data.feedback});
+  async function nextTurn(action,expectedStage) {
+    const pending=textResponse();
+    await action();
+    const res=await pending, rq=res.request().postDataJSON(), json=await res.json();
+    assert.equal(rq.conversationId,conversation);
+    assert.deepEqual(rq.messages.slice(0,-1),history);
+    assert.equal(rq.messages.at(-1).role,"user");
+    assert.equal(json.code,0,JSON.stringify(json));assert.equal(json.data.stage,expectedStage);
+    assert.equal(json.data.passed,expectedStage==="passed");
+    if(expectedStage!=="passed")assert(!json.data.job);
+    history.push(rq.messages.at(-1));
+    if(expectedStage!=="passed")history.push({role:"assistant",content:json.data.feedback});
+    return {res,rq,json};
+  }
+  const answer=page.getByTestId("prompt-answer"), send=page.getByTestId("prompt-send");
+  let next=await nextTurn(async()=>{await page.getByText("Revolute joint",{exact:false}).first().click();await send.click();},"question");
+  assert.match(next.rq.messages.at(-1).content,/Revolute joint/);
+  next=await nextTurn(async()=>{await page.getByText("Flexible surface",{exact:false}).first().click();await page.getByText("Adjustable opening",{exact:false}).first().click();await answer.fill("Cleanroom-compatible");await send.click();},"question");
+  assert.match(next.rq.messages.at(-1).content,/Flexible surface/);assert.match(next.rq.messages.at(-1).content,/Adjustable opening/);assert.match(next.rq.messages.at(-1).content,/Cleanroom-compatible/);
+  next=await nextTurn(async()=>{await answer.fill("Flange diameter 80 mm");await send.click();},"confirm");
+  assert.match(next.json.data.feedback,/hinge/i);
+  assert(await page.getByTestId("prompt-confirm").isVisible());
+  let matches=await request("job/list",{page:1,pageSize:9,keyword:unique+"-Text"});assert.equal(matches.total,0);
+  await page.getByTestId("prompt-adjust").click();
+  next=await nextTurn(async()=>{await answer.fill("Keep the flange clear");await send.click();},"confirm");
+  assert.match(next.rq.messages.at(-1).content,/^n\n/);
+  assert.match(next.json.data.feedback,/Keep the flange clear/);
+  const canonical=next.json.data.feedback;
+  const accepted=await nextTurn(async()=>page.getByTestId("prompt-confirm").click(),"passed");
+  assert.equal(accepted.rq.messages.at(-1).content,"y");
+  assert.equal(accepted.json.data.feedback,"");assert(accepted.json.data.job?.jobId);
+  const jobId=accepted.json.data.job.jobId;
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
-  record("Actual Text Prompt Check rejected then accepted, fixed URDF job", {jobId:accepted.data.jobId});
-  const replayedText=await request("job/text-create",acceptedPayload); assert.equal(replayedText.jobId,accepted.data.jobId); const matchingText=await request("job/list",{page:1,pageSize:9,keyword:unique+"-Text"}); assert.equal(matchingText.total,1); const textJob=await waitJob(accepted.data.jobId);
+  record("Actual multi-turn Text2CAD single/multi/custom, confirm/adjust/y and fixed URDF job",{jobId,rounds:6,historyLength:accepted.rq.messages.length,canonicalLength:canonical.length});
+  const replayedText=await request("job/text-create",accepted.rq);assert.equal(replayedText.job.jobId,jobId);
+  const matchingText=await request("job/list",{page:1,pageSize:9,keyword:unique+"-Text"});assert.equal(matchingText.total,1);
+  const textJob=await waitJob(jobId);
   const textAsset=await reviewAndEdit(textJob,true);
   const image=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d");g.fillStyle="#e0e5ef";g.fillRect(0,0,64,64);g.fillStyle="#345b9a";g.fillRect(8,8,48,48);return c.toDataURL("image/png").split(",")[1]});
   const png=Buffer.from(image,"base64");
@@ -191,18 +241,18 @@ try{
   await page.locator('input[type=file]').setInputFiles({name:"synthetic-machine.png",mimeType:"image/png",buffer:png});
   await page.locator(".generation-photo").click({timeout});
   let mask=page.waitForResponse(r=>r.url().endsWith("/api/v1/image/segment"),{timeout});
-  await page.locator(".generation-controls button").last().click();
+  await page.locator(".generation-segment").click();
   const segmented=await (await mask).json();
   assert.equal(segmented.code,0,JSON.stringify(segmented));
   assert.equal(segmented.data.width,64);
   await page.locator(".generation-mask img").last().waitFor({timeout});
   await page.locator(".model-name-control input").fill(unique+"-Image");
   result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/create"),{timeout});
-  await page.locator(".generation-panel button.primary").click();
+  await page.locator(".generation-submit").click();
   const imageReceipt=await (await result).json();
   assert.equal(imageReceipt.code,0,JSON.stringify(imageReceipt));
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
-  record("Actual LAN image upload SHA + segmentation + Image2CAD job", {jobId:imageReceipt.data.jobId});
+  record("Actual OAuth browser image upload SHA + segmentation + Image2CAD job", {jobId:imageReceipt.data.jobId});
   const imageJob=await waitJob(imageReceipt.data.jobId);
   const imageAsset=await reviewAndEdit(imageJob);
   // Real Chromium video UI: native media timeline + exact PTS agreement, same-origin provider and API.
@@ -232,20 +282,33 @@ try{
   const propagation=propagationData.data;
   assert.equal(propagation.canGenerate,true);
   assert.equal(propagation.selected.length,16);
-  const batch=await request("video/masks",{videoId:session.videoId,objectId:hit.objectId,revision:hit.revision,start:0,count:4},false);
+  const batch=await request("video/masks",{videoId:session.videoId,objectId:hit.objectId,revision:hit.revision,start:0,count:4});
   assert.equal(batch.items.length,4);
-  await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},false,409);
+  await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},409);
   result=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/create"),{timeout});
-  await page.locator(".generation-panel button.primary:enabled").waitFor({timeout});
-  await page.locator(".generation-panel button.primary").click({timeout});
+  await page.locator(".generation-submit:enabled").waitFor({timeout});
+  await page.locator(".generation-submit").click({timeout});
   const videoResponse=await (await result).json();
   assert.equal(videoResponse.code,0,JSON.stringify(videoResponse));
   const videoReceipt=videoResponse.data;
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
   const videoJob=await waitJob(videoReceipt.jobId);
   await previewJob(videoJob);
-  const discarded=await request("job/decide",{jobId:videoJob.jobId,attemptNo:videoJob.attemptNo,requestId:randomUUID(),action:"discard"});
-  assert.equal(discarded.state,"discarded");
+  await page.goto(new URL("/tasks/"+videoJob.jobId+"?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
+  const discardButton=page.locator(".asset-six-modal button.stage-discard");
+  await discardButton.waitFor({timeout});
+  await discardButton.click();
+  const discardDialog=page.locator("dialog.queue-discard-modal");
+  await discardDialog.waitFor({timeout});
+  assert.equal(await discardDialog.locator("[data-modal-cancel]").evaluate(el=>el===document.activeElement),true);
+  await discardDialog.locator("[data-modal-cancel]").click();
+  assert.equal((await request("job/detail",{jobId:videoJob.jobId})).phase,"pending_review");
+  await discardButton.click();
+  const discardedEvent=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/decide"),{timeout});
+  await page.getByTestId("queue-discard-confirm").click();
+  const discardedJson=await (await discardedEvent).json();
+  assert.equal(discardedJson.code,0,JSON.stringify(discardedJson));
+  assert.equal(discardedJson.data.state,"discarded");
   record("Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",{jobId:videoJob.jobId,frames:session.frameCount});
 
   await page.goto(new URL("/editor/new?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
@@ -255,9 +318,9 @@ try{
     await page.getByRole("button",{name:"加入到場景",exact:true}).click({timeout});
     await page.locator(".stage-assembly-canvas img[data-frame-bitmap=composite]").first().waitFor({timeout});
   }
-  await page.locator(".stage-assembly-editor footer input").fill(unique+"-Assembly");
+  await page.locator(".stage-editor-footer input").fill(unique+"-Assembly");
   const sceneSave=page.waitForResponse(r=>r.url().endsWith("/api/v1/editor/save"),{timeout});
-  await page.locator(".stage-assembly-editor footer button").last().click({timeout});
+  await page.locator(".stage-editor-footer button").last().click({timeout});
   const scene=await (await sceneSave).json();
   assert.equal(scene.code,0,JSON.stringify(scene).slice(0,500));
   await page.waitForURL(/\/models\/assemblies(?:\?|$)/u,{timeout});
@@ -268,7 +331,10 @@ try{
   await page.locator(".stage-assembly-canvas img[data-frame-bitmap=composite]").first().waitFor({timeout});
   record("Mixed GLB + URDF assembly saved and reopened with actual Render",{imageAsset,textAsset});
 
-  const rejectedExecution=await request("job/text-create",{requestId:randomUUID(),name:unique+"-Retry",prompt:"Synthetic fail once:"+unique,locale:"zh-TW"});
+  const retryInput={conversationId:randomUUID(),requestId:randomUUID(),name:unique+"-Retry",messages:[{role:"user",content:"Synthetic fail once:"+unique}],locale:"zh-TW"};
+  const retryConfirm=await request("job/text-create",retryInput); assert.equal(retryConfirm.stage,"confirm");assert.equal(retryConfirm.passed,false);
+  const retryAccepted=await request("job/text-create",{...retryInput,requestId:randomUUID(),messages:[...retryInput.messages,{role:"assistant",content:retryConfirm.feedback},{role:"user",content:"y"}]});
+  assert.equal(retryAccepted.stage,"passed");const rejectedExecution=retryAccepted.job;
   let failed;
   const retryDeadline=Date.now()+180_000;
   while(Date.now()<retryDeadline){
@@ -278,9 +344,17 @@ try{
     await new Promise(r=>setTimeout(r,1500));
   }
   assert(failed?.canRetry);
-  const replayId=randomUUID();
-  const retryPayload={jobId:failed.jobId,requestId:replayId,expectedAttemptNo:failed.attemptNo};
-  const retried=await request("job/retry",retryPayload);
+  await page.goto(new URL("/tasks/"+failed.jobId+"?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
+  const retryButton=page.locator(".queue-status-modal .queue-retry-button");
+  await retryButton.waitFor({timeout});
+  const retryEvent=page.waitForResponse(r=>r.url().endsWith("/api/v1/job/retry"),{timeout});
+  await retryButton.click();
+  const retryResponse=await retryEvent;
+  const retryPayload=retryResponse.request().postDataJSON();
+  assert.equal(retryPayload.expectedAttemptNo,failed.attemptNo);
+  const retryJson=await retryResponse.json();
+  assert.equal(retryJson.code,0,JSON.stringify(retryJson));
+  const retried=retryJson.data;
   const replay=await request("job/retry",retryPayload);
   assert.equal(retried.jobId,failed.jobId);
   assert.equal(retried.attemptNo,failed.attemptNo+1);
@@ -318,9 +392,32 @@ try{
   await card.getByRole("button",{name:"檢視",exact:true}).click({timeout});
   await page.locator(".asset-six-modal img").first().waitFor({timeout});
   await page.locator(".asset-six-modal button").first().click({timeout});
-  const removed=await request("asset/delete",{assetId:entry.id,expectedRevision:entry.revision,requestId:randomUUID()});
+  await card.getByRole("button",{name:"重命名",exact:true}).click({timeout});
+  const rename=page.locator("dialog.workspace-model-action-modal");
+  await rename.waitFor({timeout});
+  assert.equal(await rename.locator(".model-name-prefix").innerText(),"SINGLE-");
+  await rename.locator("input").fill(unique+"-Imported-Renamed");
+  const renameEvent=page.waitForResponse(r=>r.url().endsWith("/api/v1/asset/rename"),{timeout});
+  await rename.getByRole("button",{name:"儲存",exact:true}).click();
+  const renameJson=await (await renameEvent).json();
+  assert.equal(renameJson.code,0,JSON.stringify(renameJson));
+  const renamedCard=page.locator(".library-result-list li").filter({has:page.getByText("SINGLE-"+unique+"-Imported-Renamed",{exact:true})});
+  await renamedCard.waitFor({timeout});
+  await renamedCard.locator(".stage-card-delete").click();
+  const deleteDialog=page.locator("dialog.workspace-model-delete-modal");
+  await deleteDialog.waitFor({timeout});
+  assert.equal(await deleteDialog.locator("[data-modal-cancel]").evaluate(el=>el===document.activeElement),true);
+  await deleteDialog.getByRole("button",{name:"取消",exact:true}).click();
+  await renamedCard.waitFor({timeout});
+  await renamedCard.locator(".stage-card-delete").click();
+  const deletion=page.waitForResponse(r=>r.url().endsWith("/api/v1/asset/delete"),{timeout});
+  await page.getByTestId("workspace-asset-delete-confirm").click();
+  const deleteJson=await (await deletion).json();
+  assert.equal(deleteJson.code,0,JSON.stringify(deleteJson));
+  const removed=deleteJson.data;
   assert.equal(removed.deleted,true);
-  const invisible=await request("asset/list",{scope:"single",keyword:unique+"-Imported",page:1,pageSize:9});
+  await renamedCard.waitFor({state:"detached",timeout});
+  const invisible=await request("asset/list",{scope:"single",keyword:unique+"-Imported-Renamed",page:1,pageSize:9});
   assert.equal(invisible.total,0);
   const deletedPreview=await fetch(new URL("/api/v1/asset/preview",base),{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({assetId:entry.id,expectedRevision:removed.revision,view:"front"})});
   assert(!deletedPreview.headers.get("content-type")?.startsWith("image/png"),"Soft-deleted asset leaked a preview");
@@ -328,12 +425,14 @@ try{
   assert(Array.isArray(library.items)&&Array.isArray(library.categories)&&Array.isArray(library.vendors)&&Array.isArray(library.vendorFacets));
   const deniedLibrary=await fetch(new URL("/api/v1/asset/list",base),{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({scope:"library",page:1,pageSize:9,includeUnlisted:true})});
   assert(deniedLibrary.status===403||(await deniedLibrary.json()).code===403,"Normal fixture member could list unpublished library assets");
-  record("Real browser GLB import + seven previews, soft delete, library facets and member permission boundary");
+  record("Real browser GLB import + seven previews, rename, cancel and confirm soft delete, library facets and member permission boundary");
 
   assert.deepEqual([...origins],[base.origin],"Browser bypassed same-origin gateway");
   assert(calls.every(x=>x.method==="POST"));
-  assert(calls.filter(x=>x.path.endsWith("/job/text-create")).every(x=>x.auth&&x.expected===team));
-  assert(calls.filter(x=>x.path.endsWith("/image/segment")).every(x=>!x.auth));
+  assert(calls.filter(x=>x.path.endsWith("/job/text-create")).every(x=>!x.auth&&x.expected===team));
+  assert(calls.filter(x=>/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.auth&&x.browserKey));
+  assert(calls.every(x=>!x.internalKey&&!x.auth));
+  assert(calls.filter(x=>!/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.browserKey));
   for(const expected of ["/job/text-create","/image/segment","/job/create","/job/preview","/job/decide","/editor/open","/editor/frame","/editor/save"]){
     assert(calls.some(x=>x.path.endsWith(expected)), "missing browser path "+expected);
   }

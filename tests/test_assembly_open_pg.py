@@ -30,7 +30,7 @@ pytest_plugins = ("test_postgresql_expand",)
 def test_open_canonical_scoped_and_retains_unlisted_and_deleted_sources(db_urls, monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_DEMO", "1")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
-    monkeypatch.setenv("WORKER_TOKEN", "isolated-worker-token")
+    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     from workshop_api.main import create_app
 
     dsn, url, workspace = prepare(db_urls)

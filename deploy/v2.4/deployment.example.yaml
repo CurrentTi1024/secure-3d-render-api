@@ -1,4 +1,6 @@
 # Example only: fill corporate image digest, verified official adapter and secrets.
+# Vault sync must provision Secret workshop-internal-auth with the shared internal API key.
+# Do not commit real secret values to this manifest.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,6 +29,10 @@ spec:
       - name: api
         image: registry.invalid/workshop/api:replace-before-release
         env:
+        - {name: WORKSHOP_ENV, value: "production"}
+        - name: WORKSHOP_INTERNAL_API_KEY
+          valueFrom:
+            secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "4"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "2"}
         envFrom:
@@ -60,6 +66,10 @@ spec:
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","image_video"]
         env:
+        - {name: WORKSHOP_ENV, value: "production"}
+        - name: WORKSHOP_INTERNAL_API_KEY
+          valueFrom:
+            secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:
@@ -79,6 +89,10 @@ spec:
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","text"]
         env:
+        - {name: WORKSHOP_ENV, value: "production"}
+        - name: WORKSHOP_INTERNAL_API_KEY
+          valueFrom:
+            secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:

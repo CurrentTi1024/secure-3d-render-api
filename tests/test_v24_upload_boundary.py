@@ -24,7 +24,7 @@ class DB:
 
 class Identity:
     async def resolve(self, _request):
-        return SimpleNamespace(nt="tester", can_read=True, can_edit=True)
+        return SimpleNamespace(nt="tester", workspace_id="test-workspace", can_read=True, can_edit=True)
 
 
 PATHS = list(boundary.FIELDS)

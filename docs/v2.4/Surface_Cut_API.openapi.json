@@ -170,7 +170,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Caller without current canEdit (frozen or implicit foreign admin) receives enabled:false."
       }
     },
     "/api/v1/editor/surface-cut-preview": {

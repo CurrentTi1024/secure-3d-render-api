@@ -704,7 +704,10 @@ def test_historical_phase_one_populated_forward_preserves_every_row(dsn):
         for table in V23_SCHEMA_TABLES - {"job_runtime_config"}:
             assert conn.execute(
                 sql.SQL("SELECT count(*) FROM workshop.{}").format(sql.Identifier(table))
-            ).fetchone() == (0,)  # No invented mapping or automatic payload copies.
+            ).fetchone() == (1 if table == "common_configs" else 0,)  # Only the policy seed.
+        assert conn.execute("""SELECT config_group,config_key,value_json FROM workshop.common_configs""").fetchone() == (
+            "workshop_policy", "read_only", {"readOnly": False}
+        )
     # A pristine new schema may be rolled back, but historical data remains.
     alembic(dsn, "downgrade", PHASE1_REVISION)
     with psycopg.connect(dsn) as conn:

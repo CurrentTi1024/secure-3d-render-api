@@ -1,7 +1,6 @@
 """Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
 
 import asyncio
-import re
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 from uuid import UUID
@@ -10,6 +9,7 @@ import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import text
 
+from workshop_api.access_policy import global_read_only
 from workshop_api.roster_sync import audit_official_admin_observation
 
 
@@ -17,8 +17,10 @@ from workshop_api.roster_sync import audit_official_admin_observation
 class OfficialClaims:
     nt: str
     is_admin: bool
-    team_ids: tuple[str, ...]
+    # Deprecated adapter arguments; ignored for authorization. The PG roster owns membership.
+    team_ids: tuple[str, ...] = ()
     default_team_id: str | None = None
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,9 @@ class Principal:
     workspaces: tuple[dict, ...]
     explicit_workspace: bool = False
     admin_grant_id: UUID | None = None
+    actor_name: str | None = None
+    read_only: bool = False
+    global_read_only: bool = False
 
     @property
     def owns_active_team(self) -> bool:
@@ -41,7 +46,17 @@ class Principal:
     @property
     def may_delegate_workspace(self) -> bool:
         return (
-            self.is_admin is True and self.explicit_workspace and self.workspace_id is not None
+            self.is_admin is True
+            and self.explicit_workspace
+            and self.workspace_id is not None
+        )
+
+    @property
+    def may_read_delegated_workspace(self) -> bool:
+        return (
+            self.is_admin is True
+            and (self.explicit_workspace or not self.owns_active_team)
+            and self.workspace_id is not None
         )
 
     @property
@@ -61,7 +76,7 @@ def require_workspace(p: Principal, *, write: bool = False):
     return p.workspace_id
 
 
-def require_admin(p: Principal):
+def require_admin(p: Principal, *, write=False):
     if p.is_admin is not True:
         raise HTTPException(403, "Administrator access is required.")
     return p
@@ -189,21 +204,18 @@ class OfficialIdentityAdapter:
             or not 1 <= len(claims.nt) <= 128
             or claims.nt != claims.nt.strip()
             or any(not c.isprintable() for c in claims.nt)
-            or not isinstance(claims.team_ids, tuple)
-            or len(claims.team_ids) > 1000
-            or not all(
-                isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", x)
-                for x in claims.team_ids
-            )
-            or len(set(claims.team_ids)) != len(claims.team_ids)
-            or (
-                claims.default_team_id is not None
-                and claims.default_team_id not in claims.team_ids
-            )
         ):
             raise HTTPException(401, "Verified identity is required.")
 
+        # Name is presentation-only, never a principal or authorization key.
+        actor_name = claims.name if isinstance(claims.name, str) else None
+        if actor_name is not None:
+            actor_name = actor_name.strip()
+            if not 1 <= len(actor_name) <= 256 or not actor_name.isprintable():
+                actor_name = None
+
         async with self.db.transaction() as session:
+            site_frozen = await global_read_only(session)
             effective_admin, admin_grant_id = await audit_official_admin_observation(
                 session, claims.nt, claims.is_admin, observed_at=observed_at
             )
@@ -211,16 +223,14 @@ class OfficialIdentityAdapter:
                 (
                     await session.execute(
                         text("""
-                SELECT id, official_team_id, team_name,
-                       (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))) AS owns
+                SELECT id, official_team_id, team_name, read_only,
+                       (:nt = ANY(member_nt)) AS owns
                 FROM workshop.team_workspaces
-                WHERE is_active AND (:admin OR
-                   (:nt = ANY(member_nt) AND official_team_id = ANY(CAST(:teams AS text[]))))
-                ORDER BY team_name, id
+                WHERE is_active AND (:admin OR :nt = ANY(member_nt))
+                ORDER BY official_team_id COLLATE "C", id
             """),
                         {
                             "nt": claims.nt,
-                            "teams": list(claims.team_ids),
                             "admin": effective_admin,
                         },
                     )
@@ -231,15 +241,12 @@ class OfficialIdentityAdapter:
         own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
         if selected is not None:
             row = next((r for r in rows if r["id"] == selected), None)
-            if row is None:
+            if row is None and (rows or request.scope.get("path") != "/api/v1/access/context"):
                 raise HTTPException(403, "Workspace selection is not permitted.")
         else:
             owned = [r for r in rows if r["owns"]]
-            row = next(
-                (r for r in owned if r["official_team_id"] == claims.default_team_id), None
-            )
-            if row is None and len(owned) == 1:
-                row = owned[0]
+            # Only server-authorized rows are eligible; prefer personal membership.
+            row = owned[0] if owned else (rows[0] if rows else None)
             if expected_workspace is not None and (
                 row is None or row["id"] != expected_workspace
             ):
@@ -248,10 +255,11 @@ class OfficialIdentityAdapter:
             {
                 "id": str(r["id"]),
                 "teamName": r["team_name"],
+                "readOnly": bool(not effective_admin and (site_frozen or r["read_only"])),
                 "role": {
                     "canRead": True,
-                    "canEdit": bool(r["owns"] or effective_admin),
-                    "canSubmitRegistration": bool(r["owns"]),
+                    "canEdit": bool(effective_admin or (r["owns"] and not (site_frozen or r["read_only"]))),
+                    "canSubmitRegistration": bool(r["owns"] and (effective_admin or not (site_frozen or r["read_only"]))),
                 },
             }
             for r in rows
@@ -262,11 +270,15 @@ class OfficialIdentityAdapter:
             row["id"] if row else None,
             row["official_team_id"] if row else None,
             row is not None,
-            bool(row["owns"] or (effective_admin and selected is not None)) if row else False,
+            bool((row["owns"] or (effective_admin and selected is not None))
+                 and (effective_admin or not (site_frozen or row["read_only"]))) if row else False,
             own,
             options,
             selected is not None,
             admin_grant_id,
+            actor_name,
+            bool(not effective_admin and (site_frozen or (row and row["read_only"]))),
+            bool(not effective_admin and site_frozen),
         )
 
 
@@ -283,9 +295,11 @@ async def has_current_admin_observation(
     return await session.scalar(text(sql + (" FOR SHARE" if lock else "")), params) is not None
 
 
-async def recheck_admin(session, p: Principal):
+async def recheck_admin(session, p: Principal, *, write=False):
     """Check the same actual grant after authorization, before resource locks."""
-    require_admin(p)
+    require_admin(p, write=write)
+    if write:
+        await global_read_only(session, lock=True)  # Preserve policy-first lock order.
     if p.admin_grant_id is None or not await has_current_admin_observation(
         session, p.nt, lock=True, grant_id=p.admin_grant_id
     ):
@@ -296,19 +310,24 @@ async def recheck_admin(session, p: Principal):
 async def recheck_workspace(session, p: Principal, *, write=True):
     """Recheck live roster and delegated authority inside the operation transaction."""
     workspace = require_workspace(p, write=write)
-    # Acquire role lock before roster if delegation might be needed. Own-team
-    # membership remains independent even if a former admin grant was revoked.
-    delegated = (
-        p.may_delegate_workspace
-        and p.admin_grant_id is not None
+    site_frozen = await global_read_only(session, lock=True) if write else False
+    # Verified Admin bypasses freeze only with the same active grant. Keep
+    # policy -> role -> roster lock order, including for an Admin's own team.
+    admin_current = (
+        p.is_admin is True and p.admin_grant_id is not None
         and await has_current_admin_observation(
             session, p.nt, lock=True, grant_id=p.admin_grant_id
         )
     )
+    delegated = admin_current and (
+        p.may_delegate_workspace if write else p.may_read_delegated_workspace
+    )
+    if write and site_frozen and not admin_current:
+        raise HTTPException(403, "The workshop is read-only.")
     current = (
         (
             await session.execute(
-                text("""SELECT member_nt FROM workshop.team_workspaces
+                text("""SELECT member_nt,read_only FROM workshop.team_workspaces
                     WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE"""),
                 {"workspace": workspace, "team": p.team_id},
             )
@@ -318,6 +337,8 @@ async def recheck_workspace(session, p: Principal, *, write=True):
     )
     if current is None:
         raise HTTPException(403, "Workspace membership has changed.")
+    if write and current["read_only"] and not admin_current:
+        raise HTTPException(403, "This workspace is read-only.")
     if p.owns_active_team and p.nt in current["member_nt"]:
         return workspace
     if delegated:
@@ -341,7 +362,7 @@ async def fresh_identity(
         raise HTTPException(403, "Workspace authorization has changed.")
     if admin:
         require_admin(current)
-    if (admin or (previous.may_delegate_workspace and not previous.owns_active_team)) and (
+    if (admin or (previous.may_read_delegated_workspace and not previous.owns_active_team)) and (
         current.admin_grant_id is None or current.admin_grant_id != previous.admin_grant_id
     ):
         raise HTTPException(403, "Administrator authorization has changed.")

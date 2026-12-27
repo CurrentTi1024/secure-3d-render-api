@@ -48,6 +48,7 @@ class RosterDB:
                 team_name="A",
                 member_nt=["alice", "dual"],
                 is_active=True,
+                read_only=False,
             ),
             dict(
                 id=self.b,
@@ -55,6 +56,7 @@ class RosterDB:
                 team_name="B",
                 member_nt=["bob"],
                 is_active=True,
+                read_only=False,
             ),
             dict(
                 id=self.disabled,
@@ -62,6 +64,7 @@ class RosterDB:
                 team_name="D",
                 member_nt=["off"],
                 is_active=False,
+                read_only=False,
             ),
         ]
         self.active_admins = set()
@@ -69,10 +72,10 @@ class RosterDB:
         self.tick = datetime.now(timezone.utc)
         self.locked = []
         self.claims = {
-            "alice": OfficialClaims("alice", False, ("A",), "A"),
-            "admin": OfficialClaims("operator", True, ()),
+            "alice": OfficialClaims("alice", False, name="Alice"),
+            "admin": OfficialClaims("operator", True, name="Operator"),
             "dual": OfficialClaims("dual", True, ("A",), "A"),
-            "judge": OfficialClaims("judge", False, ()),
+            "judge": OfficialClaims("judge", False),
             "stale": OfficialClaims("stale", False, ("B",), "B"),
         }
 
@@ -88,12 +91,14 @@ class RosterDB:
         if "SELECT clock_timestamp()" in sql:
             self.tick += timedelta(microseconds=1)
             return self.tick
+        if "FROM workshop.common_configs" in sql:
+            return False
         assert "workspace_role_grants" in sql, sql
         if "INSERT INTO" in sql:
             ident = uuid4()
             self.active_admins.add(values["nt"])
             self.observations[values["nt"]] = dict(
-                id=ident, revoked_at=None, observed_at=values["observed"]
+                id=ident, granted_at=self.tick, revoked_at=None, observed_at=values["observed"]
             )
             return ident
         if "FOR SHARE" in sql:
@@ -107,13 +112,13 @@ class RosterDB:
         sql = str(stmt)
         if "pg_advisory_xact_lock" in sql:
             return Result([])
-        if "SELECT id,revoked_at,observed_at" in sql:
+        if "SELECT id,granted_at,revoked_at,observed_at" in sql:
             row = self.observations.get(values["nt"])
             return Result([row] if row else [])
         if "INSERT INTO workshop.workspace_role_grants" in sql:
             assert "deny-observation" in sql
             self.observations[values["nt"]] = dict(
-                id=uuid4(), revoked_at=values["observed"], observed_at=values["observed"]
+                id=uuid4(), granted_at=self.tick, revoked_at=self.tick, observed_at=values["observed"]
             )
             return Result([])
         if "UPDATE workshop.workspace_role_grants" in sql:
@@ -122,17 +127,14 @@ class RosterDB:
             )
             row["observed_at"] = values["observed"]
             if "revoked_at=clock_timestamp()" in sql:
-                row["revoked_at"] = values["observed"]
+                row["revoked_at"] = self.tick
                 self.active_admins.discard(nt)
             return Result([])
         if "FROM workshop.team_workspaces" in sql:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = (
-                        values["nt"] in team["member_nt"]
-                        and team["official_team_id"] in values["teams"]
-                    )
+                    owns = values["nt"] in team["member_nt"]
                     if team["is_active"] and (owns or values["admin"]):
                         result.append({**team, "owns": owns})
                 return Result(result)
@@ -174,10 +176,13 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
                 return await client.post("/api/v1/access/context", json={}, headers=headers)
 
             unset = (await context("admin")).json()["data"]
-            assert unset["activeWorkspaceId"] is None
+            assert unset["activeWorkspaceId"] == str(db.a)
             assert unset["actorNt"] == "operator" and unset["libraryAdmin"]
+            assert unset["actorName"] == "Operator"
+            alice = (await context("alice")).json()["data"]
+            assert alice["actorName"] == "Alice" and alice["activeWorkspaceId"] == str(db.a)
             assert unset["permissions"] == dict(
-                canRead=False, canEdit=False, canSubmitRegistration=False
+                canRead=True, canEdit=False, canSubmitRegistration=False
             )
             assert all(
                 x["role"] == dict(canRead=True, canEdit=True, canSubmitRegistration=False)
@@ -201,8 +206,8 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             assert (await context("alice", db.b)).status_code == 403
             assert (await context("admin", db.disabled)).status_code == 403
             assert (await context("admin", uuid4())).status_code == 403
-            assert (await context("judge", db.a)).status_code == 403
-            assert (await context("stale", db.b)).status_code == 403
+            assert (await context("judge", db.a)).json()["data"]["activeWorkspaceId"] is None
+            assert (await context("stale", db.b)).json()["data"]["activeWorkspaceId"] is None
             assert db.active_admins == {"operator", "dual"}
             # Duplicate observation must not create a duplicate grant. Request
             # spoofing cannot substitute an admin role or choose multiple teams.
@@ -320,8 +325,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
 def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
     async def scenario():
         db = RosterDB()
-        db.teams[1]["member_nt"].append("alice")
-        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "A")
+        db.claims["alice"] = OfficialClaims("alice", False, ("B",), "B")
         adapter = OfficialIdentityAdapter(db, db.verify)
 
         def guarded(value, extra=None, target=None, token="alice"):
@@ -347,7 +351,14 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
             with pytest.raises(HTTPException) as exc:
                 await adapter.resolve(invalid_req)
             assert exc.value.status_code == code
-        db.claims["alice"] = OfficialClaims("alice", False, ("A", "B"), "B")
+        db.teams[1]["member_nt"].append("alice")
+        # Both teams are authoritative; default is first by official ID, not token claims.
+        multi = await adapter.resolve(request("alice"))
+        assert multi.workspace_id == db.a and len(multi.workspaces) == 2
+        assert multi.can_edit
+        assert (await adapter.resolve(request("alice", db.b))).workspace_id == db.b
+        assert (await adapter.resolve_fresh(req)).workspace_id == db.a
+        db.teams[0]["member_nt"].remove("alice")
         with pytest.raises(HTTPException) as exc:
             await adapter.resolve_fresh(req)
         assert exc.value.status_code == 409
@@ -361,7 +372,9 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
 @pytest.mark.parametrize(("states", "expected_calls", "success"), [
     (["40001"], 2, True),
     (["40001", "40001"], 3, True),
-    (["40001", "40001", "40001"], 3, False),
+    (["40001"] * 3, 4, True),
+    (["40001"] * 5, 6, True),
+    (["40001"] * 6, 6, False),
     (["40P01"], 1, False),   # deadlock is not a snapshot retry
     (["55P03"], 1, False),   # lock timeout is not a snapshot retry
     (["08006"], 1, False),   # lost connection is not a snapshot retry

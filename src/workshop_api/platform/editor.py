@@ -12,13 +12,13 @@ from time import monotonic
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from anyio import CapacityLimiter, WouldBlock, to_thread
+from anyio import CapacityLimiter, WouldBlock, move_on_after, to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import Field, StrictBool, StrictFloat, StrictInt
 from sqlalchemy import text
 
 from workshop_api.preview_views import PREVIEW_VIEWS
-from workshop_api.render_client_v1 import RenderPickMiss, render_deadline
+from workshop_api.render_client_v1 import RenderPickMiss, render_deadline, render_foreground
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import (
     InvalidRobotUpload,
@@ -322,6 +322,7 @@ def create_editor_router(
     # Bound source downloads/metadata/render calls together, not just the final
     # private HTTP call. Dependencies hold the slot for the entire route.
     render_io_slots = CapacityLimiter(2)
+    foreground_waiters = CapacityLimiter(2)
     strict_wire = (
         bool(getattr(renderer, "strict", False)) if strict_render is None else strict_render
     )
@@ -337,27 +338,41 @@ def create_editor_router(
 
     async def acquire_render_io(request: Request, _principal: Principal = Depends(reader)):
         # Save/import use a bounded longer budget than interactive frame/open.
-        deadline = monotonic() + (
-            save_budget
-            if request.url.path.endswith(("/save", "/import", "/upload"))
-            else frame_budget
-        )
+        foreground = request.url.path.endswith(("/save", "/import", "/upload"))
+        deadline = monotonic() + (save_budget if foreground else frame_budget)
         token = render_deadline.set(deadline)
+        priority_token = render_foreground.set(foreground)
         acquired = False
         try:
             try:
                 render_io_slots.acquire_nowait()
+                acquired = True
             except WouldBlock:
-                raise HTTPException(
-                    503,
-                    "Rendering service busy. Try again later.",
-                    headers={"Retry-After": "1"},
-                )
-            acquired = True
+                if foreground:
+                    # Bound both queued request bodies and wall time. No DB
+                    # transaction, source loading, or object writes have started.
+                    try:
+                        foreground_waiters.acquire_nowait()
+                    except WouldBlock:
+                        pass
+                    else:
+                        try:
+                            with move_on_after(2):
+                                await render_io_slots.acquire()
+                                acquired = True
+                        finally:
+                            foreground_waiters.release()
+                if not acquired:
+                    raise HTTPException(
+                        503,
+                        "Rendering service busy. Try again later.",
+                        headers={"Retry-After": "1"},
+                    )
             yield
         finally:
             if acquired:
                 render_io_slots.release()
+            render_foreground.reset(priority_token)
             render_deadline.reset(token)
 
     async def load_verified(*args, **kwargs):
@@ -382,11 +397,11 @@ def create_editor_router(
         _check_render_deadline()
         return result
 
-    async def validate_upload(data, cache_scope=None):
+    async def validate_upload(data, cache_scope=None, *, catalog_quality=False):
         if validator is None:
             failure(503, "Rendering service is not configured.")
         try:
-            return await validator.validate(data, cache_scope=cache_scope)
+            return await validator.validate(data, cache_scope=cache_scope, catalog_quality=catalog_quality)
         except InvalidRobotUpload as e:
             failure(422, str(e))
 
@@ -402,7 +417,7 @@ def create_editor_router(
         referenceUrl: str | None = Form(default=None, max_length=2048),
         p: Principal = Depends(reader),
     ):
-        require_admin(p)
+        require_admin(p, write=True)
         name = normalized_name(name, limit=256)
         ref = _reference(referenceUrl)
         data = await _read_upload(file, mediaSha256)
@@ -436,7 +451,7 @@ def create_editor_router(
 
         try:
             await guard()
-            v = await validate_upload(data)
+            v = await validate_upload(data, catalog_quality=True)
             validated_meta = _meta(v)
             if v.file_format != fmt:
                 failure(422, "The model format has changed.")
@@ -459,7 +474,7 @@ def create_editor_router(
                     desc.update(display_stats(validated_meta))
             p = await fresh_identity(identity, request, p, admin=True)
             async with db.transaction() as s:
-                await recheck_admin(s, p)
+                await recheck_admin(s, p, write=True)
                 await assert_creation(s, claim)
                 await _stock_options(s, vendorId, categoryId)
                 await s.execute(
@@ -610,9 +625,9 @@ def create_editor_router(
             await retire_on_failure(db, claim)
             raise
 
-    async def read_scene_row(p, ident):
+    async def read_scene_row(p, ident, *, write=False):
         async with db.transaction() as s:
-            await recheck_workspace(s, p, write=False)
+            await recheck_workspace(s, p, write=write)
             return await asset_row(s, p, ident, "workspace")
 
     async def source_meta(row, library, raw, workspace):
@@ -853,7 +868,7 @@ def create_editor_router(
     async def editor_open(body: AssetAddress, request: Request, p: Principal = Depends(reader)):
         if body.source != "workspace":
             failure(403, "Select a library model from the catalog.")
-        row = await read_scene_row(p, body.assetId)
+        row = await read_scene_row(p, body.assetId, write=True)
         meta = _metadata(row, detail=True)
         if row["format"] == "assembly_json":
             raw = await load_verified(
@@ -935,8 +950,8 @@ def create_editor_router(
                 ]
             )
             sources = [meta]
-        p = await fresh_identity(identity, request, p)
-        latest = await read_scene_row(p, body.assetId)
+        p = await fresh_identity(identity, request, p, write=True)
+        latest = await read_scene_row(p, body.assetId, write=True)
         if latest["revision"] != row["revision"]:
             failure(409, "The model has changed.")
         return success(
@@ -997,7 +1012,8 @@ def create_editor_router(
 
     @router.post("/editor/frame", dependencies=[Depends(acquire_render_io)])
     async def editor_frame(body: Frame, request: Request, p: Principal = Depends(reader)):
-        require_workspace(p)
+        async with db.transaction() as s:
+            await recheck_workspace(s, p)
         _check_frame_input(body)
         if body.draftId:
             row = await read_scene_row(p, body.draftId)
@@ -1083,13 +1099,13 @@ def create_editor_router(
                     "The exact selection or measurement exceeds geometry capacity. Isolate a smaller subset or optimize the model.",
                 )
             raise
-        p = await fresh_identity(identity, request, p)
+        p = await fresh_identity(identity, request, p, write=True)
         if body.draftId:
             latest = await read_scene_row(p, body.draftId)
             if latest["revision"] != body.draftRevision:
                 failure(409, "The draft has changed.")
         async with db.transaction() as s:
-            await recheck_workspace(s, p, write=False)
+            await recheck_workspace(s, p)
             await check_scene_access(s, p, body.scene, snapshots)
         if len(body.points) == 1:
             hit = result.get("selected")
@@ -1136,20 +1152,24 @@ def create_editor_router(
         validate_render_data(preview_action, result, interaction_proxy=True, strict=strict_wire)
         return result
 
+    exact_export_limits = {
+        "Scene triangle budget exceeded",
+        "Triangle budget exceeded",
+        "Scene texture pixel budget exceeded",
+        "Scene vertex or visual budget exceeded",
+        "GLB texture budget exceeded",
+        "Derived GLB exceeds 32 MiB limit",
+    }
+
+    def exact_capacity(exc):
+        return exc.status_code == 422 and isinstance(exc.detail, str) and exc.detail in exact_export_limits
+
     async def optional_derived(files, opts):
         """Only an optional private acceleration artifact, not assembly authority."""
         try:
             return await render("export", files, **opts)
         except HTTPException as exc:
-            if exc.status_code == 413 or (
-                exc.status_code == 422
-                and exc.detail
-                in {
-                    "Scene triangle budget exceeded",
-                    "Triangle budget exceeded",
-                    "Derived GLB exceeds 32 MiB limit",
-                }
-            ):
+            if exc.status_code == 413 or exact_capacity(exc):
                 # Preview verified the same inputs; capacity is explicit. Retain
                 # originals/pins, never substitute a low-poly artifact for geometry.
                 return None
@@ -1186,9 +1206,20 @@ def create_editor_router(
                     meta.update(display_stats(original))
                 dense = meta["originalTriangles"] > 1_000_000
                 if n.dimensionsMm and not dense:
-                    raw = await render(
-                        "resize", {"asset": raw}, dimensions=list(n.dimensionsMm)
-                    )
+                    try:
+                        resized = await render(
+                            "resize", {"asset": raw}, dimensions=list(n.dimensionsMm)
+                        )
+                    except HTTPException as exc:
+                        # A verified model can exceed exact export budgets even
+                        # below 1M faces (textures, vertices, derived file bytes).
+                        # Keep source bytes and use the same authoritative logical
+                        # scaling as dense files, only for explicit budget errors.
+                        if not exact_capacity(exc):
+                            raise
+                        dense = True
+                if n.dimensionsMm and not dense:
+                    raw = resized
                     scale = [1, 1, 1]
                     node = {
                         "id": "asset",

@@ -2,6 +2,7 @@
 
 import json
 import math
+import random
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import BoundedSemaphore
@@ -12,6 +13,7 @@ import httpx
 from anyio import from_thread
 from fastapi import HTTPException
 
+from .internal_auth import validate_key
 from .render_request import verified_render_parts
 from .render_response import (
     BINARY_ACTIONS,
@@ -38,6 +40,10 @@ _JSON_LIMIT = {
 _CANONICAL_FRAME_LIMIT = 12 * _MIB  # Bounded PNG plus selection layers and metadata.
 _ERROR_LIMIT = 16 * 1024
 render_deadline: ContextVar[float | None] = ContextVar("render_deadline", default=None)
+# Only foreground editor operations opt into bounded private admission retries.
+# The public mutation itself is never retried; these private calls are pure compute.
+render_foreground: ContextVar[bool] = ContextVar("render_foreground", default=False)
+_BUSY_DELAYS = (1.0, 1.5, 2.0)
 
 
 def _body_target(response, limit):
@@ -119,6 +125,31 @@ def _precompute_integrity_rejection(response):
     )
 
 
+def _precompute_busy_rejection(response):
+    """Recognize only the Render worker's explicit pre-compute capacity rejection."""
+    if (
+        response.status_code != 503
+        or response.headers.get_list("retry-after") != ["1"]
+        or response.headers.get_list("x-render-reject-reason")
+        or media_type(response) != "application/json"
+    ):
+        return False
+    try:
+        body = json.loads(
+            _bounded_body(response, _ERROR_LIMIT), object_pairs_hook=_unique_json_object
+        )
+    except (HTTPException, httpx.HTTPError, ValueError, RecursionError):
+        return False
+    return (
+        isinstance(body, dict)
+        and set(body) == {"code", "message", "data"}
+        and type(body["code"]) is int
+        and body["code"] == 503
+        and body["message"] == "Render worker busy"
+        and body["data"] is None
+    )
+
+
 def _check_retry_cancelled():
     # Production V2.3 uses AnyIO worker threads. Cooperatively stop before
     # a new native request if the caller's active cancel scope was cancelled.
@@ -173,6 +204,9 @@ def error_payload(code, message):
         if message in {
             "Scene triangle budget exceeded",
             "Triangle budget exceeded",
+            "Scene texture pixel budget exceeded",
+            "Scene vertex or visual budget exceeded",
+            "GLB texture budget exceeded",
             "Original scene exceeds display capacity; isolate a subset",
             "Protected model minimum exceeds display capacity; isolate a subset",
             "Topology-preserving display reduction could not reach its safe budget",
@@ -206,10 +240,9 @@ class PostRenderClient:
             or url.fragment
             or url.username
             or url.password
-            or not token.isascii()
-            or len(token) < 24
         ):
-            raise ValueError("Invalid Render origin or worker token.")
+            raise ValueError("Invalid Render origin or API key.")
+        validate_key(token, name="WORKSHOP_INTERNAL_API_KEY")
         self._client = client
         self._origin = str(url).rstrip("/")
         self._canonical = canonical
@@ -218,7 +251,7 @@ class PostRenderClient:
         self._slots = BoundedSemaphore(io_slots)
         if hard_deadline and not _retry_deadline(client.timeout, 0):
             raise ValueError("Render requires finite read and write deadlines.")
-        self._headers = {"Authorization": "Bearer " + token, "Accept-Encoding": "identity"}
+        self._headers = {"X-API-Key": token, "Accept-Encoding": "identity"}
 
     def surface_cut(self, action, raw, **options):
         """No retry; reuse the same hard deadline and shared private IO admission."""
@@ -298,7 +331,8 @@ class PostRenderClient:
             else:
                 raise invalid_render()
         elif response.status_code == 503:
-            if (response.headers.get_list("x-render-reject-reason") != ["asset-integrity"]
+            if ((response.headers.get_list("x-render-reject-reason") != ["asset-integrity"]
+                    and not render_foreground.get())
                     or response.headers.get_list("retry-after") != ["1"]
                     or kind != "application/json"):
                 return httpx.Response(503, headers=response.headers, content=b"")
@@ -331,22 +365,41 @@ class PostRenderClient:
             with anyio.fail_after(remaining):
                 async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                              timeout=_residual_timeout(self._client.timeout, remaining)) as native:
-                    async with native.stream(method, url, headers=self._headers, **request_body) as response:
-                        try:
-                            first = await self._read_async(response, action)
-                        except HTTPException:
-                            if response.status_code != 503:
-                                raise
-                            raise unavailable(response) from None
-                    if eligible and _precompute_integrity_rejection(first):
-                        if deadline - monotonic() > _INTEGRITY_DELAY + _MIN_RETRY_BUDGET:
-                            await anyio.sleep(_INTEGRITY_DELAY)
-                            residual = deadline - monotonic()
-                            if residual > _MIN_RETRY_BUDGET:
-                                async with native.stream(method, url, headers=self._headers, **request_body,
-                                                         timeout=_residual_timeout(self._client.timeout, residual)) as response:
-                                    return await self._read_async(response, action)
-                    return first
+                    integrity_used = False
+                    busy_index = 0
+                    foreground = (
+                        self._canonical and render_foreground.get()
+                        and action in _INTEGRITY_RETRY_ACTIONS
+                    )
+                    while True:
+                        residual = deadline - monotonic()
+                        if residual <= 0:
+                            raise unavailable()
+                        async with native.stream(
+                            method, url, headers=self._headers, **request_body,
+                            timeout=_residual_timeout(self._client.timeout, residual),
+                        ) as response:
+                            try:
+                                current = await self._read_async(response, action)
+                            except HTTPException:
+                                if response.status_code != 503:
+                                    raise
+                                raise unavailable(response) from None
+                        if eligible and not integrity_used and not busy_index and _precompute_integrity_rejection(current):
+                            delay = _INTEGRITY_DELAY
+                            integrity_used = True
+                        elif foreground and not integrity_used and busy_index < len(_BUSY_DELAYS) and _precompute_busy_rejection(current):
+                            delay = _BUSY_DELAYS[busy_index] + random.uniform(0.0, 0.25)
+                            busy_index += 1
+                        else:
+                            return current
+                        if deadline - monotonic() <= delay + _MIN_RETRY_BUDGET:
+                            return current
+                        # Only repeat an explicit pre-compute refusal, not a timeout,
+                        # transport error, arbitrary 503, or any post-compute outcome.
+                        await anyio.sleep(delay)
+                        if deadline - monotonic() <= _MIN_RETRY_BUDGET:
+                            return current
         except TimeoutError:
             raise unavailable() from None
 

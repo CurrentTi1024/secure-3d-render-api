@@ -17,10 +17,12 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
+from .access_policy import global_read_only
 from .generated_delivery import _glb, _urdf_package
 from .generation_input import digest, strict_json
 from .generation_service import MIME, jsonstr, row, run
 from .generation_worker import InvalidDelivery
+from .internal_auth import configured_key, validate_key
 from .protected_png import validate_provider_preview
 
 TERMINAL = {"succeeded", "failed"}
@@ -57,6 +59,7 @@ class Image2CADProvider:
         self,
         origin,
         *,
+        api_key=None,
         durable_exact_replay=False,
         replay_seconds=600,
         allow_loopback=False,
@@ -82,6 +85,8 @@ class Image2CADProvider:
             or (allow_compose_fixture and p.hostname == expected_host and p.port == 8080)
         ):
             raise ValueError("HTTP is restricted to isolated local providers.")
+        self.api_key = (configured_key("WORKSHOP_INTERNAL_API_KEY")
+                        if api_key is None else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY"))
         self.origin = origin.rstrip("/")
         self.durable_exact_replay = bool(durable_exact_replay)
         self.replay_seconds = min(max(int(replay_seconds), 1), 600)
@@ -114,8 +119,11 @@ class Image2CADProvider:
                     "X-Expected-Workspace-Id",
                     "X-Workshop",
                     "Proxy-Authorization",
+                    "X-API-Key",
+                    "X-Provider-Source",
                 ):
                     request.headers.pop(header, None)
+                request.headers["X-API-Key"] = self.api_key
                 response = await self.client.send(
                     request, stream=True, auth=None, follow_redirects=False
                 )
@@ -221,6 +229,7 @@ class GenerationV23Worker:
 
     async def claim(self):
         async with self.db.transaction() as c:
+            site_frozen = await global_read_only(c, lock=True)
             global_cfg = await row(
                 c, "SELECT * FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
             )
@@ -294,12 +303,19 @@ class GenerationV23Worker:
                 selected = await row(
                     c,
                     """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                 JOIN workshop.team_workspaces w ON w.id=j.workspace_id
                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                 AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
+                 AND w.is_active AND (
+                    (NOT :site_frozen AND NOT w.read_only)
+                    OR EXISTS (SELECT 1 FROM workshop.workspace_role_grants g
+                       WHERE g.id=e.readonly_bypass_admin_grant_id AND g.nt=e.requested_by
+                       AND g.role='admin' AND g.revoked_at IS NULL FOR SHARE SKIP LOCKED)
+                 ) AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
                  AND (e.receipt_key IS NOT NULL)=:callback
-                 ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
+                 ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
                     callback=self.callback_protocol,
+                    site_frozen=site_frozen,
                 )
                 if not selected:
                     return None

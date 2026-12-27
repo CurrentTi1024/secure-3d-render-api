@@ -271,6 +271,18 @@ def test_real_pg_http_generation_lifecycle():
                 assert created["attemptNo"] == 1 and created["phase"] == "queued"
                 duplicate = await client.post("/api/v1/job/create", files=files())
                 assert duplicate.json()["data"]["jobId"] == str(jid)
+                # New request ID cannot reuse the name reserved by the queued job.
+                old_rid = rid
+                rid = str(uuid4())
+                clash = await client.post("/api/v1/job/create", files=files())
+                assert clash.json()["code"] == 409
+                assert "model name" in clash.json()["message"].lower()
+                rid = old_rid
+                # Text and image share the same name namespace.
+                clash_text = await call("text-create", {
+                    "requestId": str(uuid4()), "name": "loadport", "prompt": "A clamp",
+                })
+                assert clash_text["code"] == 409
                 assert (await call("detail", {"jobId": str(jid)}, True))["code"] == 404
                 assert (
                     await call("list", {"page": 1, "pageSize": 9, "sourceType": "image_video"})
@@ -313,6 +325,10 @@ def test_real_pg_http_generation_lifecycle():
                     "code"
                 ] == 409
                 assert (await call("detail", {"jobId": str(jid)}))["data"]["phase"] == "saved"
+                saved_clash = await call("text-create", {
+                    "requestId": str(uuid4()), "name": "Ｃｈｅｃｋｅｄ", "prompt": "A clamp",
+                })
+                assert saved_clash["code"] == 409
 
                 async def revoked():
                     return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)
@@ -446,7 +462,9 @@ def test_real_pg_admin_generation_delegation():
                     return resp
 
                 payload = {"requestId": str(uuid4()), "name": "AdminText", "prompt": "A clamp"}
-                await call("text-create", payload, target=None, code=422)
+                # A default foreign team is read-only until explicitly selected;
+                # a valid request without write authorization is a 403, not 422 validation.
+                await call("text-create", payload, target=None, code=403)
                 await call("text-create", payload, token="other", code=403)
                 await call("text-create", payload, token="judge", code=403)
                 created = (await call("text-create", payload)).json()["data"]
@@ -1364,5 +1382,112 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
                 )
             await asyncio.gather(*(worker_db.dispose() for worker_db in worker_dbs))
             await db.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_workspace_model_name_atomic_admission():
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        teams = [uuid4(), uuid4()]
+        first = await seed(db, teams[0], "NT1")
+        second = await seed(db, teams[1], "NT2")
+        service = GenerationV23Service(db, MemoryStore(), text_enabled=True)
+        try:
+            async def create(scope, name, request=None):
+                return await service.create_text(
+                    scope, request or uuid4(), name, "A gripper body",
+                )
+
+            # Independent request IDs race on case-normalized names.
+            outcomes = await asyncio.gather(
+                create(first, "Gripper"), create(first, "Ｇｒｉｐｐｅｒ"),
+                return_exceptions=True,
+            )
+            assert sum(isinstance(x, dict) for x in outcomes) == 1
+            clashes = [x for x in outcomes if isinstance(x, HTTPException)]
+            assert [x.status_code for x in clashes] == [409]
+            # Same name is allowed in another workspace.
+            assert (await create(second, "Gripper"))["phase"] == "queued"
+        finally:
+            await cleanup(db, teams)
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+def test_concurrent_same_request_replay_precedes_late_name_conflict(monkeypatch):
+    """Force the precise old read-replay / name-check interleaving on real PG."""
+
+    async def scenario():
+        db = V23Database(DSN, allow_local_plaintext=True)
+        other_db = V23Database(DSN, allow_local_plaintext=True)
+        workspace = uuid4()
+        scope = await seed(db, workspace, "NT1")
+        first = GenerationV23Service(db, MemoryStore(), text_enabled=True)
+        second = GenerationV23Service(other_db, MemoryStore(), text_enabled=True)
+        request_id = uuid4()
+        preflight_read = asyncio.Event()
+        release = asyncio.Event()
+        tasks = []
+        original = first.text_create_replay
+
+        async def paused_replay(c, *args):
+            result = await original(c, *args)
+            if not preflight_read.is_set():
+                assert result is None
+                preflight_read.set()
+                await asyncio.wait_for(release.wait(), 5)
+            return result
+
+        monkeypatch.setattr(first, "text_create_replay", paused_replay)
+        try:
+            tasks.append(asyncio.create_task(first.create_text(
+                scope, request_id, "Same model", "A gripper body",
+            )))
+            await asyncio.wait_for(preflight_read.wait(), 5)
+            # Without the fixed preflight lock, another API pod can insert the
+            # receipt between the first request's replay read and name check.
+            # With the lock, the first short transaction must finish before
+            # the competing pod can inspect or commit the same receipt.
+            async with other_db.transaction() as c:
+                unlocked = await c.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key,0))"),
+                    {"key": f"workshop-name:{workspace}"},
+                )
+            tasks.append(asyncio.create_task(second.create_text(
+                scope, request_id, "Same model", "A gripper body",
+            )))
+            if unlocked:
+                # Deterministically reproduce the stale replay miss on the old
+                # implementation: second commits before first checks name.
+                await asyncio.wait_for(asyncio.shield(tasks[-1]), 5)
+            release.set()
+            one, two = await asyncio.wait_for(asyncio.gather(*tasks), 5)
+            assert one == two and one["phase"] == "queued"
+            assert not unlocked, "The preflight name lock must guard the replay read."
+            async with db.transaction() as c:
+                count = await c.scalar(
+                    text("SELECT count(*) FROM workshop.generation_jobs "
+                         "WHERE workspace_id=:w AND request_id=:rid"),
+                    {"w": workspace, "rid": request_id},
+                )
+            assert count == 1
+            # A different ID must still be rejected for this occupied name.
+            with pytest.raises(HTTPException) as conflict:
+                await second.create_text(scope, uuid4(), "Same model", "A gripper body")
+            assert conflict.value.status_code == 409
+            with pytest.raises(HTTPException) as mismatch:
+                await second.create_text(scope, request_id, "Same model", "Changed prompt")
+            assert mismatch.value.status_code == 409
+            assert "different input" in mismatch.value.detail
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await cleanup(db, [workspace])
+            await asyncio.gather(db.dispose(), other_db.dispose())
 
     asyncio.run(scenario())

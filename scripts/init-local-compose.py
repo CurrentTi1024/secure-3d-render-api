@@ -37,7 +37,6 @@ def prepare(root, host, port, bind="0.0.0.0"):
     env = env.replace("REPLACE_WITH_RANDOM_HEX_PASSWORD", secrets.token_hex(16))
     env = env.replace("REPLACE_WITH_RANDOM_ACCESS_KEY", secrets.token_hex(12))
     env = env.replace("REPLACE_WITH_RANDOM_SECRET_KEY", secrets.token_hex(24))
-    env = env.replace("REPLACE_WITH_RANDOM_32_PLUS_CHAR_RENDER_TOKEN", secrets.token_hex(24))
     if "REPLACE_" in env:
         raise RuntimeError("Unexpected unresolved local template value.")
     for name in ("adapters", "certs", "cutover"):
@@ -62,9 +61,9 @@ def main():
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
     print("Created ignored .env with random disposable credentials (not displayed).")
-    print("Run: docker compose up -d --build")
-    print("Open:", origin)
-    print("For the synthetic test identity, read WORKSHOP_FIXTURE_TOKEN locally from .env.")
+    print("Direct Compose is reserved for isolated API/worker regression fixtures.")
+    print("Fixture origin:", origin)
+    print("For browser login, run: python tests/compose/oauth2/start.py")
 
 
 if __name__ == "__main__":

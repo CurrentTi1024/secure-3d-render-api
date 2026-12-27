@@ -21,14 +21,30 @@ Do not treat successful local synthetic tests as production qualification.
 
 ## One-command local/company development
 
-The three repositories share the current V2.4 release and a single [Compose guide](deploy/v2.4/compose.md).
-For a disposable trusted LAN, run `python scripts/init-local-compose.py --host <LAN_IP>`,
-then `docker compose up -d --build`. The generated ignored `.env` owns the host and
-credentials. Do not use synthetic fixture identity or unencrypted HTTP with official/company data.
-For approved company PG/MinIO and official identity/providers, use `.env.company.example`
-and the reviewed external migration/preflight route; no local storage starts. See the
-[actual integrated Compose acceptance](docs/v2.4/Compose_Integrated_Verification_20261224.md).
+From the API checkout (with matching frontend/render checkouts), start the isolated
+**official OAuth2 Proxy + Dex** browser acceptance stack:
 
+```powershell
+python tests/compose/oauth2/start.py
+```
+
+Open the printed browser URL (default http://127.0.0.1:52980/); this helper builds
+and starts the services and imports synthetic teams. See the [fixture guide](tests/compose/oauth2/README.md).
+No manual token entry or direct Web login exists. For an expressly trusted private
+LAN, opt in and use the actual private IP:
+
+```powershell
+python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --allow-private-lan --proxy-port 52982 --dex-port 52983 --backend-subnet 172.31.250.0/24
+```
+
+Synthetic data and credentials only. Do not expose the fixture or use real company
+data; the default is loopback. Base `scripts/init-local-compose.py` + `docker compose up`
+is for isolated **backend regression** services, not browser-authenticated operation.
+
+For approved company PG/MinIO and official identity/providers, use `.env.company.example`
+and the reviewed [Compose guide](deploy/v2.4/compose.md); existing company OAuth2 Proxy
+remains unchanged, no local storage starts. See the [latest local integration evidence](docs/v2.4/Final_Integration_20261226.json);
+company SSO, providers and deployment still require actual company acceptance.
 ## Production commands
 
 Python 3.12; install pinned direct dependencies using `python -m pip install -r requirements.txt`.
@@ -42,20 +58,21 @@ the API/worker/preflight/roster commands together in the deployment manifest.
 # Dedicated migration principal, one-time controlled migration.
 python -m alembic upgrade head
 python -m workshop_api.preflight
-python -m workshop_api.roster_sync
+python -m workshop_api.roster_sync --file roster.json --expect-count 75  # dry-run
+python -m workshop_api.roster_sync --file roster.json --expect-count 75 --apply
 # API and independent worker processes/containers, not three extra services.
 python -m uvicorn workshop_api.bootstrap:create_app --factory --host 0.0.0.0 --port 8000 --no-proxy-headers
 python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active schema head is `0008_surface_cut_intents` (9 core tables, one auxiliary
-intent table); Alembic never executes at runtime startup. Do not edit historical
+The active schema head is `0011_admin_readonly_bypass` (9 core tables, two auxiliary
+tables: surface-cut intents and short-lived PromptCheck conversation receipts); Alembic never executes at runtime startup. Do not edit historical
 migration IDs or use a fresh database assumption for real legacy content.
 See the current deployment guide for required environment variables and safe
 source-protocol switching. Image receipt mode remains a compatibility/recovery
 path; new Text submits fail closed unless callback_v24 and the private Prompt
-Check origin are configured. The render feature is HTTP synchronous and no raw
+Check origin are configured. Server-only `WORKSHOP_INTERNAL_API_KEY` are injected via Vault-backed Secrets; callbacks also require the verified source selector. No browser credentials or source CIDR authentication for internal services. The render feature is HTTP synchronous and no raw
 GLB/URDF model is returned to a browser.
 
 ## Verification

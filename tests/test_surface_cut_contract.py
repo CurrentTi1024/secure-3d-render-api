@@ -124,7 +124,7 @@ def client(handler):
     return PostRenderClient(
         httpx.Client(transport=httpx.MockTransport(handler)),
         origin="http://127.0.0.1:8921",
-        token="x" * 30,
+        token="x" * 32,
         canonical=True,
     )
 
@@ -138,7 +138,7 @@ def test_private_preview_and_derive_digest_bound():
 
     def handler(req):
         assert req.method == "POST"
-        assert req.headers["authorization"] == "Bearer " + "x" * 30
+        assert req.headers["X-API-Key"] == "x" * 32
         assert b'name="file"' in req.content and b'name="options"' in req.content
         from test_render_request_integrity import wire_parts
 
@@ -889,7 +889,7 @@ def test_hard_deadline_surface_cut_no_retry_on_real_loopback():
     try:
         with httpx.Client(timeout=2, trust_env=False) as c:
             render=PostRenderClient(c, origin=f"http://127.0.0.1:{server.server_port}",
-                token="x"*30, canonical=True, strict=True, hard_deadline=True)
+                token="x"*32, canonical=True, strict=True, hard_deadline=True)
             started=time.monotonic()
             ctx=render_deadline.set(started+.5)
             try:
@@ -1194,7 +1194,7 @@ def test_prism_source_actual_private_hard_deadline_large_png():
     try:
         with httpx.Client(timeout=5, trust_env=False) as c:
             render = PostRenderClient(
-                c, origin=f"http://127.0.0.1:{server.server_port}", token="x"*30,
+                c, origin=f"http://127.0.0.1:{server.server_port}", token="x"*32,
                 canonical=True, strict=True, hard_deadline=True,
             )
             assert render.surface_cut("surface-cut-source", src, **opts) == payload

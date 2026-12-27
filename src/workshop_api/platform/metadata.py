@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import random
 import re
 import unicodedata
 from functools import wraps
@@ -28,6 +29,7 @@ from pydantic import (
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from ..access_policy import POLICY_GROUP
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
@@ -162,6 +164,14 @@ class Reference(Mutation):
     referenceUrl: str | None = Field(max_length=2048)
 
 
+class LibraryUpdate(Mutation):
+    assetId: UUID
+    name: str = Field(min_length=1, max_length=256)
+    vendorId: UUID
+    categoryId: UUID
+    referenceUrl: str | None = Field(max_length=2048)
+
+
 class Visibility(Mutation):
     assetId: UUID
     visible: StrictBool
@@ -214,18 +224,40 @@ async def lock_names(session, workspace):
     )
 
 
-async def assert_name_available(session, workspace, name, skip=None):
+async def assert_name_available(session, workspace, name, skip=None, *, skip_job=None):
     rows = (
         await session.execute(
             text("""
-        SELECT id,name FROM workshop.assets
-        WHERE workspace_id=:workspace AND state='saved' AND deleted_at IS NULL
+        SELECT a.id,a.name,e.job_id FROM workshop.assets a
+        LEFT JOIN workshop.job_execute_log e ON e.id=a.attempt_id
+        WHERE a.workspace_id=:workspace AND a.state IN ('staging','pending_review','saved')
+          AND a.deleted_at IS NULL
+        UNION ALL
+        SELECT j.id,j.name,j.id AS job_id FROM workshop.generation_jobs j
+        WHERE j.workspace_id=:workspace AND j.input_state='uploading'
+          AND j.upload_lease_until>clock_timestamp()
     """),
             {"workspace": workspace},
         )
     ).all()
-    if any(r.id != skip and _norm(r.name) == _norm(name) for r in rows):
+    if any(r.id != skip and (skip_job is None or r.job_id != skip_job)
+           and _norm(r.name) == _norm(name) for r in rows):
         failure(409, "This model name is already in use in the workspace.")
+
+
+async def lock_library_names(session):
+    # Shared by uploads, retries, metadata edits and deletes.
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('workshop-library-names',0))"))
+
+
+async def assert_library_name_available(session, vendor, category, name, *, skip=None):
+    rows = (await session.execute(text("""
+        SELECT id,name FROM workshop.robot_library_assets
+        WHERE vendor_id=:vendor AND category_id=:category AND deleted_at IS NULL
+          AND creation_state IN ('staging','ready')
+    """), {"vendor": vendor, "category": category})).all()
+    if any(r.id != skip and _norm(r.name) == _norm(name) for r in rows):
+        failure(409, "This model name is already in use in this vendor and category.")
 
 
 def _replay(row, body, p, digest):
@@ -606,13 +638,13 @@ async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lo
 
 
 async def _check_asset_access(session, p, source, include_unlisted):
+    await recheck_workspace(session, p, write=False)
     if include_unlisted:
         require_admin(p)
         if source != "library":
             failure(422, "Unlisted models are only available in Robot Library.")
-        await recheck_admin(session, p)
-    elif source == "workspace":
-        await recheck_workspace(session, p, write=False)
+        if p.owns_active_team:
+            await recheck_admin(session, p)
 
 
 def _retry_read_snapshot(handler):
@@ -623,17 +655,19 @@ def _retry_read_snapshot(handler):
     and snapshot consistency: the failed transaction has fully unwound before
     retry, and the original Principal must pass the live authorization guard
     again. Never wrap mutation handlers or retry an authorization denial.
+    Up to five jittered retries (maximum 465ms total backoff) accommodate
+    consecutive concurrent official identity watermark refreshes.
     """
     @wraps(handler)
     async def run(*args, **kwargs):
-        for attempt in range(3):
+        for attempt in range(6):
             try:
                 return await handler(*args, **kwargs)
             except DBAPIError as exc:
                 sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
-                if sqlstate != "40001" or attempt == 2:
+                if sqlstate != "40001" or attempt == 5:
                     raise
-                await asyncio.sleep(0.01 * (2 ** attempt))
+                await asyncio.sleep(0.01 * (2 ** attempt) * random.uniform(0.5, 1.5))
 
     return run
 
@@ -660,6 +694,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         return success(
             {
                 "actorNt": p.nt,
+                "actorName": p.actor_name,
+                "readOnly": p.read_only,
                 "isAdmin": p.is_admin,
                 "workspaces": list(p.workspaces),
                 "activeWorkspaceId": str(p.workspace_id) if p.workspace_id else None,
@@ -668,7 +704,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "canEdit": p.can_edit,
                     "canSubmitRegistration": p.can_submit_registration,
                 },
-                "libraryAdmin": p.is_admin,
+                "libraryAdmin": bool(p.is_admin and p.can_read),
                 "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
             }
         )
@@ -676,17 +712,21 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
     @router.post("/config/query")
     @_retry_read_snapshot
     async def config_query(body: ConfigQuery, p: Principal = Depends(reader)):
+        if body.group == POLICY_GROUP:
+            failure(403, "This configuration is operator-managed.")
         if (
             body.includeInactive or (body.group is not None and body.group not in PUBLIC_GROUPS)
         ) and not p.is_admin:
             failure(403, "Administrator access is required.")
         groups = [body.group] if body.group else ([] if p.is_admin else list(PUBLIC_GROUPS))
         filters = [
+            "config_group<>:policy_group",
             "(:all_groups OR config_group = ANY(CAST(:groups AS text[])))",
             "(:inactive OR deleted_at IS NULL)",
             "(strpos(lower(config_key), lower(:keyword))>0 OR strpos(lower(coalesce(value_json->>'displayName','')),lower(:keyword))>0 OR :keyword='')",
         ]
         params = {
+            "policy_group": POLICY_GROUP,
             "all_groups": p.is_admin and not body.group,
             "groups": groups,
             "inactive": body.includeInactive,
@@ -697,7 +737,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         sql = " FROM workshop.common_configs WHERE " + " AND ".join(filters)
         async with db.transaction() as s:
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-            if p.is_admin:
+            await recheck_workspace(s, p, write=False)
+            if p.is_admin and p.owns_active_team:
                 await recheck_admin(s, p)
             total = await s.scalar(text("SELECT count(*)" + sql), params)
             rows = (
@@ -725,7 +766,9 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/config/upsert")
     async def config_upsert(body: ConfigUpsert, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
+        if body.group == POLICY_GROUP:
+            failure(403, "This configuration is operator-managed.")
         name = " ".join(unicodedata.normalize("NFKC", body.displayName).split())
         if not name or len(name) > 256 or any(not c.isprintable() for c in name):
             failure(422, "Enter a valid configuration display name.")
@@ -736,7 +779,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         digest = fingerprint(body, actor=p.nt, operation="config/upsert")
         try:
             async with db.transaction() as s:
-                await recheck_admin(s, p)
+                await recheck_admin(s, p, write=True)
                 await s.execute(
                     text(
                         "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
@@ -853,10 +896,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/config/delete")
     async def config_delete(body: ConfigDelete, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         digest = fingerprint(body, actor=p.nt, operation="config/delete")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             # Discover group without a row lock; acquire in same order as upsert.
             group = await s.scalar(
                 text("SELECT config_group FROM workshop.common_configs WHERE id=:id"),
@@ -864,6 +907,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             )
             if group is None:
                 failure(404, "Configuration not found.")
+            if group == POLICY_GROUP:
+                failure(403, "This configuration is operator-managed.")
             await s.execute(
                 text(
                     "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
@@ -920,13 +965,13 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/runtime/update")
     async def runtime_update(body: RuntimeUpdate, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         changes = body.changes.model_dump(exclude_unset=True)
         if not changes or any(v is None for v in changes.values()):
             failure(422, "Provide at least one non-null runtime setting.")
         digest = fingerprint(body, actor=p.nt, operation="runtime/update")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             # Worker and editor take global before source; same order prevents deadlocks.
             locked = (
                 (
@@ -1038,14 +1083,14 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             await _check_asset_access(s, p, "library" if body.scope == "library" else "workspace", body.includeUnlisted)
             if body.scope == "library":
-                # Category and name filters define vendor facets independently of chosen vendors/page.
-                base = """ FROM workshop.robot_library_assets a
+                # Shared visibility/search scope; each facet ignores only its own selection.
+                common = """ FROM workshop.robot_library_assets a
                     JOIN workshop.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
                     JOIN workshop.common_configs c ON c.id=a.category_id AND c.config_group='category'
                     WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready' AND
-                    (CAST(:category AS uuid) IS NULL OR a.category_id=:category) AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
+                base = common + " AND (CAST(:category AS uuid) IS NULL OR a.category_id=:category)"
                 chosen = " AND (:all_vendors OR a.vendor_id=ANY(CAST(:vendors AS uuid[])))"
                 total = await s.scalar(text("SELECT count(*)" + base + chosen), params)
                 fields = "SELECT a.*, v.config_key AS vendor_slug,c.config_key AS category_slug,v.value_json->>'displayName' AS vendor_name,c.value_json->>'displayName' AS category_name"
@@ -1064,20 +1109,13 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     .mappings()
                     .all()
                 )
-                facet = (
-                    (
-                        await s.execute(
-                            text(
-                                "SELECT DISTINCT v.id,v.config_key,v.value_json"
-                                + base
-                                + " ORDER BY v.config_key,v.id"
-                            ),
-                            params,
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
+                counts = (await s.execute(text(
+                    "SELECT 'vendor' AS config_group,a.vendor_id AS id,count(*) AS count"
+                    + base + " GROUP BY a.vendor_id UNION ALL "
+                    + "SELECT 'category' AS config_group,a.category_id AS id,count(*) AS count"
+                    + common + chosen + " GROUP BY a.category_id"
+                ), params)).mappings().all()
+                facet_counts = {(r["config_group"], r["id"]): r["count"] for r in counts}
                 configs = (
                     (
                         await s.execute(
@@ -1097,6 +1135,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         "id": str(r["id"]),
                         "slug": r["config_key"],
                         "displayName": _config_name(r),
+                        "count": facet_counts.get((r["config_group"], r["id"]), 0),
                     }
 
                 extra = {
@@ -1104,7 +1143,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         option(r) for r in configs if r["config_group"] == "category"
                     ],
                     "vendors": [option(r) for r in configs if r["config_group"] == "vendor"],
-                    "vendorFacets": [option(r) for r in facet],
+                    "vendorFacets": [
+                        option(r) for r in configs if r["config_group"] == "vendor"
+                        and facet_counts.get(("vendor", r["id"]), 0) > 0
+                    ],
                 }
             else:
                 if body.categoryId or body.vendorIds:
@@ -1188,7 +1230,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     except ValueError:
                         failure(502, "Stored preview is invalid.")
                 else:
-                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360))
+                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=body.source == "library")
                 if not body.thumbnail:
                     # The strict path already decoded and verified the original PNG.
                     return data
@@ -1300,13 +1342,88 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             )
         return success(result)
 
+    @router.post("/library/update")
+    async def library_update(body: LibraryUpdate, p: Principal = Depends(reader)):
+        from .creation import _stock_options
+
+        require_admin(p, write=True)
+        name = normalized_name(body.name, limit=256)
+        ref = _reference(body.referenceUrl)
+        digest = fingerprint(body, actor=p.nt, operation="library/update")
+        async with db.transaction() as s:
+            await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
+            row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True)
+            replay = _replay(row, body, p, digest)
+            if replay is not None:
+                return success(replay)
+            _check_new_request(body)
+            _check_revision(row, body.expectedRevision)
+            await _stock_options(s, body.vendorId, body.categoryId)
+            await assert_library_name_available(s, body.vendorId, body.categoryId, name, skip=body.assetId)
+            result = {
+                "id": str(body.assetId), "revision": row["revision"] + 1,
+                "name": name, "vendorId": str(body.vendorId), "categoryId": str(body.categoryId),
+                "referenceUrl": ref,
+            }
+            # Immutable storage allocation: changing taxonomy does not move files,
+            # invalidate existing saved assembly pins, or change publication state.
+            await s.execute(text("""
+                UPDATE workshop.robot_library_assets
+                SET name=:name,vendor_id=:vendor,category_id=:category,reference_url=:ref,
+                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
+                    last_mutation_id=:rid,last_mutation_actor=:actor,
+                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
+                WHERE id=:id
+            """), {
+                "id": body.assetId, "name": name, "vendor": body.vendorId, "category": body.categoryId,
+                "ref": ref, "actor": p.nt, "rid": body.requestId,
+                "fp": digest, "receipt": jsonstr(result),
+            })
+        return success(result)
+
+    @router.post("/library/delete")
+    async def library_delete(body: AssetDelete, p: Principal = Depends(reader)):
+        require_admin(p, write=True)
+        digest = fingerprint(body, actor=p.nt, operation="library/delete")
+        async with db.transaction() as s:
+            await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
+            row = (await s.execute(text("""
+                SELECT * FROM workshop.robot_library_assets
+                WHERE id=:id AND creation_state='ready' FOR UPDATE
+            """), {"id": body.assetId})).mappings().one_or_none()
+            if row is None:
+                failure(404, "Model not found.")
+            replay = _replay(row, body, p, digest)
+            if replay is not None:
+                return success(replay)
+            if row["deleted_at"] is not None:
+                failure(404, "Model not found.")
+            _check_new_request(body)
+            _check_revision(row, body.expectedRevision)
+            result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
+            await s.execute(text("""
+                UPDATE workshop.robot_library_assets
+                SET visible=false,visibility_changed_by=:actor,visibility_changed_at=clock_timestamp(),
+                    deleted_by=:actor,deleted_at=clock_timestamp(),
+                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
+                    last_mutation_id=:rid,last_mutation_actor=:actor,
+                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
+                WHERE id=:id
+            """), {
+                "id": body.assetId, "actor": p.nt, "rid": body.requestId,
+                "fp": digest, "receipt": jsonstr(result),
+            })
+        return success(result)
+
     @router.post("/library/reference")
     async def reference(body: Reference, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         url = _reference(body.referenceUrl)
         digest = fingerprint(body, actor=p.nt, operation="library/reference")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             row = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
@@ -1336,10 +1453,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/library/visibility", dependencies=[Depends(acquire_protected_io)])
     async def visibility(body: Visibility, request: Request, p: Principal = Depends(reader)):
-        require_admin(p)
+        require_admin(p, write=True)
         digest = fingerprint(body, actor=p.nt, operation="library/visibility")
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
             row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True)
             replay = _replay(row, body, p, digest)
             if replay is not None:
@@ -1360,7 +1477,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 if role == "model":
                     _model_format(data, row["format"])
                 elif len(views) == 7:
-                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360)), limiter=png_slots)
+                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=True), limiter=png_slots)
                 else:
                     await to_thread.run_sync(_png, data, False, limiter=png_slots)
             for role, desc in extras.items():
@@ -1372,7 +1489,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     _model_format(data, "glb")
         p = await fresh_identity(identity, request, p, admin=True)
         async with db.transaction() as s:
-            await recheck_admin(s, p)
+            await recheck_admin(s, p, write=True)
+            await lock_library_names(s)
             latest = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
@@ -1386,6 +1504,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             ):
                 failure(409, "The model has changed. Refresh before saving.")
             if body.visible:
+                await assert_library_name_available(s, latest["vendor_id"], latest["category_id"], latest["name"], skip=body.assetId)
                 act = (
                     (
                         await s.execute(

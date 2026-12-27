@@ -24,6 +24,9 @@ from PIL import Image
 
 ENV = {
     "WORKSHOP_COMPOSE_FIXTURE": "1",
+    "WORKSHOP_ENV": "development",
+    "IMAGE_CAD_BROWSER_API_KEY": "test-browser",
+    "WORKSHOP_INTERNAL_API_KEY": "test-internal",
     "MINIO_ENDPOINT_URL": "http://minio:9000",
     "MINIO_BUCKET": "workshop-local",
     "MINIO_ACCESS_KEY": "not-a-real-key",
@@ -62,7 +65,9 @@ class Callbacks:
     def __exit__(self, *_):
         pass
 
-    def post(self, url, *, json):
+    def post(self, url, *, json, headers):
+        assert headers["X-API-Key"] == "test-internal"
+        assert headers["X-Provider-Source"] in {"image_video", "text"}
         assert url == ENV["WORKSHOP_CALLBACK_URL"]
         self.events.append(json)
         return self
@@ -111,17 +116,24 @@ def dispatch(source, prefix, text="Detailed robotic gripper"):
 
 
 class ProducerTests(unittest.TestCase):
-    def setup_app(self, scope):
+    def setup_app(self, scope, overrides=None):
         self.store = Store()
         self.callbacks = Callbacks()
-        env = patch.dict(os.environ, ENV)
+        env = patch.dict(os.environ, {**ENV, **(overrides or {})})
         env.start()
         self.addCleanup(env.stop)
         boto = patch.object(producer.boto3, "client", return_value=self.store)
         boto.start()
         self.addCleanup(boto.stop)
         app = producer.make_app(scope)
-        client = TestClient(app)
+        class ScopedClient(TestClient):
+            def post(self, url, *args, **kwargs):
+                if "X-API-Key" not in (kwargs.get("headers") or {}) and "X-API-Key" in self.headers:
+                    key = ("test-browser" if url.startswith(("/api/v1/image/", "/api/v1/video/"))
+                           else "test-internal")
+                    kwargs["headers"] = {**(kwargs.get("headers") or {}), "X-API-Key": key}
+                return super().post(url, *args, **kwargs)
+        client = ScopedClient(app, headers={"X-API-Key": "test-browser"})
         callback = patch.object(producer.httpx, "Client", self.callbacks.client)
         callback.start()
         self.addCleanup(callback.stop)
@@ -173,6 +185,25 @@ class ProducerTests(unittest.TestCase):
         )
         self.assertEqual(self.callbacks.events[-1], success)
 
+    def test_missing_or_incorrect_api_key_is_rejected(self):
+        client = self.setup_app("image")
+        for key in ("wrong", ""):
+            response = client.post("/api/v1/reconstruction/execute", json={}, headers={"X-API-Key": key})
+            self.assertEqual(response.status_code, 403)
+        client.headers.pop("X-API-Key")
+        self.assertEqual(client.post("/api/v1/reconstruction/execute", json={}).status_code, 403)
+        self.assertEqual(client.get("/health").status_code, 200)
+
+    def test_browser_key_only_authorizes_a_endpoints(self):
+        browser, private = "b"*32, "i"*32
+        client = self.setup_app("image", {"IMAGE_CAD_BROWSER_API_KEY": browser, "WORKSHOP_INTERNAL_API_KEY": private})
+        a = "/api/v1/image/segment"
+        b = "/api/v1/reconstruction/execute"
+        self.assertEqual(client.post(a, json={}, headers={"X-API-Key": private}).status_code, 403)
+        self.assertEqual(client.post(b, json={}, headers={"X-API-Key": browser}).status_code, 403)
+        self.assertEqual(client.post(a, json={}, headers={"X-API-Key": browser}).json()["code"], 422)
+        self.assertEqual(client.post(b, json={}, headers={"X-API-Key": private}).json()["code"], 422)
+
     def test_image_blob_and_callback(self):
         client = self.setup_app("image")
         points = [{"x": 0.4, "y": 0.4, "positive": True}]
@@ -180,11 +211,8 @@ class ProducerTests(unittest.TestCase):
         image = producer.png(64, 64)
         response = client.post(
             "/api/v1/image/segment",
-            data={"requestId": rid},
-            files={
-                "file": ("photo.png", image, "image/png"),
-                "points": ("blob", json.dumps(points), "application/json"),
-            },
+            data={"requestId": rid, "points": json.dumps(points)},
+            files={"file": ("photo.png", image, "image/png")},
         )
         self.assertEqual(response.json()["code"], 0, response.text)
         import base64
@@ -201,12 +229,20 @@ class ProducerTests(unittest.TestCase):
                 "file": ("photo.png", image, "image/png"),
                 "points": ("blob", json.dumps(points), "application/json"),
             },
-            headers={"Authorization": "Bearer never-forward"},
         )
         self.assertEqual(response.json()["code"], 422)
+        response = client.post(
+            "/api/v1/image/segment",
+            data={"requestId": rid, "points": json.dumps(points)},
+            files={"file": ("photo.png", image, "image/png")},
+            headers={"Authorization": "Bearer proxy-official-login", "Cookie": "_oauth2_proxy=synthetic-session"},
+        )
+        self.assertEqual(response.json()["code"], 0)
         self.store.data[PREFIX + "source.png"] = (b"media fixture", "image/png")
         self.store.data[PREFIX + "selection.json"] = (b"selection fixture", "application/json")
         body = dispatch("image", PREFIX + "result-image")
+        rejected = client.post("/api/v1/reconstruction/execute", json=body, headers={"Authorization": "Bearer proxy-official-login", "Cookie": "_oauth2_proxy=synthetic-session"})
+        self.assertNotEqual(rejected.json()["code"], 0)
         response = client.post("/api/v1/reconstruction/execute", json=body)
         self.assertEqual(response.json()["code"], 0, response.text)
         self.assertEqual(response.json()["data"]["state"], "accepted")
@@ -244,15 +280,8 @@ class ProducerTests(unittest.TestCase):
                 )
                 image = client.post(
                     "/api/v1/image/segment",
-                    data={"requestId": str(uuid4())},
-                    files={
-                        "file": ("photo.png", producer.png(64, 64), "image/png"),
-                        "points": (
-                            "blob",
-                            json.dumps([{"x": 0.4, "y": 0.4, "positive": True}]),
-                            "application/json",
-                        ),
-                    },
+                    data={"requestId": str(uuid4()), "points": json.dumps([{"x": 0.4, "y": 0.4, "positive": True}])},
+                    files={"file": ("photo.png", producer.png(64, 64), "image/png")},
                 )
                 self.assertEqual(image.json()["code"], 0)
                 self.assertEqual(client.get("/health").status_code, 200)
@@ -269,18 +298,20 @@ class ProducerTests(unittest.TestCase):
         client = self.setup_app("text")
         rid = str(uuid4())
         rejected = client.post(
-            "/api/v1/generation/prompt-check", json={"requestId": rid, "prompt": "Needs detail"}
-        )
-        self.assertEqual(rejected.json()["data"]["passed"], False)
-        passed = client.post(
             "/api/v1/generation/prompt-check",
-            json={
-                "requestId": rid,
-                "prompt": "Gripper with one actuated hinge",
-                "locale": "zh-TW",
-            },
+            json={"requestId": rid, "messages": [{"role":"user","content":"Needs detail"}]},
         )
-        self.assertEqual(passed.json()["data"], {"passed": True, "feedback": []})
+        self.assertEqual(rejected.json()["data"]["stage"], "question")
+        messages = [{"role": "user", "content": "Gripper with one actuated hinge"}]
+        confirmed = client.post("/api/v1/generation/prompt-check", json={
+            "requestId": str(uuid4()), "messages": messages, "locale": "zh-TW",
+        }).json()["data"]
+        self.assertEqual(confirmed["stage"], "confirm")
+        messages += [{"role": "assistant", "content": confirmed["feedback"]}, {"role":"user","content":"y"}]
+        passed = client.post("/api/v1/generation/prompt-check", json={
+            "requestId": str(uuid4()), "messages": messages, "locale": "zh-TW",
+        })
+        self.assertEqual(passed.json()["data"], {"stage":"passed", "passed": True, "feedback": ""})
         body = dispatch("text", PREFIX + "result-text")
         result = client.post("/api/v1/generation/execute", json=body)
         self.assertEqual(result.json()["code"], 0, result.text)

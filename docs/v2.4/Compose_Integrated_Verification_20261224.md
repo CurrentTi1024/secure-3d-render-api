@@ -39,7 +39,7 @@ Latest local-tested app images at build time: API manifest `sha256:ba07fd9b38f83
 
 ## Reproduction
 
-See the deployment Compose guide and `tests/compose/acceptance.mjs` for complete executable test. Supply `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (actual configured private LAN HTTP origin), `WORKSHOP_FIXTURE_TOKEN` (random synthetic fixture token, separately supplied), `WORKSHOP_E2E_FRONTEND` (frontend checkout with playwright-core installed), `WORKSHOP_E2E_VIDEO` (synthetic MP4 path, e.g. generate 20 frames at 25fps in API container via FFmpeg), optional `WORKSHOP_E2E_REPORT` and `WORKSHOP_E2E_SCREENSHOT`. Do not target production/company. The helper `tests/compose/windows-fixture-lan-relay.mjs` is optional only for Windows desktop whose Docker published port cannot reach its LAN IP; never use with nonfixture credentials. The harness includes the exact accepted-Text replay assertion for future reruns (separately executed on the successful external stack during this run).
+Historical 2026-12-24 acceptance used the former synthetic manual login configuration, now superseded. To rerun current browser authentication, use [OAuth2 Proxy + Dex fixture](../../tests/compose/oauth2/README.md); do not replay historical token setup. The historical results above remain unchanged and do not prove the new proxy-only behavior.
 
 These timings represent small deterministic synthetic inputs and not provider latency, service throughput, or production SLA. Review the independent native and browser regression gates and deployment runbook before deploying real service integrations.
 
@@ -90,12 +90,12 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 
 配額測試執行實際 PostgreSQL 與 V2.4 callback 狀態機，模型／儲存使用測試替身，並非四台實際 AI Pod 的推論效能測試。長等待由真實 Chromium、Nginx、API、兩 Worker、Render、PG、MinIO 的另一組隔離 Compose 與合成 provider 驗證，啟動後同時執行兩個檢查，兩個請求皆只送一次、無生成 job。原使用者測試站不受影響。
 
-重現長等待：在明確合成 fixture 環境中使用與 acceptance.mjs 相同的 `WORKSHOP_COMPOSE_FIXTURE`、`WORKSHOP_E2E_ORIGIN`、`WORKSHOP_E2E_FRONTEND`、`WORKSHOP_FIXTURE_TOKEN`，執行 `node tests/compose/prompt-check-long.mjs`。故障指令僅存在合成 provider，不是正式服務 prompt。
+歷史長等待重現設定已由現行 OAuth2 Proxy + Dex fixture 取代；依現行測試指引執行。故障指令只存在合成 provider，不是正式服務 prompt。
 
 ### 同事聯調上線清單
 
 1. 在公司測試環境填寫 `.env.company.example` 所列的 `IMAGE_CAD_URL`、`TEXT_CAD_URL`、`TEXT_CAD_PROMPT_CHECK_URL` 為各自服務的核准 HTTPS origin（不附 API 路徑），兩個 `*_CAD_PROTOCOL=callback_v24`，確認 PG source 設定相同。根憑證與 MinIO/PG/身分憑證只在公司核准的 Secret 管理系統配置。新部署不使用 legacy receipt、不要開啟 fixture profile。遷移舊資料則按兩份 runbook drain/close/switch。
-2. 逐一確認 API、Render、兩 Worker readiness、正式 gateway 的圖片/影片代理，以及獨立 callback 私有 ingress；CIDR 最小權限、Image/Text 不重疊，禁止公網或給瀏覽器 callback/模型金鑰。注意 API readiness 只證明平台與 PG 協定設定就緒，不能當成上游 AI 或模型容量已正常的證明。
+2. 逐一確認 API、Render、兩 Worker readiness、正式 gateway 的圖片/影片代理，以及獨立 callback 私有 ingress；按當時的 CIDR 邊界驗收。2026-12-26 起現行應用認證改為 X-API-Key + X-Provider-Source；舊 CIDR 測試證據不證明新版安全性，依現行 API 契約另行驗收。禁止公網或給瀏覽器 callback/模型金鑰。注意 API readiness 只證明平台與 PG 協定設定就緒，不能當成上游 AI 或模型容量已正常的證明。
 3. 先做一筆合成照片分割、一筆合成影片（跨不同 Pod 的 session/revision）、一筆 Text 品質拒絕、一筆通過並生成 URDF；再測負載、BUSY、重複回呼與 Pod 停機後 receipt 恢復；七張 PNG、GLB/URDF 與 SHA/bytes 必須對上指定的 MinIO keys。連線失敗不自動釋放未確認的執行；正式驗收由實際服務提供可稽核證據。
 4. 真實服務的完整接口與時序以 Image2CAD_API_v2.4.md、Text2CAD_API_v2.4.md 及對應 OpenAPI JSON 為準。不得將 Mock 的 60s 或合成小模型測速當作真實生成 SLA。尚待提供實際公司測試端點、簽核的 ingress/憑證、模型輸出與容量資料。
 

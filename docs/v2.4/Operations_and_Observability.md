@@ -1,6 +1,6 @@
 # Workshop V2.4 production operations and observability
 
-This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, authorization, team names, source filenames, geometry, prompts or model storage keys in telemetry.
+This is a deployment runbook, not proof of a corporate monitoring integration. No public metrics or workflow endpoint is required. Use the existing central log collector and restricted DB/cluster monitoring role. Do not expose query strings, Authorization, X-API-Key, team names, source filenames, geometry, prompts or model storage keys in telemetry. Log only low-cardinality auth outcome/source; never raw secret values.
 
 ## API / Render
 
@@ -58,7 +58,7 @@ callback and reconciliation outcomes; no request payloads, storage keys or IDs a
 metric labels. For safe recovery see the current Image2CAD and Text2CAD runbooks.
 Text Prompt Check has its own four-inflight limit, 300-second total deadline, and
 no generation permit or PG connection while waiting. Instrument saturation,
-timeout and guidance rejection independently of generation queue metrics.
+timeouts, question/confirm/passed, stale or invalid conversation receipts, and bounded expiry/GC independently of generation queue metrics. Never log full conversations or provider feedback.
 
 A historical synthetic database benchmark (2026-12-23, PG16, 1CPU/512MiB,
 100,010 attempts, 10 active) measured a filtered active/window row query at

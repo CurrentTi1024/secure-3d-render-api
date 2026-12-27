@@ -539,11 +539,32 @@ async def collect_expired_cut_intents(db, *, limit=64):
         return len(records.all())
 
 
+async def collect_expired_prompt_conversations(db, *, limit=64):
+    """Delete bounded, expired dialog receipts; final Jobs remain durable."""
+    if not 1 <= limit <= 256:
+        raise ValueError("Invalid conversation cleanup batch.")
+    async with db.transaction() as session:
+        records = await session.execute(
+            text("""
+                WITH expired AS (
+                  SELECT id FROM workshop.prompt_check_conversations
+                  WHERE expires_at<=clock_timestamp()
+                  ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
+                )
+                DELETE FROM workshop.prompt_check_conversations c
+                USING expired WHERE c.id=expired.id RETURNING c.id
+            """),
+            {"limit": limit},
+        )
+        return len(records.all())
+
+
 async def collect_asset_garbage(db, storage, *, limit=1):
     """Best-effort bounded maintenance, one image-worker callback at a time."""
     if not 1 <= limit <= 8:
         raise ValueError("Invalid garbage collection batch.")
     processed = await collect_expired_cut_intents(db)
+    processed += await collect_expired_prompt_conversations(db)
     for _ in range(limit):
         expired = await expire_one_asset_write(db)
         retired = await retire_one_asset_set(db, storage)

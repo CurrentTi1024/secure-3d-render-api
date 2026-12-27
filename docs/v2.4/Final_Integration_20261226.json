@@ -1,0 +1,38 @@
+{
+  "verified_at": "2026-12-26",
+  "scope": "Actual signed OAuth2 Proxy + Dex session, actual Docker PostgreSQL (0010 migration), MinIO, Render and Chromium, synthetic AI producers and test-only identity. Isolated loopback fixture. No company provider, roster, proxy or Vault.",
+  "sources": {
+    "api": "008e1320c918ee9a092a8e13294fc2feb4976a44",
+    "frontend": "a23293891b367e32ac896e690a45f65e8496c301",
+    "render": "1e6567f024b861f2695c58e5f898c7724f937eb3"
+  },
+  "passed": true,
+  "browser_requests": 134,
+  "elapsed_seconds": 35.376,
+  "steps": [
+    "Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity bridge",
+    "Official OAuth adapter accepted signed member",
+    "Authentication denied without session; private callback/provider/render routes not proxied",
+    "Chromium accessed OAuth-protected HTTP gateway",
+    "Actual multi-turn Text2CAD single/multi/custom, confirm/adjust/y and fixed URDF job",
+    "Seven-view Text2CAD URDF save + actual Render hinge edit/overwrite",
+    "Actual OAuth browser image upload SHA + segmentation + Image2CAD job",
+    "Seven-view Image2CAD GLB save + actual Render dimension edit/overwrite",
+    "Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",
+    "Mixed GLB + URDF assembly saved and reopened with actual Render",
+    "Provider failure then durable same-job retry and exact replay",
+    "Real browser GLB import + seven previews, soft delete, library facets and member permission boundary",
+    "Canonical same-origin POST only, no browser raw-model leak or JavaScript errors"
+  ],
+  "browser_errors": [],
+  "raw_model_leaks": [],
+  "readonly_acceptance": [
+    "Real PG policy and queued dispatch pause/resume; previously admitted callback settles under freeze",
+    "Signed admin implicit foreign selection inspect-only; explicit same-team selection unlocks eligible write",
+    "Actual OAuth2 team freeze and global freeze deny mutations, editor open/frame and surface cut",
+    "Saved and pending result seven-view previews remain available (14 valid PNGs)",
+    "Global freeze applies to admin shared library/config/runtime writes and ordinary users",
+    "Test-owned flags restored; full normal browser gate passed thereafter"
+  ],
+  "note": "Supersedes earlier OAuth-only pre-readonly proof; browser sends HttpOnly session cookie only, no Authorization/identity bridge. Separate detailed readonly evidence in tests/compose/oauth2/README.md."
+}

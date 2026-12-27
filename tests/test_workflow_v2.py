@@ -31,8 +31,8 @@ def data(response, code=0):
 @pytest.fixture
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_DEMO", "1")
-    if not os.getenv("WORKER_TOKEN"):
-        monkeypatch.setenv("WORKER_TOKEN", "workshop-isolated-test-token")
+    if not os.getenv("WORKSHOP_INTERNAL_API_KEY"):
+        monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", "test-internal")
     monkeypatch.setenv("DATA_ROOT", str(tmp_path))
     from workshop_api import main as api
     from workshop_api import store

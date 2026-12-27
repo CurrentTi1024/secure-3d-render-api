@@ -11,11 +11,19 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from .access_policy import global_read_only
 from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
 from .platform.identity import has_current_admin_observation
+from .platform.metadata import assert_name_available, lock_names
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
-from .v24_prompt_check import LOCALES, validate_verdict
+from .v24_prompt_check import (
+    LOCALES,
+    MAX_HISTORY,
+    MAX_TURNS,
+    validate_messages,
+    validate_verdict,
+)
 
 VIEWS = PREVIEW_VIEWS
 PHASES = (
@@ -94,7 +102,6 @@ async def verified_same(old, reauthorize, *, write=False):
         or (write and not current.can_edit)
         or (
             old.is_admin
-            and old.explicit_workspace
             and not old.member_verified
             and old.admin_grant_id != current.admin_grant_id
         )
@@ -226,25 +233,28 @@ class GenerationV23Service:
             raise err(503, "Generation is temporarily paused.")
 
     async def check_scope(self, conn, scope: Scope, *, write=False):
-        # Same lock order as the platform: role observation then live roster
+        # Same lock order as the platform: policy, role observation then live roster
         # then generation/resource locks. An old grant cannot borrow a regrant.
-        delegated = (
+        site_frozen = await global_read_only(conn, lock=True) if write else False
+        admin_current = (
             scope.is_admin is True
-            and scope.explicit_workspace
             and scope.admin_grant_id is not None
             and await has_current_admin_observation(
                 conn, scope.actor, lock=True, grant_id=scope.admin_grant_id
             )
         )
+        delegated = admin_current and (scope.explicit_workspace or (not write and not scope.member_verified))
+        if write and site_frozen and not admin_current:
+            raise err(403, "The workshop is read-only.")
         r = await row(
             conn,
-            """SELECT official_team_id,member_nt,is_active
+            """SELECT official_team_id,member_nt,is_active,read_only
             FROM workshop.team_workspaces WHERE id=:workspace FOR SHARE""",
             workspace=scope.workspace_id,
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
             raise err(404, "Workspace not found.")
-        if write and not scope.can_edit:
+        if write and (not scope.can_edit or (r["read_only"] and not admin_current)):
             raise err(403, "Workspace access is not permitted.")
         if scope.member_verified and scope.actor in r["member_nt"]:
             return
@@ -257,6 +267,7 @@ class GenerationV23Service:
         job = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             cfg = await self.lock_source_protocol(c)
             self.check_source_protocol(cfg)
             await run(
@@ -289,11 +300,13 @@ class GenerationV23Service:
                 raise err(409, "Request ID is already associated with different input.")
             jid = r["id"]
             if r["upload_owner"] == owner:
+                await assert_name_available(c, scope.workspace_id, r["name"], skip_job=jid)
                 return Reservation(jid, owner, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] == "uploading" and r["lease_valid"]:
                 return Reservation(jid, None, r["upload_fence"], snapshot(jid, 0, "uploading"))
             if r["input_state"] in {"uploading", "upload_failed"}:
                 self.check_source_protocol(cfg, new=True)
+                await assert_name_available(c, scope.workspace_id, r["name"], skip_job=jid)
                 rr = await row(
                     c,
                     """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
@@ -385,6 +398,8 @@ class GenerationV23Service:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + meta.name, skip_job=reservation.job_id)
             self.check_source_protocol(await self.lock_source_protocol(c))
             result = await run(
                 c,
@@ -432,11 +447,17 @@ class GenerationV23Service:
             if callback
             else None
         )
+        readonly_grant = (
+            scope.admin_grant_id if scope.is_admin is True
+            and scope.admin_grant_id is not None
+            and await has_current_admin_observation(c, scope.actor, lock=True, grant_id=scope.admin_grant_id)
+            else None
+        )
         await run(
             c,
             """INSERT INTO workshop.job_execute_log
-          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key)
-          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt)""",
+          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key,readonly_bypass_admin_grant_id)
+          VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt,:readonly_grant)""",
             eid=eid,
             w=scope.workspace_id,
             jid=jid,
@@ -446,6 +467,7 @@ class GenerationV23Service:
             fingerprint=fingerprint,
             snapshot=jsonstr(out),
             receipt=receipt_key,
+            readonly_grant=readonly_grant,
         )
         base = f"{prefix(scope.team_id, created)}/assets/{aid}"
         model = f"{base}/{'model.glb' if fmt == 'glb' else 'robot.zip'}"
@@ -467,6 +489,198 @@ class GenerationV23Service:
             previews=jsonstr(previews),
         )
         return out
+
+    async def _interview_previous(self, c, scope, cid, rid, suffix, locale, messages, fingerprint):
+        """Return checked previous state, or stable latest round replay."""
+        prior = await row(
+            c,
+            """SELECT *,expires_at>clock_timestamp() AS active
+            FROM workshop.prompt_check_conversations WHERE id=:id FOR UPDATE""",
+            id=cid,
+        )
+        other_request = await row(
+            c,
+            """SELECT id FROM workshop.prompt_check_conversations
+            WHERE workspace_id=:w AND actor_nt=:actor AND last_request_id=:rid AND id<>:id""",
+            w=scope.workspace_id, actor=scope.actor, rid=rid, id=cid,
+        )
+        if other_request is not None:
+            raise err(409, "Request ID is already associated with a different conversation.")
+        if prior is None:
+            if len(messages) != 1:
+                raise err(409, "Conversation has expired or history does not match. Start again.")
+            return None, None
+        if (
+            prior["workspace_id"] != scope.workspace_id
+            or prior["actor_nt"] != scope.actor
+            or prior["model_name"] != suffix
+            or prior["locale"] != locale
+        ):
+            raise err(409, "Conversation does not match the current model or workspace.")
+        if not prior["active"]:
+            raise err(409, "Conversation has expired. Start again.")
+        if prior["last_request_id"] == rid:
+            if prior["input_sha"] != fingerprint:
+                raise err(409, "Request ID is already associated with different input.")
+            return prior, prior["response"]
+        if rid in prior["request_ids"]:
+            raise err(409, "Request ID is already associated with an earlier conversation turn.")
+        if prior["response"]["stage"] == "passed":
+            raise err(409, "This conversation has already been submitted.")
+        if len(messages) < 3 or digest(messages[:-1]) != prior["history_sha"]:
+            raise err(409, "Conversation history has changed. Start again.")
+        answer = messages[-1]["content"]
+        if prior["response"]["stage"] == "confirm" and not (
+            answer == "y" or (answer.startswith("n\n") and answer[2:].strip())
+        ):
+            raise err(422, "Confirm with y or provide changes after n.")
+        return prior, None
+
+    async def create_text_interview(
+        self, scope, conversation_id, request_id, name, messages, *, locale=None, reauthorize=None
+    ):
+        """Stateless upstream; short PG transactions authenticate the transcript and fence turns."""
+        suffix = name_suffix(name)
+        messages = validate_messages(messages)
+        locale = "zh-TW" if locale is None else locale
+        if not isinstance(locale, str) or locale not in LOCALES:
+            raise err(422, "Invalid generation locale.")
+        fingerprint = digest({
+            "conversationId": str(conversation_id), "name": suffix, "sourceType": "text",
+            "locale": locale, "messages": messages,
+        })
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
+            accepted = await self.text_create_replay(c, scope, request_id, {fingerprint})
+            if accepted is not None:
+                return {"stage": "passed", "passed": True, "feedback": "", "job": accepted}
+            prior, replay = await self._interview_previous(
+                c, scope, conversation_id, request_id, suffix, locale, messages, fingerprint
+            )
+            if replay is not None:
+                return replay
+            if not self.text_enabled or not self.text_callback_enabled or self.prompt_checker is None:
+                raise err(503, "Text generation is temporarily unavailable.")
+            cfg = await self.lock_source_protocol(c, "text")
+            self.check_source_protocol(cfg, "text", new=True)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
+
+        # Provider is independent and read-only. No SQL lock, connection, or generation
+        # permit is held while it computes. A concurrent turn cannot commit over a winner.
+        verdict, check_error = None, None
+        try:
+            try:
+                await asyncio.wait_for(self.prompt_check_slots.acquire(), timeout=1)
+            except TimeoutError:
+                raise err(429, "Description quality check is busy.") from None
+            try:
+                verdict = validate_verdict(
+                    await self.prompt_checker.check(request_id, messages, locale)
+                )
+            finally:
+                self.prompt_check_slots.release()
+        except HTTPException as exc:
+            check_error = exc
+        if reauthorize is None:
+            raise err(503, "Workspace authorization could not be refreshed.")
+        scope = await verified_same(scope, reauthorize, write=True)
+
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
+            accepted = await self.text_create_replay(c, scope, request_id, {fingerprint})
+            if accepted is not None:
+                return {"stage": "passed", "passed": True, "feedback": "", "job": accepted}
+            current, replay = await self._interview_previous(
+                c, scope, conversation_id, request_id, suffix, locale, messages, fingerprint
+            )
+            if replay is not None:
+                return replay
+            if (prior is None) != (current is None) or (
+                prior is not None and current["last_request_id"] != prior["last_request_id"]
+            ):
+                raise err(409, "A newer conversation reply is available. Start again.")
+            if check_error is not None:
+                raise check_error
+            if verdict["passed"]:
+                if (
+                    prior is None
+                    or prior["response"]["stage"] != "confirm"
+                    or messages[-1]["content"] != "y"
+                ):
+                    raise err(503, "Description quality check returned an invalid result.")
+                cfg = await self.lock_source_protocol(c, "text")
+                self.check_source_protocol(cfg, "text", new=True)
+                await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
+                payload = {
+                    "prompt": prior["response"]["feedback"],
+                    "options": {"format": "urdf"},
+                    "promptCheck": {
+                        "checkedAt": ts(datetime.now(timezone.utc)),
+                        "policyRevision": "v24-urdf-interview",
+                    },
+                }
+                jid = uuid4()
+                r = await row(
+                    c,
+                    """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
+                    source_type,name,input_payload,input_state)
+                    SELECT :id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready'
+                    WHERE :admission_open
+                    ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING RETURNING id,created_at""",
+                    id=jid, w=scope.workspace_id, actor=scope.actor, rid=request_id,
+                    fingerprint=fingerprint, name="SINGLE-" + suffix,
+                    payload=jsonstr(payload), admission_open=cfg["admission_open"],
+                )
+                if r is None:
+                    raise err(409, "Request ID is already associated with different input.")
+                verdict = {
+                    **verdict,
+                    "job": await self.enqueue_attempt(
+                        c, scope, jid, 1, request_id, fingerprint, "zip", r["created_at"],
+                        "SINGLE-" + suffix,
+                    ),
+                }
+                expected_history = digest(messages)
+            else:
+                if (
+                    len(messages) + 2 > MAX_TURNS
+                    or sum(len(item["content"]) for item in messages)
+                    + len(verdict["feedback"]) + 1 > MAX_HISTORY
+                ):
+                    raise err(422, "Conversation limit reached. Start a new conversation.")
+                expected_history = digest(
+                    [*messages, {"role": "assistant", "content": verdict["feedback"]}]
+                )
+            # Final job creation and conversation update are atomic. Initial insert
+            # also fences a globally colliding ID or simultaneous first requests.
+            if current is None:
+                changed = await row(
+                    c,
+                    """INSERT INTO workshop.prompt_check_conversations
+                    (id,workspace_id,actor_nt,model_name,locale,last_request_id,request_ids,input_sha,history_sha,response,expires_at)
+                    VALUES (:id,:w,:actor,:name,:locale,:rid,ARRAY[CAST(:rid AS uuid)],:fingerprint,:history,CAST(:response AS jsonb),
+                            clock_timestamp()+interval '24 hours')
+                    ON CONFLICT DO NOTHING RETURNING id""",
+                    id=conversation_id, w=scope.workspace_id, actor=scope.actor, name=suffix,
+                    locale=locale, rid=request_id, fingerprint=fingerprint,
+                    history=expected_history, response=jsonstr(verdict),
+                )
+            else:
+                # Lock/read above under workspace name lock already fenced previous revision.
+                changed = await row(
+                    c,
+                    """UPDATE workshop.prompt_check_conversations
+                    SET last_request_id=:rid,request_ids=array_append(request_ids,CAST(:rid AS uuid)),input_sha=:fingerprint,history_sha=:history,
+                        response=CAST(:response AS jsonb),expires_at=clock_timestamp()+interval '24 hours'
+                    WHERE id=:id AND last_request_id=:previous RETURNING id""",
+                    id=conversation_id, previous=current["last_request_id"], rid=request_id,
+                    fingerprint=fingerprint, history=expected_history, response=jsonstr(verdict),
+                )
+            if changed is None:
+                raise err(409, "Conversation or request ID already exists.")
+            return verdict
 
     async def create_text(
         self, scope, request_id, name, prompt, options=None, *, locale=None, reauthorize=None
@@ -512,62 +726,38 @@ class GenerationV23Service:
         else:
             replay_fingerprints = {fingerprint}
 
-        # Check the durable receipt first, even if upstream is unavailable or admission paused.
+        # Replay and name admission belong to the same short transaction and
+        # workspace lock; otherwise an exact concurrent request can commit
+        # between the receipt miss and duplicate-name check. Keep name ->
+        # source-protocol lock order consistent with the final enqueue.
+        # Release both before the external prompt quality check below.
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
                 return replay
-            if self.prompt_check_required and supplied_options:
-                raise err(422, "New text generation always produces URDF.")
-            if (
-                not self.text_enabled
-                or self.prompt_check_required
-                and (self.prompt_checker is None or not self.text_callback_enabled)
-            ):
+            if self.prompt_check_required:
+                # Only an exact historical acceptance may be replayed by the old
+                # request shape. No new raw-prompt job can bypass the interview.
+                raise err(422, "Use the multi-turn description confirmation request.")
+            if not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
             cfg = await self.lock_source_protocol(c, "text")
             self.check_source_protocol(cfg, "text", new=True)
-
-        verdict = None
-        check_error = None
-        if self.prompt_check_required:
-            # Never hold a DB connection or generation reservation during the separate check.
-            try:
-                try:
-                    await asyncio.wait_for(self.prompt_check_slots.acquire(), timeout=1)
-                except TimeoutError:
-                    raise err(429, "Description quality check is busy.") from None
-                try:
-                    verdict = validate_verdict(
-                        await self.prompt_checker.check(request_id, payload["prompt"], locale)
-                    )
-                finally:
-                    self.prompt_check_slots.release()
-            except HTTPException as exc:
-                check_error = exc
-            if reauthorize is None:
-                raise err(503, "Workspace authorization could not be refreshed.")
-            scope = await verified_same(scope, reauthorize, write=True)
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
 
         jid = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
             # Serializing this short transaction also resolves racing positive/negative checks.
+            await lock_names(c, scope.workspace_id)
             cfg = await self.lock_source_protocol(c, "text")
             replay = await self.text_create_replay(c, scope, request_id, replay_fingerprints)
             if replay is not None:
                 return replay
-            if check_error is not None:
-                raise check_error
-            if verdict is not None and not verdict["passed"]:
-                return verdict
             self.check_source_protocol(cfg, "text", new=True)
-            if verdict is not None:
-                payload["promptCheck"] = {
-                    "checkedAt": ts(datetime.now(timezone.utc)),
-                    "policyRevision": "v24-urdf",
-                }
+            await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
             r = await row(
                 c,
                 """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
@@ -743,6 +933,7 @@ class GenerationV23Service:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.workspace_id)
             protocol = await self.lock_source_protocol(c, source_scope)
             # Scope-wide request lock serializes different jobs using same retry ID.
             await run(
@@ -777,6 +968,7 @@ class GenerationV23Service:
                 rid=rid,
             ):
                 raise err(409, "Use a new request ID for retry.")
+            await assert_name_available(c, scope.workspace_id, latest["name"], skip_job=jid)
             if expected >= 2147483647:
                 raise err(409, "Attempt limit reached.")
             fmt = (
@@ -872,18 +1064,7 @@ class GenerationV23Service:
             final = a["name"] if suffix is None else "SINGLE-" + suffix
             state = "saved" if action == "save" else "discarded"
             if state == "saved":
-                import unicodedata
-
-                folded = unicodedata.normalize("NFKC", final).casefold()
-                names = await rows(
-                    c,
-                    "SELECT name FROM workshop.assets WHERE workspace_id=:w AND state='saved' AND deleted_at IS NULL",
-                    w=scope.workspace_id,
-                )
-                if any(
-                    unicodedata.normalize("NFKC", n["name"]).casefold() == folded for n in names
-                ):
-                    raise err(409, "Model name already exists.")
+                await assert_name_available(c, scope.workspace_id, final, skip=a["id"])
             await run(
                 c,
                 """UPDATE workshop.assets SET state=:state,name=:name,decided_by=:actor,decided_at=clock_timestamp(),
