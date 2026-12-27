@@ -225,6 +225,7 @@ def test_real_pg_http_generation_lifecycle():
                 explicit_workspace=False,
                 owns_active_team=True,
                 admin_role_create_time=None,
+                actor_user_id="fixture:"+m.actor,
             )
 
         app = FastAPI()

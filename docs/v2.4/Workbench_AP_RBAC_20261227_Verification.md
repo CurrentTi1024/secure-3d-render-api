@@ -5,6 +5,7 @@
 | 範圍 | 實際結果 |
 |---|---|
 | PostgreSQL / local RBAC | 真實隔離 PostgreSQL 17、migration cutover、角色 API、新舊角色授權世代、並發與唯讀；最新短 prefix 核心回歸 192/192 通過 |
+| 真實 PG 生成 HTTP／Worker | 14/14 通過，真 PostgreSQL 17、合成 provider ＋ in-memory storage；未替代真 MinIO 聯合測試 |
 | 自包含 API 回歸 | 580 pass、144 skip、1 deselected、4 subtests；未連實際外部服務的項目不計為通過 |
 | Render HTTP ingress | 真實 llvmpipe CPU Render，兩件 GLB、PNG、byte/SHA、錯誤/重複資料，1/1 通過 |
 | API 契約 | Image 14 POST、Text 9 POST、Render 12 POST + 私有 GET /health、Platform 21 POST；Surface Cut 公開 API 另列。前端聯合 6 A + 35 C 一致 |
