@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: feat/workbench-20261227-ap-prefix-rbac
+          ref: 0f73f5fb73b58d0f3d79ce7ffffe761bd043b76f
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
