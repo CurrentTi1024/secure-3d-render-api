@@ -110,6 +110,6 @@ flowchart LR
     I["已有 admission 的執行"] --> C["內部 callback／核驗／對帳照常結束"]
 ```
 
-全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許非 Admin 的新寫入；已驗證 Admin 免除全站／隊伍唯讀，但仍核驗同一有效 grant、明確跨隊目標及 roster。Worker 在持有 policy 鎖並以 SKIP LOCKED 鎖住原有效 grant 時才可派發凍結中的 Admin 任務。共享資源亦允許有效 Admin 修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
+全站保留 row 及隊伍 row 由後端寫入／admission 交易持共享鎖，operator 更新等待已在關鍵交易中的操作完成；凍結後不允許非 Admin 的新寫入；已驗證 Admin 免除全站／隊伍唯讀，但仍核驗同一本地角色世代、明確跨隊目標及 roster。Worker 在持有 policy 鎖並以 SKIP LOCKED 鎖住原有效角色資料列 時才可派發凍結中的 Admin 任務。共享資源亦允許有效 Admin 修改。外部生成已發送的任務不可擅自取消；內部安全回呼及資料核驗不受阻。OAuth2 Proxy 直接 A routes 無 PG 依賴，但 C 路由始終鎖定寫入，無法繞過持久化政策。官網唯一決定參賽提交日期；平台不複製此邏輯。操作流程見 [部署指南](../../deploy/v2.4/README.md)。
 
-Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。同一有效 Admin grant 驗證，不受全站或隊伍唯讀影響。
+Robot Library 管理增加 /library/update 與 /library/delete，利用既有 robot_library_assets deleted_by/deleted_at、visible、revision、audit、receipt 欄位，不新增 migration。元資料修改不搬移原 MinIO path，不替換模型／預覽或變更已保存組裝 pin；軟刪隱藏所有目錄、詳情與新選擇，保留 bytes 及歷史組裝。同一有效本地 Admin 角色世代驗證，不受全站或隊伍唯讀影響。

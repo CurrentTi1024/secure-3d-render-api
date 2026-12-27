@@ -178,9 +178,8 @@ permissions.canEdit=true，即使只旋轉或量測；凍結的非 Admin
 對無編輯權的使用者回
 enabled:false，不開啟裁切工作流。平台無報名寫入端點；官網外部參賽提交應獨立遵守
 canSubmitRegistration 及自身期限，不可僅依畫面隱藏。</li>
-<li>主動凍結只暫停非 Admin 或已撤銷原 grant、尚未 admission 的 queued
-generation；Admin 新任務記錄本次同一有效 grant，僅原 grant
-仍有效時可越過唯讀；已有 admission
+<li>主動凍結只暫停非 Admin 或原本地角色已撤銷、尚未 admission 的 queued
+generation；Admin 新任務記錄本次有效角色 create_time，僅同一角色世代仍有效時可越過唯讀；已有 admission
 的執行、內部回呼、核驗及對帳仍安全完成，解除後照常處理
 queue。不刪除資料、不取消已執行任務。</li>
 <li>公司 OAuth2 Proxy 的六個 A 直接 Image2CAD 路由仍只經登入及公開專用
@@ -250,7 +249,7 @@ drain；适用Render七图/严格版开关按第三份文档，不静默切换�
  B-&gt;&gt;A: POST access/context with Bearer
  A-&gt;&gt;S: verified NT/name/admin
  S--&gt;&gt;A: claims
- A-&gt;&gt;P: active roster and role guard
+ A-&gt;&gt;P: team membership and local role guard
  A--&gt;&gt;B: allowed workspace context
  B-&gt;&gt;A: POST asset/import (file + name+kind+SHA)
  A-&gt;&gt;P: authorized creation claim

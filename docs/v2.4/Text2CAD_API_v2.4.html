@@ -110,14 +110,7 @@ text；非瀏覽器接口</td>
 </tbody>
 </table>
 <p>全為 POST，路徑 /api/workbench/v1/{feature}/{function}，參數在
-body。C 按官網 Bearer 驗證 actor NT、Admin 與可選姓名（前端只送同源
-Cookie，OAuth2 Proxy 注入 Authorization Bearer，前端不取得或輸入
-token）；隊伍歸屬只由已匯入的 PG active roster 依 NT 查得（舊 token
-team_ids 忽略），預設第一個本人所属 active 隊伍（official_team_id ASC
-COLLATE C，id tie-break），多隊可切換；無本人隊伍的 Admin 預設第一個可讀
-active 隊伍；必須顯式選擇該 workspace（X-Workspace-Id）且符合 grant
-fence 才可跨隊寫入；已驗證 Admin
-不受全站或隊伍唯讀限制，禁止代隊報名。無可用隊伍時只可看 context，其他 C
+body。C 按官網 Bearer 驗證 actor NT、user_id、姓名及部門 ID/name（前端只送同源 Cookie，OAuth2 Proxy 注入 Authorization Bearer，前端不取得或輸入 token）；本地角色只由 user_roles 決定，隊伍資格只由 team_workspaces.members JSONB 的精確 NT 查得。預設第一個本人隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換；無本人隊伍的 Admin 預設第一個可讀隊伍。必須顯式選擇該 workspace（X-Workspace-Id）且核驗當前本地角色世代才可跨隊寫入；role 0/1 不受全站或隊伍唯讀限制，禁止代隊報名。無可用隊伍時只可看 context，其他 C
 路由回 HTTP200 code=403，前端不顯示工作台或 Robot Library。內部業務 API
 一律使用 HTTP header <code>X-API-Key</code>，不使用 WORKER_TOKEN／服務
 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數
