@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic 3D Workbench Platform API",
     "version": "2.4.0",
-    "description": "V2.4 Workbench backend: 22 authenticated POST paths and one private readiness probe. Verified roles come from local PG user_roles (0 super administrator, 1 administrator). Read-only policy excludes administrators. Role and team-readonly management are global, independent of selected workspaces. Team create, delete and member edits are not exposed. Image/Text job and Render/editor endpoints documented separately."
+    "description": "V2.4 Workbench backend: 22 authenticated POST paths and two private GET health probes. Verified roles come from local PG user_roles (0 super administrator, 1 administrator). Read-only policy excludes administrators. Role and team-readonly management are global, independent of selected workspaces. Team create, delete and member edits are not exposed. Image/Text job and Render/editor endpoints documented separately."
   },
   "servers": [
     {
@@ -2863,112 +2863,6 @@
         "description": "Real admin + writable global policy. Atomic soft-delete, hide catalog/detail/preview/new selection including admin; set visible false, deletion and visibility audit fields, revision, receipt. Keep PG row, MinIO and pinned saved assemblies; no physical cleanup. Exact latest replay from deleted row; other deleted calls 404, stale/changed-ID 409."
       }
     },
-    "/api/workbench/v1/system/ready": {
-      "post": {
-        "operationId": "system_ready",
-        "summary": "system/ready",
-        "security": [],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Empty"
-              },
-              "example": {}
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Business success or error envelope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "const": 0
-                        },
-                        "message": {
-                          "const": "Success"
-                        },
-                        "data": {
-                          "$ref": "#/components/schemas/ReadyResult"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message",
-                        "data"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "$ref": "#/components/schemas/BusinessError"
-                    }
-                  ]
-                },
-                "examples": {
-                  "failure": {
-                    "value": {
-                      "code": 422,
-                      "message": "Invalid request parameters.",
-                      "data": null
-                    }
-                  },
-                  "success": {
-                    "value": {
-                      "code": 0,
-                      "message": "Success",
-                      "data": {
-                        "ready": true
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "401": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "404": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "405": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "413": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "415": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "429": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "500": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "502": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "503": {
-            "description": "Transport response; gateway errors may not be JSON"
-          },
-          "504": {
-            "description": "Transport response; gateway errors may not be JSON"
-          }
-        },
-        "description": "Private operational probe only; gateway must deny."
-      }
-    },
     "/api/workbench/v1/role/list": {
       "post": {
         "operationId": "role_list",
@@ -3580,6 +3474,174 @@
           }
         },
         "description": "Local role 0/1, independent of selected workspace. Active teams only. Query by ID/name/member NT. Read-only toggle compares authoritative roster revision and expected current readOnly under row lock; changes only read_only, no roster revision/timestamp or membership mutation. Stale 409, inactive/missing 404."
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "health_live",
+        "summary": "Private process liveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "message": {
+                      "const": "Success"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/LiveResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "alive": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Readiness dependency check failed/timed out; no dependency details."
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "403": {
+            "description": "Browser credentials forbidden on private probe."
+          }
+        },
+        "description": "Private infrastructure GET only; no browser OAuth upstream. No query/body/credentials. Startup retains deep schema and cutover checks."
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "health_ready",
+        "summary": "Private PG readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "message": {
+                      "const": "Success"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReadyResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "ready": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Readiness dependency check failed/timed out; no dependency details."
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "403": {
+            "description": "Browser credentials forbidden on private probe."
+          }
+        },
+        "description": "Private infrastructure GET only; no browser OAuth upstream. No query/body/credentials. Startup retains deep schema and cutover checks."
       }
     }
   },
@@ -5996,6 +6058,18 @@
           "total",
           "page",
           "pageSize"
+        ],
+        "additionalProperties": false
+      },
+      "LiveResult": {
+        "type": "object",
+        "properties": {
+          "alive": {
+            "const": true
+          }
+        },
+        "required": [
+          "alive"
         ],
         "additionalProperties": false
       }

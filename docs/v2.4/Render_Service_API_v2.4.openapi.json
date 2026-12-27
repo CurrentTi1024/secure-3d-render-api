@@ -1881,7 +1881,7 @@
     "/health": {
       "get": {
         "operationId": "render_health",
-        "summary": "Private Kubernetes readiness only",
+        "summary": "Private legacy readiness alias",
         "servers": [
           {
             "url": "https://render.internal.example.invalid",
@@ -1929,6 +1929,204 @@
                       "data": {
                         "ready": true,
                         "backend": "vtkOSOpenGLRenderWindow"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "render_health_ready",
+        "summary": "Private Render readiness",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/HealthResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                },
+                "examples": {
+                  "ready": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "ready": true,
+                        "backend": "vtkOSOpenGLRenderWindow"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "render_health_live",
+        "summary": "Private process liveness",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "message": {
+                      "const": "OK"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RenderLiveness"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "examples": {
+                  "live": {
+                    "value": {
+                      "code": 0,
+                      "message": "OK",
+                      "data": {
+                        "alive": true
                       }
                     }
                   }
@@ -2036,7 +2234,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 100000
             },
             "minItems": 3,
@@ -2519,7 +2717,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2835,7 +3033,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -2953,7 +3151,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3572,7 +3770,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3629,7 +3827,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3732,7 +3930,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -3789,7 +3987,7 @@
             "type": "array",
             "items": {
               "type": "number",
-              "minimum": 0.000001,
+              "minimum": 1e-06,
               "maximum": 10000000000
             },
             "minItems": 3,
@@ -4346,6 +4544,18 @@
             }
           }
         ]
+      },
+      "RenderLiveness": {
+        "type": "object",
+        "properties": {
+          "alive": {
+            "const": true
+          }
+        },
+        "required": [
+          "alive"
+        ],
+        "additionalProperties": false
       }
     }
   }

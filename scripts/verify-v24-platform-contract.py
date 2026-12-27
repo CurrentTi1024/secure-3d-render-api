@@ -16,10 +16,10 @@ def v(schema):
 for schema in doc["components"]["schemas"].values():
     Draft202012Validator.check_schema(schema)
 paths=doc["paths"]
-assert len(paths)==23 and all(set(methods)=={"post"} for methods in paths.values())
+assert sum("post" in p for p in paths.values())==22 and {k for k,p in paths.items() if "get" in p}=={"/health/live","/health/ready"}
 count=0
 for path,methods in paths.items():
-    op=methods["post"]
+    op=next(iter(methods.values()))
     for section in [op.get("requestBody",{}),*op["responses"].values()]:
         for mime,c in section.get("content",{}).items():
             if "schema" not in c:continue
@@ -56,5 +56,5 @@ invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":0,"readOnly":True})
 invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":True,"expectedReadOnly":False,"readOnly":True})
 invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":0,"expectedReadOnly":False,"readOnly":True,"memberNt":[]})
 for route,methods in paths.items():
-    assert methods["post"]["security"]==([] if route=="/api/workbench/v1/system/ready" else [{"WorkshopBearer":[]}]),route
-print(f"PASS: 23 POST paths, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")
+    assert next(iter(methods.values()))["security"]==([] if route.startswith("/health/") else [{"WorkshopBearer":[]}]),route
+print(f"PASS: 22 POST + 2 private GET, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")

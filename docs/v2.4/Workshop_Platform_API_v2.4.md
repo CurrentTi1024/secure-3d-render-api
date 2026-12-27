@@ -21,7 +21,7 @@
 Workshop Web 使用18语言界面及默认台式繁中，业务步骤指向工作台、生成/任务、模型库、编辑器、报名衔接。平台API持久化团队资源和Admin目录，调取同一PG真状态与授权MinIO内容，所有模型二进制只留服务端。以官方team ID对应workspace UUID为权限边界，不加event namespace。注册身份不是平台对象状态；公开报名接口由官网架构提供。
 
 ### 1.2 HTTP、路径与身份
-所有業務接口 POST，Workbench 路徑 /api/workbench/v1/{feature}/{function}；Image2CAD /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render /api/render/v1。私網 callback /api/workbench/v1/internal/job-callback、readiness /system/ready、Render GET /health 不公開。OAuth2 Proxy 只轉送已批准公開 feature prefix：access/job/asset/editor/library/config/runtime/role/team 以及 Image2CAD image/video。禁止將整個 AP prefix 或 internal/system/reconstruction 暴露。
+所有業務接口 POST，Workbench 路徑 /api/workbench/v1/{feature}/{function}；Image2CAD /api/image2cad/v1、Text2CAD /api/text2cad/v1、Render /api/render/v1。私網 callback /api/workbench/v1/internal/job-callback、Workbench 與 Render GET /health/live、/health/ready（Render 私有 /health 相容） 不公開。OAuth2 Proxy 只轉送已批准公開 feature prefix：access/job/asset/editor/library/config/runtime/role/team 以及 Image2CAD image/video。禁止將整個 AP prefix 或 internal/system/reconstruction 暴露。
 公開 C 請求僅接收 OAuth2 Proxy 注入且經 WORKSHOP_IDENTITY_FACTORY 驗證的 Bearer。上游僅提供 user_id、NT、姓名、部門 ID、部門名稱；角色與隊伍一概不採用上游 claim。本地 PG user_roles role=0 超級管理員、1 一般管理員、無列普通使用者；隊伍資格僅來自 team_workspaces active 名單。預設本人第一支 active 隊伍；無本人隊伍的管理員僅預設讀取第一支隊伍，跨隊寫入需明確 X-Workspace-Id。無資格回空工作區，其他 workspace 路由 403；超級管理員 role 管理不受隊伍限制。本人實際隊伍成員才能提交參賽。長 I/O 後重新驗證相同 user_id、NT、workspace 以及本地 role create_time；正式 SSO 未連接時 fail closed。
 
 公開瀏覽器 C 與官網 Bearer 契約保持不變；私網 Image2CAD、Text2CAD、Render 的伺服器間 X-API-Key 認證見各自 API 文檔，不可由瀏覽器攜帶、配置或接收。唯一公開 A-only ImageCAD browser key 不屬於私網憑據，OAuth2 Proxy 登入後直接路由至 Image2CAD；見 Image2CAD 契約。官網 gate 與工作區授權不可被內部密鑰替代。
@@ -134,7 +134,7 @@ stateDiagram-v2
 | Robot Library | POST /library/visibility | Admin |
 | Robot Library | POST /library/update | Admin；共享目錄可寫 |
 | Robot Library | POST /library/delete | Admin；共享目錄可寫 |
-| Ops | POST /system/ready | 私网内部probe；不可浏览器 |
+| Ops | GET /health/live、/health/ready | 私網運維探針；不可瀏覽器 |
 
 所有以下示例中的UUID及名称仅结构示例，非真实参赛者资料。
 ### 3.1 POST `/api/workbench/v1/access/context` — 获取当前权限及队伍
@@ -303,10 +303,9 @@ Admin，`{assetId,visible:bool,expectedRevision,requestId}`。查看未发布稿
 ```
 
 同一交易設 visible=false、deleted_by/deleted_at、visibility actor/time，遞增 revision 並保存更新者及最新 mutation receipt。正確最新重放可自已刪 row 得到原 receipt；其他已刪請求 404，revision 衝突或同 requestId 不同輸入 409。現有 PG row、MinIO bytes、model/preview manifest 與已儲存組裝引用保留；不觸發物理清理，不使歷史組裝失效。現有 robot_library_assets 欄位即足夠，不新增 migration 或資料表。
-### H · POST `/api/workbench/v1/system/ready` — 仅内部运维探针
-请求空body/{}，非公共Client API；现有实际方法执行 `db.check_schema()` 及部署注入 readiness_checker；成功HTTP200 `{code:0,message:"Success",data:{ready:true}}`，失败HTTP503。需检查部署 readiness_checker实际包含范围，不能假称每个依赖都已测；非公开路径。实际公司网关只允许可信probe工作负载，不能用通配/public route绕过认证。禁止为K8s便利公开路由或报告未经测定的依赖/模型服务ready。PROD未完成官网身份或生成服务联合验收，必须显示相应外部门槛，callback仍默认关闭。不要把业务probe自身成功当成7服务全部网络和真实AI都ready。
+### H · 私網運維 GET /health/live 與 /health/ready
+無參數、無 body、無 Bearer/X-API-Key，僅 K8s/私網直接探針，OAuth2 公開 host 必須 404。live 200 {code:0,message:"Success",data:{alive:true}}，不查 PG/MinIO/Render/AI。ready 200 {code:0,message:"Success",data:{ready:true}}，以既有池在 3 秒內驗證 PG migration head 與 Image/Text runtime protocol；失敗 HTTP503。啟動前仍必須完成完整 schema、legacy cutover 與 protocol guards；不因輕量 readiness 放寬。舊 POST system/ready 已移除，深度資料核查用既有 preflight CLI。
 
-## 4. 嵌套类型、参数及实际边界
 ### 4.1 Common
 - UUID canonical；requestId V4用于新mutation；active/boolean严禁字符串coerce；revision为safe js integer 0..2^53−1。Optional null允许字段见接口。
 - Page: page默认1/≤100000、pageSize9/18/36；total非负整数，items最多pageSize。

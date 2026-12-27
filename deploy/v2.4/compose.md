@@ -116,4 +116,6 @@ docker compose down
 | 其他 /api/* | 404（不回 SPA） |
 | / | Frontend:8080（靜態資源與 React deep links） |
 
-API 匹配優先；不需要網頁 path prefix。internal/job-callback、system/ready、reconstruction、Text2CAD、Render 不公開。AP/DB 全名 robotic-3d-workbench 不影響公開 API 短名稱 workbench 或根 Web 路徑。
+API 匹配優先；不需要網頁 path prefix。internal/job-callback、/health/*、reconstruction、Text2CAD、Render 不公開。AP/DB 全名 robotic-3d-workbench 不影響公開 API 短名稱 workbench 或根 Web 路徑。
+
+API 與 Render 以 private GET /health/ready 作 Compose healthcheck；worker 用本機 marker exec readiness，API/Render GET /health/live 供 K8s liveness。正式 Web 對 /health/* 返回 404。

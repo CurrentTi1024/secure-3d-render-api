@@ -445,7 +445,7 @@ class PostRenderClient:
         )
         method = "POST"
         if self._canonical and action == "health":
-            url = self._origin + "/health"
+            url = self._origin + "/health/ready"
             method = "GET"
         try:
             encoded = json.dumps(options, ensure_ascii=False, allow_nan=False)

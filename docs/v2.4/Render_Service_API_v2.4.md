@@ -24,7 +24,7 @@ Render Service：接收受保护资产二进制和可信选项，验证/解析 G
 |---|---|---|---|
 | R | Workshop API → Render Service | POST /api/render/v1/{action} | 私網固定 HTTPS origin；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；不透傳瀏覽器 token |
 | C | Browser → Workshop API | POST /api/workbench/v1/editor/open、frame、save | 官網 Bearer＋workspace scope＋目前 canEdit=true；Proxy 注入，不由瀏覽器設定 |
-| H | K8s readiness/liveness → Render | GET /health | 私网探针，禁止公共路由；仅此运维例外 |
+| H | K8s readiness/liveness → Render | GET /health/live、/health/ready | 私网探针，禁止公共路由；仅此运维例外 |
 
 C 的即時 editor/open、editor/frame、editor/save 統一要求目前 permissions.canEdit=true；未獲編輯權（非 Admin 全站或隊伍唯讀、隱式外隊 Admin 等）全部回 HTTP 200 code=403，不能透過 open/frame 取得即時渲染。僅已儲存七視角 asset/job preview 仍按 canRead 授權，不觸發即時渲染。
 
@@ -130,7 +130,7 @@ Render 不拥有 存储、权限、任务队列，不接受主资产 MinIO URL/s
 | 3.2.7 | /api/render/v1/preview-views | multipart options + N assets | 7 个 PNG base64 |
 | 3.2.8 | /api/render/v1/export | multipart options + N assets | raw GLB（精确） |
 | 3.2.9 | /api/render/v1/demo | application/json | raw GLB（LOCAL_DEMO=1才启用） |
-| H | GET /health | 无 | ready/backend；不对浏览器开放 |
+| H | GET /health/live、/health/ready | 无 | ready/backend；不对浏览器开放 |
 
 
 
@@ -233,7 +233,7 @@ multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。
 multipart options nodes/rigs；禁止 display LOD、interactionProxy/pick/camera/selection；遵守 exact 源/场景预算，返回私网 raw GLB≤32MiB。导出为静态当下姿态；不声称保留 URDF 可动关节。组合 authoritative assembly_json+pin仍存，export derived 可选，在预算不满足时不会造成虚假几何保存。
 ### 3.2.9 · POST `/api/render/v1/demo` · 本机开发专用接口
 JSON `{"name":"chamber"}` 或 arm/block，只有 LOCAL_DEMO=1；正式服务禁用（404）。返回私网 GLB fixture，前端正式 demo 动画只能使用保护图或内嵌静态示意，禁止下载样例。
-### H · GET `/health`
+### H · GET /health/live、/health/ready
 仅私网 Kubernetes probe。ready/后端字符串实际由 runtime VTK warmup 决定，而非假成功。HTTP200 {code:0,message:"OK",data:{ready:true,backend:"cpu"}} 示意 backend 具体实际名称；未就绪 HTTP503，api gateway 不能向公网上开放该路径。
 
 ## 4. Workshop Backend：3个编辑器接口
@@ -400,7 +400,7 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 - 发布需要 Render、Workshop API、FE 同一兼容契约版本组合，不以“先 Render 后 FE”掩盖 exact span/center、stats/strict JSON 及 exactDisplay 不兼容。现有preview-six/正常旧display与6/7资产读取兼容；涉及严格exact旧client auto span=0、旧renderer不提供exact stat、旧C不识别exactDisplay，则配置发布能力或明确短暂maintenance/drain后原子切换全套，而非开放混合写入。新旧前端CDN缓存/旧tab必须 reload stale version，保存不支持请提示升级，不隐式丢请求指纹。
 - `WORKSHOP_SEVEN_VIEWS=0` 保持到每个 Render replica 真實私網 X-API-Key 訪問 preview-views、实际512×360七PNG及旧六回归均通过，才启用flag1；回滚先停止新功能/flag0并drain写入，保持已存七图仍实际可读；对存在真实七图的资产暂拒绝新保存直到支持七图的renderer恢复，绝不能用旧六图覆盖并保留过时ISO。FE→API→Render回滚仅在兼容证据满足时执行，禁止破坏性降级PG 0005/0006（存在ISO或写操作/回调证据的守卫必须保留）。不能删除新格式来伪装兼容。
 - 单容器1 uvicorn worker+thread env，CPU明确配置 RENDER_DEVICE=cpu/LP_NUM_THREADS=1/VTK_SMP_MAX_THREADS=1；实际容器cpu/memory requests/limits与tmp emptyDir size/ephemeral storage、原生/代理缓存及I/O limiter一致。GPU部署必须检查实际VTK renderer/device，配置标签不等于GPU已用；请求GPU但实际fallback须fail readiness，故意CPU走独立配置。
-- startupProbe允许实测warmup+cold启动余量；GET /health仅私网readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall deadline（按每个native operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded grace后监督进程重启，禁止无限join/阻塞finalize；native thread本身不强杀。测试真实子进程故障、SIGTERM退出、新实例warmup恢复。
+- startupProbe允许实测warmup+cold启动余量；GET /health/ready 僅私網 readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall deadline（按每个native operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded grace后监督进程重启，禁止无限join/阻塞finalize；native thread本身不强杀。测试真实子进程故障、SIGTERM退出、新实例warmup恢复。
 - WORKSHOP_INTERNAL_API_KEY 使用協調維護窗口輪換，避免混用舊/新密鑰造成反覆認證失敗；不支援雙密鑰重疊。真实正式 private TLS/CA、IAM、gateway deny public R/H、CPU/GPU资源及长soak作为外部上线gate。
 
 ### 7.2 验收矩阵
@@ -460,4 +460,6 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 - 任意 503、timeout、socket reset、compute timeout、格式不符、其他 private reason 不可重送；不自動重送公開 editor/save mutation。容量仍耗盡時保留既有 revision 與相同 requestId，使用者可手動再試，禁止偽造成功。
 - GLB 校準時若已驗證的原始模型只能因明確 exact export 面數、vertex/texture 或 32MiB 衍生檔案上限拒絕，保留原始 GLB 並儲存 authoritative scale、重新產生預覽，後續組裝沿用原始依賴與 scale。一般 unsupported/格式錯誤仍拒絕。實際模型幾何裁切不適用此 fallback。
 
-私有 Render 核心 9 POST + 裁切 feature 4 POST（surface-cut-capability/source/preview/derive，見 surface-cut-feature-contract.md）以及運維 GET /health。Workbench editor 路徑以本 AP prefix 送往 Workbench backend。
+私有 Render 核心 9 POST + 裁切 feature 4 POST（surface-cut-capability/source/preview/derive，見 surface-cut-feature-contract.md）以及運維 GET /health/live、/health/ready；舊 /health 為私網 readiness 相容 alias。Workbench editor 路徑以本 AP prefix 送往 Workbench backend。
+
+私網 GET /health/live 200 data.alive=true，僅 process health；GET /health/ready 200 data.ready=true、backend 或 HTTP503（未初始化、drain、native stall）。正常忙碌不等於 not-ready。舊 /health 保留 readiness 相容，最新 K8s 與 Workbench client 使用新路徑，不對公開 OAuth2 host 暴露。

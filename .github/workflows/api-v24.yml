@@ -18,14 +18,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: 91429569d1bd374fd0b89debb48b5a9bdae18be7
+          ref: 373dcf1d24e7b049ae5218b7744465405dbd1711
           path: .ci/render
           persist-credentials: false
       - name: Checkout coordinated Workbench frontend
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: 0f73f5fb73b58d0f3d79ce7ffffe761bd043b76f
+          ref: 36fa35ededbe95784c2ae563388590f62dda8f46
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -90,7 +90,7 @@ jobs:
           for i in $(seq 1 90); do
             if docker exec "$pg" pg_isready -U postgres -q &&
                curl --fail --silent --max-time 2 "http://127.0.0.1:$s3_port/minio/health/ready" >/dev/null &&
-               curl --fail --silent --max-time 3 "http://127.0.0.1:$render_port/health" | python -c 'import json,sys; x=json.load(sys.stdin); assert x["code"] == 0 and x["data"]["ready"] is True' 2>/dev/null; then
+               curl --fail --silent --max-time 3 "http://127.0.0.1:$render_port/health/ready" | python -c 'import json,sys; x=json.load(sys.stdin); assert x["code"] == 0 and x["data"]["ready"] is True' 2>/dev/null; then
               ready=1
               break
             fi

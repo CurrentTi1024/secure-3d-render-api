@@ -106,7 +106,7 @@ def test_real_http_trickle_does_not_reset_overall_deadline():
             finally:
                 render_deadline.reset(ctx)
             elapsed = time.monotonic()-started
-            assert e.value.status_code==503 and elapsed < 1.5 and calls==['/health']
+            assert e.value.status_code==503 and elapsed < 1.5 and calls==['/health/ready']
     finally:
         server.shutdown()
         server.server_close()

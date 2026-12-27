@@ -220,7 +220,7 @@ def make_app(scope):
         path = request.url.path
         browser_route = scope == "image" and path in PUBLIC_A_ROUTES
         expected = browser_key if browser_route else api_key
-        if path != "/health" and not matches_key(request.headers, expected):
+        if path not in ("/health", "/health/live", "/health/ready") and not matches_key(request.headers, expected):
             return JSONResponse(failure(403, "Private API key required."), status_code=403)
         return await call_next(request)
 
@@ -435,8 +435,13 @@ def make_app(scope):
             )
 
     @app.get("/health")
+    @app.get("/health/ready")
     def health():
-        return {"synthetic": True, "scope": scope}
+        return {"code": 0, "message": "Success", "data": {"ready": True}}
+
+    @app.get("/health/live")
+    def live():
+        return {"code": 0, "message": "Success", "data": {"alive": True}}
 
     if scope == "text":
 

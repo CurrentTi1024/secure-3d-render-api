@@ -99,7 +99,7 @@ services:
       render: {condition: service_healthy}
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
-      test: [CMD, python, -c, "import json,urllib.request as u; q=u.Request('http://localhost:8000/api/workbench/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); assert json.load(u.urlopen(q,timeout=5))['code']==0"]
+      test: [CMD, python, -c, "import json,urllib.request as u; assert json.load(u.urlopen('http://localhost:8000/health/ready',timeout=5))['data']['ready'] is True"]
       interval: 15s
       timeout: 7s
       retries: 5
@@ -115,6 +115,12 @@ services:
       WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, image_video]
+    healthcheck:
+      test: [CMD, python, -m, workshop_api.worker_health, --scope, image_video, --probe, ready]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
     depends_on:
       api: {condition: service_healthy}
       image-fixture: {condition: service_healthy, required: false}
@@ -129,6 +135,12 @@ services:
       WORKSHOP_PG_MAX_OVERFLOW: ${WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW:-1}
       WORKSHOP_FIXTURE_TOKEN: ""
     command: [python, -m, workshop_api.bootstrap, --scope, text]
+    healthcheck:
+      test: [CMD, python, -m, workshop_api.worker_health, --scope, text, --probe, ready]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
     depends_on:
       api: {condition: service_healthy}
       text-fixture: {condition: service_healthy, required: false}
@@ -231,7 +243,7 @@ services:
     depends_on:
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health',timeout=3).read()"]
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health/ready',timeout=3).read()"]
       interval: 5s
       timeout: 4s
       retries: 10
@@ -257,7 +269,7 @@ services:
     depends_on:
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health',timeout=3).read()"]
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health/ready',timeout=3).read()"]
       interval: 5s
       timeout: 4s
       retries: 10

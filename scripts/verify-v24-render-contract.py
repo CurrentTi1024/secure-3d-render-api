@@ -16,7 +16,7 @@ def v(schema):
 for schema in doc["components"]["schemas"].values():
     Draft202012Validator.check_schema(schema)
 paths=doc["paths"]
-assert sum("post" in p for p in paths.values())==12 and {k for k,p in paths.items() if "get" in p}=={"/health"}
+assert sum("post" in p for p in paths.values())==12 and {k for k,p in paths.items() if "get" in p}=={"/health","/health/live","/health/ready"}
 count=0;opts_count=0
 for p,methods in paths.items():
     for op in methods.values():
@@ -81,9 +81,9 @@ security=doc["components"]["securitySchemes"]
 assert "RenderBearer" not in security
 assert security["RenderApiKey"]["type"]=="apiKey" and security["RenderApiKey"]["name"]=="X-API-Key" and security["RenderApiKey"]["in"]=="header"
 for route,methods in paths.items():
-    if route=="/health":
+    if route in {"/health","/health/live","/health/ready"}:
         assert methods["get"]["security"]==[]
     else:
         expected="RenderApiKey" if route.startswith("/api/render/v1/") else "WorkshopBearer"
         assert methods["post"]["security"]==[{expected:[]}],route
-print(f"PASS: 12 POST + private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")
+print(f"PASS: 12 POST + 3 private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")

@@ -102,7 +102,7 @@ bucket/最小权限凭据，不得读主资产桶。Native
 <tr class="odd">
 <td>H</td>
 <td>K8s readiness/liveness → Render</td>
-<td>GET /health</td>
+<td>GET /health/live、/health/ready</td>
 <td>私网探针，禁止公共路由；仅此运维例外</td>
 </tr>
 </tbody>
@@ -457,7 +457,7 @@ Service：9 个私网 POST + 1 个运维 probe</h2>
 </tr>
 <tr class="even">
 <td>H</td>
-<td>GET /health</td>
+<td>GET /health/live、/health/ready</td>
 <td>无</td>
 <td>ready/backend；不对浏览器开放</td>
 </tr>
@@ -700,7 +700,8 @@ LOD、interactionProxy/pick/camera/selection；遵守 exact
 <p>JSON <code>{"name":"chamber"}</code> 或 arm/block，只有
 LOCAL_DEMO=1；正式服务禁用（404）。返回私网 GLB fixture，前端正式 demo
 动画只能使用保护图或内嵌静态示意，禁止下载样例。</p>
-<h3 id="h--get-health">H · GET <code>/health</code></h3>
+<h3 id="h--get-healthlivehealthready">H · GET
+/health/live、/health/ready</h3>
 <p>仅私网 Kubernetes probe。ready/后端字符串实际由 runtime VTK warmup
 决定，而非假成功。HTTP200
 {code:0,message:"OK",data:{ready:true,backend:"cpu"}} 示意 backend
@@ -737,9 +738,8 @@ envelope。Robot Library 导入/用户导入/资产预览及 metadata CRUD
 </tr>
 </tbody>
 </table>
-<h3 id="421--post-apirobotic-3d-workbenchv1editoropen--打开模型">4.2.1 ·
-POST <code>/api/workbench/v1/editor/open</code> ·
-打开模型</h3>
+<h3 id="421--post-apiworkbenchv1editoropen--打开模型">4.2.1 · POST
+<code>/api/workbench/v1/editor/open</code> · 打开模型</h3>
 <table>
 <thead>
 <tr class="header">
@@ -786,9 +786,9 @@ identity+revision复验。失败：403
 scope/库打开、404不存在/删除、409模型已变化、502无效持久化/渲染结果。新建工作台画布默认空，前端无需此接口构造空
 scene，第一项加入后才 render。</p>
 <h3
-id="422--post-apirobotic-3d-workbenchv1editorframe--场景画布--精确选中--量测">4.2.2
-· POST <code>/api/workbench/v1/editor/frame</code> · 场景画布
-/ 精确选中 / 量测</h3>
+id="422--post-apiworkbenchv1editorframe--场景画布--精确选中--量测">4.2.2
+· POST <code>/api/workbench/v1/editor/frame</code> · 场景画布 / 精确选中
+/ 量测</h3>
 <table>
 <thead>
 <tr class="header">
@@ -920,8 +920,7 @@ busy HTTP503/Retry-After
 generation变化取消等待重试；每次私网调用至多一次经确认的precompute
 integrity retry，不叠加无限重试；HTTP503
 transport由Axios处理，业务503独立显示，取消不触发保存。</p>
-<h3
-id="423--post-apirobotic-3d-workbenchv1editorsave--新建组合或覆盖原模型">4.2.3
+<h3 id="423--post-apiworkbenchv1editorsave--新建组合或覆盖原模型">4.2.3
 · POST <code>/api/workbench/v1/editor/save</code> ·
 新建组合或覆盖原模型</h3>
 <table>
@@ -1328,9 +1327,9 @@ requests/limits与tmp emptyDir size/ephemeral storage、原生/代理缓存及I/
 limiter一致。GPU部署必须检查实际VTK
 renderer/device，配置标签不等于GPU已用；请求GPU但实际fallback须fail
 readiness，故意CPU走独立配置。</li>
-<li>startupProbe允许实测warmup+cold启动余量；GET
-/health仅私网readiness：busy非unready，开始SIGTERM/drain或超过monotonic
-stall deadline（按每个native
+<li>startupProbe允许实测warmup+cold启动余量；GET /health/ready 僅私網
+readiness：busy非unready，开始SIGTERM/drain或超过monotonic stall
+deadline（按每个native
 operation计时）则拒新admission、readiness503，已有许可继续持有。liveness使用进程supervisor检查或长于配置stall+drain
 grace的阈值，禁止把正常7–9s冷启动/七图判死；bounded
 grace后监督进程重启，禁止无限join/阻塞finalize；native
@@ -1585,7 +1584,13 @@ unsupported/格式錯誤仍拒絕。實際模型幾何裁切不適用此 fallbac
 </ul>
 <p>私有 Render 核心 9 POST + 裁切 feature 4
 POST（surface-cut-capability/source/preview/derive，見
-surface-cut-feature-contract.md）以及運維 GET /health。Workbench editor
-路徑以本 AP prefix 送往 Workbench backend。</p>
+surface-cut-feature-contract.md）以及運維 GET
+/health/live、/health/ready；舊 /health 為私網 readiness 相容
+alias。Workbench editor 路徑以本 AP prefix 送往 Workbench backend。</p>
+<p>私網 GET /health/live 200 data.alive=true，僅 process health；GET
+/health/ready 200 data.ready=true、backend 或
+HTTP503（未初始化、drain、native stall）。正常忙碌不等於 not-ready。舊
+/health 保留 readiness 相容，最新 K8s 與 Workbench client
+使用新路徑，不對公開 OAuth2 host 暴露。</p>
 
 </main></body></html>

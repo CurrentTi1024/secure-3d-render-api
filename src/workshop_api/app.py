@@ -24,7 +24,14 @@ from sqlalchemy.exc import TimeoutError as DBTimeout
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
-from .ap_paths import GLOBAL_ADMIN_PATHS, ROLE_PATHS, TEAM_PATHS
+from .ap_paths import (
+    GLOBAL_ADMIN_PATHS,
+    PRIVATE_HEALTH_PATHS,
+    PRIVATE_LIVE,
+    PRIVATE_READY,
+    ROLE_PATHS,
+    TEAM_PATHS,
+)
 from .generation_input import validate_unicode_scalars
 from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
 from .v24_upload_boundary import boundary_from_type, spool_and_forward
@@ -176,14 +183,23 @@ class V23Boundary:
                 scope, receive, protected_send
             )
 
+        # Private infrastructure GET: no browser credentials, no business body.
+        if path in PRIVATE_HEALTH_PATHS:
+            if scope["method"] != "GET":
+                return await reject(405, "Method Not Allowed.")
+            if scope.get("query_string"):
+                return await reject(400, "Health probes take no query parameters.")
+            if headers.getlist("content-length") not in ([], ["0"]) or headers.getlist("transfer-encoding"):
+                return await reject(400, "Health probes take no request body.")
+            if any(headers.getlist(k) for k in ("origin","sec-fetch-site","cookie","authorization","x-forwarded-user")):
+                return await reject(403, "Private health probe access required.")
+            return await self.app(scope, receive, protected_send)
         if scope["method"] != "POST":
             return await reject(405, "Method Not Allowed.")
         if not path.startswith("/api/workbench/v1/"):
             return await reject(404, "Not Found.")
         if scope.get("query_string"):
             return await reject(400, "Business request parameters must be in the POST body.")
-        # This separate internal probe is not a browser route and must not be exposed by ingress.
-        internal_probe = path == "/api/workbench/v1/system/ready"
         private_callback = path == "/api/workbench/v1/internal/job-callback"
         if private_callback:
             source_scope = (
@@ -194,7 +210,7 @@ class V23Boundary:
             if source_scope is None:
                 return await reject(403, "Private callback access required.")
             state["v24_callback_source"] = source_scope
-        elif not internal_probe:
+        else:
             if headers.getlist("origin") not in ([], [self.origin]) or headers.getlist(
                 "sec-fetch-site"
             ) not in ([], ["same-origin"], ["none"]):
@@ -386,6 +402,7 @@ def create_v23_app(
     routers: Sequence[APIRouter],
     resources=(),
     readiness_checker=None,
+    probe_checker=None,
     callback_keys=None,
     allow_fixture_lan_http=False,
 ) -> FastAPI:
@@ -419,7 +436,7 @@ def create_v23_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     registered = {route.path for router in routers for route in router.routes}
-    registered.add("/api/workbench/v1/system/ready")
+    registered.update(PRIVATE_HEALTH_PATHS)
     app.add_middleware(
         V23Boundary,
         origin=origin,
@@ -460,11 +477,20 @@ def create_v23_app(
         request.state.v23_business_code = 503
         return failure(503, "The service is temporarily unavailable.", status=503)
 
-    @app.post("/api/workbench/v1/system/ready", include_in_schema=False)
+    @app.get(PRIVATE_LIVE, include_in_schema=False)
+    async def live():
+        return {"code": 0, "message": "Success", "data": {"alive": True}}
+
+    @app.get(PRIVATE_READY, include_in_schema=False)
     async def ready():
-        await db.check_schema()
-        if readiness_checker is not None:
-            await readiness_checker()
+        try:
+            async with asyncio.timeout(3):
+                if probe_checker is not None:
+                    await probe_checker()
+                else:
+                    await db.check_schema()  # Explicit test/application composition fallback.
+        except Exception:
+            return failure(503, "The service is not ready.", status=503)
         return {"code": 0, "message": "Success", "data": {"ready": True}}
 
     for router in routers:

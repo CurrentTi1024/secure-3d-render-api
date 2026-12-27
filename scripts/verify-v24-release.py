@@ -66,6 +66,8 @@ V24_TESTS = (
     "tests/test_v24_role_watermark_pg.py",
     "tests/test_workbench_local_roles_pg.py",
     "tests/test_workbench_team_admin_pg.py",
+    "tests/test_workbench_health_probes.py",
+    "tests/test_workbench_worker_health.py",
     "tests/test_workspace_eligibility_pg.py",
     "tests/test_surface_cut_contract.py",
     "tests/test_surface_prism_v2_real.py",

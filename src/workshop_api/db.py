@@ -251,6 +251,25 @@ class V23Database(AsyncDatabase):
             allow_compose_local=allow_compose_local,
         )
 
+    async def probe_ready(self, expected_protocols):
+        """Cheap current migration/protocol check using the existing connection pool.
+
+        Full schema and legacy inventory remain mandatory startup checks.
+        """
+        async with asyncio.timeout(3):
+            async with self.transaction() as session:
+                revisions = set((await session.scalars(text(
+                    "SELECT version_num FROM public.alembic_version"
+                ))).all())
+                if revisions != {V23_REVISION}:
+                    raise RuntimeError("Workbench database migration is incompatible.")
+                rows = (await session.execute(text("""SELECT scope,provider_protocol
+                    FROM workbench.job_runtime_config
+                    WHERE scope IN ('image_video','text')"""))).all()
+                protocols = dict(rows)
+                if any(protocols.get(scope) != wanted for scope, wanted in expected_protocols.items()):
+                    raise RuntimeError("Workbench generation protocol is incompatible.")
+
     async def check_schema(self):
         async with self.transaction() as session:
             revisions = set(

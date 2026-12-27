@@ -39,6 +39,7 @@ from .v24_generation_worker import (
     Text2CADCallbackProvider,
 )
 from .v24_prompt_check import PromptChecker, configured_prompt_check_deadline
+from .worker_health import clear_marker, run_worker_monitor
 
 
 def required(name):
@@ -259,6 +260,9 @@ def create_app():
             report_path=os.getenv("WORKSHOP_LEGACY_CUTOVER_REPORT"),
         )
 
+    async def probe_ready():
+        await db.probe_ready({"image_video": image_protocol(), "text": text_protocol()})
+
     return create_v23_app(
         db,
         origin=origin,
@@ -270,12 +274,14 @@ def create_app():
             *([prompt_checker] if prompt_checker else []),
         ),
         readiness_checker=readiness,
+        probe_checker=probe_ready,
         callback_keys=callback_keys,
         allow_fixture_lan_http=compose_fixture(),
     )
 
 
 async def run_worker(scope):
+    clear_marker(scope)
     db = database(worker=True)
     objects = storage()
     provider = None
@@ -338,7 +344,16 @@ async def run_worker(scope):
             except NotImplementedError:
                 # Windows local verification only; production workers use Linux containers.
                 signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
-        await worker.serve(stop)
+        async def worker_probe():
+            expected = image_protocol() if scope == "image_video" else text_protocol()
+            await db.probe_ready({scope: expected})
+
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(run_worker_monitor(stop, scope, worker_probe))
+            try:
+                await worker.serve(stop)
+            finally:
+                stop.set()
     finally:
         if provider is not None and hasattr(provider, "aclose"):
             await provider.aclose()

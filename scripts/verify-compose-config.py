@@ -74,9 +74,12 @@ def verify(local):
     assert api["environment"]["WORKSHOP_COMPOSE_LOCAL_STORAGE"] == str(int(local))
     assert api["environment"]["WORKSHOP_FIXTURE_MODE"] == str(int(local))
     assert api["depends_on"]["render"]["condition"] == "service_healthy"
+    assert "/health/ready" in " ".join(api["healthcheck"]["test"])
+    assert "/system/ready" not in " ".join(api["healthcheck"]["test"])
     assert api["depends_on"]["local-prepare"]["required"] is False
     for name, scope in (("image-worker", "image_video"), ("text-worker", "text")):
         worker = services[name]
+        assert worker["healthcheck"]["test"] == ["CMD","python","-m","workshop_api.worker_health","--scope",scope,"--probe","ready"]
         assert worker["environment"]["WORKSHOP_PG_POOL_SIZE"] == "2"
         assert worker["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "1"
         assert worker["command"] == ["python", "-m", "workshop_api.bootstrap", "--scope", scope]

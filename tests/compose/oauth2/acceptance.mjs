@@ -135,6 +135,10 @@ try {
     const r=await context.request.post(origin+route,{data:{},headers:{"X-API-Key":"test-browser"},maxRedirects:0});
     assert([403,404,405].includes(r.status()),route+" must not reach private service ("+r.status()+")");
   }
+  for(const route of ["/health/live","/health/ready"]){
+    const r=await context.request.get(origin+route,{maxRedirects:0});
+    assert.equal(r.status(),404,route+" must not reach private Workbench health service");
+  }
   console.log("PASS signed browser session cannot reach private callback, execute or Render routes");
   await context.clearCookies();
   const logout=await context.request.post(origin+"/api/workbench/v1/access/context",{data:{},maxRedirects:0});

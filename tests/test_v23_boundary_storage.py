@@ -374,7 +374,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
         )
         if p.startswith("/api/workbench/v1/job/") or p=="/api/workbench/v1/internal/job-callback"
     }
-    expected |= paths("Workshop_Platform_API_v2.4.openapi.json") - {"/api/workbench/v1/system/ready"}
+    expected |= {p for p in paths("Workshop_Platform_API_v2.4.openapi.json") if p.startswith("/api/workbench/v1/")}
     expected |= {
         p
         for p in paths("Render_Service_API_v2.4.openapi.json")
@@ -400,7 +400,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
         ],
     )
     # Schema inventory includes callback; ingress/middleware must keep it private.
-    routes = app.openapi()["paths"]
+    routes = {p: methods for p,methods in app.openapi()["paths"].items() if p.startswith("/api/workbench/v1/")}
     assert len(routes) == len(expected) == 38
     assert set(routes) == expected
     assert all(set(methods) == {"post"} for methods in routes.values())

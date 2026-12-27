@@ -50,18 +50,21 @@ spec:
         volumeMounts:
         - {name: api-tmp, mountPath: /tmp}
         - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
+        startupProbe:
+          httpGet: {path: /health/live, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 36
+        livenessProbe:
+          httpGet: {path: /health/live, port: http}
+          periodSeconds: 20
+          timeoutSeconds: 2
+          failureThreshold: 3
         readinessProbe:
-          exec:
-            command:
-            - python
-            - -c
-            - "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/workbench/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); urllib.request.urlopen(r,timeout=3).read()"
+          httpGet: {path: /health/ready, port: http}
           timeoutSeconds: 4
           periodSeconds: 10
-        livenessProbe:
-          tcpSocket: {port: http}
-          initialDelaySeconds: 15
-          periodSeconds: 20
+          failureThreshold: 3
       - name: image-cad-worker
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","image_video"]
@@ -85,6 +88,24 @@ spec:
         volumeMounts:
         - {name: image-tmp, mountPath: /tmp}
         - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
+        startupProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","image_video","--probe","live"]
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","image_video","--probe","live"]
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","image_video","--probe","ready"]
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
       - name: text-cad-worker
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","text"]
@@ -108,6 +129,24 @@ spec:
         volumeMounts:
         - {name: text-tmp, mountPath: /tmp}
         - {name: legacy-cutover-report, mountPath: /var/run/workshop-cutover, readOnly: true}
+        startupProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","text","--probe","live"]
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","text","--probe","live"]
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command: ["python","-m","workshop_api.worker_health","--scope","text","--probe","ready"]
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
       volumes:
       # Optional for truly empty legacy source. For nonempty legacy data, mount an
       # operator-verified reconciliation.json and configure both evidence env keys.

@@ -11,8 +11,13 @@
 | Render HTTP ingress | 真實 llvmpipe CPU Render，兩件 GLB、PNG、byte/SHA、錯誤/重複資料，1/1 通過 |
 | API 契約 | Image 14 POST、Text 9 POST、Render 12 POST + 私有 GET /health、Platform 23 POST；Surface Cut 公開 API 另列。前端聯合 6 A + 37 C 一致 一致 |
 | 舊期相容測試 | 24 個歷史 phase-one 測試呼叫已退出 canonical bootstrap 的 /internal/demo 或 /internal/urdf，在實際 Render 收 404；沒有恢復舊私有 alias，不能計入現行版本通過 |
-| 尚未完成 | 實際 PG+MinIO+Render 的完整聯合場景需 genuine MinIO server，本次隔離雲端沒有可用 MinIO server/Docker；完整 CI release gate 保留，不容許必要測試 skip；公司 SSO/MinIO/PG 上線資格另行驗收 |
+| 實際完整 Release CI | caff4b81b227358150cf1d290edecae7012fb50b：真 PostgreSQL + 官方 MinIO + 實際 CPU Render Docker，495 passed / 0 failed / 0 skipped（217.11s）；獨立 Compose/auth/provider 30 passed（8.02s），三容器均無 OOM。見下方 Actions。 |
+| 尚未完成 | 公司正式 SSO、正式生成上游、企業 PG/MinIO、Ingress/TLS/IAM、K8s 容量與正式 OAuth2 環境資格；本次 CI 使用隔離合成 provider，不等於公司上線驗收。 |
 
 最新公共 prefix 是 /api/workbench/v1/；私有 callback /api/workbench/v1/internal/job-callback。正式 Web 預設專用 host 根路徑 /，只提供靜態頁面；未知 /api/* 404，不走 SPA fallback。
 
-先前實際 GitHub CI（acaa7438）真實 PG＋MinIO＋Render 整合 493 通過、1 失敗（維運文件舊 schema SQL，而非業務流程失敗）；已修正文件查詢，最新 commit 全量 CI 待確認。
+先前實際 GitHub CI（acaa7438）真實 PG＋MinIO＋Render 整合 493 通過、1 失敗（維運文件舊 schema SQL，而非業務流程失敗）；已修正文件查詢並在最新後端程式 caff4b81 的完整 Release CI 495/495 通過。
+
+完整驗收 Actions：[52097308356](https://github.com/CurrentTi1024/secure-3d-render-api/actions/runs/52097308356)。Frontend pin 0f73f5fb73b58d0f3d79ce7ffffe761bd043b76f，Render pin 91429569d1bd374fd0b89debb48b5a9bdae18be7。此為測試過的確切 commit，不將之後純前端視覺調整聲稱為已驗收。
+
+後續私有探針變更：Workbench/Render GET /health/live、/health/ready，Worker exec 心跳；真實 PG＋HTTP＋worker＋38-route targeted gate 26 passed、1 skipped，合成 producer 8/8，K8s YAML 與跨倉 6 A+37 C 通過；舊 POST readiness 移除。最新 probe commit 完整遠端 CI 尚需驗證。
