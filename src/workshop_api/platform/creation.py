@@ -96,7 +96,7 @@ async def _stock_options(s, vendor_id, category_id):
         (
             await s.execute(
                 text("""
-        SELECT id,config_group,config_key FROM workshop.common_configs
+        SELECT id,config_group,config_key FROM workbench.common_configs
         WHERE id=ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL
         ORDER BY id FOR SHARE
     """),
@@ -160,7 +160,7 @@ async def claim_creation(
         row = (
             (
                 await s.execute(
-                    text(f"SELECT * FROM workshop.{table} WHERE id=:id FOR UPDATE"),
+                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
                     {"id": ident},
                 )
             )
@@ -223,7 +223,7 @@ async def claim_creation(
             model, previews = keys(prefix, fmt, view_names)
             await s.execute(
                 text(f"""
-                UPDATE workshop.{table} SET {state}='staging',
+                UPDATE workbench.{table} SET {state}='staging',
                   creation_owner=:owner,creation_fence=:fence,creation_lease_until=:lease,
                   creation_prefix=:prefix,retired_creations=CAST(:retired AS jsonb),
                   creation_cleanup_after=:cleanup,creation_error_code=NULL,creation_error_message=NULL,
@@ -273,7 +273,7 @@ async def claim_creation(
             if kind == "team":
                 await s.execute(
                     text("""
-                    INSERT INTO workshop.assets(id,workspace_id,created_by,name,creation_request_id,
+                    INSERT INTO workbench.assets(id,workspace_id,created_by,name,creation_request_id,
                        creation_fingerprint,source,kind,format,state,bucket,model_key,preview_keys,
                        creation_owner,creation_fence,creation_lease_until,creation_expires_at,creation_prefix)
                     VALUES(:id,:workspace,:actor,:name,:rid,:fp,:source,:kind,:fmt,'staging',:bucket,
@@ -284,7 +284,7 @@ async def claim_creation(
             else:
                 await s.execute(
                     text("""
-                    INSERT INTO workshop.robot_library_assets(id,vendor_id,category_id,name,format,bucket,
+                    INSERT INTO workbench.robot_library_assets(id,vendor_id,category_id,name,format,bucket,
                        model_key,preview_keys,reference_url,created_by,updated_by,creation_request_id,
                        creation_fingerprint,creation_state,creation_owner,creation_fence,
                        creation_lease_until,creation_expires_at,creation_prefix)
@@ -306,7 +306,7 @@ async def heartbeat_creation(db, claim: Creation):
     async with db.transaction() as s:
         found = await s.scalar(
             text(f"""
-            UPDATE workshop.{table}
+            UPDATE workbench.{table}
             SET creation_lease_until=LEAST(clock_timestamp()+interval '15 minutes',creation_expires_at),
                 updated_at=clock_timestamp()
             WHERE id=:id AND {state}='staging' AND creation_owner=:owner AND creation_fence=:fence
@@ -330,7 +330,7 @@ async def assert_creation(s, claim: Creation):
         (
             await s.execute(
                 text(f"""
-        SELECT * FROM workshop.{table}
+        SELECT * FROM workbench.{table}
         WHERE id=:id AND {state}='staging' AND creation_owner=:owner AND creation_fence=:fence
           AND creation_prefix=:prefix AND creation_lease_until>clock_timestamp()
           AND creation_expires_at>clock_timestamp() FOR UPDATE
@@ -360,7 +360,7 @@ async def fail_creation(db, claim: Creation):
             (
                 await s.execute(
                     text(f"""
-            SELECT * FROM workshop.{table} WHERE id=:id AND {state}='staging'
+            SELECT * FROM workbench.{table} WHERE id=:id AND {state}='staging'
             AND creation_owner=:owner AND creation_fence=:fence AND creation_prefix=:prefix FOR UPDATE
         """),
                     {
@@ -385,7 +385,7 @@ async def fail_locked(s, kind, row):
     retired = append_retired(row["retired_creations"], row["creation_prefix"], now)
     await s.execute(
         text(f"""
-        UPDATE workshop.{table} SET {state}=:failed,creation_owner=NULL,creation_lease_until=NULL,
+        UPDATE workbench.{table} SET {state}=:failed,creation_owner=NULL,creation_lease_until=NULL,
            creation_prefix=NULL,creation_error_code='CREATION_INCOMPLETE',
            creation_error_message='Uncommitted model creation did not finish.',
            retired_creations=CAST(:retired AS jsonb),creation_cleanup_after=:cleanup,
@@ -411,7 +411,7 @@ async def expire_one_creation(db):
                 (
                     await s.execute(
                         text(f"""
-                SELECT * FROM workshop.{table} WHERE {state}='staging' {source_filter}
+                SELECT * FROM workbench.{table} WHERE {state}='staging' {source_filter}
                 AND creation_owner IS NOT NULL AND creation_lease_until<=clock_timestamp()
                 AND jsonb_array_length(retired_creations)<{MAX_RETIRED}
                 ORDER BY creation_lease_until,id LIMIT 1 FOR UPDATE SKIP LOCKED

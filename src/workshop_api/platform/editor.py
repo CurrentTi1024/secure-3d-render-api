@@ -316,7 +316,7 @@ def create_editor_router(
 ):
     preview_names = PREVIEW_VIEWS if seven_views else VIEWS
     preview_action = "preview-views" if seven_views else "preview-six"
-    router = APIRouter(prefix="/api/v1")
+    router = APIRouter(prefix="/api/workbench/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     capacity = CapacityLimiter(2)
     # Bound source downloads/metadata/render calls together, not just the final
@@ -478,7 +478,7 @@ def create_editor_router(
                 await assert_creation(s, claim)
                 await _stock_options(s, vendorId, categoryId)
                 await s.execute(
-                    text("""UPDATE workshop.robot_library_assets SET creation_state='ready',
+                    text("""UPDATE workbench.robot_library_assets SET creation_state='ready',
                     file_manifest=CAST(:manifest AS jsonb),extra_files=CAST(:extras AS jsonb),
                     creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,
                     creation_error_code=NULL,creation_error_message=NULL,updated_at=clock_timestamp()
@@ -608,7 +608,7 @@ def create_editor_router(
                 await assert_creation(s, claim)
                 await assert_name_available(s, workspace, label, skip=ident)
                 await s.execute(
-                    text("""UPDATE workshop.assets SET state='saved',file_manifest=CAST(:manifest AS jsonb),
+                    text("""UPDATE workbench.assets SET state='saved',file_manifest=CAST(:manifest AS jsonb),
                   extra_files=CAST(:extras AS jsonb),assembly_dependencies=CAST(:deps AS jsonb),dimensions=CAST(:meta AS jsonb),
                   creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,creation_error_code=NULL,
                   creation_error_message=NULL,updated_at=clock_timestamp() WHERE id=:id"""),
@@ -995,7 +995,7 @@ def create_editor_router(
             }
         )
         await s.execute(
-            text("""SELECT id FROM workshop.assets
+            text("""SELECT id FROM workbench.assets
             WHERE workspace_id=:w AND id=ANY(CAST(:ids AS uuid[]))
             ORDER BY id FOR UPDATE"""),
             {"w": workspace, "ids": team_ids},
@@ -1005,7 +1005,7 @@ def create_editor_router(
         )
         if library_ids:
             await s.execute(
-                text("""SELECT id FROM workshop.robot_library_assets
+                text("""SELECT id FROM workbench.robot_library_assets
                 WHERE id=ANY(CAST(:ids AS uuid[])) ORDER BY id FOR UPDATE"""),
                 {"ids": library_ids},
             )
@@ -1318,7 +1318,7 @@ def create_editor_router(
                 async with db.transaction() as s:
                     if not await s.scalar(
                         text(
-                            "SELECT EXISTS(SELECT 1 FROM workshop.assets WHERE id=:id AND workspace_id=:w)"
+                            "SELECT EXISTS(SELECT 1 FROM workbench.assets WHERE id=:id AND workspace_id=:w)"
                         ),
                         {"id": ident, "w": workspace},
                     ):
@@ -1350,7 +1350,7 @@ def create_editor_router(
                     (
                         await s.execute(
                             text(
-                                "SELECT * FROM workshop.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
+                                "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
                             ),
                             {"id": ident, "w": workspace},
                         )
@@ -1367,7 +1367,7 @@ def create_editor_router(
                         (
                             await s.execute(
                                 text(
-                                    "SELECT * FROM workshop.asset_write_ops WHERE id=:id FOR UPDATE"
+                                    "SELECT * FROM workbench.asset_write_ops WHERE id=:id FOR UPDATE"
                                 ),
                                 {"id": opid},
                             )
@@ -1415,13 +1415,13 @@ def create_editor_router(
                     if op is None:
                         if await s.scalar(
                             text(
-                                "SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
+                                "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
                             ),
                             {"id": ident},
                         ):
                             failure(409, "This model is currently being saved.")
                         await s.execute(
-                            text("""INSERT INTO workshop.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,state,previous_revision,previous_manifest,target_manifest,previous_dependencies,previous_extra_files,staging_map,lease_owner,lease_until,fence)
+                            text("""INSERT INTO workbench.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,state,previous_revision,previous_manifest,target_manifest,previous_dependencies,previous_extra_files,staging_map,lease_owner,lease_until,fence)
                            VALUES(:op,:id,:rid,:a,:fp,'writing',:rev,CAST(:old AS jsonb),'{}',CAST(:deps AS jsonb),CAST(:extras AS jsonb),CAST(:plan AS jsonb),:owner,clock_timestamp()+interval '15 minutes',1)"""),
                             {
                                 "op": opid,
@@ -1440,7 +1440,7 @@ def create_editor_router(
                     else:
                         await s.execute(
                             text(
-                                """UPDATE workshop.asset_write_ops SET lease_owner=:owner,lease_until=clock_timestamp()+interval '15 minutes',state='writing',fence=fence+1,updated_at=clock_timestamp() WHERE id=:op"""
+                                """UPDATE workbench.asset_write_ops SET lease_owner=:owner,lease_until=clock_timestamp()+interval '15 minutes',state='writing',fence=fence+1,updated_at=clock_timestamp() WHERE id=:op"""
                             ),
                             {"op": opid, "owner": owner},
                         )
@@ -1452,7 +1452,7 @@ def create_editor_router(
                 return
             async with db.transaction() as s:
                 found = await s.scalar(
-                    text("""UPDATE workshop.asset_write_ops SET lease_until=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp()
+                    text("""UPDATE workbench.asset_write_ops SET lease_until=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp()
                     WHERE id=:op AND lease_owner=:owner AND state='writing' AND lease_until>clock_timestamp() RETURNING id"""),
                     {"op": opid, "owner": owner},
                 )
@@ -1505,7 +1505,7 @@ def create_editor_router(
                     (
                         await s.execute(
                             text(
-                                "SELECT * FROM workshop.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
+                                "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
                             ),
                             {"id": ident, "w": workspace},
                         )
@@ -1531,7 +1531,7 @@ def create_editor_router(
                         (
                             await s.execute(
                                 text(
-                                    "SELECT * FROM workshop.asset_write_ops WHERE id=:op AND lease_owner=:owner AND lease_until>clock_timestamp() FOR UPDATE"
+                                    "SELECT * FROM workbench.asset_write_ops WHERE id=:op AND lease_owner=:owner AND lease_until>clock_timestamp() FOR UPDATE"
                                 ),
                                 {"op": opid, "owner": owner},
                             )
@@ -1562,14 +1562,14 @@ def create_editor_router(
                 }
                 await s.execute(
                     text(
-                        """UPDATE workshop.assets SET name=:name,format=:fmt,state='saved',model_key=:model,preview_keys=CAST(:keys AS jsonb),file_manifest=CAST(:manifest AS jsonb),extra_files=CAST(:extras AS jsonb),assembly_dependencies=CAST(:deps AS jsonb),dimensions=CAST(:meta AS jsonb),scale_xyz=CAST(:scale AS jsonb),joint_preset=CAST(:joints AS jsonb),revision=:rev,creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,creation_error_code=NULL,creation_error_message=NULL,updated_at=clock_timestamp() WHERE id=:id"""
+                        """UPDATE workbench.assets SET name=:name,format=:fmt,state='saved',model_key=:model,preview_keys=CAST(:keys AS jsonb),file_manifest=CAST(:manifest AS jsonb),extra_files=CAST(:extras AS jsonb),assembly_dependencies=CAST(:deps AS jsonb),dimensions=CAST(:meta AS jsonb),scale_xyz=CAST(:scale AS jsonb),joint_preset=CAST(:joints AS jsonb),revision=:rev,creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,creation_error_code=NULL,creation_error_message=NULL,updated_at=clock_timestamp() WHERE id=:id"""
                     ),
                     params,
                 )
                 if existing:
                     await s.execute(
                         text(
-                            """UPDATE workshop.asset_write_ops SET state='done',target_manifest=CAST(:manifest AS jsonb),target_dependencies=CAST(:deps AS jsonb),target_extra_files=CAST(:extras AS jsonb),target_metadata=CAST(:meta AS jsonb),finished_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL,gc_after=clock_timestamp()+interval '1 hour' WHERE id=:op AND lease_owner=:owner"""
+                            """UPDATE workbench.asset_write_ops SET state='done',target_manifest=CAST(:manifest AS jsonb),target_dependencies=CAST(:deps AS jsonb),target_extra_files=CAST(:extras AS jsonb),target_metadata=CAST(:meta AS jsonb),finished_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL,gc_after=clock_timestamp()+interval '1 hour' WHERE id=:op AND lease_owner=:owner"""
                         ),
                         {**params, "op": opid, "owner": owner},
                     )
@@ -1585,14 +1585,14 @@ def create_editor_router(
                         if e.status_code in (403, 404, 422):
                             await s.execute(
                                 text(
-                                    """UPDATE workshop.asset_write_ops SET state='failed',error_code='SAVE_REJECTED',error_message='Save validation rejected.',finished_at=clock_timestamp(),updated_at=clock_timestamp(),gc_after=clock_timestamp()+interval '1 hour',lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
+                                    """UPDATE workbench.asset_write_ops SET state='failed',error_code='SAVE_REJECTED',error_message='Save validation rejected.',finished_at=clock_timestamp(),updated_at=clock_timestamp(),gc_after=clock_timestamp()+interval '1 hour',lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
                                 ),
                                 {"op": opid, "o": owner},
                             )
                         else:
                             await s.execute(
                                 text(
-                                    """UPDATE workshop.asset_write_ops SET state='needs_reconcile',updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
+                                    """UPDATE workbench.asset_write_ops SET state='needs_reconcile',updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
                                 ),
                                 {"op": opid, "o": owner},
                             )

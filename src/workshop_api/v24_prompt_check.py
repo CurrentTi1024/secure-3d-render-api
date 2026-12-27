@@ -135,7 +135,7 @@ class PromptChecker:
         ):
             raise ValueError("Invalid Text2CAD prompt-check private origin or deadline.")
         self.api_key = configured_key("WORKSHOP_INTERNAL_API_KEY") if api_key is None else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY")
-        self.url = origin.rstrip("/") + "/api/v1/generation/prompt-check"
+        self.url = origin.rstrip("/") + "/api/text2cad/v1/generation/prompt-check"
         self.deadline_seconds = deadline_seconds
         self._owned = client is None
         self.client = client or httpx.AsyncClient(

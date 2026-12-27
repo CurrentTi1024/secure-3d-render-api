@@ -108,7 +108,7 @@ class Image2CADProvider:
             async with asyncio.timeout(self.deadline_seconds):
                 request = self.client.build_request(
                     "POST",
-                    self.origin + "/api/v1/" + self.module + "/" + path,
+                    self.origin + ("/api/image2cad/v1/" if self.module == "reconstruction" else "/api/text2cad/v1/") + self.module + "/" + path,
                     json=payload,
                     headers={"Accept-Encoding": "identity"},
                 )
@@ -231,11 +231,11 @@ class GenerationV23Worker:
         async with self.db.transaction() as c:
             site_frozen = await global_read_only(c, lock=True)
             global_cfg = await row(
-                c, "SELECT * FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
+                c, "SELECT * FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
             )
             cfg = await row(
                 c,
-                "SELECT * FROM workshop.job_runtime_config WHERE scope=:scope FOR UPDATE",
+                "SELECT * FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE",
                 scope=self.scope,
             )
             if not global_cfg or not cfg:
@@ -245,7 +245,7 @@ class GenerationV23Worker:
                 return None
             selected = await row(
                 c,
-                """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
              WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
              AND e.state IN ('submitting','running','reconciling','verifying')
              AND e.due_at<=clock_timestamp()
@@ -258,7 +258,7 @@ class GenerationV23Worker:
             if selected:
                 recovered = await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),
+                    """UPDATE workbench.job_execute_log SET lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),
                  fence=fence+1,updated_at=clock_timestamp(),
                  due_at=CASE WHEN :callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()
                    THEN clock_timestamp()+interval '5 seconds' ELSE due_at END
@@ -279,7 +279,7 @@ class GenerationV23Worker:
                     """SELECT count(*) active,
                     count(*) FILTER(WHERE admission_worker=:worker) worker_active,
                     count(*) FILTER(WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active
-                    FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                    FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                     WHERE admitted_at IS NOT NULL AND released_at IS NULL""",
                     worker=self.worker_id,
                     scope=self.scope,
@@ -302,14 +302,14 @@ class GenerationV23Worker:
                     return None
                 selected = await row(
                     c,
-                    """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
-                 JOIN workshop.team_workspaces w ON w.id=j.workspace_id
+                    """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
+                 JOIN workbench.team_workspaces w ON w.id=j.workspace_id
                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                  AND w.is_active AND (
                     (NOT :site_frozen AND NOT w.read_only)
-                    OR EXISTS (SELECT 1 FROM workshop.workspace_role_grants g
-                       WHERE g.id=e.readonly_bypass_admin_grant_id AND g.nt=e.requested_by
-                       AND g.role='admin' AND g.revoked_at IS NULL FOR SHARE SKIP LOCKED)
+                    OR EXISTS (SELECT 1 FROM workbench.user_roles g
+                       WHERE g.create_time=e.readonly_bypass_role_create_time AND g.nt=e.requested_by
+                       AND g.role IN (0,1) FOR SHARE SKIP LOCKED)
                  ) AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
                  AND (e.receipt_key IS NOT NULL)=:callback
                  ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
@@ -322,13 +322,13 @@ class GenerationV23Worker:
                 for runtime, window in zip((global_cfg, cfg), windows):
                     await run(
                         c,
-                        "UPDATE workshop.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
+                        "UPDATE workbench.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
                         window=jsonstr(window),
                         scope=runtime["scope"],
                     )
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),
+                    """UPDATE workbench.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),
                   lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),fence=fence+1,updated_at=clock_timestamp(),
                   dispatch_id=:dispatch, dispatch_deadline=CASE WHEN :callback THEN clock_timestamp()+make_interval(secs=>:grant) ELSE NULL END
                   WHERE id=:id AND state='queued'""",
@@ -342,8 +342,8 @@ class GenerationV23Worker:
             r = await row(
                 c,
                 """SELECT e.*,j.source_type,j.input_payload,a.id asset_id,a.bucket,a.model_key,a.preview_keys,a.format
-             FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
-             JOIN workshop.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
+             FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
+             JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
                 id=selected["id"],
             )
             return Claim(
@@ -385,7 +385,7 @@ class GenerationV23Worker:
         async with self.db.transaction() as c:
             r = await row(
                 c,
-                """UPDATE workshop.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),execute_fingerprint=:fp
+                """UPDATE workbench.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),execute_fingerprint=:fp
               WHERE id=:id AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp()
               AND (execute_fingerprint IS NULL OR execute_fingerprint=:fp) RETURNING sent_at""",
                 id=claim.id,
@@ -404,7 +404,7 @@ class GenerationV23Worker:
             async with self.db.transaction() as c:
                 result = await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET lease_until=clock_timestamp()+make_interval(secs=>:lease)
+                    """UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()+make_interval(secs=>:lease)
                 WHERE id=:id AND fence=:fence AND lease_owner=:worker AND lease_until>clock_timestamp()
                 AND finished_at IS NULL""",
                     lease=claim.lease_seconds,
@@ -460,12 +460,12 @@ class GenerationV23Worker:
         async with self.db.transaction() as c:
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
             latest = await row(
                 c,
-                """SELECT * FROM workshop.job_execute_log WHERE id=:id AND lease_owner=:worker
+                """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_owner=:worker
               AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
                 id=claim.id,
                 worker=self.worker_id,
@@ -478,7 +478,7 @@ class GenerationV23Worker:
             if state not in ALLOWED.get(prev, set()):
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET observed_state=:obs,observed_at=clock_timestamp(),
+                    """UPDATE workbench.job_execute_log SET observed_state=:obs,observed_at=clock_timestamp(),
                   state=CASE WHEN state='verifying' THEN state ELSE 'reconciling' END,
                   due_at=clock_timestamp()+make_interval(secs=>:poll),lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp()
                   WHERE id=:id""",
@@ -503,7 +503,7 @@ class GenerationV23Worker:
             # Keep lease during success delivery verification.
             await run(
                 c,
-                """UPDATE workshop.job_execute_log SET provider_state=:state,observed_state=:state,observed_at=clock_timestamp(),
+                """UPDATE workbench.job_execute_log SET provider_state=:state,observed_state=:state,observed_at=clock_timestamp(),
               state=:next_state,progress=:progress,released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
               due_at=clock_timestamp()+make_interval(secs=>:poll),
               lease_owner=CASE WHEN :verify THEN lease_owner ELSE NULL END,lease_until=CASE WHEN :verify THEN lease_until ELSE NULL END,
@@ -521,7 +521,7 @@ class GenerationV23Worker:
     async def _fail(self, c, claim, code, message, *, provider_failed=False):
         await run(
             c,
-            """UPDATE workshop.job_execute_log SET state='failed',error_code=:code,error_message=:msg,progress=NULL,
+            """UPDATE workbench.job_execute_log SET state='failed',error_code=:code,error_message=:msg,progress=NULL,
           provider_state=CASE WHEN :pf THEN 'failed' ELSE provider_state END,
           observed_state=CASE WHEN :pf THEN 'failed' ELSE observed_state END,
           observed_at=CASE WHEN :pf THEN clock_timestamp() ELSE observed_at END,
@@ -534,12 +534,12 @@ class GenerationV23Worker:
         )
         await run(
             c,
-            "UPDATE workshop.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
+            "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
             id=claim.id,
         )
         await run(
             c,
-            """UPDATE workshop.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,
+            """UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,
           updated_at=clock_timestamp() WHERE id=:id""",
             id=claim.values["job_id"],
         )
@@ -548,12 +548,12 @@ class GenerationV23Worker:
         async with self.db.transaction() as c:
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
             current = await row(
                 c,
-                """SELECT id FROM workshop.job_execute_log WHERE id=:id AND state='verifying'
+                """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
               AND provider_state='succeeded' AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
                 id=claim.id,
                 worker=self.worker_id,
@@ -637,12 +637,12 @@ class GenerationV23Worker:
         async with self.db.transaction() as c:
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
             current = await row(
                 c,
-                """SELECT id FROM workshop.job_execute_log WHERE id=:id AND state='verifying'
+                """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
               AND provider_state='succeeded' AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
                 id=claim.id,
                 worker=self.worker_id,
@@ -652,7 +652,7 @@ class GenerationV23Worker:
                 return False
             a = await run(
                 c,
-                """UPDATE workshop.assets SET file_manifest=CAST(:manifest AS jsonb),state='pending_review',updated_at=clock_timestamp()
+                """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),state='pending_review',updated_at=clock_timestamp()
              WHERE attempt_id=:id AND state='staging'""",
                 id=claim.id,
                 manifest=jsonstr(manifest),
@@ -661,13 +661,13 @@ class GenerationV23Worker:
                 raise RuntimeError("Missing staging asset.")
             await run(
                 c,
-                """UPDATE workshop.job_execute_log SET state='succeeded',finished_at=clock_timestamp(),progress=NULL,
+                """UPDATE workbench.job_execute_log SET state='succeeded',finished_at=clock_timestamp(),progress=NULL,
               error_code=NULL,error_message=NULL,lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=:id""",
                 id=claim.id,
             )
             await run(
                 c,
-                "UPDATE workshop.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp() END,updated_at=clock_timestamp() WHERE id=:id",
+                "UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp() END,updated_at=clock_timestamp() WHERE id=:id",
                 id=claim.values["job_id"],
             )
             return True

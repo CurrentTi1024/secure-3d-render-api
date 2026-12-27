@@ -36,7 +36,7 @@ x-api-env: &api-env
   PYTHONPATH: /app/src:/run/workshop-adapters
 
 x-api: &api
-  image: ${API_IMAGE:-workshop-api:v2.4-compose}
+  image: ${API_IMAGE:-workbench-backend:v2.4-compose}
   build: .
   environment: *api-env
   volumes:
@@ -99,7 +99,7 @@ services:
       render: {condition: service_healthy}
       local-prepare: {condition: service_completed_successfully, required: false}
     healthcheck:
-      test: [CMD, python, -c, "import json,urllib.request as u; q=u.Request('http://localhost:8000/api/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); assert json.load(u.urlopen(q,timeout=5))['code']==0"]
+      test: [CMD, python, -c, "import json,urllib.request as u; q=u.Request('http://localhost:8000/api/workbench/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); assert json.load(u.urlopen(q,timeout=5))['code']==0"]
       interval: 15s
       timeout: 7s
       retries: 5
@@ -166,11 +166,11 @@ services:
     profiles: [local]
     image: ${POSTGRES_IMAGE:-postgres:16}
     environment:
-      POSTGRES_DB: workshop_local
+      POSTGRES_DB: robotic-3d-workbench
       POSTGRES_USER: workshop
       POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-}
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U workshop -d workshop_local']
+      test: [CMD-SHELL, 'pg_isready -U workshop -d robotic-3d-workbench']
       interval: 5s
       timeout: 3s
       retries: 15
@@ -222,7 +222,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
-      WORKSHOP_CALLBACK_URL: http://api-private:8000/api/v1/job/callback
+      WORKSHOP_CALLBACK_URL: http://api-private:8000/api/workbench/v1/internal/job-callback
     command: [python, /compose-fixtures/producer.py, --scope, image]
     volumes: [./tests/compose:/compose-fixtures:ro]
     networks:
@@ -249,7 +249,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
-      WORKSHOP_CALLBACK_URL: http://api-private:8000/api/v1/job/callback
+      WORKSHOP_CALLBACK_URL: http://api-private:8000/api/workbench/v1/internal/job-callback
     command: [python, /compose-fixtures/producer.py, --scope, text]
     volumes: [./tests/compose:/compose-fixtures:ro]
     networks:

@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import UploadMeta, canonical, digest, name_suffix, validate_image
-from .platform.identity import has_current_admin_observation
+from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
@@ -69,7 +69,8 @@ class Scope:
     is_admin: bool = False
     explicit_workspace: bool = False
     member_verified: bool = False
-    admin_grant_id: UUID | None = None
+    admin_role_create_time: datetime | None = None
+    actor_user_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,12 +99,13 @@ async def verified_same(old, reauthorize, *, write=False):
     if (
         current.workspace_id != old.workspace_id
         or current.actor != old.actor
+        or current.actor_user_id != old.actor_user_id
         or current.team_id != old.team_id
         or (write and not current.can_edit)
         or (
             old.is_admin
             and not old.member_verified
-            and old.admin_grant_id != current.admin_grant_id
+            and old.admin_role_create_time != current.admin_role_create_time
         )
     ):
         raise err(403, "Workspace authorization changed.")
@@ -174,9 +176,9 @@ _VIEW = """SELECT j.id,j.workspace_id,coalesce(a.name,j.name) name,j.source_type
  AND (j.source_type='text' OR (j.input_expires_at IS NOT NULL AND j.input_expires_at>clock_timestamp()))) can_retry,
  a.id asset_id,a.bucket,a.file_manifest,a.preview_keys,a.revision,a.deleted_at,a.decision_name,a.decided_by,a.decision_request_id,a.decision_fingerprint,a.state asset_state,
  e.id attempt_id
- FROM workshop.generation_jobs j
- LEFT JOIN LATERAL (SELECT * FROM workshop.job_execute_log e1 WHERE e1.job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
- LEFT JOIN workshop.assets a ON a.attempt_id=e.id
+ FROM workbench.generation_jobs j
+ LEFT JOIN LATERAL (SELECT * FROM workbench.job_execute_log e1 WHERE e1.job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
+ LEFT JOIN workbench.assets a ON a.attempt_id=e.id
  WHERE j.workspace_id=:workspace"""
 
 
@@ -211,11 +213,11 @@ class GenerationV23Service:
     async def lock_source_protocol(self, c, source_scope="image_video"):
         """Serialize new reservations with protocol cutover; lock global before scope."""
         await row(
-            c, "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
+            c, "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
         )
         cfg = await row(
             c,
-            "SELECT provider_protocol,admission_open FROM workshop.job_runtime_config WHERE scope=:source FOR UPDATE",
+            "SELECT provider_protocol,admission_open FROM workbench.job_runtime_config WHERE scope=:source FOR UPDATE",
             source=source_scope,
         )
         if cfg is None:
@@ -238,9 +240,9 @@ class GenerationV23Service:
         site_frozen = await global_read_only(conn, lock=True) if write else False
         admin_current = (
             scope.is_admin is True
-            and scope.admin_grant_id is not None
-            and await has_current_admin_observation(
-                conn, scope.actor, lock=True, grant_id=scope.admin_grant_id
+            and scope.admin_role_create_time is not None
+            and await has_current_admin_role(
+                conn, scope.actor, lock=True, create_time=scope.admin_role_create_time
             )
         )
         delegated = admin_current and (scope.explicit_workspace or (not write and not scope.member_verified))
@@ -249,7 +251,7 @@ class GenerationV23Service:
         r = await row(
             conn,
             """SELECT official_team_id,member_nt,is_active,read_only
-            FROM workshop.team_workspaces WHERE id=:workspace FOR SHARE""",
+            FROM workbench.team_workspaces WHERE id=:workspace FOR SHARE""",
             workspace=scope.workspace_id,
         )
         if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
@@ -272,7 +274,7 @@ class GenerationV23Service:
             self.check_source_protocol(cfg)
             await run(
                 c,
-                """INSERT INTO workshop.generation_jobs
+                """INSERT INTO workbench.generation_jobs
               (id,workspace_id,created_by,request_id,request_fingerprint,source_type,name,input_state,upload_owner,upload_fence,upload_lease_until)
               SELECT :id,:w,:actor,:request,:fingerprint,:source,:name,'uploading',:owner,1,clock_timestamp()+interval '10 minutes' WHERE :admission_open
               ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING""",
@@ -289,7 +291,7 @@ class GenerationV23Service:
             r = await row(
                 c,
                 """SELECT *,upload_lease_until>clock_timestamp() AS lease_valid
-              FROM workshop.generation_jobs WHERE workspace_id=:w AND created_by=:actor AND request_id=:request FOR UPDATE""",
+              FROM workbench.generation_jobs WHERE workspace_id=:w AND created_by=:actor AND request_id=:request FOR UPDATE""",
                 w=scope.workspace_id,
                 actor=scope.actor,
                 request=meta.request_id,
@@ -309,7 +311,7 @@ class GenerationV23Service:
                 await assert_name_available(c, scope.workspace_id, r["name"], skip_job=jid)
                 rr = await row(
                     c,
-                    """UPDATE workshop.generation_jobs SET input_state='uploading',upload_owner=:owner,
+                    """UPDATE workbench.generation_jobs SET input_state='uploading',upload_owner=:owner,
                   upload_fence=upload_fence+1,upload_lease_until=clock_timestamp()+interval '10 minutes',
                   upload_error_code=NULL,upload_error_message=NULL,updated_at=clock_timestamp()
                   WHERE id=:id RETURNING upload_fence""",
@@ -333,7 +335,7 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             await run(
                 c,
-                """UPDATE workshop.generation_jobs SET input_state='upload_failed',upload_owner=NULL,
+                """UPDATE workbench.generation_jobs SET input_state='upload_failed',upload_owner=NULL,
               upload_lease_until=NULL,upload_error_code=:code,upload_error_message=:message,updated_at=clock_timestamp()
               WHERE id=:id AND input_state='uploading' AND upload_owner=:owner AND upload_fence=:fence AND upload_lease_until>clock_timestamp()""",
                 id=reservation.job_id,
@@ -358,7 +360,7 @@ class GenerationV23Service:
             self.check_source_protocol(await self.lock_source_protocol(c))
             r = await row(
                 c,
-                """SELECT created_at FROM workshop.generation_jobs WHERE id=:id AND upload_owner=:owner
+                """SELECT created_at FROM workbench.generation_jobs WHERE id=:id AND upload_owner=:owner
              AND upload_fence=:fence AND input_state='uploading' AND upload_lease_until>clock_timestamp()""",
                 id=reservation.job_id,
                 owner=reservation.owner,
@@ -403,7 +405,7 @@ class GenerationV23Service:
             self.check_source_protocol(await self.lock_source_protocol(c))
             result = await run(
                 c,
-                """UPDATE workshop.generation_jobs SET input_state='ready',input_payload=CAST(:payload AS jsonb),
+                """UPDATE workbench.generation_jobs SET input_state='ready',input_payload=CAST(:payload AS jsonb),
               upload_owner=NULL,upload_lease_until=NULL,updated_at=clock_timestamp()
               WHERE id=:id AND workspace_id=:w AND upload_owner=:owner AND upload_fence=:fence
               AND input_state='uploading' AND upload_lease_until>clock_timestamp() AND request_fingerprint=:fingerprint""",
@@ -435,7 +437,7 @@ class GenerationV23Service:
         aid = uuid4()
         out = snapshot(jid, number, "queued")
         job = await row(
-            c, "SELECT source_type FROM workshop.generation_jobs WHERE id=:id", id=jid
+            c, "SELECT source_type FROM workbench.generation_jobs WHERE id=:id", id=jid
         )
         callback = (
             self.text_callback_enabled
@@ -448,15 +450,15 @@ class GenerationV23Service:
             else None
         )
         readonly_grant = (
-            scope.admin_grant_id if scope.is_admin is True
-            and scope.admin_grant_id is not None
-            and await has_current_admin_observation(c, scope.actor, lock=True, grant_id=scope.admin_grant_id)
+            scope.admin_role_create_time if scope.is_admin is True
+            and scope.admin_role_create_time is not None
+            and await has_current_admin_role(c, scope.actor, lock=True, create_time=scope.admin_role_create_time)
             else None
         )
         await run(
             c,
-            """INSERT INTO workshop.job_execute_log
-          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key,readonly_bypass_admin_grant_id)
+            """INSERT INTO workbench.job_execute_log
+          (id,workspace_id,job_id,attempt_no,request_id,requested_by,request_fingerprint,accepted_snapshot,state,receipt_key,readonly_bypass_role_create_time)
           VALUES(:eid,:w,:jid,:number,:rid,:actor,:fingerprint,CAST(:snapshot AS jsonb),'queued',:receipt,:readonly_grant)""",
             eid=eid,
             w=scope.workspace_id,
@@ -475,7 +477,7 @@ class GenerationV23Service:
         previews = {v: f"{base}/previews/{v}.png" for v in view_names}
         await run(
             c,
-            """INSERT INTO workshop.assets
+            """INSERT INTO workbench.assets
           (id,workspace_id,created_by,name,attempt_id,source,kind,format,state,bucket,model_key,preview_keys)
           VALUES(:aid,:w,:actor,:name,:eid,'ai','single',:fmt,'staging',:bucket,:model,CAST(:previews AS jsonb))""",
             aid=aid,
@@ -495,12 +497,12 @@ class GenerationV23Service:
         prior = await row(
             c,
             """SELECT *,expires_at>clock_timestamp() AS active
-            FROM workshop.prompt_check_conversations WHERE id=:id FOR UPDATE""",
+            FROM workbench.prompt_check_conversations WHERE id=:id FOR UPDATE""",
             id=cid,
         )
         other_request = await row(
             c,
-            """SELECT id FROM workshop.prompt_check_conversations
+            """SELECT id FROM workbench.prompt_check_conversations
             WHERE workspace_id=:w AND actor_nt=:actor AND last_request_id=:rid AND id<>:id""",
             w=scope.workspace_id, actor=scope.actor, rid=rid, id=cid,
         )
@@ -624,7 +626,7 @@ class GenerationV23Service:
                 jid = uuid4()
                 r = await row(
                     c,
-                    """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
+                    """INSERT INTO workbench.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
                     source_type,name,input_payload,input_state)
                     SELECT :id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready'
                     WHERE :admission_open
@@ -658,7 +660,7 @@ class GenerationV23Service:
             if current is None:
                 changed = await row(
                     c,
-                    """INSERT INTO workshop.prompt_check_conversations
+                    """INSERT INTO workbench.prompt_check_conversations
                     (id,workspace_id,actor_nt,model_name,locale,last_request_id,request_ids,input_sha,history_sha,response,expires_at)
                     VALUES (:id,:w,:actor,:name,:locale,:rid,ARRAY[CAST(:rid AS uuid)],:fingerprint,:history,CAST(:response AS jsonb),
                             clock_timestamp()+interval '24 hours')
@@ -671,7 +673,7 @@ class GenerationV23Service:
                 # Lock/read above under workspace name lock already fenced previous revision.
                 changed = await row(
                     c,
-                    """UPDATE workshop.prompt_check_conversations
+                    """UPDATE workbench.prompt_check_conversations
                     SET last_request_id=:rid,request_ids=array_append(request_ids,CAST(:rid AS uuid)),input_sha=:fingerprint,history_sha=:history,
                         response=CAST(:response AS jsonb),expires_at=clock_timestamp()+interval '24 hours'
                     WHERE id=:id AND last_request_id=:previous RETURNING id""",
@@ -760,7 +762,7 @@ class GenerationV23Service:
             await assert_name_available(c, scope.workspace_id, "SINGLE-" + suffix)
             r = await row(
                 c,
-                """INSERT INTO workshop.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
+                """INSERT INTO workbench.generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,
             source_type,name,input_payload,input_state) SELECT :id,:w,:actor,:rid,:fingerprint,'text',:name,CAST(:payload AS jsonb),'ready' WHERE :admission_open
             ON CONFLICT(workspace_id,created_by,request_id) DO NOTHING RETURNING id,created_at""",
                 id=jid,
@@ -793,7 +795,7 @@ class GenerationV23Service:
         exists = await row(
             c,
             """SELECT j.source_type,j.request_fingerprint,e.accepted_snapshot
-            FROM workshop.generation_jobs j LEFT JOIN workshop.job_execute_log e
+            FROM workbench.generation_jobs j LEFT JOIN workbench.job_execute_log e
               ON e.job_id=j.id AND e.attempt_no=1
             WHERE j.workspace_id=:w AND j.created_by=:actor AND j.request_id=:rid""",
             w=scope.workspace_id,
@@ -876,7 +878,7 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             candidate = await row(
                 c,
-                "SELECT source_type FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w",
+                "SELECT source_type FROM workbench.generation_jobs WHERE id=:id AND workspace_id=:w",
                 id=jid,
                 w=scope.workspace_id,
             )
@@ -890,7 +892,7 @@ class GenerationV23Service:
                 return replay
             job = await row(
                 c,
-                "SELECT * FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w",
+                "SELECT * FROM workbench.generation_jobs WHERE id=:id AND workspace_id=:w",
                 id=jid,
                 w=scope.workspace_id,
             )
@@ -946,7 +948,7 @@ class GenerationV23Service:
                 return replay
             latest = await row(
                 c,
-                "SELECT * FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
+                "SELECT * FROM workbench.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
                 id=jid,
                 w=scope.workspace_id,
             )
@@ -962,7 +964,7 @@ class GenerationV23Service:
                 raise err(410, "Generation input expired.")
             if await row(
                 c,
-                "SELECT id FROM workshop.job_execute_log WHERE job_id=:jid AND requested_by=:actor AND request_id=:rid",
+                "SELECT id FROM workbench.job_execute_log WHERE job_id=:jid AND requested_by=:actor AND request_id=:rid",
                 jid=jid,
                 actor=scope.actor,
                 rid=rid,
@@ -979,7 +981,7 @@ class GenerationV23Service:
             )
             await run(
                 c,
-                "UPDATE workshop.generation_jobs SET updated_at=clock_timestamp(),input_expires_at=NULL WHERE id=:id",
+                "UPDATE workbench.generation_jobs SET updated_at=clock_timestamp(),input_expires_at=NULL WHERE id=:id",
                 id=jid,
             )
             return await self.enqueue_attempt(
@@ -997,7 +999,7 @@ class GenerationV23Service:
     async def retry_snapshot(self, c, scope, rid, jid, fingerprint):
         existing = await row(
             c,
-            """SELECT job_id,request_fingerprint,accepted_snapshot FROM workshop.job_execute_log
+            """SELECT job_id,request_fingerprint,accepted_snapshot FROM workbench.job_execute_log
           WHERE workspace_id=:w AND requested_by=:actor AND request_id=:rid AND attempt_no>1""",
             w=scope.workspace_id,
             actor=scope.actor,
@@ -1029,7 +1031,7 @@ class GenerationV23Service:
             )
             replay = await row(
                 c,
-                """SELECT id,state,decision_name,decision_fingerprint,attempt_id FROM workshop.assets WHERE
+                """SELECT id,state,decision_name,decision_fingerprint,attempt_id FROM workbench.assets WHERE
               workspace_id=:w AND decided_by=:actor AND decision_request_id=:rid""",
                 w=scope.workspace_id,
                 actor=scope.actor,
@@ -1045,7 +1047,7 @@ class GenerationV23Service:
                 }
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id AND workspace_id=:w FOR UPDATE",
                 id=jid,
                 w=scope.workspace_id,
             )
@@ -1057,7 +1059,7 @@ class GenerationV23Service:
             ):
                 raise err(409, "Asset is not pending review.")
             a = await row(
-                c, "SELECT * FROM workshop.assets WHERE id=:id FOR UPDATE", id=v["asset_id"]
+                c, "SELECT * FROM workbench.assets WHERE id=:id FOR UPDATE", id=v["asset_id"]
             )
             if a["state"] != "pending_review":
                 raise err(409, "Asset is already decided.")
@@ -1067,7 +1069,7 @@ class GenerationV23Service:
                 await assert_name_available(c, scope.workspace_id, final, skip=a["id"])
             await run(
                 c,
-                """UPDATE workshop.assets SET state=:state,name=:name,decided_by=:actor,decided_at=clock_timestamp(),
+                """UPDATE workbench.assets SET state=:state,name=:name,decided_by=:actor,decided_at=clock_timestamp(),
              decision_request_id=:rid,decision_fingerprint=:fingerprint,decision_name=:name,updated_at=clock_timestamp() WHERE id=:id""",
                 state=state,
                 name=final,
@@ -1135,7 +1137,7 @@ class GenerationV23Service:
             return (
                 await run(
                     c,
-                    """UPDATE workshop.generation_jobs SET input_state='upload_failed',upload_owner=NULL,upload_lease_until=NULL,
+                    """UPDATE workbench.generation_jobs SET input_state='upload_failed',upload_owner=NULL,upload_lease_until=NULL,
              upload_error_code='UPLOAD_INTERRUPTED',upload_error_message='Upload was interrupted.',updated_at=clock_timestamp()
              WHERE input_state='uploading' AND upload_lease_until<=clock_timestamp()""",
                 )
@@ -1146,18 +1148,18 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             item = await row(
                 c,
-                """SELECT j.id,j.input_payload FROM workshop.generation_jobs j
+                """SELECT j.id,j.input_payload FROM workbench.generation_jobs j
               WHERE j.source_type IN ('image','video') AND j.input_state IN ('ready','deleting')
               AND j.input_expires_at IS NOT NULL AND j.input_expires_at<=clock_timestamp()
-              AND NOT EXISTS(SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)
-              AND EXISTS(SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id)
+              AND NOT EXISTS(SELECT 1 FROM workbench.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)
+              AND EXISTS(SELECT 1 FROM workbench.job_execute_log e WHERE e.job_id=j.id)
               ORDER BY j.input_expires_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
             )
             if not item:
                 return False
             await run(
                 c,
-                "UPDATE workshop.generation_jobs SET input_state='deleting',input_expires_at=clock_timestamp()+interval '1 minute' WHERE id=:id",
+                "UPDATE workbench.generation_jobs SET input_state='deleting',input_expires_at=clock_timestamp()+interval '1 minute' WHERE id=:id",
                 id=item["id"],
             )
         payload = item["input_payload"]
@@ -1173,7 +1175,7 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             await run(
                 c,
-                """UPDATE workshop.generation_jobs SET input_state='deleted',input_expires_at=NULL
+                """UPDATE workbench.generation_jobs SET input_state='deleted',input_expires_at=NULL
               WHERE id=:id AND input_state='deleting' AND input_payload=CAST(:payload AS jsonb)""",
                 id=item["id"],
                 payload=jsonstr(payload),
@@ -1192,8 +1194,8 @@ class GenerationV23Service:
             args = {"cursor": cursor} if cursor else {}
             job = await row(
                 c,
-                """SELECT j.id,j.created_at,w.official_team_id FROM workshop.generation_jobs j
-              JOIN workshop.team_workspaces w ON w.id=j.workspace_id WHERE j.source_type IN ('image','video')"""
+                """SELECT j.id,j.created_at,w.official_team_id FROM workbench.generation_jobs j
+              JOIN workbench.team_workspaces w ON w.id=j.workspace_id WHERE j.source_type IN ('image','video')"""
                 + extra
                 + " ORDER BY j.id LIMIT 1",
                 **args,
@@ -1238,7 +1240,7 @@ class GenerationV23Service:
             async with self.db.transaction() as c:
                 latest = await row(
                     c,
-                    "SELECT * FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                    "SELECT * FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                     id=job["id"],
                 )
                 if not latest:
@@ -1274,7 +1276,7 @@ class GenerationV23Service:
             candidate = await row(
                 c,
                 """SELECT a.id,a.bucket,a.model_key,a.preview_keys,e.job_id
-              FROM workshop.assets a JOIN workshop.job_execute_log e ON e.id=a.attempt_id
+              FROM workbench.assets a JOIN workbench.job_execute_log e ON e.id=a.attempt_id
               WHERE a.source='ai' AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
               AND e.state='failed' AND (e.provider_state='failed' OR e.provider_state='succeeded' AND e.error_code='DELIVERY_INVALID')
               AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)"""
@@ -1289,13 +1291,13 @@ class GenerationV23Service:
             self._failed_gc_cursor = candidate["id"]
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=candidate["job_id"],
             )
             valid = await row(
                 c,
-                """SELECT a.bucket,a.model_key,a.preview_keys FROM workshop.assets a
-             JOIN workshop.job_execute_log e ON e.id=a.attempt_id WHERE a.id=:id
+                """SELECT a.bucket,a.model_key,a.preview_keys FROM workbench.assets a
+             JOIN workbench.job_execute_log e ON e.id=a.attempt_id WHERE a.id=:id
              AND a.state='discarded' AND a.file_manifest IS NULL AND a.decided_at IS NULL
              AND e.state='failed' AND (e.provider_state='failed' OR e.provider_state='succeeded' AND e.error_code='DELIVERY_INVALID') AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
              FOR UPDATE OF e,a""",
@@ -1330,8 +1332,8 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             candidate = await row(
                 c,
-                """SELECT e.id,e.job_id,e.receipt_key,a.bucket FROM workshop.job_execute_log e
-               JOIN workshop.assets a ON a.attempt_id=e.id
+                """SELECT e.id,e.job_id,e.receipt_key,a.bucket FROM workbench.job_execute_log e
+               JOIN workbench.assets a ON a.attempt_id=e.id
                WHERE e.receipt_key IS NOT NULL AND e.finished_at IS NOT NULL AND e.released_at IS NOT NULL
                AND e.provider_state IN ('succeeded','failed') AND NOT (e.callback_state ? 'receiptGcAt') AND e.finished_at<=clock_timestamp()-make_interval(secs=>:grace)
                AND (CAST(:cursor AS uuid) IS NULL OR e.id>:cursor)
@@ -1356,7 +1358,7 @@ class GenerationV23Service:
         async with self.db.transaction() as c:
             await run(
                 c,
-                """UPDATE workshop.job_execute_log SET callback_state=callback_state ||
+                """UPDATE workbench.job_execute_log SET callback_state=callback_state ||
                 jsonb_build_object('receiptGcAt',clock_timestamp()) WHERE id=:id AND receipt_key=:key
                 AND finished_at IS NOT NULL AND released_at IS NOT NULL AND NOT(callback_state ? 'receiptGcAt')""",
                 id=candidate["id"],

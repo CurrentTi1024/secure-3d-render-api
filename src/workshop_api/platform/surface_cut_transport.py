@@ -281,7 +281,7 @@ def call_surface_cut(client, origin, headers, action, raw, options, *, stream=No
     parts = verified_render_parts({"file": raw}, content_type="model/gltf-binary")
     if parts["file"][3]["X-Render-Asset-Sha256"] != options["sourceSha256"]:
         raise invalid_render()
-    url = origin + "/api/v1/render/" + action
+    url = origin + "/api/render/v1/" + action
     request_body = {
         "data": {"options": json.dumps(options, allow_nan=False)},
         "files": parts,

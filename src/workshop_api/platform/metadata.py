@@ -228,12 +228,12 @@ async def assert_name_available(session, workspace, name, skip=None, *, skip_job
     rows = (
         await session.execute(
             text("""
-        SELECT a.id,a.name,e.job_id FROM workshop.assets a
-        LEFT JOIN workshop.job_execute_log e ON e.id=a.attempt_id
+        SELECT a.id,a.name,e.job_id FROM workbench.assets a
+        LEFT JOIN workbench.job_execute_log e ON e.id=a.attempt_id
         WHERE a.workspace_id=:workspace AND a.state IN ('staging','pending_review','saved')
           AND a.deleted_at IS NULL
         UNION ALL
-        SELECT j.id,j.name,j.id AS job_id FROM workshop.generation_jobs j
+        SELECT j.id,j.name,j.id AS job_id FROM workbench.generation_jobs j
         WHERE j.workspace_id=:workspace AND j.input_state='uploading'
           AND j.upload_lease_until>clock_timestamp()
     """),
@@ -252,7 +252,7 @@ async def lock_library_names(session):
 
 async def assert_library_name_available(session, vendor, category, name, *, skip=None):
     rows = (await session.execute(text("""
-        SELECT id,name FROM workshop.robot_library_assets
+        SELECT id,name FROM workbench.robot_library_assets
         WHERE vendor_id=:vendor AND category_id=:category AND deleted_at IS NULL
           AND creation_state IN ('staging','ready')
     """), {"vendor": vendor, "category": category})).all()
@@ -517,9 +517,9 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
 LIBRARY_SELECT = """
 SELECT a.*, v.config_key AS vendor_slug, c.config_key AS category_slug,
  v.value_json->>'displayName' AS vendor_name,c.value_json->>'displayName' AS category_name
-FROM workshop.robot_library_assets a
-JOIN workshop.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
-JOIN workshop.common_configs c ON c.id=a.category_id AND c.config_group='category'
+FROM workbench.robot_library_assets a
+JOIN workbench.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
+JOIN workbench.common_configs c ON c.id=a.category_id AND c.config_group='category'
 """
 
 
@@ -623,7 +623,7 @@ async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lo
         row = (await session.execute(text(query), {"id": ident})).mappings().one_or_none()
     else:
         workspace = require_workspace(p)
-        query = """SELECT * FROM workshop.assets WHERE id=:id AND workspace_id=:workspace
+        query = """SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:workspace
                    AND state='saved' AND deleted_at IS NULL"""
         if lock:
             query += " FOR UPDATE"
@@ -673,7 +673,7 @@ def _retry_read_snapshot(handler):
 
 
 def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=False):
-    router = APIRouter(prefix="/api/v1")
+    router = APIRouter(prefix="/api/workbench/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     png_slots = CapacityLimiter(2)
     protected_io = asyncio.BoundedSemaphore(2)
@@ -697,6 +697,11 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "actorName": p.actor_name,
                 "readOnly": p.read_only,
                 "isAdmin": p.is_admin,
+                "role": p.role,
+                "isSuperAdmin": p.is_super_admin,
+                "actorUserId": p.actor_user_id,
+                "actorDepartmentId": p.actor_department_id,
+                "actorDepartmentName": p.actor_department_name,
                 "workspaces": list(p.workspaces),
                 "activeWorkspaceId": str(p.workspace_id) if p.workspace_id else None,
                 "permissions": {
@@ -734,7 +739,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             "off": (body.page - 1) * body.pageSize,
             "size": body.pageSize,
         }
-        sql = " FROM workshop.common_configs WHERE " + " AND ".join(filters)
+        sql = " FROM workbench.common_configs WHERE " + " AND ".join(filters)
         async with db.transaction() as s:
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             await recheck_workspace(s, p, write=False)
@@ -804,7 +809,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         (
                             await s.execute(
                                 text(
-                                    "SELECT * FROM workshop.common_configs WHERE config_group=:g AND config_key=:k FOR UPDATE"
+                                    "SELECT * FROM workbench.common_configs WHERE config_group=:g AND config_key=:k FOR UPDATE"
                                 ),
                                 {"g": body.group, "k": key},
                             )
@@ -825,7 +830,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         (
                             await s.execute(
                                 text(
-                                    "SELECT * FROM workshop.common_configs WHERE id=:id AND config_group=:g FOR UPDATE"
+                                    "SELECT * FROM workbench.common_configs WHERE id=:id AND config_group=:g FOR UPDATE"
                                 ),
                                 {"id": body.id, "g": body.group},
                             )
@@ -849,7 +854,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         (
                             await s.execute(
                                 text(
-                                    "SELECT id,value_json FROM workshop.common_configs WHERE config_group=:g"
+                                    "SELECT id,value_json FROM workbench.common_configs WHERE config_group=:g"
                                 ),
                                 {"g": body.group},
                             )
@@ -885,10 +890,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "active": body.active,
                 }
                 if oldrev is None:
-                    sql = """INSERT INTO workshop.common_configs(id,config_group,config_key,value_json,created_by,updated_by,deleted_by,deleted_at,last_mutation_id,last_mutation_actor,last_mutation_fingerprint,last_mutation_result)
+                    sql = """INSERT INTO workbench.common_configs(id,config_group,config_key,value_json,created_by,updated_by,deleted_by,deleted_at,last_mutation_id,last_mutation_actor,last_mutation_fingerprint,last_mutation_result)
                     VALUES(:id,:g,:k,CAST(:v AS jsonb),:a,:a,CASE WHEN :active THEN NULL ELSE :a END,CASE WHEN :active THEN NULL ELSE clock_timestamp() END,:rid,:a,:fp,CAST(:receipt AS jsonb))"""
                 else:
-                    sql = """UPDATE workshop.common_configs SET value_json=CAST(:v AS jsonb),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),deleted_by=CASE WHEN :active THEN NULL ELSE :a END,deleted_at=CASE WHEN :active THEN NULL ELSE clock_timestamp() END,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
+                    sql = """UPDATE workbench.common_configs SET value_json=CAST(:v AS jsonb),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),deleted_by=CASE WHEN :active THEN NULL ELSE :a END,deleted_at=CASE WHEN :active THEN NULL ELSE clock_timestamp() END,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
                 await s.execute(text(sql), params)
         except IntegrityError:
             failure(409, "This configuration key already exists.")
@@ -902,7 +907,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await recheck_admin(s, p, write=True)
             # Discover group without a row lock; acquire in same order as upsert.
             group = await s.scalar(
-                text("SELECT config_group FROM workshop.common_configs WHERE id=:id"),
+                text("SELECT config_group FROM workbench.common_configs WHERE id=:id"),
                 {"id": body.id},
             )
             if group is None:
@@ -918,7 +923,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             row = (
                 (
                     await s.execute(
-                        text("SELECT * FROM workshop.common_configs WHERE id=:id FOR UPDATE"),
+                        text("SELECT * FROM workbench.common_configs WHERE id=:id FOR UPDATE"),
                         {"id": body.id},
                     )
                 )
@@ -933,7 +938,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             result = {"id": str(body.id), "revision": row["revision"] + 1, "active": False}
             await s.execute(
                 text(
-                    """UPDATE workshop.common_configs SET deleted_by=:a,deleted_at=coalesce(deleted_at,clock_timestamp()),updated_by=:a,updated_at=clock_timestamp(),revision=revision+1,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
+                    """UPDATE workbench.common_configs SET deleted_by=:a,deleted_at=coalesce(deleted_at,clock_timestamp()),updated_by=:a,updated_at=clock_timestamp(),revision=revision+1,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
                 ),
                 {
                     "id": body.id,
@@ -953,7 +958,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             rows = (
                 (
                     await s.execute(
-                        text("SELECT * FROM workshop.job_runtime_config ORDER BY scope")
+                        text("SELECT * FROM workbench.job_runtime_config ORDER BY scope")
                     )
                 )
                 .mappings()
@@ -976,7 +981,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             locked = (
                 (
                     await s.execute(
-                        text("""SELECT * FROM workshop.job_runtime_config WHERE scope='global' OR scope=:scope
+                        text("""SELECT * FROM workbench.job_runtime_config WHERE scope='global' OR scope=:scope
                 ORDER BY CASE WHEN scope='global' THEN 0 ELSE 1 END FOR UPDATE"""),
                         {"scope": body.scope},
                     )
@@ -1022,10 +1027,10 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         "Close source admission and drain all jobs before protocol change.",
                     )
                 unfinished = await s.scalar(
-                    text("""SELECT EXISTS (SELECT 1 FROM workshop.generation_jobs j
+                    text("""SELECT EXISTS (SELECT 1 FROM workbench.generation_jobs j
                   WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                   AND (j.input_state='uploading' OR EXISTS(
-                  SELECT 1 FROM workshop.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""),
+                  SELECT 1 FROM workbench.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""),
                     {"scope": body.scope},
                 )
                 if unfinished:
@@ -1034,19 +1039,19 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 # complete history and cannot pause Image; retain historical Image barrier.
                 if body.scope == "image_video":
                     await s.execute(
-                        text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                        text("""UPDATE workbench.job_runtime_config SET rate_paused_until=greatest(
                     rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))""")
                     )
             if values["windowSeconds"] > row["window_seconds"]:
                 await s.execute(
-                    text("""UPDATE workshop.job_runtime_config SET rate_paused_until=greatest(
+                    text("""UPDATE workbench.job_runtime_config SET rate_paused_until=greatest(
                   rate_paused_until,clock_timestamp()+make_interval(secs=>:window)) WHERE scope=:scope"""),
                     {"window": values["windowSeconds"], "scope": body.scope},
                 )
             pairs = ", ".join(f"{RUNTIME_FIELDS[k]}=:{k}" for k in changes)
             await s.execute(
                 text(
-                    "UPDATE workshop.job_runtime_config SET "
+                    "UPDATE workbench.job_runtime_config SET "
                     + pairs
                     + ",revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),last_request_id=:rid,last_request_fingerprint=:fp,last_request_result=CAST(:receipt AS jsonb) WHERE scope=:scope"
                 ),
@@ -1084,9 +1089,9 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await _check_asset_access(s, p, "library" if body.scope == "library" else "workspace", body.includeUnlisted)
             if body.scope == "library":
                 # Shared visibility/search scope; each facet ignores only its own selection.
-                common = """ FROM workshop.robot_library_assets a
-                    JOIN workshop.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
-                    JOIN workshop.common_configs c ON c.id=a.category_id AND c.config_group='category'
+                common = """ FROM workbench.robot_library_assets a
+                    JOIN workbench.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
+                    JOIN workbench.common_configs c ON c.id=a.category_id AND c.config_group='category'
                     WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready' AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
@@ -1119,9 +1124,9 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 configs = (
                     (
                         await s.execute(
-                            text("""SELECT id,config_group,config_key,value_json FROM workshop.common_configs cc
+                            text("""SELECT id,config_group,config_key,value_json FROM workbench.common_configs cc
                     WHERE config_group IN ('vendor','category') AND (deleted_at IS NULL OR EXISTS
-                      (SELECT 1 FROM workshop.robot_library_assets a WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready'
+                      (SELECT 1 FROM workbench.robot_library_assets a WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready'
                        AND (a.vendor_id=cc.id OR a.category_id=cc.id))) ORDER BY config_key,id"""),
                             params
                         )
@@ -1152,7 +1157,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 if body.categoryId or body.vendorIds:
                     failure(422, "Category and vendor filters apply to Robot Library only.")
                 params.update(workspace=require_workspace(p), scope=body.scope)
-                base = """ FROM workshop.assets WHERE workspace_id=:workspace AND state='saved'
+                base = """ FROM workbench.assets WHERE workspace_id=:workspace AND state='saved'
                    AND deleted_at IS NULL AND (CAST(:exclude AS uuid) IS NULL OR id<>:exclude)
                    AND ((:scope='published' AND published_ref IS NOT NULL) OR
                         (:scope<>'published' AND kind=:scope AND published_ref IS NULL))
@@ -1270,7 +1275,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             _check_revision(row, body.expectedRevision)
             if await s.scalar(
                 text(
-                    "SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
+                    "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
                 ),
                 {"id": body.assetId},
             ):
@@ -1279,7 +1284,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await assert_name_available(s, workspace, name, skip=body.assetId)
             result = {"id": str(body.assetId), "revision": row["revision"] + 1}
             await s.execute(
-                text("""UPDATE workshop.assets SET name=:name,revision=revision+1,updated_at=clock_timestamp(),
+                text("""UPDATE workbench.assets SET name=:name,revision=revision+1,updated_at=clock_timestamp(),
                 last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
                 {
                     "id": body.assetId,
@@ -1302,7 +1307,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 (
                     await s.execute(
                         text(
-                            "SELECT * FROM workshop.assets WHERE id=:id AND workspace_id=:w AND state='saved' FOR UPDATE"
+                            "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w AND state='saved' FOR UPDATE"
                         ),
                         {"id": body.assetId, "w": workspace},
                     )
@@ -1323,14 +1328,14 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 failure(403, "Published models cannot be deleted.")
             if await s.scalar(
                 text(
-                    "SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
+                    "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
                 ),
                 {"id": body.assetId},
             ):
                 failure(409, "This model is currently being saved.")
             result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
             await s.execute(
-                text("""UPDATE workshop.assets SET deleted_by=:a,deleted_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1,
+                text("""UPDATE workbench.assets SET deleted_by=:a,deleted_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1,
                 last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
                 {
                     "id": body.assetId,
@@ -1369,7 +1374,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             # Immutable storage allocation: changing taxonomy does not move files,
             # invalidate existing saved assembly pins, or change publication state.
             await s.execute(text("""
-                UPDATE workshop.robot_library_assets
+                UPDATE workbench.robot_library_assets
                 SET name=:name,vendor_id=:vendor,category_id=:category,reference_url=:ref,
                     revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
                     last_mutation_id=:rid,last_mutation_actor=:actor,
@@ -1390,7 +1395,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             await recheck_admin(s, p, write=True)
             await lock_library_names(s)
             row = (await s.execute(text("""
-                SELECT * FROM workshop.robot_library_assets
+                SELECT * FROM workbench.robot_library_assets
                 WHERE id=:id AND creation_state='ready' FOR UPDATE
             """), {"id": body.assetId})).mappings().one_or_none()
             if row is None:
@@ -1404,7 +1409,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             _check_revision(row, body.expectedRevision)
             result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
             await s.execute(text("""
-                UPDATE workshop.robot_library_assets
+                UPDATE workbench.robot_library_assets
                 SET visible=false,visibility_changed_by=:actor,visibility_changed_at=clock_timestamp(),
                     deleted_by=:actor,deleted_at=clock_timestamp(),
                     revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
@@ -1438,7 +1443,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "referenceUrl": url,
             }
             await s.execute(
-                text("""UPDATE workshop.robot_library_assets SET reference_url=:url,revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
+                text("""UPDATE workbench.robot_library_assets SET reference_url=:url,revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
                 last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
                 {
                     "id": body.assetId,
@@ -1509,7 +1514,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     (
                         await s.execute(
                             text(
-                                "SELECT id FROM workshop.common_configs WHERE ((id=:vendor AND config_group='vendor') OR (id=:category AND config_group='category')) AND deleted_at IS NULL ORDER BY id FOR SHARE"
+                                "SELECT id FROM workbench.common_configs WHERE ((id=:vendor AND config_group='vendor') OR (id=:category AND config_group='category')) AND deleted_at IS NULL ORDER BY id FOR SHARE"
                             ),
                             {"vendor": latest["vendor_id"], "category": latest["category_id"]},
                         )
@@ -1527,7 +1532,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "ready": True,
             }
             await s.execute(
-                text("""UPDATE workshop.robot_library_assets SET visible=:visible,visibility_changed_by=:a,visibility_changed_at=clock_timestamp(),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
+                text("""UPDATE workbench.robot_library_assets SET visible=:visible,visibility_changed_by=:a,visibility_changed_at=clock_timestamp(),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
                 last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
                 {
                     "id": body.assetId,

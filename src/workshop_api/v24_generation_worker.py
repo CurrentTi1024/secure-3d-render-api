@@ -63,7 +63,7 @@ class GenerationV24Worker(GenerationV23Worker):
         async with self.db.transaction() as c:
             current = await row(
                 c,
-                """UPDATE workshop.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),
+                """UPDATE workbench.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),
                 execute_fingerprint=:fp WHERE id=:id AND lease_owner=:worker AND fence=:fence
                 AND lease_until>clock_timestamp() AND dispatch_id=:dispatch AND dispatch_deadline>clock_timestamp()
                 AND execution_id IS NULL AND sent_at IS NULL
@@ -80,21 +80,21 @@ class GenerationV24Worker(GenerationV23Worker):
         async with self.db.transaction() as c:
             await row(
                 c,
-                "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE",
+                "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE",
             )
             cfg = await row(
                 c,
-                "SELECT * FROM workshop.job_runtime_config WHERE scope=:scope FOR UPDATE",
+                "SELECT * FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE",
                 scope=self.scope,
             )
             await row(
                 c,
-                "SELECT id FROM workshop.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
             current = await row(
                 c,
-                """SELECT * FROM workshop.job_execute_log WHERE id=:id AND lease_owner=:worker
+                """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_owner=:worker
              AND fence=:fence AND lease_until>clock_timestamp() AND finished_at IS NULL FOR UPDATE""",
                 id=claim.id,
                 worker=self.worker_id,
@@ -126,7 +126,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 ][-32:]
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET state='queued',dispatch_id=NULL,dispatch_deadline=NULL,
+                    """UPDATE workbench.job_execute_log SET state='queued',dispatch_id=NULL,dispatch_deadline=NULL,
                   admission_worker=NULL,admitted_at=NULL,released_at=NULL,sent_at=NULL,
                   lease_owner=NULL,lease_until=NULL,fence=fence+1,dispatch_retry_count=:count,
                   busy_since=:since,last_busy_at=:last,dispatch_history=CAST(:history AS jsonb),
@@ -140,7 +140,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 )
                 recent_grant = await row(
                     c,
-                    """SELECT e.id FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                    """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                   WHERE e.receipt_key IS NOT NULL AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                   AND claimed_at>clock_timestamp()-make_interval(secs=>:window) LIMIT 1""",
                     window=cfg["busy_alert_seconds"],
@@ -152,7 +152,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 )
                 persisted_busy = await row(
                     c,
-                    """SELECT count(DISTINCT e.job_id) AS n FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                    """SELECT count(DISTINCT e.job_id) AS n FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                    WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope AND receipt_key IS NOT NULL AND state='queued' AND last_busy_at>clock_timestamp()-make_interval(secs=>:window)""",
                     window=cfg["busy_alert_seconds"],
                     scope=self.scope,
@@ -170,7 +170,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 ):
                     await run(
                         c,
-                        """UPDATE workshop.job_runtime_config SET cooldown_until=clock_timestamp()+
+                        """UPDATE workbench.job_runtime_config SET cooldown_until=clock_timestamp()+
                     make_interval(secs=>:seconds) WHERE scope=:scope""",
                         seconds=cfg["busy_cooldown_seconds"],
                         scope=self.scope,
@@ -181,7 +181,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 delay = cfg["reconcile_interval_seconds"]
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET state=CASE WHEN state='verifying' THEN state
+                    """UPDATE workbench.job_execute_log SET state=CASE WHEN state='verifying' THEN state
                    WHEN execution_id IS NULL THEN 'reconciling' ELSE state END,
                    due_at=CASE WHEN execution_id IS NULL THEN greatest(clock_timestamp(),dispatch_deadline)
                      ELSE clock_timestamp()+make_interval(secs=>:delay) END,
@@ -264,7 +264,7 @@ class GenerationV24Worker(GenerationV23Worker):
                         async with self.db.transaction() as c:
                             observed = await row(
                                 c,
-                                "SELECT execution_id,dispatch_id FROM workshop.job_execute_log WHERE id=:id",
+                                "SELECT execution_id,dispatch_id FROM workbench.job_execute_log WHERE id=:id",
                                 id=claim.id,
                             )
                         if (

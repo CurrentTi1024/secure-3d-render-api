@@ -25,15 +25,16 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as RoutingError
 
 from .generation_input import validate_unicode_scalars
+from .ap_paths import ROLE_PATHS
 from .v24_upload_boundary import FIELDS as STRICT_UPLOADS
 from .v24_upload_boundary import boundary_from_type, spool_and_forward
 
 _TRANSPORT = frozenset({400, 401, 405, 408, 413, 415, 429, 500, 502, 503, 504})
 _SECURITY = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 _MULTIPART = {
-    "/api/v1/job/create": 250_000_000,
-    "/api/v1/asset/import": 32 * 1024**2 + 256 * 1024,
-    "/api/v1/library/upload": 32 * 1024**2 + 256 * 1024,
+    "/api/workbench/v1/job/create": 250_000_000,
+    "/api/workbench/v1/asset/import": 32 * 1024**2 + 256 * 1024,
+    "/api/workbench/v1/library/upload": 32 * 1024**2 + 256 * 1024,
 }
 _MAX_JSON = 1024 * 1024
 JSON_RECEIVE_TIMEOUT_SECONDS = 20
@@ -87,16 +88,16 @@ def _strict_json(data):
 
 
 _WORKSPACE_WRITES = frozenset({
-    "/api/v1/job/create", "/api/v1/job/text-create", "/api/v1/job/retry", "/api/v1/job/decide",
-    "/api/v1/asset/import", "/api/v1/asset/rename", "/api/v1/asset/delete", "/api/v1/editor/save",
-    "/api/v1/editor/open", "/api/v1/editor/frame",
-    "/api/v1/editor/surface-cut-source", "/api/v1/editor/surface-cut-preview",
-    "/api/v1/editor/surface-cut-cancel", "/api/v1/editor/surface-cut-apply",
+    "/api/workbench/v1/job/create", "/api/workbench/v1/job/text-create", "/api/workbench/v1/job/retry", "/api/workbench/v1/job/decide",
+    "/api/workbench/v1/asset/import", "/api/workbench/v1/asset/rename", "/api/workbench/v1/asset/delete", "/api/workbench/v1/editor/save",
+    "/api/workbench/v1/editor/open", "/api/workbench/v1/editor/frame",
+    "/api/workbench/v1/editor/surface-cut-source", "/api/workbench/v1/editor/surface-cut-preview",
+    "/api/workbench/v1/editor/surface-cut-cancel", "/api/workbench/v1/editor/surface-cut-apply",
 })
 _SHARED_WRITES = frozenset({
-    "/api/v1/config/upsert", "/api/v1/config/delete", "/api/v1/runtime/update",
-    "/api/v1/library/upload", "/api/v1/library/reference", "/api/v1/library/visibility",
-    "/api/v1/library/update", "/api/v1/library/delete",
+    "/api/workbench/v1/config/upsert", "/api/workbench/v1/config/delete", "/api/workbench/v1/runtime/update",
+    "/api/workbench/v1/library/upload", "/api/workbench/v1/library/reference", "/api/workbench/v1/library/visibility",
+    "/api/workbench/v1/library/update", "/api/workbench/v1/library/delete",
 })
 
 
@@ -177,13 +178,13 @@ class V23Boundary:
 
         if scope["method"] != "POST":
             return await reject(405, "Method Not Allowed.")
-        if not path.startswith("/api/v1/"):
+        if not path.startswith("/api/workbench/v1/"):
             return await reject(404, "Not Found.")
         if scope.get("query_string"):
             return await reject(400, "Business request parameters must be in the POST body.")
         # This separate internal probe is not a browser route and must not be exposed by ingress.
-        internal_probe = path == "/api/v1/system/ready"
-        private_callback = path == "/api/v1/job/callback"
+        internal_probe = path == "/api/workbench/v1/system/ready"
+        private_callback = path == "/api/workbench/v1/internal/job-callback"
         if private_callback:
             source_scope = (
                 self.callback_keys.resolve(scope, headers)
@@ -222,7 +223,9 @@ class V23Boundary:
             # Context is the only public route for a verified but ineligible actor.
             # Reject before reading/spooling any body; private callbacks and readiness
             # use their independent authentication above.
-            if path != "/api/v1/access/context" and (
+            if path in ROLE_PATHS and not principal.is_super_admin:
+                return await reject(403, "Super administrator access is required.", transport=False)
+            if path not in ROLE_PATHS and path != "/api/workbench/v1/access/context" and (
                 not principal.workspace_id or not principal.can_read
             ):
                 return await reject(403, "No eligible workspace.", transport=False)
@@ -414,7 +417,7 @@ def create_v23_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     registered = {route.path for router in routers for route in router.routes}
-    registered.add("/api/v1/system/ready")
+    registered.add("/api/workbench/v1/system/ready")
     app.add_middleware(
         V23Boundary,
         origin=origin,
@@ -455,7 +458,7 @@ def create_v23_app(
         request.state.v23_business_code = 503
         return failure(503, "The service is temporarily unavailable.", status=503)
 
-    @app.post("/api/v1/system/ready", include_in_schema=False)
+    @app.post("/api/workbench/v1/system/ready", include_in_schema=False)
     async def ready():
         await db.check_schema()
         if readiness_checker is not None:

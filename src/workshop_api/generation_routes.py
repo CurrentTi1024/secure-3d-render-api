@@ -57,7 +57,7 @@ async def json_body(request):
 def generation_v23_router(
     service: GenerationV23Service, resolve_identity: Callable[..., Awaitable]
 ):
-    router = APIRouter(prefix="/api/v1/job")
+    router = APIRouter(prefix="/api/workbench/v1/job")
 
     async def scope(request, write=False):
         principal = await resolve_identity(request)
@@ -75,7 +75,8 @@ def generation_v23_router(
             principal.is_admin,
             principal.explicit_workspace,
             principal.owns_active_team,
-            principal.admin_grant_id,
+            principal.admin_role_create_time,
+            principal.actor_user_id,
         )
 
     async def refresh(request, write=False):

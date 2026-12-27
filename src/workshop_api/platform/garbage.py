@@ -55,24 +55,24 @@ async def _reachable(s, bucket, key, *, ignore_team=None, ignore_stock=None):
     return await s.scalar(
         text("""
         SELECT EXISTS(
-          SELECT 1 FROM workshop.assets a WHERE a.bucket=:bucket AND (CAST(:ignore_team AS uuid) IS NULL OR a.id<>:ignore_team OR a.file_manifest IS NOT NULL) AND
+          SELECT 1 FROM workbench.assets a WHERE a.bucket=:bucket AND (CAST(:ignore_team AS uuid) IS NULL OR a.id<>:ignore_team OR a.file_manifest IS NOT NULL) AND
             (a.model_key=:key OR EXISTS(SELECT 1 FROM jsonb_each_text(a.preview_keys) p WHERE p.value=:key)
              OR EXISTS(SELECT 1 FROM jsonb_each(a.file_manifest) p WHERE p.value->>'key'=:key)
              OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.assembly_dependencies||a.extra_files) p WHERE p->>'key'=:key))
           UNION ALL
-          SELECT 1 FROM workshop.robot_library_assets a WHERE a.bucket=:bucket AND (CAST(:ignore_stock AS uuid) IS NULL OR a.id<>:ignore_stock OR a.file_manifest IS NOT NULL) AND
+          SELECT 1 FROM workbench.robot_library_assets a WHERE a.bucket=:bucket AND (CAST(:ignore_stock AS uuid) IS NULL OR a.id<>:ignore_stock OR a.file_manifest IS NOT NULL) AND
             (a.model_key=:key OR EXISTS(SELECT 1 FROM jsonb_each_text(a.preview_keys) p WHERE p.value=:key)
              OR EXISTS(SELECT 1 FROM jsonb_each(a.file_manifest) p WHERE p.value->>'key'=:key)
              OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.extra_files) p WHERE p->>'key'=:key))
           UNION ALL
-          SELECT 1 FROM workshop.asset_write_ops o JOIN workshop.assets a ON a.id=o.asset_id
+          SELECT 1 FROM workbench.asset_write_ops o JOIN workbench.assets a ON a.id=o.asset_id
           WHERE a.bucket=:bucket AND o.finished_at IS NULL AND
             (EXISTS(SELECT 1 FROM jsonb_each(o.previous_manifest) p WHERE p.value->>'key'=:key)
              OR EXISTS(SELECT 1 FROM jsonb_each(o.target_manifest) p WHERE p.value->>'key'=:key)
              OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.previous_dependencies||o.target_dependencies||o.previous_extra_files||o.target_extra_files) p WHERE p->>'key'=:key)
              OR (left(:key,length(o.staging_map->>'prefix')+1)=(o.staging_map->>'prefix')||'/'))
           UNION ALL
-          SELECT 1 FROM workshop.generation_jobs j
+          SELECT 1 FROM workbench.generation_jobs j
           WHERE j.input_payload->>'bucket'=:bucket AND (:key=j.input_payload->>'mediaKey' OR :key=j.input_payload->>'selectionKey')
         )
     """),
@@ -92,9 +92,9 @@ async def _claim(db):
             (
                 await s.execute(
                     text("""
-            SELECT o.*,a.bucket,w.official_team_id FROM workshop.asset_write_ops o
-            JOIN workshop.assets a ON a.id=o.asset_id
-            JOIN workshop.team_workspaces w ON w.id=a.workspace_id
+            SELECT o.*,a.bucket,w.official_team_id FROM workbench.asset_write_ops o
+            JOIN workbench.assets a ON a.id=o.asset_id
+            JOIN workbench.team_workspaces w ON w.id=a.workspace_id
             WHERE o.state IN ('done','failed') AND o.gc_after<=clock_timestamp() AND o.gc_done_at IS NULL
               AND (CASE WHEN jsonb_typeof(o.observations->'gcLeaseEpoch')='number'
                     THEN (o.observations->>'gcLeaseEpoch')::numeric ELSE 0 END)
@@ -110,7 +110,7 @@ async def _claim(db):
             return None
         await s.execute(
             text("""
-            UPDATE workshop.asset_write_ops SET
+            UPDATE workbench.asset_write_ops SET
               observations=observations||jsonb_build_object('gcOwner',CAST(:owner AS text),
                  'gcLeaseEpoch',extract(epoch from clock_timestamp())+900)
             WHERE id=:id
@@ -124,7 +124,7 @@ async def _renew_and_check(db, row, owner, key):
     async with db.transaction() as s:
         updated = await s.scalar(
             text("""
-            UPDATE workshop.asset_write_ops SET
+            UPDATE workbench.asset_write_ops SET
               observations=observations||jsonb_build_object('gcLeaseEpoch',extract(epoch from clock_timestamp())+900)
             WHERE id=:id AND state IN ('done','failed') AND gc_done_at IS NULL
               AND observations->>'gcOwner'=:owner
@@ -145,7 +145,7 @@ async def _finish(db, row, owner, done):
             # Do not clear target manifest receipt, which is the committed save ledger.
             await s.execute(
                 text("""
-                UPDATE workshop.asset_write_ops SET gc_done_at=clock_timestamp(),
+                UPDATE workbench.asset_write_ops SET gc_done_at=clock_timestamp(),
                   previous_manifest='{}'::jsonb,previous_dependencies='[]'::jsonb,
                   previous_extra_files='[]'::jsonb,previous_metadata='{}'::jsonb,
                   target_manifest='{}'::jsonb,target_dependencies='[]'::jsonb,
@@ -159,7 +159,7 @@ async def _finish(db, row, owner, done):
         else:
             await s.execute(
                 text("""
-                UPDATE workshop.asset_write_ops SET gc_after=clock_timestamp()+interval '10 minutes',
+                UPDATE workbench.asset_write_ops SET gc_after=clock_timestamp()+interval '10 minutes',
                   observations=(observations-'gcOwner'-'gcLeaseEpoch')||jsonb_build_object('gcResult','deferred')
                 WHERE id=:id AND gc_done_at IS NULL AND observations->>'gcOwner'=:owner
             """),
@@ -244,7 +244,7 @@ async def expire_one_asset_write(db):
         row = (
             await s.execute(
                 text("""
-            SELECT id,asset_id FROM workshop.asset_write_ops
+            SELECT id,asset_id FROM workbench.asset_write_ops
             WHERE state IN ('prepared','writing','needs_reconcile')
              AND (lease_until IS NULL OR lease_until<clock_timestamp())
              AND updated_at<clock_timestamp()-interval '1 hour'
@@ -258,7 +258,7 @@ async def expire_one_asset_write(db):
             (
                 await s.execute(
                     text(
-                        "SELECT revision,file_manifest FROM workshop.assets WHERE id=:id FOR UPDATE"
+                        "SELECT revision,file_manifest FROM workbench.assets WHERE id=:id FOR UPDATE"
                     ),
                     {"id": row.asset_id},
                 )
@@ -270,7 +270,7 @@ async def expire_one_asset_write(db):
             (
                 await s.execute(
                     text("""
-            SELECT * FROM workshop.asset_write_ops WHERE id=:id
+            SELECT * FROM workbench.asset_write_ops WHERE id=:id
              AND state IN ('prepared','writing','needs_reconcile')
              AND (lease_until IS NULL OR lease_until<clock_timestamp())
              AND updated_at<clock_timestamp()-interval '1 hour' FOR UPDATE
@@ -289,14 +289,14 @@ async def expire_one_asset_write(db):
         ):
             # An anomalous DB state must not be "repaired" by deleting storage.
             await s.execute(
-                text("""UPDATE workshop.asset_write_ops SET
+                text("""UPDATE workbench.asset_write_ops SET
                 observations=observations||jsonb_build_object('gcResult','quarantine-pointer-mismatch'),
                 updated_at=clock_timestamp() WHERE id=:id"""),
                 {"id": row.id},
             )
             return True
         await s.execute(
-            text("""UPDATE workshop.asset_write_ops SET state='failed',
+            text("""UPDATE workbench.asset_write_ops SET state='failed',
             error_code='STALE_WRITE_EXPIRED',error_message='Uncommitted model save expired.',
             lease_owner=NULL,lease_until=NULL,fence=fence+1,finished_at=clock_timestamp(),
             updated_at=clock_timestamp(),gc_after=clock_timestamp()+interval '1 hour',
@@ -316,7 +316,7 @@ async def _claim_creation_gc(db):
                 (
                     await s.execute(
                         text(f"""
-              SELECT * FROM workshop.{table}
+              SELECT * FROM workbench.{table}
               WHERE creation_cleanup_after<=clock_timestamp() AND retired_creations<>'[]'::jsonb
               ORDER BY creation_cleanup_after,id LIMIT 1 FOR UPDATE SKIP LOCKED
             """)
@@ -339,7 +339,7 @@ async def _claim_creation_gc(db):
             if record is None:
                 await s.execute(
                     text(
-                        f"UPDATE workshop.{table} SET creation_cleanup_after=:next WHERE id=:id"
+                        f"UPDATE workbench.{table} SET creation_cleanup_after=:next WHERE id=:id"
                     ),
                     {"next": retirement_due(row["retired_creations"]), "id": row["id"]},
                 )
@@ -348,7 +348,7 @@ async def _claim_creation_gc(db):
             # are safe because a retired prefix can never become active again.
             await s.execute(
                 text(f"""
-                UPDATE workshop.{table} SET creation_cleanup_after=clock_timestamp()+interval '15 minutes'
+                UPDATE workbench.{table} SET creation_cleanup_after=clock_timestamp()+interval '15 minutes'
                 WHERE id=:id
             """),
                 {"id": row["id"]},
@@ -386,7 +386,7 @@ async def _creation_scope_matches(s, kind, row):
         return False
     if kind == "team":
         team = await s.scalar(
-            text("SELECT official_team_id FROM workshop.team_workspaces WHERE id=:id"),
+            text("SELECT official_team_id FROM workbench.team_workspaces WHERE id=:id"),
             {"id": row["workspace_id"]},
         )
         return bool(team and root.startswith(f"robotic_workshop/3d_workbench/{team}/"))
@@ -394,7 +394,7 @@ async def _creation_scope_matches(s, kind, row):
         (
             await s.execute(
                 text(
-                    "SELECT id,config_group,config_key FROM workshop.common_configs WHERE id=ANY(CAST(:ids AS uuid[]))"
+                    "SELECT id,config_group,config_key FROM workbench.common_configs WHERE id=ANY(CAST(:ids AS uuid[]))"
                 ),
                 {"ids": [row["vendor_id"], row["category_id"]]},
             )
@@ -419,7 +419,7 @@ async def _creation_gc_check(db, kind, row, record, key=None):
         current = (
             (
                 await s.execute(
-                    text(f"SELECT * FROM workshop.{table} WHERE id=:id FOR UPDATE"),
+                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
                     {"id": row["id"]},
                 )
             )
@@ -456,7 +456,7 @@ async def _finish_creation_gc(db, kind, row, record, done):
         current = (
             (
                 await s.execute(
-                    text(f"SELECT * FROM workshop.{table} WHERE id=:id FOR UPDATE"),
+                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
                     {"id": row["id"]},
                 )
             )
@@ -477,7 +477,7 @@ async def _finish_creation_gc(db, kind, row, record, done):
             schedule = await s.scalar(text("SELECT clock_timestamp()+interval '10 minutes'"))
         await s.execute(
             text(f"""
-            UPDATE workshop.{table} SET retired_creations=CAST(:retired AS jsonb),
+            UPDATE workbench.{table} SET retired_creations=CAST(:retired AS jsonb),
               creation_cleanup_after=:schedule WHERE id=:id
         """),
             {"retired": jsonstr(records), "schedule": schedule, "id": row["id"]},
@@ -527,11 +527,11 @@ async def collect_expired_cut_intents(db, *, limit=64):
         records = await session.execute(
             text("""
                 WITH expired AS (
-                  SELECT id FROM workshop.surface_cut_intents
+                  SELECT id FROM workbench.surface_cut_intents
                   WHERE expires_at<=clock_timestamp()
                   ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
                 )
-                DELETE FROM workshop.surface_cut_intents i
+                DELETE FROM workbench.surface_cut_intents i
                 USING expired WHERE i.id=expired.id RETURNING i.id
             """),
             {"limit": limit},
@@ -547,11 +547,11 @@ async def collect_expired_prompt_conversations(db, *, limit=64):
         records = await session.execute(
             text("""
                 WITH expired AS (
-                  SELECT id FROM workshop.prompt_check_conversations
+                  SELECT id FROM workbench.prompt_check_conversations
                   WHERE expires_at<=clock_timestamp()
                   ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
                 )
-                DELETE FROM workshop.prompt_check_conversations c
+                DELETE FROM workbench.prompt_check_conversations c
                 USING expired WHERE c.id=expired.id RETURNING c.id
             """),
             {"limit": limit},

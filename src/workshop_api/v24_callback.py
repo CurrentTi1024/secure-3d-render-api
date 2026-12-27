@@ -11,7 +11,7 @@ from .generation_input import digest
 from .generation_service import jsonstr, row, run
 from .internal_auth import matches_key, validate_key
 
-PATH = "/api/v1/job/callback"
+PATH = "/api/workbench/v1/internal/job-callback"
 IDS = {"requestId", "dispatchId", "executionId"}
 EVENTS = {"claim", "running", "delivering", "succeeded", "failed"}
 TERMINAL = {"succeeded", "failed"}
@@ -152,18 +152,18 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
     fingerprint = callback_fingerprint(data)
     async with db.transaction() as c:
         await row(
-            c, "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
+            c, "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
         )
         cfg = await row(
             c,
-            "SELECT * FROM workshop.job_runtime_config WHERE scope=:source FOR UPDATE",
+            "SELECT * FROM workbench.job_runtime_config WHERE scope=:source FOR UPDATE",
             source=source_scope,
         )
         if not cfg or cfg["provider_protocol"] != "callback_v24":
             conflict()
         job = await row(
             c,
-            """SELECT j.id FROM workshop.generation_jobs j JOIN workshop.job_execute_log e ON e.job_id=j.id
+            """SELECT j.id FROM workbench.generation_jobs j JOIN workbench.job_execute_log e ON e.job_id=j.id
              WHERE e.id=:id AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:source FOR UPDATE OF j""",
             id=request_id,
             source=source_scope,
@@ -172,8 +172,8 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             conflict()
         latest = await row(
             c,
-            """SELECT e.*, a.model_key,a.preview_keys FROM workshop.job_execute_log e
-             JOIN workshop.assets a ON a.attempt_id=e.id WHERE e.job_id=:job ORDER BY e.attempt_no DESC LIMIT 1 FOR UPDATE OF e""",
+            """SELECT e.*, a.model_key,a.preview_keys FROM workbench.job_execute_log e
+             JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.job_id=:job ORDER BY e.attempt_no DESC LIMIT 1 FOR UPDATE OF e""",
             job=job["id"],
         )
         if (
@@ -215,14 +215,14 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                 conflict()
             if await row(
                 c,
-                "SELECT id FROM workshop.job_execute_log WHERE execution_id=:owner",
+                "SELECT id FROM workbench.job_execute_log WHERE execution_id=:owner",
                 owner=execution_id,
             ):
                 conflict()
             ledger["claim"] = {"digest": fingerprint, "ack": ack}
             await run(
                 c,
-                """UPDATE workshop.job_execute_log SET execution_id=:owner,claimed_at=clock_timestamp(),
+                """UPDATE workbench.job_execute_log SET execution_id=:owner,claimed_at=clock_timestamp(),
               provider_state='accepted',observed_state='accepted',observed_at=clock_timestamp(),
               state='running',due_at=clock_timestamp()+make_interval(secs=>:delay),lease_owner=NULL,lease_until=NULL,
               fence=fence+1,callback_state=CAST(:ledger AS jsonb),busy_since=NULL,last_busy_at=NULL,updated_at=clock_timestamp()
@@ -234,7 +234,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             )
             await run(
                 c,
-                "UPDATE workshop.job_runtime_config SET cooldown_until=NULL WHERE scope=:source",
+                "UPDATE workbench.job_runtime_config SET cooldown_until=NULL WHERE scope=:source",
                 source=source_scope,
             )
             return ack
@@ -258,7 +258,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         if not applied:
             await run(
                 c,
-                "UPDATE workshop.job_execute_log SET callback_state=CAST(:ledger AS jsonb) WHERE id=:id",
+                "UPDATE workbench.job_execute_log SET callback_state=CAST(:ledger AS jsonb) WHERE id=:id",
                 ledger=jsonstr(ledger),
                 id=request_id,
             )
@@ -273,7 +273,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         )
         await run(
             c,
-            """UPDATE workshop.job_execute_log SET provider_state=:event,observed_state=:event,
+            """UPDATE workbench.job_execute_log SET provider_state=:event,observed_state=:event,
           observed_at=clock_timestamp(),state=:state,progress=:progress,
           released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
           due_at=CASE WHEN :success THEN clock_timestamp() ELSE clock_timestamp()+make_interval(secs=>:delay) END,
@@ -295,12 +295,12 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         if event == "failed":
             await run(
                 c,
-                "UPDATE workshop.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
+                "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
                 id=request_id,
             )
             await run(
                 c,
-                "UPDATE workshop.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,updated_at=clock_timestamp() WHERE id=:id",
+                "UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,updated_at=clock_timestamp() WHERE id=:id",
                 id=job["id"],
             )
         return ack

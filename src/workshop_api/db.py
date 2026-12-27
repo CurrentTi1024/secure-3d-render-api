@@ -12,11 +12,11 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
-V23_REVISION = "0011_admin_readonly_bypass"
+V23_REVISION = "0012_workbench_user_roles"
 V23_SCHEMA_TABLES = frozenset(
     {
         "team_workspaces",
-        "workspace_role_grants",
+        "user_roles",
         "generation_jobs",
         "job_execute_log",
         "job_runtime_config",
@@ -139,7 +139,7 @@ def connection_options(
             ca_file
             or url.host != "postgres"
             or url.port not in (None, 5432)
-            or url.database != "workshop_local"
+            or url.database != "robotic-3d-workbench"
         ):
             raise ValueError(
                 "Compose plaintext is restricted to its isolated local PostgreSQL."
@@ -231,7 +231,7 @@ class V23Database(AsyncDatabase):
     """Production schema connection pool; schema creation is migration-only.
 
     Keep public as the connection default to avoid accidentally shadowing
-    legacy projects. Every v2.3 operation explicitly names workshop.*.
+    legacy projects. Every v2.3 operation explicitly names workbench.*.
     """
 
     def __init__(
@@ -270,25 +270,24 @@ class V23Database(AsyncDatabase):
                         text(
                             "SELECT c.relname FROM pg_catalog.pg_class c "
                             "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
-                            "WHERE n.nspname='workshop' AND c.relkind IN ('r','p')"
+                            "WHERE n.nspname='workbench' AND c.relkind IN ('r','p')"
                         )
                     )
                 ).all()
             )
             if names != V23_SCHEMA_TABLES:
                 raise RuntimeError("Workshop v2.3 PostgreSQL business tables are incomplete.")
-            if not await session.scalar(
-                text("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
-                    WHERE table_schema='workshop' AND table_name='workspace_role_grants'
-                    AND column_name='observed_at' AND data_type='timestamp with time zone'
-                    AND is_nullable='NO')""")
-            ):
-                raise RuntimeError("Workshop role observation watermark is unavailable.")
+            role_columns = set((await session.scalars(text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema='workbench' AND table_name='user_roles'"
+            ))).all())
+            if role_columns != {"nt","role","update_nt","create_time","update_time"}:
+                raise RuntimeError("Workbench local role table is incompatible.")
             scopes = set(
                 (
                     await session.scalars(
                         text(
-                            "SELECT scope FROM workshop.job_runtime_config",
+                            "SELECT scope FROM workbench.job_runtime_config",
                         )
                     )
                 ).all()
@@ -301,7 +300,7 @@ class V23Database(AsyncDatabase):
                         "SELECT p.prosecdef,p.proconfig,"
                         "has_function_privilege(current_user,p.oid,'EXECUTE') AS allowed "
                         "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
-                        "ON n.oid=p.pronamespace WHERE n.nspname='workshop' "
+                        "ON n.oid=p.pronamespace WHERE n.nspname='workbench' "
                         "AND p.proname='legacy_source_counts' AND p.pronargs=0"
                     )
                 )

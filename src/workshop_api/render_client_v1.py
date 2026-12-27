@@ -440,7 +440,7 @@ class PostRenderClient:
             raise ValueError("Unknown Render action.")
         url = (
             self._origin
-            + ("/api/v1/render/" if self._canonical else "/api/render/v1/")
+            + "/api/render/v1/"
             + action
         )
         method = "POST"

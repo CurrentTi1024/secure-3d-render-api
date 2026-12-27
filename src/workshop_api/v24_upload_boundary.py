@@ -13,8 +13,8 @@ MODEL_LIMIT = 32 * 1024**2
 RECEIVE_TIMEOUT_SECONDS = 60
 CHUNK = 64 * 1024
 FIELDS = {
-    "/api/v1/asset/import": ({"name", "kind", "requestId", "mediaSha256"}, set()),
-    "/api/v1/library/upload": (
+    "/api/workbench/v1/asset/import": ({"name", "kind", "requestId", "mediaSha256"}, set()),
+    "/api/workbench/v1/library/upload": (
         {"name", "vendorId", "categoryId", "requestId", "mediaSha256"},
         {"referenceUrl"},
     ),

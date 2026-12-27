@@ -7,7 +7,7 @@ POLICY_GROUP = "workshop_policy"
 
 async def global_read_only(session, *, lock=False):
     value = await session.scalar(text("""
-        SELECT (value_json->>'readOnly')::boolean FROM workshop.common_configs
+        SELECT (value_json->>'readOnly')::boolean FROM workbench.common_configs
         WHERE config_group='workshop_policy' AND config_key='read_only' AND deleted_at IS NULL
     """ + (" FOR SHARE" if lock else "")), {})
     # Missing/malformed policy must not silently reopen writes.

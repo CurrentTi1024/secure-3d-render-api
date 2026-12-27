@@ -20,7 +20,7 @@ async def log_queue_snapshot(db):
           count(*) FILTER(WHERE e.state='queued') queued,
           coalesce(max(extract(epoch FROM clock_timestamp()-e.created_at)) FILTER(WHERE e.state='queued'),0)::bigint oldest_queued_seconds,
           coalesce(max(extract(epoch FROM clock_timestamp()-e.claimed_at)) FILTER(WHERE e.execution_id IS NOT NULL AND e.finished_at IS NULL),0)::bigint oldest_unresolved_seconds
-          FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+          FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
           WHERE e.finished_at IS NULL GROUP BY 1""",
         )
     by_source = {r["source"]: r for r in values}

@@ -185,8 +185,8 @@ def editable_asset(row, p):
     return root, desc
 
 
-def delegated_grant(p):
-    return p.admin_grant_id if p.may_delegate_workspace and not p.owns_active_team else None
+def delegated_role_time(p):
+    return p.admin_role_create_time if p.may_delegate_workspace and not p.owns_active_team else None
 
 
 async def require_image_video_source(session, row, p):
@@ -194,8 +194,8 @@ async def require_image_video_source(session, row, p):
     # The relational generation job, not a UI-supplied type or asset name, is authoritative.
     eligible = await session.scalar(text("""
         SELECT EXISTS(
-          SELECT 1 FROM workshop.job_execute_log e
-          JOIN workshop.generation_jobs j ON j.id=e.job_id AND j.workspace_id=e.workspace_id
+          SELECT 1 FROM workbench.job_execute_log e
+          JOIN workbench.generation_jobs j ON j.id=e.job_id AND j.workspace_id=e.workspace_id
           WHERE e.id=:attempt AND e.workspace_id=:w AND e.state='succeeded'
             AND j.source_type IN ('image','video'))
     """), {"attempt": row["attempt_id"], "w": p.workspace_id})
@@ -224,7 +224,7 @@ async def _mark_failed(db, opid, owner):
     async with db.transaction() as s:
         await s.execute(
             text("""
-              UPDATE workshop.asset_write_ops SET state='failed',
+              UPDATE workbench.asset_write_ops SET state='failed',
                 error_code='CUT_REJECTED',error_message='Surface cut did not commit.',
                 finished_at=clock_timestamp(),updated_at=clock_timestamp(),
                 gc_after=clock_timestamp()+interval '1 hour',lease_owner=NULL,lease_until=NULL
@@ -255,7 +255,7 @@ async def native_call(fn, limiter):
 
 
 def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False):
-    router = APIRouter(prefix="/api/v1/editor")
+    router = APIRouter(prefix="/api/workbench/v1/editor")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     slots = asyncio.Semaphore(2)
     threads = CapacityLimiter(2)
@@ -402,7 +402,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     failure(409, "The model has changed. Refresh before editing.")
                 active = await s.scalar(
                     text("""
-                    SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops
+                    SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops
                     WHERE asset_id=:id AND finished_at IS NULL)
                 """),
                     {"id": body.assetId},
@@ -413,13 +413,13 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 # any previous receipt. No render PNG or model bytes are stored in PostgreSQL.
                 expiry = await s.scalar(
                     text("""
-                    INSERT INTO workshop.surface_cut_intents
-                      (id,asset_id,workspace_id,actor_nt,admin_grant_id,source_revision,source_sha,
+                    INSERT INTO workbench.surface_cut_intents
+                      (id,asset_id,workspace_id,actor_nt,admin_role_create_time,source_revision,source_sha,
                        derived_sha,recipe,result_faces,created_at,expires_at)
-                    VALUES (:id,:a,:w,:nt,:grant,:rev,:src,:dst,CAST(:recipe AS jsonb),:faces,
+                    VALUES (:id,:a,:w,:nt,:role_time,:rev,:src,:dst,CAST(:recipe AS jsonb),:faces,
                             statement_timestamp(),statement_timestamp()+interval '5 minutes')
                     ON CONFLICT(workspace_id,actor_nt) DO UPDATE SET id=EXCLUDED.id,
-                       asset_id=EXCLUDED.asset_id,admin_grant_id=EXCLUDED.admin_grant_id,
+                       asset_id=EXCLUDED.asset_id,admin_role_create_time=EXCLUDED.admin_role_create_time,
                        source_revision=EXCLUDED.source_revision,
                        source_sha=EXCLUDED.source_sha,derived_sha=EXCLUDED.derived_sha,
                        recipe=EXCLUDED.recipe,result_faces=EXCLUDED.result_faces,
@@ -431,7 +431,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                         "a": body.assetId,
                         "w": workspace,
                         "nt": p.nt,
-                        "grant": delegated_grant(p),
+                        "role_time": delegated_role_time(p),
                         "rev": body.expectedRevision,
                         "src": recipe["sourceSha256"],
                         "dst": result["derivedSha256"],
@@ -462,7 +462,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
             await recheck_workspace(s, p)
             await s.execute(
                 text("""
-                DELETE FROM workshop.surface_cut_intents
+                DELETE FROM workbench.surface_cut_intents
                 WHERE id=:id AND asset_id=:a AND workspace_id=:w AND actor_nt=:nt
                   AND source_revision=:rev
             """),
@@ -494,7 +494,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     (
                         await s.execute(
                             text("""
-                    SELECT * FROM workshop.asset_write_ops
+                    SELECT * FROM workbench.asset_write_ops
                     WHERE asset_id=:a AND requested_by=:nt AND request_id=:rid FOR UPDATE
                 """),
                             {"a": body.assetId, "nt": p.nt, "rid": body.requestId},
@@ -527,7 +527,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     (
                         await s.execute(
                             text("""
-                    SELECT * FROM workshop.surface_cut_intents
+                    SELECT * FROM workbench.surface_cut_intents
                     WHERE id=:id AND asset_id=:a AND workspace_id=:w AND actor_nt=:nt
                       AND source_revision=:rev AND expires_at>clock_timestamp() FOR UPDATE
                 """),
@@ -544,11 +544,11 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     .one_or_none()
                 )
                 if (intent is None or intent["source_sha"] != desc["sha256"]
-                    or intent["admin_grant_id"] != delegated_grant(p)):
+                    or intent["admin_role_create_time"] != delegated_role_time(p)):
                     failure(409, "The preview has expired or changed. Preview again.")
                 active = await s.scalar(
                     text("""
-                    SELECT EXISTS(SELECT 1 FROM workshop.asset_write_ops
+                    SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops
                     WHERE asset_id=:id AND finished_at IS NULL)
                 """),
                     {"id": body.assetId},
@@ -563,7 +563,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 prefix = root + "/ops/" + str(opid)
                 await s.execute(
                     text("""
-                    INSERT INTO workshop.asset_write_ops(
+                    INSERT INTO workbench.asset_write_ops(
                       id,asset_id,request_id,requested_by,request_fingerprint,state,
                       previous_revision,previous_manifest,target_manifest,previous_dependencies,
                       previous_extra_files,previous_metadata,staging_map,lease_owner,lease_until,fence)
@@ -587,7 +587,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     },
                 )
                 await s.execute(
-                    text("DELETE FROM workshop.surface_cut_intents WHERE id=:id"),
+                    text("DELETE FROM workbench.surface_cut_intents WHERE id=:id"),
                     {"id": body.previewId},
                 )
 
@@ -596,7 +596,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 async with db.transaction() as s:
                     found = await s.scalar(
                         text("""
-                        UPDATE workshop.asset_write_ops
+                        UPDATE workbench.asset_write_ops
                         SET lease_until=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp()
                         WHERE id=:id AND lease_owner=:o AND state='writing' AND lease_until>clock_timestamp()
                         RETURNING id
@@ -663,7 +663,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                         failure(409, "The model has changed.")
                     lease = await s.scalar(
                         text("""
-                        SELECT id FROM workshop.asset_write_ops WHERE id=:id AND lease_owner=:o
+                        SELECT id FROM workbench.asset_write_ops WHERE id=:id AND lease_owner=:o
                         AND state='writing' AND lease_until>clock_timestamp() FOR UPDATE
                     """),
                         {"id": opid, "o": owner},
@@ -683,7 +683,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     }
                     await s.execute(
                         text("""
-                        UPDATE workshop.assets SET model_key=:model,preview_keys=CAST(:keys AS jsonb),
+                        UPDATE workbench.assets SET model_key=:model,preview_keys=CAST(:keys AS jsonb),
                         file_manifest=CAST(:manifest AS jsonb),dimensions=CAST(:meta AS jsonb),
                         revision=:rev,updated_at=clock_timestamp() WHERE id=:id
                     """),
@@ -691,7 +691,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     )
                     await s.execute(
                         text("""
-                        UPDATE workshop.asset_write_ops SET state='done',
+                        UPDATE workbench.asset_write_ops SET state='done',
                         target_manifest=CAST(:manifest AS jsonb),target_metadata=CAST(:meta AS jsonb),
                         finished_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,
                         lease_until=NULL,gc_after=clock_timestamp()+interval '1 hour'

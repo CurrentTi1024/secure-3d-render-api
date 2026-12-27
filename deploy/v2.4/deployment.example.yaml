@@ -4,17 +4,17 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: workshop-api
+  name: workbench-backend
 spec:
   replicas: 4
   strategy:
     type: RollingUpdate
     rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
   selector:
-    matchLabels: {app: workshop-api}
+    matchLabels: {app: workbench-backend}
   template:
     metadata:
-      labels: {app: workshop-api}
+      labels: {app: workbench-backend}
     spec:
       automountServiceAccountToken: false
       # Keep greater than the configured Prompt Check + post-check/connection budget.
@@ -37,7 +37,7 @@ spec:
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "2"}
         envFrom:
         - configMapRef: {name: workshop-runtime}
-        - secretRef: {name: workshop-api}
+        - secretRef: {name: workbench-backend}
         ports:
         - {name: http, containerPort: 8000}
         resources:
@@ -55,7 +55,7 @@ spec:
             command:
             - python
             - -c
-            - "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); urllib.request.urlopen(r,timeout=3).read()"
+            - "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/workbench/v1/system/ready',data=b'{}',headers={'Content-Type':'application/json'},method='POST'); urllib.request.urlopen(r,timeout=3).read()"
           timeoutSeconds: 4
           periodSeconds: 10
         livenessProbe:
@@ -123,9 +123,9 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: workshop-api
+  name: workbench-backend
 spec:
   type: ClusterIP
-  selector: {app: workshop-api}
+  selector: {app: workbench-backend}
   ports:
   - {name: http, port: 8000, targetPort: http}

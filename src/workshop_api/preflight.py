@@ -52,7 +52,7 @@ async def legacy_inventory(db):
         )
         # The migration-owned SECURITY DEFINER function exposes counts only.
         # Runtime principals do not need SELECT on any historical public table.
-        source = await c.scalar(text("SELECT workshop.legacy_source_counts()"))
+        source = await c.scalar(text("SELECT workbench.legacy_source_counts()"))
         if (
             type(source) is not dict
             or set(source)
@@ -70,7 +70,7 @@ async def legacy_inventory(db):
         ):
             raise RuntimeError("Historical inventory guard is incompatible.")
         domains = {
-            table: await c.scalar(text(f"SELECT count(*) FROM workshop.{table}"))
+            table: await c.scalar(text(f"SELECT count(*) FROM workbench.{table}"))
             for table in sorted(V23_SCHEMA_TABLES - {"surface_cut_intents", "prompt_check_conversations"})
         }
         return {

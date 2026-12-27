@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Awaitable, Callable
 from uuid import UUID
 
@@ -10,17 +11,16 @@ from fastapi import HTTPException, Request
 from sqlalchemy import text
 
 from workshop_api.access_policy import global_read_only
-from workshop_api.roster_sync import audit_official_admin_observation
+from workshop_api.ap_paths import ACCESS_CONTEXT, ROLE_PATHS
 
 
 @dataclass(frozen=True)
 class OfficialClaims:
     nt: str
-    is_admin: bool
-    # Deprecated adapter arguments; ignored for authorization. The PG roster owns membership.
-    team_ids: tuple[str, ...] = ()
-    default_team_id: str | None = None
+    user_id: str
     name: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -34,10 +34,18 @@ class Principal:
     own_team_ids: tuple[str, ...]
     workspaces: tuple[dict, ...]
     explicit_workspace: bool = False
-    admin_grant_id: UUID | None = None
+    admin_role_create_time: datetime | None = None
     actor_name: str | None = None
     read_only: bool = False
     global_read_only: bool = False
+    role: int | None = None
+    actor_user_id: str | None = None
+    actor_department_id: str | None = None
+    actor_department_name: str | None = None
+
+    @property
+    def is_super_admin(self) -> bool:
+        return self.is_admin is True and self.role == 0
 
     @property
     def owns_active_team(self) -> bool:
@@ -77,7 +85,7 @@ def require_workspace(p: Principal, *, write: bool = False):
 
 
 def require_admin(p: Principal, *, write=False):
-    if p.is_admin is not True:
+    if p.is_admin is not True or p.role not in (0,1):
         raise HTTPException(403, "Administrator access is required.")
     return p
 
@@ -116,11 +124,7 @@ class OfficialIdentityAdapter:
             raise HTTPException(503, "Official identity verification is busy.") from None
 
         async def invoke():
-            # Use the same database clock across replicas before external
-            # verification. Do not hold a database transaction across network IO.
-            async with self.db.transaction() as session:
-                started_at = await session.scalar(text("SELECT clock_timestamp()"))
-            return await self.verifier(token), started_at
+            return await self.verifier(token)
 
         try:
             task = asyncio.create_task(invoke())
@@ -190,7 +194,7 @@ class OfficialIdentityAdapter:
         if self.verifier is None:
             raise HTTPException(503, "Official identity service is not configured.")
         try:
-            claims, observed_at = await self._verified_claims(token)
+            claims = await self._verified_claims(token)
         except HTTPException:
             raise
         except (OSError, TimeoutError, httpx.HTTPError):
@@ -199,7 +203,10 @@ class OfficialIdentityAdapter:
             ) from None
         if (
             not isinstance(claims, OfficialClaims)
-            or type(claims.is_admin) is not bool
+            or not isinstance(claims.user_id, str)
+            or not 1 <= len(claims.user_id) <= 128
+            or claims.user_id != claims.user_id.strip()
+            or not claims.user_id.isprintable()
             or not isinstance(claims.nt, str)
             or not 1 <= len(claims.nt) <= 128
             or claims.nt != claims.nt.strip()
@@ -207,25 +214,31 @@ class OfficialIdentityAdapter:
         ):
             raise HTTPException(401, "Verified identity is required.")
 
-        # Name is presentation-only, never a principal or authorization key.
-        actor_name = claims.name if isinstance(claims.name, str) else None
-        if actor_name is not None:
-            actor_name = actor_name.strip()
-            if not 1 <= len(actor_name) <= 256 or not actor_name.isprintable():
-                actor_name = None
+        # Presentation claims are never authorization keys.
+        def optional(value, limit):
+            if not isinstance(value, str):
+                return None
+            value = value.strip()
+            return value if 1 <= len(value) <= limit and value.isprintable() else None
+        actor_name = optional(claims.name, 256)
+        actor_department_id = optional(claims.department_id, 128)
+        actor_department_name = optional(claims.department_name, 256)
 
         async with self.db.transaction() as session:
             site_frozen = await global_read_only(session)
-            effective_admin, admin_grant_id = await audit_official_admin_observation(
-                session, claims.nt, claims.is_admin, observed_at=observed_at
-            )
+            role_row = (await session.execute(text(
+                "SELECT role,create_time FROM workbench.user_roles WHERE nt=:nt"
+            ), {"nt": claims.nt})).mappings().one_or_none()
+            role = role_row["role"] if role_row else None
+            admin_role_create_time = role_row["create_time"] if role_row else None
+            effective_admin = role in (0,1)
             rows = (
                 (
                     await session.execute(
                         text("""
                 SELECT id, official_team_id, team_name, read_only,
                        (:nt = ANY(member_nt)) AS owns
-                FROM workshop.team_workspaces
+                FROM workbench.team_workspaces
                 WHERE is_active AND (:admin OR :nt = ANY(member_nt))
                 ORDER BY official_team_id COLLATE "C", id
             """),
@@ -239,9 +252,11 @@ class OfficialIdentityAdapter:
                 .all()
             )
         own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
-        if selected is not None:
+        if request.scope.get("path") in ROLE_PATHS:
+            row = None  # Global role administration is independent of team selection.
+        elif selected is not None:
             row = next((r for r in rows if r["id"] == selected), None)
-            if row is None and (rows or request.scope.get("path") != "/api/v1/access/context"):
+            if row is None and (rows or request.scope.get("path") != ACCESS_CONTEXT):
                 raise HTTPException(403, "Workspace selection is not permitted.")
         else:
             owned = [r for r in rows if r["owns"]]
@@ -275,24 +290,24 @@ class OfficialIdentityAdapter:
             own,
             options,
             selected is not None,
-            admin_grant_id,
+            admin_role_create_time,
             actor_name,
             bool(not effective_admin and (site_frozen or (row and row["read_only"]))),
             bool(not effective_admin and site_frozen),
+            role, claims.user_id, actor_department_id, actor_department_name,
         )
 
 
-async def has_current_admin_observation(
-    session, nt: str, *, lock: bool = False, grant_id: UUID | None = None
+async def has_current_admin_role(
+    session, nt: str, *, lock: bool = False, create_time: datetime | None = None
 ) -> bool:
-    """Negative guard only; current official role is asserted by the Principal."""
-    sql = """SELECT id FROM workshop.workspace_role_grants
-        WHERE nt=:nt AND role='admin' AND revoked_at IS NULL"""
-    params = {"nt": nt}
-    if grant_id is not None:
-        sql += " AND id=:grant"
-        params["grant"] = grant_id
-    return await session.scalar(text(sql + (" FOR SHARE" if lock else "")), params) is not None
+    """Verify the exact local role incarnation; revoking/regranting invalidates old authority."""
+    if create_time is None:
+        return False
+    sql = """SELECT nt FROM workbench.user_roles
+        WHERE nt=:nt AND role IN (0,1) AND create_time=:created"""
+    return await session.scalar(text(sql + (" FOR SHARE" if lock else "")),
+                                {"nt": nt, "created": create_time}) is not None
 
 
 async def recheck_admin(session, p: Principal, *, write=False):
@@ -300,8 +315,8 @@ async def recheck_admin(session, p: Principal, *, write=False):
     require_admin(p, write=write)
     if write:
         await global_read_only(session, lock=True)  # Preserve policy-first lock order.
-    if p.admin_grant_id is None or not await has_current_admin_observation(
-        session, p.nt, lock=True, grant_id=p.admin_grant_id
+    if p.admin_role_create_time is None or not await has_current_admin_role(
+        session, p.nt, lock=True, create_time=p.admin_role_create_time
     ):
         raise HTTPException(403, "Administrator authorization has changed.")
     return p
@@ -314,9 +329,9 @@ async def recheck_workspace(session, p: Principal, *, write=True):
     # Verified Admin bypasses freeze only with the same active grant. Keep
     # policy -> role -> roster lock order, including for an Admin's own team.
     admin_current = (
-        p.is_admin is True and p.admin_grant_id is not None
-        and await has_current_admin_observation(
-            session, p.nt, lock=True, grant_id=p.admin_grant_id
+        p.is_admin is True and p.admin_role_create_time is not None
+        and await has_current_admin_role(
+            session, p.nt, lock=True, create_time=p.admin_role_create_time
         )
     )
     delegated = admin_current and (
@@ -327,7 +342,7 @@ async def recheck_workspace(session, p: Principal, *, write=True):
     current = (
         (
             await session.execute(
-                text("""SELECT member_nt,read_only FROM workshop.team_workspaces
+                text("""SELECT member_nt,read_only FROM workbench.team_workspaces
                     WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE"""),
                 {"workspace": workspace, "team": p.team_id},
             )
@@ -356,6 +371,7 @@ async def fresh_identity(
     current = await verifier(request)
     if (
         current.nt != previous.nt
+        or current.actor_user_id != previous.actor_user_id
         or current.workspace_id != previous.workspace_id
         or current.team_id != previous.team_id
     ):
@@ -363,7 +379,7 @@ async def fresh_identity(
     if admin:
         require_admin(current)
     if (admin or (previous.may_read_delegated_workspace and not previous.owns_active_team)) and (
-        current.admin_grant_id is None or current.admin_grant_id != previous.admin_grant_id
+        current.admin_role_create_time is None or current.admin_role_create_time != previous.admin_role_create_time
     ):
         raise HTTPException(403, "Administrator authorization has changed.")
     if write:
