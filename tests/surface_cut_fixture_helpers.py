@@ -47,7 +47,7 @@ async def create_generated_box(app, db, generation, store, renderer, source, hea
     # V2.4 additive migration initializes a production-safe admission pause; set
     # synthetic fixture runtime to a known non-throttled profile as existing PG tests do.
     async with db.transaction() as session:
-        await session.execute(text("""UPDATE workshop.job_runtime_config
+        await session.execute(text("""UPDATE workbench.job_runtime_config
           SET max_active=10,max_starts=100,worker_max_active=10,
               rate_paused_until=NULL,admission_timestamps='[]'::jsonb"""))
     provider = BoxProvider(store, renderer, source)
@@ -55,7 +55,7 @@ async def create_generated_box(app, db, generation, store, renderer, source, hea
         scope="text" if source_type == "text" else "image_video")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
         if source_type == "text":
-            response = await client.post("/api/v1/job/text-create", headers=headers, json={
+            response = await client.post("/api/workbench/v1/job/text-create", headers=headers, json={
                 "requestId": str(uuid4()), "name": name, "prompt": "synthetic cabinet"
             })
         else:
@@ -63,7 +63,7 @@ async def create_generated_box(app, db, generation, store, renderer, source, hea
             media = png((2, 2), "RGB")
             selection = {"width": 2, "height": 2,
                          "maskBase64": base64.b64encode(png((2, 2), "L")).decode()}
-            response = await client.post("/api/v1/job/create", headers=headers, files=[
+            response = await client.post("/api/workbench/v1/job/create", headers=headers, files=[
                 ("requestId", (None, str(uuid4()))), ("name", (None, name)),
                 ("sourceType", (None, "image")),
                 ("mediaSha256", (None, hashlib.sha256(media).hexdigest())),
@@ -78,7 +78,7 @@ async def create_generated_box(app, db, generation, store, renderer, source, hea
         provider.next = "succeeded"
         await due_now(db, job)
         assert await worker.tick()
-        response = await client.post("/api/v1/job/decide", headers=headers, json={
+        response = await client.post("/api/workbench/v1/job/decide", headers=headers, json={
             "jobId": str(job), "attemptNo": 1, "requestId": str(uuid4()),
             "action": "save", "name": name,
         })

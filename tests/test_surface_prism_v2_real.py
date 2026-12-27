@@ -277,9 +277,10 @@ def test_surface_prism_v2_actual_qa():
                 check=True,
             )
             with psycopg.connect(dsn) as conn:
+                conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin,))
                 for ws, t, m in ((workspace, team, owner), (foreign_ws, foreign_team, foreign)):
                     conn.execute(
-                        "INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) VALUES(%s,%s,'Disposable QA workspace',ARRAY[%s],1)",
+                        "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) VALUES(%s,%s,'Disposable QA workspace',ARRAY[%s],1)",
                         (ws, t, m),
                     )
             s3.create_bucket(Bucket=bucket)
@@ -298,11 +299,11 @@ def test_surface_prism_v2_actual_qa():
 
             async def verify(token):
                 if token == owner_token:
-                    return OfficialClaims(owner, False, (team,), team)
+                    return OfficialClaims(owner, "fixture:" + owner)
                 if token == foreign_token:
-                    return OfficialClaims(foreign, False, (foreign_team,), foreign_team)
+                    return OfficialClaims(foreign, "fixture:" + foreign)
                 if token == admin_token:
-                    return OfficialClaims(admin, True, ())
+                    return OfficialClaims(admin, "fixture:" + admin)
                 return None
 
             identity = OfficialIdentityAdapter(db, verify)
@@ -329,7 +330,7 @@ def test_surface_prism_v2_actual_qa():
             def snapshot(asset):
                 with psycopg.connect(dsn) as conn:
                     r = conn.execute(
-                        "SELECT revision,file_manifest FROM workshop.assets WHERE id=%s",
+                        "SELECT revision,file_manifest FROM workbench.assets WHERE id=%s",
                         (asset,),
                     ).fetchone()
                     return r
@@ -337,14 +338,14 @@ def test_surface_prism_v2_actual_qa():
             def intent_count(asset):
                 with psycopg.connect(dsn) as conn:
                     return conn.execute(
-                        "SELECT count(*) FROM workshop.surface_cut_intents WHERE asset_id=%s",
+                        "SELECT count(*) FROM workbench.surface_cut_intents WHERE asset_id=%s",
                         (asset,),
                     ).fetchone()[0]
 
             with TestClient(app) as client:
 
                 def post(path, body, headers=owner_headers, code=0):
-                    r = client.post("/api/v1/" + path, headers=headers, json=body)
+                    r = client.post("/api/workbench/v1/" + path, headers=headers, json=body)
                     j = r.json()
                     expected = {code} if isinstance(code, int) else set(code)
                     assert j["code"] in expected, (path, r.status_code, r.text[:250], expected)
@@ -427,7 +428,7 @@ def test_surface_prism_v2_actual_qa():
                 )
                 with psycopg.connect(dsn) as conn:
                     pins = conn.execute(
-                        "SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                        "SELECT assembly_dependencies FROM workbench.assets WHERE id=%s",
                         (assembly["id"],),
                     ).fetchone()[0]
                 assert pins and all(bytes_of(pin) == raw for pin in pins)
@@ -631,7 +632,7 @@ def test_surface_prism_v2_actual_qa():
                             ("surface-cut-preview", good),
                         ]:
                             r = await a.post(
-                                "/api/v1/editor/" + path, headers=owner_headers, json=body
+                                "/api/workbench/v1/editor/" + path, headers=owner_headers, json=body
                             )
                             assert r.json()["code"] == 404, (path, r.status_code, r.text[:250])
 
@@ -682,7 +683,7 @@ def test_surface_prism_v2_actual_qa():
 
                         def apply_once():
                             r = client.post(
-                                "/api/v1/editor/surface-cut-apply", headers=head, json=request
+                                "/api/workbench/v1/editor/surface-cut-apply", headers=head, json=request
                             )
                             return r.json()
 
@@ -722,7 +723,7 @@ def test_surface_prism_v2_actual_qa():
                     )
                     with psycopg.connect(dsn) as conn:
                         assert conn.execute(
-                            "SELECT state,previous_revision FROM workshop.asset_write_ops WHERE asset_id=%s AND request_id=%s",
+                            "SELECT state,previous_revision FROM workbench.asset_write_ops WHERE asset_id=%s AND request_id=%s",
                             (a, request["requestId"]),
                         ).fetchone() == ("done", t["expectedRevision"])
                     proof["savedShapes"].append(
@@ -743,7 +744,7 @@ def test_surface_prism_v2_actual_qa():
                 with psycopg.connect(dsn) as conn:
                     assert (
                         conn.execute(
-                            "SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                            "SELECT assembly_dependencies FROM workbench.assets WHERE id=%s",
                             (assembly["id"],),
                         ).fetchone()[0]
                         == pins

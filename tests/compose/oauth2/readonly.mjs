@@ -19,24 +19,24 @@ const req=createRequire(path.resolve(feDir,"package.json"));
 const {chromium}=req("playwright-core");
 
 function docker(args) {return execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim()}
-function sql(query) {return docker(["exec",dbContainer,"psql","-U","workshop","-d","workshop_local","-Atq","-v","ON_ERROR_STOP=1","-c",query])}
+function sql(query) {return docker(["exec",dbContainer,"psql","-U","workshop","-d","robotic-3d-workbench","-Atq","-v","ON_ERROR_STOP=1","-c",query])}
 function flagSnapshot() {return JSON.parse(sql(`SELECT json_build_object(
- 'team',(SELECT read_only FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team'),
- 'global',(SELECT value_json->'readOnly' FROM workshop.common_configs WHERE config_group='workshop_policy' AND config_key='read_only')
+ 'team',(SELECT read_only FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team'),
+ 'global',(SELECT value_json->'readOnly' FROM workbench.common_configs WHERE config_group='workshop_policy' AND config_key='read_only')
 )::text`))}
 function setFlags(team,global) {
   assert(typeof team==="boolean"&&typeof global==="boolean");
   sql(`BEGIN;
-UPDATE workshop.team_workspaces SET read_only=${team} WHERE official_team_id='local-fixture-team';
-UPDATE workshop.common_configs SET value_json='{"readOnly":${global}}'::jsonb WHERE config_group='workshop_policy' AND config_key='read_only';
+UPDATE workbench.team_workspaces SET read_only=${team} WHERE official_team_id='local-fixture-team';
+UPDATE workbench.common_configs SET value_json='{"readOnly":${global}}'::jsonb WHERE config_group='workshop_policy' AND config_key='read_only';
 COMMIT;`);
   assert.deepEqual(flagSnapshot(),{team,global},"Synthetic flags must exactly match expected state");
 }
 // Fail closed: both isolated API marker and exact disposable DB + synthetic roster must match.
 assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
 assert.equal(docker(["exec",apiContainer,"python","-c","import os; print(os.getenv('WORKSHOP_OAUTH2_FIXTURE'),os.getenv('WORKSHOP_FIXTURE_MODE'),os.getenv('WORKSHOP_COMPOSE_LOCAL_STORAGE'),os.getenv('WORKSHOP_ENV'))"]),"1 1 1 development");
-assert.equal(sql("SELECT current_database()"),"workshop_local");
-assert.equal(sql("SELECT count(*) FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
+assert.equal(sql("SELECT current_database()"),"robotic-3d-workbench");
+assert.equal(sql("SELECT count(*) FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
 assert.deepEqual(flagSnapshot(),{team:false,global:false},"Start this test only on the writable synthetic baseline");
 let changed=false;
 function restore() {
@@ -64,7 +64,7 @@ async function loginAs(email){
   return {ctx,p};
 }
 async function response(ctx,route,data={},workspaceId){
-  const r=await ctx.request.post(origin+"/api/v1/"+route,{data,timeout:30000,headers:workspaceId?{"X-Workspace-Id":workspaceId}:undefined});
+  const r=await ctx.request.post(origin+"/api/workbench/v1/"+route,{data,timeout:30000,headers:workspaceId?{"X-Workspace-Id":workspaceId}:undefined});
   return r;
 }
 async function call(ctx,route,data={},workspaceId){

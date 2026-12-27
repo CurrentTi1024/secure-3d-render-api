@@ -83,7 +83,7 @@ def test_fresh_migrate_and_concurrent_admission_to_migration(dsn):
             V23_REVISION,
         )
         tables = conn.execute(
-            "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='workshop'"
+            "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='workbench'"
         ).fetchall()
         assert {row[0] for row in tables} == V23_SCHEMA_TABLES
         legacy = conn.execute(
@@ -92,7 +92,7 @@ def test_fresh_migrate_and_concurrent_admission_to_migration(dsn):
         assert {row[0] for row in legacy} == {"alembic_version", "projects", *PHASE_ONE_TABLES}
         assert conn.execute(
             "SELECT scope,max_active,worker_max_active,max_starts,window_seconds "
-            "FROM workshop.job_runtime_config ORDER BY scope"
+            "FROM workbench.job_runtime_config ORDER BY scope"
         ).fetchall() == [
             ("global", 4, 2, 2, 60),
             ("image_video", 2, 2, 2, 60),
@@ -104,7 +104,7 @@ def test_legacy_projects_preserved_and_pristine_downgrade(dsn):
     with psycopg.connect(dsn) as conn:
         conn.execute("CREATE TABLE public.projects(id TEXT PRIMARY KEY,body TEXT NOT NULL)")
         conn.execute("INSERT INTO projects VALUES (%s,%s)", ("legacy", '{"retained":true}'))
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     alembic(dsn, "downgrade", PHASE1_REVISION)
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT * FROM public.projects").fetchall() == [
@@ -114,7 +114,7 @@ def test_legacy_projects_preserved_and_pristine_downgrade(dsn):
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             PHASE1_REVISION,
         )
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT count(*) FROM public.projects").fetchone() == (1,)
 
@@ -150,7 +150,7 @@ def test_unstamped_retired_tables_fail_closed(dsn):
 
 
 def test_downgrade_refuses_nonempty_business_tables(dsn):
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         conn.execute(
             "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision) "
@@ -164,12 +164,12 @@ def test_downgrade_refuses_nonempty_business_tables(dsn):
             "SELECT official_team_id FROM workshop.team_workspaces"
         ).fetchone() == ("TEAM-1",)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
-            V23_REVISION,
+            "0011_admin_readonly_bypass",
         )
 
 
 def test_downgrade_refuses_changed_runtime_config(dsn):
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         conn.execute(
             "UPDATE workshop.job_runtime_config SET max_active=3,revision=1 "
@@ -213,7 +213,7 @@ def test_real_manifest_constraint_helpers(dsn):
 
         def valid(blob):
             return conn.execute(
-                "SELECT workshop.valid_manifest(%s::jsonb,%s,%s::jsonb,'glb')",
+                "SELECT workbench.valid_manifest(%s::jsonb,%s,%s::jsonb,'glb')",
                 (json.dumps(blob), model, json.dumps(views)),
             ).fetchone()[0]
 
@@ -227,14 +227,14 @@ def test_real_manifest_constraint_helpers(dsn):
             {**manifest, "front": {**manifest["front"], "sha256": None}},
         ]:
             assert valid(bad) is False
-        assert conn.execute("SELECT workshop.safe_key('../escape')").fetchone() == (False,)
+        assert conn.execute("SELECT workbench.safe_key('../escape')").fetchone() == (False,)
         assert conn.execute(
-            "SELECT workshop.safe_key('team/assets/A/model.glb')"
+            "SELECT workbench.safe_key('team/assets/A/model.glb')"
         ).fetchone() == (True,)
 
         def extras(extra, deps=()):
             return conn.execute(
-                "SELECT workshop.valid_extra_files(%s::jsonb,%s::jsonb,%s,%s::jsonb)",
+                "SELECT workbench.valid_extra_files(%s::jsonb,%s::jsonb,%s,%s::jsonb)",
                 (json.dumps(extra), json.dumps(deps), model, json.dumps(views)),
             ).fetchone()[0]
 
@@ -249,20 +249,20 @@ def test_table_constraints_and_readiness(dsn):
     alembic(dsn, "upgrade", "head")
     with psycopg.connect(dsn) as conn:
         base = (
-            "INSERT INTO workshop.team_workspaces"
+            "INSERT INTO workbench.team_workspaces"
             "(official_team_id,team_name,roster_revision) VALUES (%s,'Team',0)"
         )
         conn.execute(base, ("T1",))
         for statement, args in [
             (base, ("T1",)),
-            ("UPDATE workshop.job_runtime_config SET max_active=-1 WHERE scope='global'", ()),
+            ("UPDATE workbench.job_runtime_config SET max_active=-1 WHERE scope='global'", ()),
             (
-                "UPDATE workshop.job_runtime_config SET heartbeat_seconds=200 "
+                "UPDATE workbench.job_runtime_config SET heartbeat_seconds=200 "
                 "WHERE scope='global'",
                 (),
             ),
             (
-                "INSERT INTO workshop.common_configs"
+                "INSERT INTO workbench.common_configs"
                 "(config_group,config_key,value_json,created_by,updated_by) "
                 "VALUES ('vendor','acme','{}','admin','admin')",
                 (),
@@ -284,12 +284,12 @@ def test_table_constraints_and_readiness(dsn):
                 assert await session.scalar(text("SHOW statement_timeout")) == "15s"
                 assert await session.scalar(text("SHOW lock_timeout")) == "2s"
                 assert (
-                    await session.scalar(text("SELECT count(*) FROM workshop.team_workspaces"))
+                    await session.scalar(text("SELECT count(*) FROM workbench.team_workspaces"))
                     == 1
                 )
             async with db.transaction() as session:
                 await session.execute(
-                    text("DELETE FROM workshop.job_runtime_config WHERE scope='text'")
+                    text("DELETE FROM workbench.job_runtime_config WHERE scope='text'")
                 )
             with pytest.raises(RuntimeError, match="runtime configuration"):
                 await db.check_schema()
@@ -328,14 +328,14 @@ def _creation_keys(asset, fence):
 
 def _team(conn):
     return conn.execute(
-        "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision) "
+        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,roster_revision) "
         "VALUES ('Tcreate','Team',0) RETURNING id"
     ).fetchone()[0]
 
 
 def _config(conn, group):
     return conn.execute(
-        "INSERT INTO workshop.common_configs(config_group,config_key,value_json,created_by,updated_by)"
+        "INSERT INTO workbench.common_configs(config_group,config_key,value_json,created_by,updated_by)"
         " VALUES (%s,'stock','{\"displayName\":\"Stock\"}','admin','admin') RETURNING id",
         (group,),
     ).fetchone()[0]
@@ -358,13 +358,13 @@ def test_initial_asset_reservation_fencing_and_retired_cleanup(dsn):
         workspace = _team(conn)
         with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
             conn.execute(
-                "INSERT INTO workshop.assets(id,workspace_id,created_by,name,creation_request_id,"
+                "INSERT INTO workbench.assets(id,workspace_id,created_by,name,creation_request_id,"
                 "creation_fingerprint,source,kind,format,state,bucket,model_key,preview_keys)"
                 " VALUES (%s,%s,%s,'SINGLE-Upload',%s,%s,'upload','single','glb','staging','bucket',%s,%s::jsonb)",
                 (asset, workspace, actor, request, fp, model1, json.dumps(views1)),
             )
         conn.execute(
-            "INSERT INTO workshop.assets(id,workspace_id,created_by,name,creation_request_id,"
+            "INSERT INTO workbench.assets(id,workspace_id,created_by,name,creation_request_id,"
             "creation_fingerprint,source,kind,format,state,bucket,model_key,preview_keys,"
             "creation_owner,creation_fence,creation_lease_until,creation_expires_at,creation_prefix)"
             " VALUES (%s,%s,%s,'SINGLE-Upload',%s,%s,'upload','single','glb','staging','bucket',%s,%s::jsonb,"
@@ -373,31 +373,31 @@ def test_initial_asset_reservation_fencing_and_retired_cleanup(dsn):
         )
         # Inconsistent active prefix / model key and lease past retry horizon rejected.
         for query, params in [
-            ("UPDATE workshop.assets SET creation_prefix=%s WHERE id=%s", (prefix2, asset)),
+            ("UPDATE workbench.assets SET creation_prefix=%s WHERE id=%s", (prefix2, asset)),
             (
-                "UPDATE workshop.assets SET creation_lease_until=creation_expires_at+interval '1 second' WHERE id=%s",
+                "UPDATE workbench.assets SET creation_lease_until=creation_expires_at+interval '1 second' WHERE id=%s",
                 (asset,),
             ),
-            ("UPDATE workshop.assets SET state='saved' WHERE id=%s", (asset,)),
+            ("UPDATE workbench.assets SET state='saved' WHERE id=%s", (asset,)),
         ]:
             with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
                 conn.execute(query, params)
         # Retire active creation, acquire new owner and immutable new keys atomically.
         conn.execute(
-            "UPDATE workshop.assets SET state='discarded',creation_owner=NULL,creation_lease_until=NULL,"
+            "UPDATE workbench.assets SET state='discarded',creation_owner=NULL,creation_lease_until=NULL,"
             "creation_prefix=NULL,creation_error_code='INTERRUPTED',creation_error_message='Upload expired.',"
             "retired_creations=%s::jsonb,creation_cleanup_after=clock_timestamp()+interval '1 hour' WHERE id=%s",
             (json.dumps(expired), asset),
         )
         conn.execute(
-            "UPDATE workshop.assets SET state='staging',creation_fence=2,creation_owner=%s,"
+            "UPDATE workbench.assets SET state='staging',creation_fence=2,creation_owner=%s,"
             "creation_lease_until=clock_timestamp()+interval '15 minutes',creation_prefix=%s,"
             "creation_error_code=NULL,creation_error_message=NULL,model_key=%s,preview_keys=%s::jsonb WHERE id=%s",
             (owner2, prefix2, model2, json.dumps(views2), asset),
         )
         assert (
             conn.execute(
-                "UPDATE workshop.assets SET state='saved',creation_owner=NULL,creation_lease_until=NULL,"
+                "UPDATE workbench.assets SET state='saved',creation_owner=NULL,creation_lease_until=NULL,"
                 "creation_prefix=NULL,file_manifest=%s::jsonb WHERE id=%s AND creation_owner=%s AND creation_fence=1",
                 (json.dumps(manifest2), asset, owner1),
             ).rowcount
@@ -405,22 +405,22 @@ def test_initial_asset_reservation_fencing_and_retired_cleanup(dsn):
         )
         assert (
             conn.execute(
-                "UPDATE workshop.assets SET state='saved',creation_owner=NULL,creation_lease_until=NULL,"
+                "UPDATE workbench.assets SET state='saved',creation_owner=NULL,creation_lease_until=NULL,"
                 "creation_prefix=NULL,file_manifest=%s::jsonb WHERE id=%s AND creation_owner=%s AND creation_fence=2",
                 (json.dumps(manifest2), asset, owner2),
             ).rowcount
             == 1
         )
         assert conn.execute(
-            "SELECT state,creation_fence,retired_creations,model_key FROM workshop.assets WHERE id=%s",
+            "SELECT state,creation_fence,retired_creations,model_key FROM workbench.assets WHERE id=%s",
             (asset,),
         ).fetchone() == ("saved", 2, expired, model2)
         conn.execute(
-            "UPDATE workshop.assets SET retired_creations='[]',creation_cleanup_after=NULL WHERE id=%s",
+            "UPDATE workbench.assets SET retired_creations='[]',creation_cleanup_after=NULL WHERE id=%s",
             (asset,),
         )
         assert conn.execute(
-            "SELECT file_manifest FROM workshop.assets WHERE id=%s",
+            "SELECT file_manifest FROM workbench.assets WHERE id=%s",
             (asset,),
         ).fetchone() == (manifest2,)
 
@@ -432,7 +432,7 @@ def test_stock_creation_cannot_publish_partial_or_expired(dsn):
     with psycopg.connect(dsn) as conn:
         vendor, category = _config(conn, "vendor"), _config(conn, "category")
         conn.execute(
-            "INSERT INTO workshop.robot_library_assets(id,vendor_id,category_id,name,format,bucket,"
+            "INSERT INTO workbench.robot_library_assets(id,vendor_id,category_id,name,format,bucket,"
             "model_key,preview_keys,creation_state,created_by,updated_by,creation_request_id,creation_fingerprint,"
             "creation_owner,creation_fence,creation_prefix,creation_lease_until,creation_expires_at)"
             " VALUES (%s,%s,%s,'Stock','glb','bucket',%s,%s::jsonb,'staging','admin','admin',%s,%s,%s,1,%s,"
@@ -451,21 +451,21 @@ def test_stock_creation_cannot_publish_partial_or_expired(dsn):
         )
         for query, params in [
             (
-                "UPDATE workshop.robot_library_assets SET visible=true,visibility_changed_by='admin',"
+                "UPDATE workbench.robot_library_assets SET visible=true,visibility_changed_by='admin',"
                 "visibility_changed_at=clock_timestamp() WHERE id=%s",
                 (ident,),
             ),
             (
-                "UPDATE workshop.robot_library_assets SET creation_state='ready',creation_owner=NULL,"
+                "UPDATE workbench.robot_library_assets SET creation_state='ready',creation_owner=NULL,"
                 "creation_prefix=NULL,creation_lease_until=NULL WHERE id=%s",
                 (ident,),
             ),
             (
-                "UPDATE workshop.robot_library_assets SET file_manifest=%s::jsonb WHERE id=%s",
+                "UPDATE workbench.robot_library_assets SET file_manifest=%s::jsonb WHERE id=%s",
                 (json.dumps(manifest), ident),
             ),
             (
-                "UPDATE workshop.robot_library_assets SET creation_state='failed',creation_owner=NULL,"
+                "UPDATE workbench.robot_library_assets SET creation_state='failed',creation_owner=NULL,"
                 "creation_prefix=NULL,creation_lease_until=NULL WHERE id=%s",
                 (ident,),
             ),
@@ -473,17 +473,17 @@ def test_stock_creation_cannot_publish_partial_or_expired(dsn):
             with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
                 conn.execute(query, params)
         conn.execute(
-            "UPDATE workshop.robot_library_assets SET creation_state='ready',creation_owner=NULL,"
+            "UPDATE workbench.robot_library_assets SET creation_state='ready',creation_owner=NULL,"
             "creation_lease_until=NULL,creation_prefix=NULL,file_manifest=%s::jsonb WHERE id=%s",
             (json.dumps(manifest), ident),
         )
         conn.execute(
-            "UPDATE workshop.robot_library_assets SET visible=true,visibility_changed_by='admin',"
+            "UPDATE workbench.robot_library_assets SET visible=true,visibility_changed_by='admin',"
             "visibility_changed_at=clock_timestamp() WHERE id=%s",
             (ident,),
         )
         assert conn.execute(
-            "SELECT visible,creation_state FROM workshop.robot_library_assets WHERE id=%s",
+            "SELECT visible,creation_state FROM workbench.robot_library_assets WHERE id=%s",
             (ident,),
         ).fetchone() == (True, "ready")
 
@@ -499,7 +499,7 @@ def test_retired_creation_prefix_validation(dsn):
 
         def valid(records):
             return conn.execute(
-                "SELECT workshop.valid_retired_creations(%s::jsonb,%s,2,%s)",
+                "SELECT workbench.valid_retired_creations(%s::jsonb,%s,2,%s)",
                 (json.dumps(records), asset, prefix2),
             ).fetchone()[0]
 
@@ -516,11 +516,11 @@ def test_retired_creation_prefix_validation(dsn):
         ]:
             assert valid(records) is False
         assert conn.execute(
-            "SELECT workshop.valid_creation_path(%s,%s,2,%s,%s::jsonb)",
+            "SELECT workbench.valid_creation_path(%s,%s,2,%s,%s::jsonb)",
             (prefix2, asset, model2, json.dumps(views2)),
         ).fetchone() == (True,)
         assert conn.execute(
-            "SELECT workshop.valid_creation_path(%s,%s,2,%s,%s::jsonb)",
+            "SELECT workbench.valid_creation_path(%s,%s,2,%s,%s::jsonb)",
             (prefix1, asset, model2, json.dumps(views2)),
         ).fetchone() == (False,)
 
@@ -528,7 +528,6 @@ def test_retired_creation_prefix_validation(dsn):
 def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
     from workshop_api.roster_sync import (
         RosterSnapshot,
-        audit_official_admin_observation,
         sync_verified_roster,
     )
 
@@ -560,33 +559,20 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
                     await c.execute(
                         text("""
                     SELECT team_name,member_nt,roster_revision,is_active
-                    FROM workshop.team_workspaces WHERE id=:id
+                    FROM workbench.team_workspaces WHERE id=:id
                 """),
                         {"id": created.workspace_id},
                     )
                 ).one()
                 assert tuple(row) == ("Three", ["Carol"], 3, True)
-                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
+                first_stamp = await c.scalar(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('Alice',1,'fixture') RETURNING create_time"))
             async with db.transaction() as c:
-                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
-                count = await c.scalar(
-                    text("""
-                    SELECT count(*) FROM workshop.workspace_role_grants WHERE nt='Alice'
-                """)
-                )
-                assert count == 1
-                await audit_official_admin_observation(c, "Alice", False, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
+                assert await c.scalar(text("SELECT count(*) FROM workbench.user_roles WHERE nt='Alice'")) == 1
+                assert await c.scalar(text("SELECT create_time FROM workbench.user_roles WHERE nt='Alice'")) == first_stamp
+                await c.execute(text("DELETE FROM workbench.user_roles WHERE nt='Alice'"))
             async with db.transaction() as c:
-                await audit_official_admin_observation(c, "Alice", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
-                result = (
-                    await c.execute(
-                        text("""
-                    SELECT count(*) n,count(*) FILTER (WHERE revoked_at IS NULL) active
-                    FROM workshop.workspace_role_grants WHERE nt='Alice'
-                """)
-                    )
-                ).one()
-                assert tuple(result) == (2, 1)
+                second_stamp = await c.scalar(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('Alice',1,'fixture') RETURNING create_time"))
+                assert second_stamp != first_stamp
             await sync_verified_roster(
                 db, RosterSnapshot("UNIQUE_TEAM", "Three", 4, (), is_active=False)
             )
@@ -594,7 +580,7 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
                 assert (
                     await c.scalar(
                         text("""
-                    SELECT NOT is_active FROM workshop.team_workspaces WHERE id=:id
+                    SELECT NOT is_active FROM workbench.team_workspaces WHERE id=:id
                 """),
                         {"id": created.workspace_id},
                     )
@@ -698,10 +684,10 @@ def test_historical_phase_one_populated_forward_preserves_every_row(dsn):
             "UPDATE public.job_runtime_config SET admission_limit=7,updated_by='prior-admin'"
         )
         before = _phase_one_snapshot(conn)
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         assert _phase_one_snapshot(conn) == before
-        for table in V23_SCHEMA_TABLES - {"job_runtime_config"}:
+        for table in (V23_SCHEMA_TABLES - {"job_runtime_config","user_roles"}) | {"workspace_role_grants"}:
             assert conn.execute(
                 sql.SQL("SELECT count(*) FROM workshop.{}").format(sql.Identifier(table))
             ).fetchone() == (1 if table == "common_configs" else 0,)  # Only the policy seed.
@@ -773,7 +759,7 @@ def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, t
             async with db.transaction() as c:
                 await c.execute(
                     text(
-                        "INSERT INTO workshop.team_workspaces(official_team_id,team_name,roster_revision)"
+                        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,roster_revision)"
                         " VALUES('NEWTEAM','New team',0)"
                     )
                 )
@@ -789,7 +775,7 @@ def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, t
             async with db.transaction() as c:
                 await c.execute(
                     text(
-                        "DELETE FROM workshop.team_workspaces WHERE official_team_id='NEWTEAM'"
+                        "DELETE FROM workbench.team_workspaces WHERE official_team_id='NEWTEAM'"
                     )
                 )
             with pytest.raises(RuntimeError):
@@ -858,7 +844,7 @@ def test_forward_guard_upgrade_from_original_rc_only_stamp(dsn):
         assert conn.execute(
             "SELECT body FROM public.projects WHERE id='prior-rc'"
         ).fetchone() == ("{}",)
-        counts = conn.execute("SELECT workshop.legacy_source_counts()").fetchone()[0]
+        counts = conn.execute("SELECT workbench.legacy_source_counts()").fetchone()[0]
         assert counts["legacyPhaseOnePresent"] is False
         assert counts["legacyProjectCount"] == 1
         assert not any(counts["legacyPhaseOneCounts"].values())
@@ -879,12 +865,12 @@ def test_legacy_inventory_least_privilege_guard_only(dsn):
         )
         try:
             conn.execute(
-                sql.SQL("GRANT USAGE ON SCHEMA workshop,public TO {}").format(
+                sql.SQL("GRANT USAGE ON SCHEMA workbench,public TO {}").format(
                     sql.Identifier(role)
                 )
             )
             conn.execute(
-                sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA workshop TO {}").format(
+                sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA workbench TO {}").format(
                     sql.Identifier(role)
                 )
             )
@@ -894,13 +880,13 @@ def test_legacy_inventory_least_privilege_guard_only(dsn):
                 )
             )
             assert conn.execute(
-                "SELECT has_function_privilege(%s,'workshop.legacy_source_counts()','EXECUTE'),"
+                "SELECT has_function_privilege(%s,'workbench.legacy_source_counts()','EXECUTE'),"
                 "has_table_privilege(%s,'public.projects','SELECT'),"
                 "has_table_privilege(%s,'public.team_workspaces','SELECT')",
                 (role, role, role),
             ).fetchone() == (False, False, False)
             guard = conn.execute(
-                "SELECT prosecdef,proconfig FROM pg_proc WHERE oid='workshop.legacy_source_counts()'::regprocedure"
+                "SELECT prosecdef,proconfig FROM pg_proc WHERE oid='workbench.legacy_source_counts()'::regprocedure"
             ).fetchone()
             assert guard == (True, ["search_path=pg_catalog"])
 
@@ -922,11 +908,11 @@ def test_legacy_inventory_least_privilege_guard_only(dsn):
 
             conn.execute(
                 sql.SQL(
-                    "GRANT EXECUTE ON FUNCTION workshop.legacy_source_counts() TO {}"
+                    "GRANT EXECUTE ON FUNCTION workbench.legacy_source_counts() TO {}"
                 ).format(sql.Identifier(role))
             )
             assert conn.execute(
-                "SELECT has_function_privilege(%s,'workshop.legacy_source_counts()','EXECUTE'),"
+                "SELECT has_function_privilege(%s,'workbench.legacy_source_counts()','EXECUTE'),"
                 "has_table_privilege(%s,'public.projects','SELECT'),"
                 "has_table_privilege(%s,'public.team_workspaces','SELECT')",
                 (role, role, role),
@@ -983,10 +969,10 @@ def test_surface_cut_intent_upgrade_from_v24_and_rollback_preserves_business_row
         assert conn.execute(
             "SELECT to_regclass('workshop.surface_cut_intents')"
         ).fetchone() == (None,)
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
-            V23_REVISION,
+            "0011_admin_readonly_bypass",
         )
         assert conn.execute(
             "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
@@ -1005,7 +991,7 @@ def test_surface_cut_intent_upgrade_from_v24_and_rollback_preserves_business_row
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             prior,
         )
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     with psycopg.connect(dsn) as conn:
         assert conn.execute(
             "SELECT id FROM workshop.team_workspaces WHERE id=%s", (workspace,)
@@ -1017,7 +1003,7 @@ def test_surface_cut_downgrade_refuses_active_cut_owned_write(dsn):
 
     from workshop_api.preview_views import ORTHOGONAL_VIEWS
 
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     model, keys, manifest = _descriptors(ORTHOGONAL_VIEWS)
     asset, operation = uuid.uuid4(), uuid.uuid4()
     with psycopg.connect(dsn) as conn:

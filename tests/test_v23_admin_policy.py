@@ -67,17 +67,29 @@ class RosterDB:
                 read_only=False,
             ),
         ]
-        self.active_admins = set()
-        self.observations = {}
+        self.roles = {}
         self.tick = datetime.now(timezone.utc)
         self.locked = []
+        self.grant("operator")
+        self.grant("dual")
         self.claims = {
-            "alice": OfficialClaims("alice", False, name="Alice"),
-            "admin": OfficialClaims("operator", True, name="Operator"),
-            "dual": OfficialClaims("dual", True, ("A",), "A"),
-            "judge": OfficialClaims("judge", False),
-            "stale": OfficialClaims("stale", False, ("B",), "B"),
+            "alice": OfficialClaims('alice', "fixture:" + 'alice', name='Alice'),
+            "admin": OfficialClaims('operator', "fixture:" + 'operator', name='Operator'),
+            "dual": OfficialClaims('dual', "fixture:" + 'dual'),
+            "judge": OfficialClaims('judge', "fixture:" + 'judge'),
+            "stale": OfficialClaims('stale', "fixture:" + 'stale'),
         }
+
+    @property
+    def active_admins(self):
+        return set(self.roles)
+
+    def grant(self, nt):
+        self.tick += timedelta(microseconds=1)
+        self.roles[nt] = {"nt":nt, "role":1, "create_time":self.tick, "update_time":self.tick}
+
+    def revoke(self, nt):
+        self.roles.pop(nt, None)
 
     async def verify(self, token):
         return self.claims.get(token)
@@ -91,46 +103,25 @@ class RosterDB:
         if "SELECT clock_timestamp()" in sql:
             self.tick += timedelta(microseconds=1)
             return self.tick
-        if "FROM workshop.common_configs" in sql:
+        if "FROM workbench.common_configs" in sql:
             return False
-        assert "workspace_role_grants" in sql, sql
-        if "INSERT INTO" in sql:
-            ident = uuid4()
-            self.active_admins.add(values["nt"])
-            self.observations[values["nt"]] = dict(
-                id=ident, granted_at=self.tick, revoked_at=None, observed_at=values["observed"]
-            )
-            return ident
-        if "FOR SHARE" in sql:
-            self.locked.append(("role", values["nt"]))
-        if values["nt"] not in self.active_admins:
-            return None
-        ident = self.observations[values["nt"]]["id"]
-        return ident if values.get("grant", ident) == ident else None
+        if "FROM workbench.user_roles" in sql:
+            if "FOR SHARE" in sql:
+                self.locked.append(("role", values["nt"]))
+            row = self.roles.get(values["nt"])
+            if row is None or values.get("created", row["create_time"]) != row["create_time"]:
+                return None
+            return row["create_time"]
+        raise AssertionError(sql)
 
     async def execute(self, stmt, values=None):
         sql = str(stmt)
-        if "pg_advisory_xact_lock" in sql:
-            return Result([])
-        if "SELECT id,granted_at,revoked_at,observed_at" in sql:
-            row = self.observations.get(values["nt"])
+        if "FROM workbench.user_roles" in sql:
+            row = self.roles.get(values["nt"])
+            if "FOR SHARE" in sql:
+                self.locked.append(("role",values["nt"]))
             return Result([row] if row else [])
-        if "INSERT INTO workshop.workspace_role_grants" in sql:
-            assert "deny-observation" in sql
-            self.observations[values["nt"]] = dict(
-                id=uuid4(), granted_at=self.tick, revoked_at=self.tick, observed_at=values["observed"]
-            )
-            return Result([])
-        if "UPDATE workshop.workspace_role_grants" in sql:
-            nt, row = next(
-                (nt, row) for nt, row in self.observations.items() if row["id"] == values["id"]
-            )
-            row["observed_at"] = values["observed"]
-            if "revoked_at=clock_timestamp()" in sql:
-                row["revoked_at"] = self.tick
-                self.active_admins.discard(nt)
-            return Result([])
-        if "FROM workshop.team_workspaces" in sql:
+        if "FROM workbench.team_workspaces" in sql:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
@@ -173,7 +164,7 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
                 headers = {"Authorization": f"Bearer {token}"}
                 if target:
                     headers["X-Workspace-Id"] = str(target)
-                return await client.post("/api/v1/access/context", json={}, headers=headers)
+                return await client.post("/api/workbench/v1/access/context", json={}, headers=headers)
 
             unset = (await context("admin")).json()["data"]
             assert unset["activeWorkspaceId"] == str(db.a)
@@ -234,13 +225,13 @@ def test_mutation_rechecks_active_roster_role_and_explicit_scope():
         assert await recheck_workspace(db, p) == db.b
         assert ("workspace", db.b) in db.locked and ("role", "operator") in db.locked
         # An observed role revoke invalidates a principal that was resolved earlier.
-        db.claims["admin"] = OfficialClaims("operator", False, ())
+        db.revoke("operator")
         await adapter.resolve(request("admin"))
-        assert not db.active_admins
+        assert "operator" not in db.active_admins
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, p)
         # Still cannot use an active audit role as authority absent an official admin claim.
-        db.active_admins.add("operator")
+        db.grant("operator")
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, replace(p, is_admin=False))
         with pytest.raises(HTTPException, match="403"):
@@ -269,11 +260,11 @@ def test_fresh_after_io_rejects_revoked_role_and_removed_target():
         p = await adapter.resolve(req)
         req.state.v23_principal = p
         # A prior request-local principal is not sufficient after slow IO.
-        db.claims["admin"] = OfficialClaims("operator", False, ())
+        db.revoke("operator")
         assert (await adapter.resolve(req)).can_edit
         with pytest.raises(HTTPException, match="403"):
             await fresh_identity(adapter, req, p, write=True)
-        db.claims["admin"] = OfficialClaims("operator", True, ())
+        db.grant("operator")
         db.teams[1]["is_active"] = False
         with pytest.raises(HTTPException, match="403"):
             await fresh_identity(adapter, req, p, write=True)
@@ -295,7 +286,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
             p.is_admin,
             p.explicit_workspace,
             p.owns_active_team,
-            p.admin_grant_id,
+            p.admin_role_create_time,
         )
         assert s.actor == "operator" and s.team_id == "B"
         await svc.check_scope(db, s, write=True)
@@ -307,7 +298,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         ):
             with pytest.raises(HTTPException, match="403"):
                 await svc.check_scope(db, bad, write=True)
-        db.active_admins.clear()
+        db.roles.clear()
         with pytest.raises(HTTPException, match="403"):
             await svc.check_scope(db, s, write=True)
         db.teams[1]["is_active"] = False
@@ -325,7 +316,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
 def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
     async def scenario():
         db = RosterDB()
-        db.claims["alice"] = OfficialClaims("alice", False, ("B",), "B")
+        db.claims["alice"] = OfficialClaims('alice', "fixture:" + 'alice')
         adapter = OfficialIdentityAdapter(db, db.verify)
 
         def guarded(value, extra=None, target=None, token="alice"):

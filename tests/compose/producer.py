@@ -40,8 +40,8 @@ MAX_SESSIONS = 32
 MAX_EXECUTIONS = 512
 SESSION_TTL = timedelta(minutes=10)
 PUBLIC_A_ROUTES = frozenset({
-    "/api/v1/image/segment", "/api/v1/video/upload", "/api/v1/video/segment",
-    "/api/v1/video/propagate", "/api/v1/video/masks", "/api/v1/video/close",
+    "/api/image2cad/v1/image/segment", "/api/image2cad/v1/video/upload", "/api/image2cad/v1/video/segment",
+    "/api/image2cad/v1/video/propagate", "/api/image2cad/v1/video/masks", "/api/image2cad/v1/video/close",
 })
 BUCKET = "workshop-local"
 KEY = re.compile(
@@ -189,7 +189,7 @@ def make_app(scope):
     endpoint = os.environ["MINIO_ENDPOINT_URL"]
     bucket = os.environ["MINIO_BUCKET"]
     callback_url = os.environ["WORKSHOP_CALLBACK_URL"]
-    if callback_url != "http://api-private:8000/api/v1/job/callback":
+    if callback_url != "http://api-private:8000/api/workbench/v1/internal/job-callback":
         raise RuntimeError("Fixture callback must remain on the private Compose API service")
     if endpoint != "http://minio:9000" or bucket != BUCKET:
         raise RuntimeError(
@@ -440,7 +440,7 @@ def make_app(scope):
 
     if scope == "text":
 
-        @app.post("/api/v1/generation/prompt-check")
+        @app.post("/api/text2cad/v1/generation/prompt-check")
         async def prompt_check(request: Request):
             body = await request.json()
             if (
@@ -491,10 +491,10 @@ def make_app(scope):
                 )
             return success({"stage": stage, "passed": stage == "passed", "feedback": feedback})
 
-        app.post("/api/v1/generation/execute")(execute)
+        app.post("/api/text2cad/v1/generation/execute")(execute)
         return app
 
-    app.post("/api/v1/reconstruction/execute")(execute)
+    app.post("/api/image2cad/v1/reconstruction/execute")(execute)
 
     async def form_input(request, fields):
         # Image2CAD expects points as a JSON-encoded multipart text field.
@@ -521,7 +521,7 @@ def make_app(scope):
             raw = await file.read(MAX_FIXTURE_BYTES + 1)
             return form["requestId"], points, raw
 
-    @app.post("/api/v1/image/segment")
+    @app.post("/api/image2cad/v1/image/segment")
     async def image_segment(request: Request):
         try:
             _rid, _points, raw = await form_input(request, ("requestId", "points", "file"))
@@ -663,7 +663,7 @@ def make_app(scope):
             if expiry + SESSION_TTL <= now:
                 del uploads[key]
 
-    @app.post("/api/v1/video/upload")
+    @app.post("/api/image2cad/v1/video/upload")
     async def video_upload(request: Request):
         try:
             rid, _points, raw = await form_input(request, ("requestId", "file"))
@@ -729,7 +729,7 @@ def make_app(scope):
             "maskBase64": mask(data["width"], data["height"]),
         }
 
-    @app.post("/api/v1/video/segment")
+    @app.post("/api/image2cad/v1/video/segment")
     async def video_segment(request: Request):
         body = await request.json()
         state = video_state(body)
@@ -772,7 +772,7 @@ def make_app(scope):
         state["last_segment"] = (body["requestId"], digest(json_bytes(body)), result)
         return success(result)
 
-    @app.post("/api/v1/video/propagate")
+    @app.post("/api/image2cad/v1/video/propagate")
     async def video_propagate(request: Request):
         body = await request.json()
         state = video_state(body)
@@ -803,7 +803,7 @@ def make_app(scope):
             result["reasonCode"] = "INSUFFICIENT_VALID_FRAMES"
         return success(result)
 
-    @app.post("/api/v1/video/masks")
+    @app.post("/api/image2cad/v1/video/masks")
     async def video_masks(request: Request):
         body = await request.json()
         state = video_state(body)
@@ -835,7 +835,7 @@ def make_app(scope):
             data["nextStart"] = end
         return success(data)
 
-    @app.post("/api/v1/video/close")
+    @app.post("/api/image2cad/v1/video/close")
     async def video_close(request: Request):
         body = await request.json()
         if (

@@ -71,7 +71,7 @@ def test_atomic_75_roster_file_dry_run_replay_stale_conflict_and_explicit_disabl
             async with db.transaction() as session:
                 return (await session.execute(text("""
                     SELECT id,official_team_id,team_name,member_nt,roster_revision,is_active
-                    FROM workshop.team_workspaces ORDER BY official_team_id
+                    FROM workbench.team_workspaces ORDER BY official_team_id
                 """))).all()
 
         try:

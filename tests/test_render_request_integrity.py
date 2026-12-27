@@ -48,7 +48,7 @@ def wire_parts(request, expected):
 )
 def test_v1_wire_exact_parts(canonical, action, files, payload):
     def handle(request):
-        base = "/api/v1/render/" if canonical else "/api/render/v1/"
+        base = "/api/render/v1/" if canonical else "/api/render/v1/"
         assert request.url.path == base + action and request.method == "POST"
         assert request.headers["X-API-Key"] == TOKEN
         wire_parts(request, files)

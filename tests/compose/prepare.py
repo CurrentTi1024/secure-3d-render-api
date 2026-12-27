@@ -21,7 +21,7 @@ def local_config():
         os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") != "1"
         or url.host != "postgres"
         or url.port not in (None, 5432)
-        or url.database != "workshop_local"
+        or url.database != "robotic-3d-workbench"
         or url.username != "workshop"
         or os.getenv("MINIO_ENDPOINT_URL") != "http://minio:9000"
         or os.getenv("MINIO_BUCKET") != "workshop-local"
@@ -89,10 +89,10 @@ async def seed():
             # any mismatch fails closed instead of mutating queued/running attempts.
             await conn.execute(
                 text(
-                    "SELECT scope FROM workshop.job_runtime_config WHERE scope='global' FOR UPDATE"
+                    "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
                 )
             )
-            count = await conn.scalar(text("SELECT count(*) FROM workshop.generation_jobs"))
+            count = await conn.scalar(text("SELECT count(*) FROM workbench.generation_jobs"))
             for scope, key in (
                 ("image_video", "IMAGE_CAD_PROTOCOL"),
                 ("text", "TEXT_CAD_PROTOCOL"),
@@ -102,7 +102,7 @@ async def seed():
                     raise RuntimeError("New Compose installs use V2.4 callback protocol.")
                 current = await conn.scalar(
                     text(
-                        "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope=:scope FOR UPDATE"
+                        "SELECT provider_protocol FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE"
                     ),
                     {"scope": scope},
                 )
@@ -113,16 +113,17 @@ async def seed():
                         )
                     await conn.execute(
                         text(
-                            "UPDATE workshop.job_runtime_config SET provider_protocol=:protocol WHERE scope=:scope"
+                            "UPDATE workbench.job_runtime_config SET provider_protocol=:protocol WHERE scope=:scope"
                         ),
                         {"protocol": protocol, "scope": scope},
                     )
             # Synthetic fixture only: tune isolated empty DB for deterministic smoke tests.
             # Never perform this shortcut in external storage/company mode.
             if not count and os.getenv("WORKSHOP_FIXTURE_MODE") == "1":
+                await conn.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('local-fixture-admin',1,'fixture') ON CONFLICT(nt) DO NOTHING"))
                 await conn.execute(
                     text(
-                        "UPDATE workshop.job_runtime_config SET poll_seconds=1, rate_paused_until=NULL, window_seconds=1, max_starts=4 WHERE revision=0"
+                        "UPDATE workbench.job_runtime_config SET poll_seconds=1, rate_paused_until=NULL, window_seconds=1, max_starts=4 WHERE revision=0"
                     )
                 )
         if os.getenv("WORKSHOP_FIXTURE_MODE") == "1":

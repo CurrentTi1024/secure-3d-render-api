@@ -76,7 +76,7 @@ def test_v24_real_callback_http_and_storage():
 
     def callback(event):
         response = httpx.post(
-            state["callback_origin"] + "/api/v1/job/callback",
+            state["callback_origin"] + "/api/workbench/v1/internal/job-callback",
             json=event,
             headers={"X-API-Key": "test-internal", "X-Provider-Source": "image_video"},
             timeout=10,
@@ -116,7 +116,7 @@ def test_v24_real_callback_http_and_storage():
 
         def do_POST(self):
             try:
-                assert self.path == "/api/v1/reconstruction/execute"
+                assert self.path == "/api/image2cad/v1/reconstruction/execute"
                 assert not any(
                     self.headers.get(h) is not None
                     for h in (
@@ -209,7 +209,7 @@ def test_v24_real_callback_http_and_storage():
             barrier = (
                 await conn.execute(
                     text(
-                        "SELECT count(*) FROM workshop.job_runtime_config WHERE rate_paused_until IS NOT NULL"
+                        "SELECT count(*) FROM workbench.job_runtime_config WHERE rate_paused_until IS NOT NULL"
                     )
                 )
             ).scalar_one()
@@ -218,21 +218,19 @@ def test_v24_real_callback_http_and_storage():
         outsider = await seed(db, other, "worker-other")
         async with db.transaction() as conn:
             await conn.execute(
-                text("UPDATE workshop.job_runtime_config SET rate_paused_until=NULL")
+                text("UPDATE workbench.job_runtime_config SET rate_paused_until=NULL")
             )
             await conn.execute(
                 text(
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24', admission_open=true, rate_paused_until=NULL WHERE scope='image_video'"
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24', admission_open=true, rate_paused_until=NULL WHERE scope='image_video'"
                 )
             )
 
         async def verify(token):
             if token == "browser-synthetic-one":
-                return OfficialClaims(sc.actor, False, (sc.team_id,), sc.team_id)
+                return OfficialClaims(sc.actor, "fixture:" + sc.actor)
             if token == "browser-synthetic-other":
-                return OfficialClaims(
-                    outsider.actor, False, (outsider.team_id,), outsider.team_id
-                )
+                return OfficialClaims(outsider.actor, "fixture:" + outsider.actor)
             return None
 
         identity = OfficialIdentityAdapter(db, verify)
@@ -288,7 +286,7 @@ def test_v24_real_callback_http_and_storage():
 
                 async def post(path, body, auth=None):
                     return (
-                        await http.post("/api/v1/job/" + path, json=body, headers=auth)
+                        await http.post("/api/workbench/v1/job/" + path, json=body, headers=auth)
                     ).json()
 
                 async def create(name):
@@ -308,10 +306,10 @@ def test_v24_real_callback_http_and_storage():
                         ),
                     )
                     files = {"file": ("source.png", raw, "image/png")}
-                    response = await http.post("/api/v1/job/create", data=fields, files=files)
+                    response = await http.post("/api/workbench/v1/job/create", data=fields, files=files)
                     assert response.json()["code"] == 0, response.text
                     created = response.json()["data"]
-                    duplicate = await http.post("/api/v1/job/create", data=fields, files=files)
+                    duplicate = await http.post("/api/workbench/v1/job/create", data=fields, files=files)
                     assert duplicate.json()["data"]["jobId"] == created["jobId"]
                     return UUID(created["jobId"])
 
@@ -319,7 +317,7 @@ def test_v24_real_callback_http_and_storage():
                     async with db.transaction() as conn:
                         await conn.execute(
                             text(
-                                "UPDATE workshop.job_execute_log SET dispatch_deadline=clock_timestamp()-interval '1 second', due_at=clock_timestamp() WHERE job_id=:id"
+                                "UPDATE workbench.job_execute_log SET dispatch_deadline=clock_timestamp()-interval '1 second', due_at=clock_timestamp() WHERE job_id=:id"
                             ),
                             {"id": jid},
                         )
@@ -371,11 +369,11 @@ def test_v24_real_callback_http_and_storage():
                     base_url="http://127.0.0.1",
                 ) as external:
                     denied = await external.post(
-                        "/api/v1/job/callback", json=dict(event="claim")
+                        "/api/workbench/v1/internal/job-callback", json=dict(event="claim")
                     )
                     assert denied.status_code in {401, 403, 404}, denied.text
                 denied_browser = await http.post(
-                    "/api/v1/job/callback", json={"event": "claim"}
+                    "/api/workbench/v1/internal/job-callback", json={"event": "claim"}
                 )
                 assert denied_browser.status_code in {401, 403, 404}
                 # Explicit BUSY closes only the ungranted dispatch, keeps attempt and rate history.
@@ -424,13 +422,13 @@ def test_v24_real_callback_http_and_storage():
                     base_url=state["callback_origin"], trust_env=False
                 ) as internal:
                     malformed = await internal.post(
-                        "/api/v1/job/callback",
+                        "/api/workbench/v1/internal/job-callback",
                         content=b'{"event":',
                         headers={"Content-Type": "application/json"},
                     )
                     assert malformed.status_code == 403, malformed.text
                     authenticated_malformed = await internal.post(
-                        "/api/v1/job/callback",
+                        "/api/workbench/v1/internal/job-callback",
                         content=b'{"event":',
                         headers={
                             "Content-Type": "application/json",
@@ -478,7 +476,7 @@ def test_v24_real_callback_http_and_storage():
                 )["code"] == 409
                 async with db.transaction() as conn:
                     asset = await row(
-                        conn, "SELECT * FROM workshop.assets WHERE attempt_id=:id", id=a["id"]
+                        conn, "SELECT * FROM workbench.assets WHERE attempt_id=:id", id=a["id"]
                     )
                 assert asset["state"] == "pending_review" and len(asset["file_manifest"]) == 8
                 for entry in asset["file_manifest"].values():
@@ -489,7 +487,7 @@ def test_v24_real_callback_http_and_storage():
                 assert set(detail["data"]["availableViews"]) == set(current["output"]["views"])
                 for view in current["output"]["views"]:
                     preview = await http.post(
-                        "/api/v1/job/preview", json=dict(jobId=str(jid), attemptNo=1, view=view)
+                        "/api/workbench/v1/job/preview", json=dict(jobId=str(jid), attemptNo=1, view=view)
                     )
                     assert preview.status_code == 200 and preview.content.startswith(b"\x89PNG")
                 decision = dict(
@@ -655,7 +653,7 @@ def test_v24_real_callback_http_and_storage():
         created_bucket = False
         try:
             migration = subprocess.run(
-                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                [sys.executable, "-m", "alembic", "upgrade", "0011_admin_readonly_bypass"],
                 cwd=ROOT,
                 env={
                     **os.environ,
@@ -699,6 +697,13 @@ def test_v24_real_callback_http_and_storage():
                     "UPDATE workshop.job_runtime_config SET provider_protocol='receipt_v23' WHERE scope='image_video'"
                 )
 
+            migration = subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=ROOT, env={**os.environ,"WORKSHOP_MIGRATION_DATABASE_URL":dsn,
+                    "WORKSHOP_MIGRATION_LOCAL_PLAINTEXT":"1","PYTHONIOENCODING":"utf-8"},
+                capture_output=True,text=True,encoding="utf-8",timeout=60,
+            )
+            assert migration.returncode == 0, migration.stdout + migration.stderr
             s3.create_bucket(Bucket=bucket)
             created_bucket = True
             server = ThreadingHTTPServer(("127.0.0.1", 0), Producer)
@@ -722,7 +727,7 @@ def test_v24_real_callback_http_and_storage():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "cannot downgrade while official role observation watermark evidence exists"
+                    and "role/schema cutover is irreversible"
                     in (downgrade.stdout + downgrade.stderr).lower()
                 ), downgrade.stdout + downgrade.stderr
             finally:

@@ -76,7 +76,7 @@ def test_private_transport_and_credentials():
             nonlocal count
             count += 1
             assert request.headers.get("X-API-Key") == "test-internal"
-            assert str(request.url) == "https://private.invalid/api/v1/generation/prompt-check"
+            assert str(request.url) == "https://private.invalid/api/text2cad/v1/generation/prompt-check"
             assert json.loads(request.content) == {
                 "requestId": str(reqid),
                 "messages": user("test\u2603"),
@@ -220,11 +220,11 @@ def fake_service(monkeypatch, checker):
         if "SELECT *,expires_at" in stmt:
             record = c.conversations.get(v["id"])
             return dict(record) if record else None
-        if "SELECT id FROM workshop.prompt_check_conversations" in stmt:
+        if "SELECT id FROM workbench.prompt_check_conversations" in stmt:
             return next(({"id": k} for k, r in c.conversations.items() if k != v["id"]
                         and r["workspace_id"] == v["w"] and r["actor_nt"] == v["actor"]
                         and r["last_request_id"] == v["rid"]), None)
-        if "INSERT INTO workshop.prompt_check_conversations" in stmt:
+        if "INSERT INTO workbench.prompt_check_conversations" in stmt:
             assert v["id"] not in c.conversations
             c.conversations[v["id"]] = dict(
                 workspace_id=v["w"], actor_nt=v["actor"], model_name=v["name"], locale=v["locale"],
@@ -232,14 +232,14 @@ def fake_service(monkeypatch, checker):
                 history_sha=v["history"], response=json.loads(v["response"]),
             )
             return {"id": v["id"]}
-        if "UPDATE workshop.prompt_check_conversations" in stmt:
+        if "UPDATE workbench.prompt_check_conversations" in stmt:
             c.conversations[v["id"]]["request_ids"].append(v["rid"])
             c.conversations[v["id"]].update(
                 last_request_id=v["rid"], input_sha=v["fingerprint"],
                 history_sha=v["history"], response=json.loads(v["response"]),
             )
             return {"id": v["id"]}
-        if "INSERT INTO workshop.generation_jobs" in stmt:
+        if "INSERT INTO workbench.generation_jobs" in stmt:
             assert key not in c.jobs
             c.jobs[key] = {
                 "id": v["id"], "source_type": "text", "request_fingerprint": v["fingerprint"],

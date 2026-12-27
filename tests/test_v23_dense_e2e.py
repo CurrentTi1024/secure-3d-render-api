@@ -87,7 +87,7 @@ def test_dense_import_calibrate_save_reopen_scope():
             w1, w2 = uuid4(), uuid4()
             with psycopg.connect(dsn) as conn:
                 conn.execute(
-                    "INSERT INTO workshop.team_workspaces"
+                    "INSERT INTO workbench.team_workspaces"
                     "(id,official_team_id,team_name,member_nt,roster_revision)"
                     "VALUES(%s,'TEAM1','one',ARRAY['one'],1),"
                     "(%s,'TEAM2','two',ARRAY['two'],1)",
@@ -107,9 +107,9 @@ def test_dense_import_calibrate_save_reopen_scope():
 
             async def verifier(token):
                 if token == "one-test-token":
-                    return OfficialClaims("one", False, ("TEAM1",), "TEAM1")
+                    return OfficialClaims('one', "fixture:" + 'one')
                 if token == "two-test-token":
-                    return OfficialClaims("two", False, ("TEAM2",), "TEAM2")
+                    return OfficialClaims('two', "fixture:" + 'two')
                 return None
 
             identity = OfficialIdentityAdapter(db, verifier)
@@ -131,7 +131,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 two = {"Authorization": "Bearer two-test-token"}
 
                 def post(path, body, auth=one):
-                    result = client.post("/api/v1/" + path, json=body, headers=auth)
+                    result = client.post("/api/workbench/v1/" + path, json=body, headers=auth)
                     assert result.status_code == 200, (
                         path,
                         result.status_code,
@@ -163,7 +163,7 @@ def test_dense_import_calibrate_save_reopen_scope():
 
                 def upload(name, raw):
                     result = client.post(
-                        "/api/v1/asset/import",
+                        "/api/workbench/v1/asset/import",
                         headers=one,
                         data={
                             "requestId": str(uuid4()),
@@ -184,7 +184,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 first = upload("Dense1280000", dense_raw)
                 second = upload("Regular999698", regular_raw)
                 denied = client.post(
-                    "/api/v1/asset/detail", headers=two, json={"assetId": first["id"]}
+                    "/api/workbench/v1/asset/detail", headers=two, json={"assetId": first["id"]}
                 )
                 assert denied.status_code == 200 and denied.json()["code"] in (403, 404)
                 dense = post("asset/detail", {"assetId": first["id"]})
@@ -214,7 +214,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 )
                 with psycopg.connect(dsn) as conn:
                     row = conn.execute(
-                        "SELECT file_manifest,scale_xyz FROM workshop.assets WHERE id=%s",
+                        "SELECT file_manifest,scale_xyz FROM workbench.assets WHERE id=%s",
                         (first["id"],),
                     ).fetchone()
                 assert row[0]["model"]["sha256"] == dense_source_sha and all(
@@ -242,7 +242,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 # A dense display image cannot be used for geometric picking or measurement.
                 for points in ([[0.5, 0.5]], [[0.45, 0.5], [0.55, 0.5]]):
                     precise = client.post(
-                        "/api/v1/editor/frame",
+                        "/api/workbench/v1/editor/frame",
                         headers=one,
                         json={
                             "frameSeq": 2,
@@ -274,7 +274,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 )
                 with psycopg.connect(dsn) as conn:
                     manifest, dependencies, extras = conn.execute(
-                        "SELECT file_manifest,assembly_dependencies,extra_files FROM workshop.assets WHERE id=%s",
+                        "SELECT file_manifest,assembly_dependencies,extra_files FROM workbench.assets WHERE id=%s",
                         (assembly["id"],),
                     ).fetchone()
                 assert (
@@ -288,7 +288,7 @@ def test_dense_import_calibrate_save_reopen_scope():
                 assert not any(x.get("role") == "merged_glb" for x in extras)
                 for view in ("front", "back", "left", "right", "top", "bottom"):
                     png = client.post(
-                        "/api/v1/asset/preview",
+                        "/api/workbench/v1/asset/preview",
                         headers=one,
                         json={
                             "assetId": assembly["id"],

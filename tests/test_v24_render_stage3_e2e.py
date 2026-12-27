@@ -111,7 +111,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
             w1, w2 = uuid4(), uuid4()
             with psycopg.connect(dsn) as conn:
                 conn.execute(
-                    "INSERT INTO workshop.team_workspaces"
+                    "INSERT INTO workbench.team_workspaces"
                     "(id,official_team_id,team_name,member_nt,roster_revision)"
                     "VALUES(%s,'TEAM1','one',ARRAY['one'],1),"
                     "(%s,'TEAM2','two',ARRAY['two'],1)",
@@ -133,9 +133,9 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
 
             async def verifier(token):
                 if token == "one-test-token":
-                    return OfficialClaims("one", False, ("TEAM1",), "TEAM1")
+                    return OfficialClaims('one', "fixture:" + 'one')
                 if token == "two-test-token":
-                    return OfficialClaims("two", False, ("TEAM2",), "TEAM2")
+                    return OfficialClaims('two', "fixture:" + 'two')
                 return None
 
             identity = OfficialIdentityAdapter(db, verifier)
@@ -159,7 +159,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                 two = {"Authorization": "Bearer two-test-token"}
 
                 def post(path, body, auth=one):
-                    result = client.post("/api/v1/" + path, json=body, headers=auth)
+                    result = client.post("/api/workbench/v1/" + path, json=body, headers=auth)
                     assert result.status_code == 200, (
                         path,
                         result.status_code,
@@ -172,7 +172,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                 assert post("access/context", {})["activeWorkspaceId"] == str(w1)
 
                 def api_failure(path, body, codes=(422,), auth=one):
-                    result = client.post("/api/v1/" + path, json=body, headers=auth)
+                    result = client.post("/api/workbench/v1/" + path, json=body, headers=auth)
                     assert result.status_code == (502 if codes == (502,) else 200), (
                         path,
                         result.status_code,
@@ -191,7 +191,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         "mediaSha256": hashlib.sha256(raw).hexdigest(),
                     }
                     result = client.post(
-                        "/api/v1/asset/import",
+                        "/api/workbench/v1/asset/import",
                         headers=one,
                         data=fields,
                         files={"file": (filename, raw, content_type)},
@@ -212,7 +212,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         row = conn.execute(
                             """SELECT id,state,format,revision,model_key,file_manifest,
                                extra_files,assembly_dependencies,dimensions,scale_xyz,joint_preset,
-                               deleted_at FROM workshop.assets WHERE id=%s""",
+                               deleted_at FROM workbench.assets WHERE id=%s""",
                             (ident,),
                         ).fetchone()
                     assert row is not None and row["state"] == "saved"
@@ -242,7 +242,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         ("iso",) if seven_views else ()
                     ):
                         r = client.post(
-                            "/api/v1/asset/preview",
+                            "/api/workbench/v1/asset/preview",
                             headers=one,
                             json={
                                 "assetId": ident,
@@ -314,7 +314,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         with psycopg.connect(dsn) as conn:
                             conn.execute("SET LOCAL lock_timeout = '2s'")
                             conn.execute(
-                                "UPDATE workshop.assets SET revision=revision+1 WHERE id=%s",
+                                "UPDATE workbench.assets SET revision=revision+1 WHERE id=%s",
                                 (aid,),
                             )
                     return await lock(session, workspace)
@@ -336,7 +336,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                 with psycopg.connect(dsn) as conn:
                     assert (
                         conn.execute(
-                            "SELECT count(*) FROM workshop.assets WHERE kind='assembly' AND state='saved'"
+                            "SELECT count(*) FROM workbench.assets WHERE kind='assembly' AND state='saved'"
                         ).fetchone()[0]
                         == 0
                     )
@@ -389,7 +389,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                 )
                 with TestClient(app6) as old:
                     iso = old.post(
-                        "/api/v1/asset/preview",
+                        "/api/workbench/v1/asset/preview",
                         headers=one,
                         json={
                             "assetId": saved["id"],
@@ -400,7 +400,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                     )
                     png_ok(iso.content, (512, 360))
                     compatible = old.post(
-                        "/api/v1/editor/frame",
+                        "/api/workbench/v1/editor/frame",
                         headers=one,
                         json={
                             "scene": pinned,
@@ -412,10 +412,10 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                     assert compatible.status_code == 200 and compatible.json()["code"] == 0
                     assert compatible.json()["data"]["approximate"] is False
 
-                    same = old.post("/api/v1/editor/save", headers=one, json=body)
+                    same = old.post("/api/workbench/v1/editor/save", headers=one, json=body)
                     assert same.json()["data"] == saved
                     rejected = old.post(
-                        "/api/v1/editor/save",
+                        "/api/workbench/v1/editor/save",
                         headers=one,
                         json={
                             "kind": "assembly",
@@ -453,7 +453,7 @@ def test_stage3_exact_display_final_cas_and_rollback(monkeypatch):
                         with psycopg.connect(dsn) as conn:
                             conn.execute("SET LOCAL lock_timeout = '2s'")
                             conn.execute(
-                                "UPDATE workshop.assets SET revision=revision+1 WHERE id=%s",
+                                "UPDATE workbench.assets SET revision=revision+1 WHERE id=%s",
                                 (saved["id"],),
                             )
                     return await lock(session, workspace)

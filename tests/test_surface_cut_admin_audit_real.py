@@ -101,8 +101,9 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
                            cwd=ROOT, env=migration_env, timeout=60, check=True)
             with psycopg.connect(dsn) as db_conn:
+                db_conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin_actor,))
                 db_conn.execute(
-                    "INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
+                    "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
                     "VALUES(%s,%s,'Synthetic audit team',ARRAY[%s],1)",
                     (workspace, team, owner_actor),
                 )
@@ -116,13 +117,12 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 canonical=True, strict=True, hard_deadline=True,
             )
 
-            admin_enabled = True
 
             async def verifier(token):
                 if token == owner_token:
-                    return OfficialClaims(owner_actor, False, (team,), team)
+                    return OfficialClaims(owner_actor, "fixture:" + owner_actor)
                 if token == admin_token:
-                    return OfficialClaims(admin_actor, admin_enabled, ())
+                    return OfficialClaims(admin_actor, "fixture:" + admin_actor)
                 return None
 
             identity = OfficialIdentityAdapter(db, verifier)
@@ -144,7 +144,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
 
             with TestClient(app) as client:
                 def post(path, body, headers=admin_headers, *, code=0):
-                    res = client.post("/api/v1/" + path, json=body, headers=headers)
+                    res = client.post("/api/workbench/v1/" + path, json=body, headers=headers)
                     assert res.status_code == (code if code >= 500 else 200), (path, res.text[:250])
                     assert res.json()["code"] == code, (path, res.text[:250])
                     assert "X-Render-Reject-Reason" not in res.headers
@@ -159,7 +159,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 no_target = post("access/context", {}, {"Authorization": "Bearer " + admin_token})
                 assert no_target["activeWorkspaceId"] is not None and not no_target["permissions"]["canEdit"]
                 upload = client.post(
-                    "/api/v1/asset/import", headers=owner_headers,
+                    "/api/workbench/v1/asset/import", headers=owner_headers,
                     data={"requestId": str(uuid4()), "name": "Admin audit box", "kind": "single",
                           "mediaSha256": source_sha},
                     files={"file": ("fixture.glb", source, "model/gltf-binary")},
@@ -188,7 +188,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 revision = calibrated["revision"]
                 with psycopg.connect(dsn) as conn:
                     scale, dimensions, original = conn.execute(
-                        "SELECT scale_xyz,dimensions,file_manifest FROM workshop.assets WHERE id=%s",
+                        "SELECT scale_xyz,dimensions,file_manifest FROM workbench.assets WHERE id=%s",
                         (asset,)).fetchone()
                     assert scale == [1, 1, 1] and dimensions["calibrated"] is True
                     assert dimensions["baseDimensionsMm"] == pytest.approx([240,150,96], abs=.1)
@@ -209,7 +209,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 assembly = post("editor/save", {"kind": "assembly", "name": "Pinned boxes",
                                 "requestId": str(uuid4()), "scene": scene}, owner_headers)
                 with psycopg.connect(dsn) as conn:
-                    pins = conn.execute("SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                    pins = conn.execute("SELECT assembly_dependencies FROM workbench.assets WHERE id=%s",
                                         (assembly["id"],)).fetchone()[0]
                 assert pins and all(verified_bytes(pin) == source for pin in pins)
                 assert post("editor/surface-cut-capability",
@@ -236,7 +236,7 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 # Expiry uses PG clock and bounded maintenance deletes the receipt only.
                 expired = preview()
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("""UPDATE workshop.surface_cut_intents
+                    conn.execute("""UPDATE workbench.surface_cut_intents
                       SET created_at=clock_timestamp()-interval '10 minutes',
                           expires_at=clock_timestamp()-interval '6 minutes' WHERE id=%s""",
                           (expired["previewId"],))
@@ -247,11 +247,12 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 revoked = preview()
                 with psycopg.connect(dsn) as conn:
                     old_grant = conn.execute(
-                        "SELECT admin_grant_id FROM workshop.surface_cut_intents WHERE id=%s",
+                        "SELECT admin_role_create_time FROM workbench.surface_cut_intents WHERE id=%s",
                         (revoked["previewId"],),
                     ).fetchone()[0]
                     assert old_grant is not None
-                admin_enabled = False
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("DELETE FROM workbench.user_roles WHERE nt=%s",(admin_actor,))
                 # Access context is a successful eligibility report, even for a valid
                 # token with no eligible workspace. It must not grant access.
                 denied = post("access/context", {})
@@ -264,17 +265,18 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 post("editor/surface-cut-apply", apply_body(revoked), code=403)
                 with psycopg.connect(dsn) as conn:
                     assert conn.execute(
-                        "SELECT revoked_at IS NOT NULL FROM workshop.workspace_role_grants WHERE id=%s",
+                        "SELECT NOT EXISTS(SELECT 1 FROM workbench.user_roles WHERE create_time=%s)",
                         (old_grant,),
                     ).fetchone() == (True,)
                     assert conn.execute(
-                        "SELECT revision FROM workshop.assets WHERE id=%s", (asset,),
+                        "SELECT revision FROM workbench.assets WHERE id=%s", (asset,),
                     ).fetchone() == (revision,)
-                admin_enabled = True
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin_actor,))
                 assert post("access/context", {})["libraryAdmin"] is True
                 with psycopg.connect(dsn) as conn:
                     new_grant = conn.execute(
-                        "SELECT id FROM workshop.workspace_role_grants WHERE nt=%s AND role='admin' AND revoked_at IS NULL",
+                        "SELECT create_time FROM workbench.user_roles WHERE nt=%s AND role=1",
                         (admin_actor,),
                     ).fetchone()[0]
                     assert new_grant != old_grant
@@ -293,14 +295,14 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 finally:
                     renderer.surface_cut = original_surface
                 with psycopg.connect(dsn) as conn:
-                    assert conn.execute("SELECT revision FROM workshop.assets WHERE id=%s", (asset,)).fetchone() == (revision,)
-                    assert conn.execute("SELECT state FROM workshop.asset_write_ops WHERE asset_id=%s AND request_id=%s",
+                    assert conn.execute("SELECT revision FROM workbench.assets WHERE id=%s", (asset,)).fetchone() == (revision,)
+                    assert conn.execute("SELECT state FROM workbench.asset_write_ops WHERE asset_id=%s AND request_id=%s",
                                         (asset, failed["requestId"])).fetchone() == ("failed",)
                 post("editor/surface-cut-apply", failed, code=409)
 
                 front = post("editor/surface-cut-preview", {**cut, "view": "front"})
                 with psycopg.connect(dsn) as conn:
-                    front_digest = conn.execute("SELECT derived_sha FROM workshop.surface_cut_intents WHERE id=%s",
+                    front_digest = conn.execute("SELECT derived_sha FROM workbench.surface_cut_intents WHERE id=%s",
                                                 (front["previewId"],)).fetchone()[0]
                 preview = preview()
                 assert set(preview) == {"previewId","assetId","revision","sourceFaces","resultFaces","view",
@@ -310,22 +312,22 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                         assert before.size == after.size == (1000,700)
                         assert ImageChops.difference(before.convert("RGB"), after.convert("RGB")).getbbox() is not None
                 with psycopg.connect(dsn) as conn:
-                    assert conn.execute("SELECT derived_sha FROM workshop.surface_cut_intents WHERE id=%s",
+                    assert conn.execute("SELECT derived_sha FROM workbench.surface_cut_intents WHERE id=%s",
                                         (preview["previewId"],)).fetchone()[0] == front_digest
                 post("editor/surface-cut-apply", apply_body(front), code=409)
                 with psycopg.connect(dsn) as conn:
                     intent = conn.execute(
-                        "SELECT actor_nt,workspace_id,asset_id,source_revision,source_sha,admin_grant_id "
-                        "FROM workshop.surface_cut_intents WHERE id=%s", (preview["previewId"],),
+                        "SELECT actor_nt,workspace_id,asset_id,source_revision,source_sha,admin_role_create_time "
+                        "FROM workbench.surface_cut_intents WHERE id=%s", (preview["previewId"],),
                     ).fetchone()
                     assert intent[:5] == (admin_actor, workspace, UUID(asset), revision, source_sha)
                     assert intent[5] is not None
-                    old = conn.execute("SELECT file_manifest FROM workshop.assets WHERE id=%s",
+                    old = conn.execute("SELECT file_manifest FROM workbench.assets WHERE id=%s",
                                        (asset,)).fetchone()[0]
                 assert verified_bytes(old["model"]) == source
                 request = {**target, "previewId": preview["previewId"], "requestId": str(uuid4())}
                 def concurrent_apply():
-                    response = client.post("/api/v1/editor/surface-cut-apply", headers=admin_headers, json=request)
+                    response = client.post("/api/workbench/v1/editor/surface-cut-apply", headers=admin_headers, json=request)
                     assert response.status_code == 200, response.text[:250]
                     return response.json()
                 with ThreadPoolExecutor(max_workers=2) as pool:
@@ -338,15 +340,15 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
                 with psycopg.connect(dsn) as conn:
                     ledger = conn.execute(
                         "SELECT w.requested_by,w.state,w.previous_revision,a.workspace_id,a.revision,a.file_manifest "
-                        "FROM workshop.asset_write_ops w JOIN workshop.assets a ON a.id=w.asset_id "
+                        "FROM workbench.asset_write_ops w JOIN workbench.assets a ON a.id=w.asset_id "
                         "WHERE w.asset_id=%s AND w.request_id=%s",
                         (asset, request["requestId"]),
                     ).fetchone()
                     assert ledger is not None
                     assert ledger[:5] == (admin_actor, "done", revision, workspace, revision+1)
-                    assert conn.execute("SELECT count(*) FROM workshop.surface_cut_intents WHERE asset_id=%s",
+                    assert conn.execute("SELECT count(*) FROM workbench.surface_cut_intents WHERE asset_id=%s",
                                         (asset,)).fetchone() == (0,)
-                    assert conn.execute("SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                    assert conn.execute("SELECT assembly_dependencies FROM workbench.assets WHERE id=%s",
                                         (assembly["id"],)).fetchone()[0] == pins
                 assert all(verified_bytes(pin) == source for pin in pins)
                 new = ledger[5]

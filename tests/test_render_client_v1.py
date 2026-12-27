@@ -188,7 +188,7 @@ def test_canonical_frame_has_distinct_bounded_layer_budget(length, expected_yiel
     stream = ObservedStream(b"deliberately incomplete")
 
     def handle(req):
-        assert str(req.url) == ORIGIN + "/api/v1/render/frame"
+        assert str(req.url) == ORIGIN + "/api/render/v1/frame"
         return httpx.Response(200, headers={
             "Content-Type": "application/json", "Content-Length": str(length),
         }, stream=stream)

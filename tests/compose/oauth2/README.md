@@ -147,7 +147,7 @@ node tests/compose/oauth2/library-admin.mjs
 
 All eight phases passed: real URDF upload/publish with seven Render views; assembly save pinning both source instances; signed administrator metadata edit under team read-only (including keyboard-editable vendor/category and reference URL); catalog filters/facets/editor taxonomy reflecting the new metadata; global read-only suppressing and rejecting shared administrator mutations; signed administrator soft delete under team read-only with idempotent replay; automatic restoration of both test flags; and historical saved assembly opening/rendering from unchanged pinned native URDF bytes after deletion. Forged member writes, stale revision updates, deleted direct detail/preview requests and raw model browser responses were also checked.
 
-The OAuth gateway allows the two exact public C routes `/api/v1/library/update` and `/api/v1/library/delete`. Authorization remains server-side on each write. Frontend admin visibility uses one verified selected-workspace context to avoid the focus refresh race found by this real test.
+The OAuth gateway allows the public Workbench feature prefix `/api/workbench/v1/library/`, including update and delete. Authorization remains server-side on each write. Frontend admin visibility uses one verified selected-workspace context to avoid the focus refresh race found by this real test.
 
 Ignored local evidence: `.local/oauth2-evidence/13-library-edit.png` through `19-library-pinned-assembly.png`. No real customer assets, identities or production infrastructure were touched.
 

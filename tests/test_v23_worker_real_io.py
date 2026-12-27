@@ -89,7 +89,7 @@ def test_real_worker_http_and_storage():
                     )
                 )
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                action = self.path.removeprefix("/api/v1/reconstruction/")
+                action = self.path.removeprefix("/api/image2cad/v1/reconstruction/")
                 assert action in ("execute", "receipt")
                 state["requests"].append((action, body))
                 rid = body["requestId"]
@@ -172,11 +172,9 @@ def test_real_worker_http_and_storage():
 
         async def verify(token):
             if token == "browser-synthetic-one":
-                return OfficialClaims(sc.actor, False, (sc.team_id,), sc.team_id)
+                return OfficialClaims(sc.actor, "fixture:" + sc.actor)
             if token == "browser-synthetic-other":
-                return OfficialClaims(
-                    outsider.actor, False, (outsider.team_id,), outsider.team_id
-                )
+                return OfficialClaims(outsider.actor, "fixture:" + outsider.actor)
             return None
 
         identity = OfficialIdentityAdapter(db, verify)
@@ -212,7 +210,7 @@ def test_real_worker_http_and_storage():
             ) as http:
 
                 async def post(path, body, auth=None):
-                    response = await http.post("/api/v1/job/" + path, json=body, headers=auth)
+                    response = await http.post("/api/workbench/v1/job/" + path, json=body, headers=auth)
                     return response.json()
 
                 async def create(name):
@@ -232,10 +230,10 @@ def test_real_worker_http_and_storage():
                         ),
                     }
                     files = {"file": ("source.png", raw, "image/png")}
-                    response = await http.post("/api/v1/job/create", data=fields, files=files)
+                    response = await http.post("/api/workbench/v1/job/create", data=fields, files=files)
                     assert response.json()["code"] == 0, response.text
                     created = response.json()["data"]
-                    duplicate = await http.post("/api/v1/job/create", data=fields, files=files)
+                    duplicate = await http.post("/api/workbench/v1/job/create", data=fields, files=files)
                     assert duplicate.json()["data"]["jobId"] == created["jobId"]
                     return UUID(created["jobId"])
 
@@ -271,7 +269,7 @@ def test_real_worker_http_and_storage():
                 assert a["state"] == "succeeded" and a["released_at"] == released
                 async with db.transaction() as conn:
                     asset = await row(
-                        conn, "SELECT * FROM workshop.assets WHERE attempt_id=:id", id=a["id"]
+                        conn, "SELECT * FROM workbench.assets WHERE attempt_id=:id", id=a["id"]
                     )
                 assert asset["state"] == "pending_review" and len(asset["file_manifest"]) == 7
                 for entry in asset["file_manifest"].values():
@@ -281,7 +279,7 @@ def test_real_worker_http_and_storage():
                 assert detail["data"]["phase"] == "pending_review"
                 for view in ("front", "back", "left", "right", "top", "bottom"):
                     preview = await http.post(
-                        "/api/v1/job/preview",
+                        "/api/workbench/v1/job/preview",
                         json={"jobId": str(jid), "attemptNo": 1, "view": view},
                     )
                     assert preview.status_code == 200 and preview.content.startswith(b"\x89PNG")

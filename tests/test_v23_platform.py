@@ -112,10 +112,11 @@ def test_v23_platform_disposable():
         async with db.transaction() as s:
             for i, team, nt in zip(ids, [ta, tb], ["alice", "bob"]):
                 await s.execute(
-                    text("""INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
+                    text("""INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
                     VALUES(:id,:t,:t,ARRAY[CAST(:nt AS text)],1)"""),
                     {"id": i, "t": team, "nt": nt},
                 )
+            await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES ('admin',1,'fixture'),('revoked-writer',1,'fixture')"))
         revoked_calls = 0
         revoked_writer_calls = 0
 
@@ -123,14 +124,17 @@ def test_v23_platform_disposable():
             nonlocal revoked_calls, revoked_writer_calls
             if token == "revoked-writer":
                 revoked_writer_calls += 1
-                return OfficialClaims("revoked-writer", revoked_writer_calls == 1, ())
+                if revoked_writer_calls > 1:
+                    async with db.transaction() as session:
+                        await session.execute(text("DELETE FROM workbench.user_roles WHERE nt='revoked-writer'"))
+                return OfficialClaims('revoked-writer', "fixture:" + 'revoked-writer')
             if token == "revoked-admin":
                 revoked_calls += 1
-                return OfficialClaims("admin", True, ()) if revoked_calls == 1 else None
+                return OfficialClaims('admin', "fixture:" + 'admin') if revoked_calls == 1 else None
             return {
-                "alice": OfficialClaims("alice", False, (ta,), ta),
-                "bob": OfficialClaims("bob", False, (tb,), tb),
-                "admin": OfficialClaims("admin", True, ()),
+                "alice": OfficialClaims('alice', "fixture:" + 'alice'),
+                "bob": OfficialClaims('bob', "fixture:" + 'bob'),
+                "admin": OfficialClaims('admin', "fixture:" + 'admin'),
             }.get(token)
 
         ident = OfficialIdentityAdapter(db, verified)
@@ -169,7 +173,7 @@ def test_v23_platform_disposable():
                     if scope:
                         headers["X-Workspace-Id"] = str(scope)
                     r = await client.post(
-                        "/api/v1/" + path, headers=headers, json=body, **kwargs
+                        "/api/workbench/v1/" + path, headers=headers, json=body, **kwargs
                     )
                     if r.headers.get("content-type", "").startswith("image/png"):
                         assert code == 0
@@ -245,7 +249,7 @@ def test_v23_platform_disposable():
                 sc = (await call("editor/open", {"assetId": a["id"]}))["scene"]
                 count = len(render.display_scopes)
                 spoof = await client.post(
-                    "/api/v1/editor/frame", headers={"Authorization": "Bearer alice"},
+                    "/api/workbench/v1/editor/frame", headers={"Authorization": "Bearer alice"},
                     json={"frameSeq": 0, "scene": sc, "view": "front", "cacheScope": str(ids[1])},
                 )
                 # This fixture mounts routers into vanilla FastAPI (not V23Boundary).
@@ -291,7 +295,7 @@ def test_v23_platform_disposable():
                         (
                             await s.execute(
                                 text(
-                                    "SELECT id,previous_manifest FROM workshop.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND state='done'"
+                                    "SELECT id,previous_manifest FROM workbench.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND state='done'"
                                 ),
                                 {"id": assembly["id"]},
                             )
@@ -304,7 +308,7 @@ def test_v23_platform_disposable():
                         (
                             await s.execute(
                                 text(
-                                    "SELECT model_key,extra_files,file_manifest,revision FROM workshop.assets WHERE id=CAST(:id AS uuid)"
+                                    "SELECT model_key,extra_files,file_manifest,revision FROM workbench.assets WHERE id=CAST(:id AS uuid)"
                                 ),
                                 {"id": assembly["id"]},
                             )
@@ -314,13 +318,13 @@ def test_v23_platform_disposable():
                     )
                     await s.execute(
                         text(
-                            "UPDATE workshop.assets SET extra_files=extra_files||jsonb_build_array(CAST(:desc AS jsonb)) WHERE id=CAST(:id AS uuid)"
+                            "UPDATE workbench.assets SET extra_files=extra_files||jsonb_build_array(CAST(:desc AS jsonb)) WHERE id=CAST(:id AS uuid)"
                         ),
                         {"desc": __import__("json").dumps(old_model), "id": assembly["id"]},
                     )
                     await s.execute(
                         text(
-                            "UPDATE workshop.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
+                            "UPDATE workbench.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
                         ),
                         {"id": op["id"]},
                     )
@@ -329,7 +333,7 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     await s.execute(
                         text(
-                            "UPDATE workshop.assets SET extra_files=CAST(:extras AS jsonb) WHERE id=CAST(:id AS uuid)"
+                            "UPDATE workbench.assets SET extra_files=CAST(:extras AS jsonb) WHERE id=CAST(:id AS uuid)"
                         ),
                         {
                             "extras": __import__("json").dumps(current["extra_files"]),
@@ -338,7 +342,7 @@ def test_v23_platform_disposable():
                     )
                     await s.execute(
                         text(
-                            "UPDATE workshop.asset_write_ops SET gc_after=clock_timestamp()-interval '1 minute' WHERE id=:id"
+                            "UPDATE workbench.asset_write_ops SET gc_after=clock_timestamp()-interval '1 minute' WHERE id=:id"
                         ),
                         {"id": op["id"]},
                     )
@@ -349,7 +353,7 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     assert await s.scalar(
                         text(
-                            "SELECT gc_done_at IS NOT NULL FROM workshop.asset_write_ops WHERE id=:id"
+                            "SELECT gc_done_at IS NOT NULL FROM workbench.asset_write_ops WHERE id=:id"
                         ),
                         {"id": op["id"]},
                     )
@@ -358,7 +362,7 @@ def test_v23_platform_disposable():
                     root = current["model_key"].split("/ops/", 1)[0]
                     prefix = root + "/ops/" + str(oid)
                     await s.execute(
-                        text("""INSERT INTO workshop.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,state,previous_revision,previous_manifest,target_manifest,staging_map,lease_owner,lease_until,fence,updated_at)
+                        text("""INSERT INTO workbench.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,state,previous_revision,previous_manifest,target_manifest,staging_map,lease_owner,lease_until,fence,updated_at)
                         VALUES(:oid,CAST(:id AS uuid),:rid,'alice',:fp,'writing',:rev,CAST(:manifest AS jsonb),'{}',CAST(:plan AS jsonb),:owner,clock_timestamp()-interval '2 hours',1,clock_timestamp()-interval '2 hours')"""),
                         {
                             "oid": oid,
@@ -377,14 +381,14 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     assert (
                         await s.scalar(
-                            text("SELECT state FROM workshop.asset_write_ops WHERE id=:id"),
+                            text("SELECT state FROM workbench.asset_write_ops WHERE id=:id"),
                             {"id": oid},
                         )
                         == "failed"
                     )
                     await s.execute(
                         text(
-                            "UPDATE workshop.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
+                            "UPDATE workbench.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
                         ),
                         {"id": oid},
                     )
@@ -442,7 +446,7 @@ def test_v23_platform_disposable():
                             (
                                 await s.execute(
                                     text(
-                                        f"SELECT * FROM workshop.{table} WHERE creation_request_id=CAST(:rid AS uuid)"
+                                        f"SELECT * FROM workbench.{table} WHERE creation_request_id=CAST(:rid AS uuid)"
                                     ),
                                     {"rid": rid},
                                 )
@@ -466,7 +470,7 @@ def test_v23_platform_disposable():
                     async with db.transaction() as s:
                         await s.execute(
                             text(
-                                f"UPDATE workshop.{table} SET retired_creations=CAST(:v AS jsonb),creation_cleanup_after=clock_timestamp()-interval '1 minute' WHERE id=:id"
+                                f"UPDATE workbench.{table} SET retired_creations=CAST(:v AS jsonb),creation_cleanup_after=clock_timestamp()-interval '1 minute' WHERE id=:id"
                             ),
                             {"id": row["id"], "v": __import__("json").dumps(records)},
                         )
@@ -650,7 +654,7 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     await s.execute(
                         text(
-                            "UPDATE workshop.assets SET creation_lease_until=clock_timestamp()-interval '1 second' WHERE id=:id"
+                            "UPDATE workbench.assets SET creation_lease_until=clock_timestamp()-interval '1 second' WHERE id=:id"
                         ),
                         {"id": identifier},
                     )
@@ -699,7 +703,7 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     await s.execute(
                         text(
-                            "UPDATE workshop.assets SET creation_lease_until=clock_timestamp()-interval '2 hours',creation_expires_at=clock_timestamp()-interval '1 hour' WHERE id=:id"
+                            "UPDATE workbench.assets SET creation_lease_until=clock_timestamp()-interval '2 hours',creation_expires_at=clock_timestamp()-interval '1 hour' WHERE id=:id"
                         ),
                         {"id": ident2},
                     )
@@ -828,7 +832,7 @@ def test_v23_platform_disposable():
                         (
                             await s.execute(
                                 text(
-                                    "SELECT state,lease_owner,lease_until FROM workshop.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND request_id=CAST(:rid AS uuid)"
+                                    "SELECT state,lease_owner,lease_until FROM workbench.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND request_id=CAST(:rid AS uuid)"
                                 ),
                                 {"id": native_asset["id"], "rid": native_save["requestId"]},
                             )
@@ -844,7 +848,7 @@ def test_v23_platform_disposable():
                     assert (
                         await s.scalar(
                             text(
-                                "SELECT revision FROM workshop.assets WHERE id=CAST(:id AS uuid)"
+                                "SELECT revision FROM workbench.assets WHERE id=CAST(:id AS uuid)"
                             ),
                             {"id": native_asset["id"]},
                         )
@@ -857,7 +861,7 @@ def test_v23_platform_disposable():
                     assert (
                         await s.scalar(
                             text(
-                                "SELECT count(*) FROM workshop.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND finished_at IS NULL"
+                                "SELECT count(*) FROM workbench.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND finished_at IS NULL"
                             ),
                             {"id": native_asset["id"]},
                         )
@@ -890,7 +894,7 @@ def test_v23_platform_disposable():
                         (
                             await s.execute(
                                 text(
-                                    "SELECT model_key FROM workshop.assets WHERE id=CAST(:id AS uuid)"
+                                    "SELECT model_key FROM workbench.assets WHERE id=CAST(:id AS uuid)"
                                 ),
                                 {"id": bob["id"]},
                             )
@@ -902,7 +906,7 @@ def test_v23_platform_disposable():
                         (
                             await s.execute(
                                 text(
-                                    "SELECT id,previous_manifest FROM workshop.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND state='done'"
+                                    "SELECT id,previous_manifest FROM workbench.asset_write_ops WHERE asset_id=CAST(:id AS uuid) AND state='done'"
                                 ),
                                 {"id": bob["id"]},
                             )
@@ -914,7 +918,7 @@ def test_v23_platform_disposable():
                     assert "/assets/" + bob["id"] + "/ops/" in bob_row["model_key"]
                     await s.execute(
                         text(
-                            "UPDATE workshop.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
+                            "UPDATE workbench.asset_write_ops SET finished_at=clock_timestamp()-interval '2 hours',gc_after=clock_timestamp()-interval '1 hour' WHERE id=:id"
                         ),
                         {"id": old_op["id"]},
                     )
@@ -952,8 +956,8 @@ def test_v23_platform_disposable():
                 assert discarded["creation_owner"] is None and discarded["retired_creations"]
                 async with db.transaction() as s:
                     assert await s.scalar(text("""
-                        SELECT count(*) FROM workshop.workspace_role_grants
-                        WHERE nt='revoked-writer' AND role='admin' AND revoked_at IS NULL
+                        SELECT count(*) FROM workbench.user_roles
+                        WHERE nt='revoked-writer'
                     """)) == 0
                 delegated = await call(
                     "asset/import", token="admin", scope=ids[1], files=f,
@@ -983,16 +987,16 @@ def test_v23_platform_disposable():
                 async with db.transaction() as s:
                     actual = (await s.execute(text("""
                         SELECT workspace_id,created_by,last_mutation_actor,deleted_at,model_key
-                        FROM workshop.assets WHERE id=CAST(:id AS uuid)
+                        FROM workbench.assets WHERE id=CAST(:id AS uuid)
                     """), {"id": delegated["id"]})).mappings().one()
                     assert actual["workspace_id"] == ids[1] and actual["created_by"] == "admin"
                     assert actual["last_mutation_actor"] == "admin" and actual["deleted_at"] is not None
                     assert actual["model_key"].startswith("robotic_workshop/3d_workbench/ops/")
                     assert await s.scalar(text("""
-                        SELECT requested_by FROM workshop.asset_write_ops
+                        SELECT requested_by FROM workbench.asset_write_ops
                         WHERE asset_id=CAST(:id AS uuid) AND state='done'
                     """), {"id": delegated["id"]}) == "admin"
-                    await s.execute(text("UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id"), {"id": ids[1]})
+                    await s.execute(text("UPDATE workbench.team_workspaces SET is_active=false WHERE id=:id"), {"id": ids[1]})
                 await call("access/context", {}, token="admin", scope=ids[1], code=403)
         finally:
             await storage.aclose()

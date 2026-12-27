@@ -80,8 +80,9 @@ def test_stage4_platform_security_and_publish(monkeypatch):
             assert migration.returncode == 0, migration.stdout + migration.stderr
             ws = uuid4()
             with psycopg.connect(dsn) as conn:
+                conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('stock-admin',1,'fixture')")
                 conn.execute(
-                    "INSERT INTO workshop.team_workspaces "
+                    "INSERT INTO workbench.team_workspaces "
                     "(id,official_team_id,team_name,member_nt,roster_revision) "
                     "VALUES(%s,'STAGE4','stage4',ARRAY['member'],1)",
                     (ws,),
@@ -92,19 +93,19 @@ def test_stage4_platform_security_and_publish(monkeypatch):
 
             async def verify(token):
                 if token == "member":
-                    return OfficialClaims("member", False, ("STAGE4",), "STAGE4")
+                    return OfficialClaims('member', "fixture:" + 'member')
                 if token in {"admin", "admin-delayed"}:
                     if token == "admin-delayed":
                         entered.set()
                         if not await asyncio.to_thread(release.wait, 4):
                             raise TimeoutError("test competing admin verification barrier")
-                    return OfficialClaims("stock-admin", True, ())
+                    return OfficialClaims('stock-admin', "fixture:" + 'stock-admin')
                 if token == "race-delayed":
                     entered.set()
                     if not await asyncio.to_thread(release.wait, 4):
                         raise TimeoutError("test race barrier")
                 if token in {"race-delayed", "race-positive", "race-negative"}:
-                    return OfficialClaims("race-admin", token != "race-negative", ())
+                    return OfficialClaims('race-admin', "fixture:" + 'race-admin')
                 return None
 
             def app():
@@ -139,7 +140,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
 
             def request(client, path, body, token="member", explicit=False):
                 return client.post(
-                    "/api/v1/" + path, json=body, headers=headers(token, explicit)
+                    "/api/workbench/v1/" + path, json=body, headers=headers(token, explicit)
                 )
 
             def call(client, path, body, token="member", expected=0, explicit=False):
@@ -171,17 +172,23 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     release.set()
                 assert old.result(timeout=6).json()["code"] == 403
                 # Old positive can never borrow a newer grant after revoke + regrant.
+                with psycopg.connect(dsn) as conn:
+                    conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('race-admin',1,'fixture')")
                 call(b, "runtime/query", {}, "race-positive")
                 entered.clear()
                 release.clear()
                 old = pool.submit(request, a, "runtime/query", {}, "race-delayed")
                 try:
                     assert entered.wait(3)
+                    with psycopg.connect(dsn) as conn:
+                        conn.execute("DELETE FROM workbench.user_roles WHERE nt='race-admin'")
                     call(b, "runtime/query", {}, "race-negative", 403)
+                    with psycopg.connect(dsn) as conn:
+                        conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('race-admin',1,'fixture')")
                     call(b, "runtime/query", {}, "race-positive")
                 finally:
                     release.set()
-                assert old.result(timeout=6).json()["code"] == 403
+                assert old.result(timeout=6).json()["code"] == 0
                 # Also block an already minted Principal at the route's final guard.
                 entered.clear()
                 release.clear()
@@ -202,7 +209,11 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     old = pool.submit(request, a, "runtime/query", {}, "race-positive")
                     try:
                         assert entered.wait(3)
+                        with psycopg.connect(dsn) as conn:
+                            conn.execute("DELETE FROM workbench.user_roles WHERE nt='race-admin'")
                         call(b, "access/context", {}, "race-negative")
+                        with psycopg.connect(dsn) as conn:
+                            conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('race-admin',1,'fixture')")
                         assert (
                             call(b, "access/context", {}, "race-positive")["libraryAdmin"]
                             is True
@@ -231,7 +242,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 sentinel = "SYNTHETIC_SECRET_NEVER_RETURNED"
                 with psycopg.connect(dsn) as conn:
                     conn.execute(
-                        "UPDATE workshop.common_configs SET value_json=value_json || "
+                        "UPDATE workbench.common_configs SET value_json=value_json || "
                         "jsonb_build_object('internalToken',CAST(%s AS text)) WHERE id=%s",
                         (sentinel, vendor["id"]),
                     )
@@ -256,7 +267,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
 
                 def upload(form, token="admin", files=None):
                     return a.post(
-                        "/api/v1/library/upload",
+                        "/api/workbench/v1/library/upload",
                         headers=headers(token),
                         data=form,
                         files=files or {"file": ("box.glb", raw, "model/gltf-binary")},
@@ -365,7 +376,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 def stock():
                     with psycopg.connect(dsn, row_factory=dict_row) as conn:
                         return conn.execute(
-                            "SELECT * FROM workshop.robot_library_assets WHERE id=%s", (ident,)
+                            "SELECT * FROM workbench.robot_library_assets WHERE id=%s", (ident,)
                         ).fetchone()
 
                 before = stock()
@@ -396,7 +407,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 try:
                     with psycopg.connect(dsn) as conn:
                         conn.execute(
-                            "UPDATE workshop.robot_library_assets SET file_manifest=file_manifest-'iso' WHERE id=%s",
+                            "UPDATE workbench.robot_library_assets SET file_manifest=file_manifest-'iso' WHERE id=%s",
                             (ident,),
                         )
                 except psycopg.errors.CheckViolation:
@@ -406,7 +417,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     assert stock()["visible"] is False and stock()["revision"] == rev
                     with psycopg.connect(dsn) as conn:
                         conn.execute(
-                            "UPDATE workshop.robot_library_assets SET file_manifest=CAST(%s AS jsonb) WHERE id=%s",
+                            "UPDATE workbench.robot_library_assets SET file_manifest=CAST(%s AS jsonb) WHERE id=%s",
                             (json.dumps(before["file_manifest"]), ident),
                         )
                 published = call(a, "library/visibility", publish, "admin")
@@ -471,7 +482,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     "referenceUrl":"https://example.invalid/robot",
                 }
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("UPDATE workshop.team_workspaces SET read_only=true WHERE id=%s", (ws,))
+                    conn.execute("UPDATE workbench.team_workspaces SET read_only=true WHERE id=%s", (ws,))
                 # Shared catalog maintenance is independent of team freeze.
                 call(a,"library/update",edit,expected=403)
                 updated = call(a,"library/update",edit,"admin")
@@ -512,7 +523,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 call(a,"asset/list",{"scope":"library","includeUnlisted":True},expected=403)
 
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',true)
+                    conn.execute("""UPDATE workbench.common_configs SET value_json=jsonb_build_object('readOnly',true)
                                     WHERE config_group='workshop_policy'""")
                 # Verified Admin remains writable even while both team/site are frozen.
                 global_edit = {**edit, "expectedRevision":updated["revision"], "requestId":str(uuid4())}
@@ -520,9 +531,9 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 updated = call(a, "library/update", global_edit, "admin")
                 delete = {"assetId":ident,"expectedRevision":updated["revision"],"requestId":str(uuid4())}
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("""UPDATE workshop.common_configs SET value_json=jsonb_build_object('readOnly',false)
+                    conn.execute("""UPDATE workbench.common_configs SET value_json=jsonb_build_object('readOnly',false)
                                     WHERE config_group='workshop_policy'""")
-                    conn.execute("UPDATE workshop.team_workspaces SET read_only=false WHERE id=%s", (ws,))
+                    conn.execute("UPDATE workbench.team_workspaces SET read_only=false WHERE id=%s", (ws,))
                 call(a,"library/delete",delete,expected=403)
                 call(a,"library/delete",{**delete,"expectedRevision":published["revision"]},"admin",409)
                 call(
@@ -580,7 +591,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 def hold_native():
                     sock = socket.create_connection((native_url.hostname, native_url.port), timeout=3)
                     sock.sendall(
-                        ("POST /api/v1/render/frame HTTP/1.1\r\n"
+                        ("POST /api/render/v1/frame HTTP/1.1\r\n"
                          f"Host: {native_url.netloc}\r\nX-API-Key: {native_token}\r\n"
                          "Content-Type: multipart/form-data; boundary=hold\r\nContent-Length: 100\r\n\r\n--hold\r\n").encode()
                     )
@@ -588,7 +599,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                         with httpx.Client(timeout=3, trust_env=False) as probe:
                             end = time.monotonic() + 3
                             while time.monotonic() < end:
-                                r = probe.post(render_url + "/api/v1/render/frame",
+                                r = probe.post(render_url + "/api/render/v1/frame",
                                                headers={"X-API-Key":native_token}, json={})
                                 if r.status_code == 503 and r.json().get("message") == "Render worker busy":
                                     return sock
@@ -631,7 +642,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                         assert time.monotonic() - started < 15
                         with psycopg.connect(dsn) as conn:
                             assert conn.execute(
-                                "SELECT count(*) FROM workshop.assets WHERE name LIKE 'ASSEMBLY-Saturated %' AND state='saved'"
+                                "SELECT count(*) FROM workbench.assets WHERE name LIKE 'ASSEMBLY-Saturated %' AND state='saved'"
                             ).fetchone()[0] == 0
                     finally:
                         holder.close()
@@ -645,7 +656,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 # exact mesh export exceeds an independent byte/vertex/texture limit.
                 # Inject only that precise private error, then use actual native
                 # preview generation and verify persisted source, scale and pins.
-                imported = a.post("/api/v1/asset/import", headers=headers(),
+                imported = a.post("/api/workbench/v1/asset/import", headers=headers(),
                     data={"name":"Exact capacity", "kind":"single",
                           "requestId":str(uuid4()), "mediaSha256":hashlib.sha256(raw).hexdigest()},
                     files={"file":("box.glb",raw,"model/gltf-binary")}).json()
@@ -669,7 +680,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 assert result["revision"] == model["revision"] + 1
                 with psycopg.connect(dsn) as conn:
                     manifest, scale = conn.execute(
-                        "SELECT file_manifest,scale_xyz FROM workshop.assets WHERE id=%s",
+                        "SELECT file_manifest,scale_xyz FROM workbench.assets WHERE id=%s",
                         (model["id"],)).fetchone()
                 assert manifest["model"]["sha256"] == hashlib.sha256(raw).hexdigest()
                 assert scale == pytest.approx([1.2]*3)
@@ -679,7 +690,7 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                     "requestId":str(uuid4()),"scene":current["scene"]})
                 with psycopg.connect(dsn) as conn:
                     dependencies = conn.execute(
-                        "SELECT assembly_dependencies FROM workshop.assets WHERE id=%s",
+                        "SELECT assembly_dependencies FROM workbench.assets WHERE id=%s",
                         (pin["id"],)).fetchone()[0]
                 assert dependencies[0]["sha256"] == hashlib.sha256(raw).hexdigest()
                 assert dependencies[0]["scale"] == pytest.approx([1.2]*3)

@@ -44,7 +44,7 @@ def request_parts(source="image", filename="blob", media_type="application/json"
 
 
 def parse(parts):
-    request = httpx.Request("POST", "https://example.invalid/api/v1/job/create", files=parts)
+    request = httpx.Request("POST", "https://example.invalid/api/workbench/v1/job/create", files=parts)
     body = request.read()
     parser = MultipartInput(request.headers["Content-Type"])
     try:

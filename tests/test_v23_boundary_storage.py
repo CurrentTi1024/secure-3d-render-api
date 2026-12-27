@@ -39,25 +39,25 @@ def test_boundary_envelope_and_auth_before_body():
     router = APIRouter()
     identity = Identity()
 
-    @router.post("/api/v1/test/echo")
+    @router.post("/api/workbench/v1/test/echo")
     async def echo(request: Request):
         return {"code": 0, "message": "Success", "data": await request.json()}
 
-    @router.post("/api/v1/test/conflict")
+    @router.post("/api/workbench/v1/test/conflict")
     async def conflict():
         raise HTTPException(409, "Conflicting revision.")
 
-    @router.post("/api/v1/job/create")
+    @router.post("/api/workbench/v1/job/create")
     async def upload(request: Request):
         return {"code": 0, "message": "Success", "data": len(await request.body())}
 
     app = create_v23_app(DB(), origin="http://127.0.0.1", identity=identity, routers=[router])
     headers = {"Authorization": "Bearer valid-test-token"}
     with TestClient(app) as client:
-        assert client.get("/api/v1/test/echo").status_code == 405
-        assert client.post("/api/v1/test/echo", json={}).status_code == 401
+        assert client.get("/api/workbench/v1/test/echo").status_code == 405
+        assert client.post("/api/workbench/v1/test/echo", json={}).status_code == 401
         assert identity.calls == 0
-        result = client.post("/api/v1/test/echo", json={"x": 1}, headers=headers)
+        result = client.post("/api/workbench/v1/test/echo", json={"x": 1}, headers=headers)
         assert result.json() == {"code": 0, "message": "Success", "data": {"x": 1}}
         assert result.headers["cache-control"] == "private, no-store"
         assert result.headers["x-content-type-options"] == "nosniff"
@@ -73,7 +73,7 @@ def test_boundary_envelope_and_auth_before_body():
         )
         for data in bad_json:
             result = client.post(
-                "/api/v1/test/echo",
+                "/api/workbench/v1/test/echo",
                 content=data,
                 headers={
                     **headers,
@@ -84,17 +84,17 @@ def test_boundary_envelope_and_auth_before_body():
             assert result.status_code == expected
             assert result.json()["code"] == (400 if expected == 400 else 422)
         unicode_result = client.post(
-            "/api/v1/test/echo",
+            "/api/workbench/v1/test/echo",
             content=r'{"x":"\ud83d\ude00"}',
             headers={**headers, "Content-Type": "application/json"},
         )
         assert unicode_result.json()["data"]["x"] == "\U0001f600"
-        result = client.post("/api/v1/test/conflict", json={}, headers=headers)
+        result = client.post("/api/workbench/v1/test/conflict", json={}, headers=headers)
         assert result.status_code == 200
         assert result.json() == {"code": 409, "message": "Conflicting revision.", "data": None}
         assert (
             client.post(
-                "/api/v1/test/echo",
+                "/api/workbench/v1/test/echo",
                 json={},
                 headers={
                     **headers,
@@ -105,7 +105,7 @@ def test_boundary_envelope_and_auth_before_body():
         )
         assert (
             client.post(
-                "/api/v1/test/echo",
+                "/api/workbench/v1/test/echo",
                 json={},
                 headers={
                     **headers,
@@ -116,7 +116,7 @@ def test_boundary_envelope_and_auth_before_body():
         )
         assert (
             client.post(
-                "/api/v1/job/create",
+                "/api/workbench/v1/job/create",
                 content=b"x",
                 headers={
                     **headers,
@@ -356,6 +356,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
     from workshop_api.platform.editor import create_editor_router
     from workshop_api.platform.identity import OfficialIdentityAdapter
     from workshop_api.platform.metadata import create_metadata_router
+    from workshop_api.platform.roles import create_role_router
     from workshop_api.platform.surface_cut import create_surface_cut_router
     from workshop_api.v24_callback import create_callback_router
 
@@ -370,13 +371,13 @@ def test_composed_canonical_route_inventory_matches_current_contract():
         for p in (
             paths("Image2CAD_API_v2.4.openapi.json") | paths("Text2CAD_API_v2.4.openapi.json")
         )
-        if p.startswith("/api/v1/job/")
+        if p.startswith("/api/workbench/v1/job/") or p=="/api/workbench/v1/internal/job-callback"
     }
-    expected |= paths("Workshop_Platform_API_v2.4.openapi.json") - {"/api/v1/system/ready"}
+    expected |= paths("Workshop_Platform_API_v2.4.openapi.json") - {"/api/workbench/v1/system/ready"}
     expected |= {
         p
         for p in paths("Render_Service_API_v2.4.openapi.json")
-        if p.startswith("/api/v1/editor/")
+        if p.startswith("/api/workbench/v1/editor/")
     }
     expected |= paths("Surface_Cut_API.openapi.json")
     db = DB()
@@ -392,12 +393,13 @@ def test_composed_canonical_route_inventory_matches_current_contract():
             create_metadata_router(db, identity, storage),
             create_editor_router(db, identity, storage, SimpleNamespace()),
             create_surface_cut_router(db, identity, storage, SimpleNamespace()),
+            create_role_router(db, identity),
             create_callback_router(generation),
         ],
     )
     # Schema inventory includes callback; ingress/middleware must keep it private.
     routes = app.openapi()["paths"]
-    assert len(routes) == len(expected) == 33
+    assert len(routes) == len(expected) == 36
     assert set(routes) == expected
     assert all(set(methods) == {"post"} for methods in routes.values())
 
@@ -542,11 +544,11 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
 
     router = APIRouter()
 
-    @router.post("/api/v1/test/fail")
+    @router.post("/api/workbench/v1/test/fail")
     async def fail():
         raise RuntimeError("private diagnostic token=secret")
 
-    @router.post("/api/v1/test/business")
+    @router.post("/api/workbench/v1/test/business")
     async def business():
         raise HTTPException(422, "Invalid model.")
 
@@ -558,7 +560,7 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
         TestClient(application) as client,
     ):
         headers = {"Authorization": "Bearer secret"}
-        failed = client.post("/api/v1/test/fail", json={}, headers=headers)
+        failed = client.post("/api/workbench/v1/test/fail", json={}, headers=headers)
         assert failed.status_code == 500
         assert failed.json() == {
             "code": 500,
@@ -566,12 +568,12 @@ def test_unexpected_failure_envelope_and_sanitized_observability(caplog):
             "data": None,
         }
         assert re.fullmatch(r"[0-9a-f]{32}", failed.headers["X-Request-Id"])
-        rejected = client.post("/api/v1/test/business", json={}, headers=headers)
+        rejected = client.post("/api/workbench/v1/test/business", json={}, headers=headers)
         assert rejected.status_code == 200 and rejected.json()["code"] == 422
-        unknown = client.post("/api/v1/secret-unknown", json={}, headers=headers)
+        unknown = client.post("/api/workbench/v1/secret-unknown", json={}, headers=headers)
         assert unknown.status_code == 404
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
-    assert "route=/api/v1/test/business http_status=200 business_code=422" in logged
+    assert "route=/api/workbench/v1/test/business http_status=200 business_code=422" in logged
     assert "route=unmatched" in logged and "duration_ms=" in logged
     assert (
         "private diagnostic" not in logged

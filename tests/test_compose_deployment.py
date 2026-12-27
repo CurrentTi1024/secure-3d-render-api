@@ -20,20 +20,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_postgres_compose_only_exact_storage():
     _, opts = connection_options(
-        "postgresql://workshop:test@postgres:5432/workshop_local",
+        "postgresql://workshop:test@postgres:5432/robotic-3d-workbench",
         API_PROFILE,
         allow_compose_local=True,
     )
     assert opts["ssl"] is False
     for dsn in (
-        "postgresql://workshop:test@192.168.1.10/workshop_local",
+        "postgresql://workshop:test@192.168.1.10/robotic-3d-workbench",
         "postgresql://workshop:test@postgres/company",
-        "postgresql://workshop:test@postgres:6543/workshop_local",
+        "postgresql://workshop:test@postgres:6543/robotic-3d-workbench",
     ):
         with pytest.raises(ValueError):
             connection_options(dsn, API_PROFILE, allow_compose_local=True)
     _, opts = connection_options(
-        "postgresql://user:secret@corp.example.invalid/workshop", API_PROFILE
+        "postgresql://user:secret@corp.example.invalid/robotic-3d-workbench", API_PROFILE
     )
     assert opts["ssl"].check_hostname and opts["ssl"].verify_mode != 0
 
@@ -117,7 +117,7 @@ def test_fixture_mode_requires_local_storage_and_synthetic_identity(monkeypatch)
 
 def test_lan_http_only_explicit_fixture_private_ipv4():
     kwargs = dict(db=object(), identity=object(), routers=[])
-    assert create_v23_app(origin="https://workshop.example.invalid", **kwargs)
+    assert create_v23_app(origin="https://workbench.example.invalid", **kwargs)
     assert create_v23_app(
         origin="http://192.168.1.10:8080", allow_fixture_lan_http=True, **kwargs
     )
@@ -149,7 +149,7 @@ def test_fixture_identity_never_auto_admin_or_guessed_token(monkeypatch):
     verify = factory()
     assert asyncio.run(verify("wrong")) is None
     claims = asyncio.run(verify("abcd" * 12))
-    assert claims.nt == "local-fixture-member" and not claims.is_admin
+    assert claims.nt == "local-fixture-member" and claims.user_id == "fixture:local-fixture-member"
 
 
 def test_init_local_compose_refuses_overwrite_and_public_network(tmp_path):

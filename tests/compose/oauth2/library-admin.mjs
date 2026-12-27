@@ -18,32 +18,32 @@ const feDir=process.env.WORKSHOP_E2E_FRONTEND;assert(feDir,"WORKSHOP_E2E_FRONTEN
 const req=createRequire(path.resolve(feDir,"package.json"));const {chromium}=req("playwright-core");
 const routes=readFileSync(path.join(feDir,"src/shared/public-api-routes.ts"),"utf8");
 const proxy=readFileSync(path.join(here,"compose.oauth2.yaml"),"utf8");
-for(const route of ["library/update","library/delete"]){assert(routes.includes('"'+route+'"'));assert(proxy.includes("http://api:8000/api/v1/"+route));}
+for(const route of ["library/update","library/delete"]){assert(routes.includes('"'+route+'"'));assert(proxy.includes("http://api:8000/api/workbench/v1/library/"));}
 const uuid=(id)=>{assert(/^[0-9a-f-]{36}$/i.test(id));return id};
 function docker(args){return execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim()}
-function sql(query){return docker(["exec",dbContainer,"psql","-U","workshop","-d","workshop_local","-Atq","-v","ON_ERROR_STOP=1","-c",query])}
+function sql(query){return docker(["exec",dbContainer,"psql","-U","workshop","-d","robotic-3d-workbench","-Atq","-v","ON_ERROR_STOP=1","-c",query])}
 function flags(){return JSON.parse(sql(`SELECT json_build_object(
- 'team',(SELECT read_only FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team'),
- 'global',(SELECT value_json->'readOnly' FROM workshop.common_configs WHERE config_group='workshop_policy' AND config_key='read_only')
+ 'team',(SELECT read_only FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team'),
+ 'global',(SELECT value_json->'readOnly' FROM workbench.common_configs WHERE config_group='workshop_policy' AND config_key='read_only')
 )::text`))}
 function setFlags(team,global){
   assert(typeof team==="boolean"&&typeof global==="boolean");
   sql(`BEGIN;
-UPDATE workshop.team_workspaces SET read_only=${team} WHERE official_team_id='local-fixture-team';
-UPDATE workshop.common_configs SET value_json='{"readOnly":${global}}'::jsonb WHERE config_group='workshop_policy' AND config_key='read_only';
+UPDATE workbench.team_workspaces SET read_only=${team} WHERE official_team_id='local-fixture-team';
+UPDATE workbench.common_configs SET value_json='{"readOnly":${global}}'::jsonb WHERE config_group='workshop_policy' AND config_key='read_only';
 COMMIT;`);
   assert.deepEqual(flags(),{team,global});
 }
 assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
 assert.equal(docker(["exec",apiContainer,"python","-c","import os; print(os.getenv('WORKSHOP_OAUTH2_FIXTURE'),os.getenv('WORKSHOP_FIXTURE_MODE'),os.getenv('WORKSHOP_COMPOSE_LOCAL_STORAGE'),os.getenv('WORKSHOP_ENV'))"]),"1 1 1 development");
-assert.equal(sql("SELECT current_database()"),"workshop_local");
-assert.equal(sql("SELECT count(*) FROM workshop.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
+assert.equal(sql("SELECT current_database()"),"robotic-3d-workbench");
+assert.equal(sql("SELECT count(*) FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
 assert.deepEqual(flags(),{team:false,global:false},"Requires writable synthetic baseline");
 let changed=false;
 function thaw(){if(changed){setFlags(false,false);changed=false;console.log("PASS disposable team/global flags restored")}}
 for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>{try{thaw()}finally{process.exit(signal==="SIGINT"?130:143)}});
-function stockSnapshot(id){return JSON.parse(sql(`SELECT json_build_object('revision',revision,'visible',visible,'deleted',deleted_at IS NOT NULL,'manifest',file_manifest,'modelKey',model_key,'vendorId',vendor_id,'categoryId',category_id,'referenceUrl',reference_url)::text FROM workshop.robot_library_assets WHERE id='${uuid(id)}'`))}
-function assemblyPins(id){return JSON.parse(sql(`SELECT assembly_dependencies::text FROM workshop.assets WHERE id='${uuid(id)}'`))}
+function stockSnapshot(id){return JSON.parse(sql(`SELECT json_build_object('revision',revision,'visible',visible,'deleted',deleted_at IS NOT NULL,'manifest',file_manifest,'modelKey',model_key,'vendorId',vendor_id,'categoryId',category_id,'referenceUrl',reference_url)::text FROM workbench.robot_library_assets WHERE id='${uuid(id)}'`))}
+function assemblyPins(id){return JSON.parse(sql(`SELECT assembly_dependencies::text FROM workbench.assets WHERE id='${uuid(id)}'`))}
 const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-proxy-server"]});
 async function login(email){
   const ctx=await browser.newContext({viewport:{width:1440,height:900}});
@@ -57,7 +57,7 @@ async function login(email){
   await p.waitForURL(u=>u.origin===origin&&u.pathname==="/",{timeout:30000});
   assert((await ctx.cookies()).some(c=>c.name==="_oauth2_proxy"&&c.httpOnly));return {ctx,p};
 }
-async function response(ctx,route,data={},workspaceId){return ctx.request.post(origin+"/api/v1/"+route,{data,timeout:60000,headers:workspaceId?{"X-Workspace-Id":workspaceId}:undefined})}
+async function response(ctx,route,data={},workspaceId){return ctx.request.post(origin+"/api/workbench/v1/"+route,{data,timeout:60000,headers:workspaceId?{"X-Workspace-Id":workspaceId}:undefined})}
 async function call(ctx,route,data={},workspaceId){const r=await response(ctx,route,data,workspaceId);assert.equal(r.status(),200,route);const j=await r.json();assert.equal(j.code,0,route+" "+JSON.stringify(j).slice(0,450));return j.data}
 async function deny(ctx,route,data,code,workspaceId){const r=await response(ctx,route,data,workspaceId);assert.equal(r.status(),200,route);assert.equal((await r.json()).code,code,route+" denied");}
 async function list(ctx,keyword,categoryId,vendorIds=[],includeUnlisted=false){return call(ctx,"asset/list",{scope:"library",keyword,page:1,pageSize:9,...(categoryId?{categoryId}:{}),vendorIds,includeUnlisted});}
@@ -74,7 +74,7 @@ async function searchCatalog(p,name,workspaceId){
   await p.goto(origin+"/library?lang=zh-TW"+(workspaceId?"&teamId="+workspaceId:""),{waitUntil:"domcontentloaded"});
   const search=p.locator(".stage-catalog-search");
   await search.locator("input[type=search]").fill(name);
-  const done=p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().method()==="POST"&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
+  const done=p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().method()==="POST"&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
   await search.locator("button[type=submit]").click();assert.equal((await done).status(),200);
 }
 const facetPattern=(label)=>new RegExp("^"+label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(?:\\s|$)");
@@ -120,7 +120,7 @@ async function editorItem(p,category,vendor,name){
 }
 async function searchPick(p,picker,group,existing,query=existing.displayName){
   const box=picker.getByRole("combobox");
-  const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===existing.displayName,{timeout:30000});
+  const response=p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===existing.displayName,{timeout:30000});
   await box.fill(query);assert.equal((await response).status(),200);
   await picker.getByRole("option",{name:existing.displayName,exact:true}).waitFor({timeout:30000});
   assert.equal(await picker.locator(".library-taxonomy-add").count(),0,"Do not offer duplicate creation");
@@ -128,10 +128,10 @@ async function searchPick(p,picker,group,existing,query=existing.displayName){
 }
 async function createPick(p,picker,group,name,query=name){
   const box=picker.getByRole("combobox");
-  const search=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
+  const search=p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/config/query")&&r.request().postDataJSON()?.group===group&&r.request().postDataJSON()?.keyword===name,{timeout:30000});
   await box.fill(query);assert.equal((await search).status(),200);
   const add=picker.locator(".library-taxonomy-add");await add.waitFor({timeout:30000});
-  const creating=p.waitForResponse(r=>r.url().endsWith("/api/v1/config/upsert")&&r.request().postDataJSON()?.displayName===name,{timeout:30000});
+  const creating=p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/config/upsert")&&r.request().postDataJSON()?.displayName===name,{timeout:30000});
   await add.click();const resp=await creating;assert.equal(resp.status(),200);const result=await resp.json();assert.equal(result.code,0,JSON.stringify(result));
   await add.waitFor({state:"hidden",timeout:30000});assert.equal(await box.inputValue(),name);
   assert.equal(await box.getAttribute("aria-expanded"),"false");return {id:result.data.id,displayName:name};
@@ -174,7 +174,7 @@ try {
   await admin.p.waitForFunction(()=>document.querySelector(".library-admin-form button[type=submit]")?.disabled===false,{},{timeout:30000});
   assert.equal(await dropZone.getAttribute("data-drag-over"),null);assert.equal(await form.locator(".model-import-error").count(),0);
   await admin.p.screenshot({path:path.join(evidenceDir,"20-library-upload-taxonomy.png")});
-  const uploading=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/upload")&&r.request().method()==="POST",{timeout:180000});
+  const uploading=admin.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/library/upload")&&r.request().method()==="POST",{timeout:180000});
   await form.locator('button[type=submit]').click();const upload=await uploading;
   assert.equal(upload.status(),200);const up=await upload.json();assert.equal(up.code,0,JSON.stringify(up).slice(0,500));const id=up.data.id;
   console.log("PASS signed drag/drop accepts one file, rejects multiple, highlight clears; searches existing taxonomy and creates new vendor/category in place");
@@ -218,7 +218,7 @@ try {
   console.log("PASS signed edit searches existing taxonomy then creates and auto-selects different vendor/category; member cannot create");
   await dialog.getByTestId("library-edit-reference").fill(referenceNew);
   await admin.p.screenshot({path:path.join(evidenceDir,"13-library-edit.png")});
-  const editResult=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/update")&&r.request().method()==="POST",{timeout:30000});
+  const editResult=admin.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/library/update")&&r.request().method()==="POST",{timeout:30000});
   await dialog.getByTestId("library-edit-save").click();
   const editedResponse=await editResult;assert.equal(editedResponse.request().headers().authorization,undefined);
   const editedRequest=editedResponse.request().postDataJSON(),edited=await editedResponse.json();
@@ -243,11 +243,11 @@ try {
   assert.match(await revisedCard.innerText(),new RegExp(newCategory.displayName));
   assert.equal(await revisedCard.locator('a[href="'+referenceNew+'"]').count(),1);
   assert.equal(await revisedCard.getByTestId("library-edit").count(),0);assert.equal(await revisedCard.getByTestId("library-delete").count(),0);
-  const categoryDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id,{timeout:30000});
+  const categoryDone=member.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id,{timeout:30000});
   await chooseCategory(member.p,newCategory);
   await categoryDone;
   await openVendor(member.p);
-  const vendorDone=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(newVendor.id),{timeout:30000});
+  const vendorDone=member.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(newVendor.id),{timeout:30000});
   await vendorOption(member.p,newVendor).click();
   await vendorDone;
   await revisedCard.waitFor({timeout:30000});
@@ -264,7 +264,7 @@ try {
   const prefix="OAuthFacet-"+suffix;
   const seeds=cleanupSeeds;
   async function seed(name,vendor,category,visible,deleted=false){
-    const r=await admin.ctx.request.post(origin+"/api/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name,vendorId:vendor.id,categoryId:category.id,requestId:randomUUID(),mediaSha256:sha}});assert.equal(r.status(),200);const data=await r.json();assert.equal(data.code,0,JSON.stringify(data).slice(0,400));
+    const r=await admin.ctx.request.post(origin+"/api/workbench/v1/library/upload",{timeout:180000,multipart:{file:{name:"oauth-fixture-arm.urdf",mimeType:"application/xml",buffer:urdf},name,vendorId:vendor.id,categoryId:category.id,requestId:randomUUID(),mediaSha256:sha}});assert.equal(r.status(),200);const data=await r.json();assert.equal(data.code,0,JSON.stringify(data).slice(0,400));
     const item=await detail(admin.ctx,data.data.id,true);let rev=item.revision;
     if(item.visible!==visible){const result=await call(admin.ctx,"library/visibility",{assetId:item.id,expectedRevision:rev,requestId:randomUUID(),visible});rev=result.revision;}
     if(deleted){const res=await call(admin.ctx,"library/delete",{assetId:item.id,expectedRevision:rev,requestId:randomUUID()});rev=res.revision;}
@@ -303,11 +303,11 @@ try {
   await member.p.screenshot({path:path.join(evidenceDir,"25-library-filter-mobile.png")});
   await member.p.setViewportSize({width:1440,height:900});
   await member.p.screenshot({path:path.join(evidenceDir,"22-library-facet-counts.png")});
-  const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await chooseCategory(member.p,oldCategory);await categoryA;
+  const categoryA=member.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().postDataJSON()?.categoryId===oldCategory.id,{timeout:30000});await chooseCategory(member.p,oldCategory);await categoryA;
   await openVendor(member.p);
-  const vendorA=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(oldVendor.id),{timeout:30000});await vendorButton(oldVendor).click();await vendorA;
+  const vendorA=member.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().postDataJSON()?.vendorIds?.includes(oldVendor.id),{timeout:30000});await vendorButton(oldVendor).click();await vendorA;
   await openVendor(member.p);
-  const categoryB=member.p.waitForResponse(r=>r.url().endsWith("/api/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id&&!r.request().postDataJSON()?.vendorIds?.length,{timeout:30000});await chooseCategory(member.p,newCategory);await categoryB;
+  const categoryB=member.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/asset/list")&&r.request().postDataJSON()?.categoryId===newCategory.id&&!r.request().postDataJSON()?.vendorIds?.length,{timeout:30000});await chooseCategory(member.p,newCategory);await categoryB;
   await openVendor(member.p);
   assert.notEqual(await vendorButton(oldVendor).getAttribute("aria-pressed"),"true");assert.equal(await vendorButton(newVendor).count(),0);
   await member.p.screenshot({path:path.join(evidenceDir,"23-library-facet-reset.png")});
@@ -354,7 +354,7 @@ try {
   const deletion=admin.p.getByTestId("library-delete-dialog");await deletion.waitFor({timeout:30000});
   assert.match(await deletion.innerText(),new RegExp(newName));
   await admin.p.screenshot({path:path.join(evidenceDir,"17-library-delete-confirm.png")});
-  const deleting=admin.p.waitForResponse(r=>r.url().endsWith("/api/v1/library/delete")&&r.request().method()==="POST",{timeout:30000});
+  const deleting=admin.p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/library/delete")&&r.request().method()==="POST",{timeout:30000});
   await deletion.getByTestId("library-delete-confirm").click();
   const deleteResponse=await deleting;assert.equal(deleteResponse.request().headers().authorization,undefined);
   const deleteRequest=deleteResponse.request().postDataJSON(), deleted=await deleteResponse.json();assert.equal(deleted.code,0,JSON.stringify(deleted));assert.equal(deleted.data.deleted,true);assert.equal(deleted.data.revision,revised.revision+1);

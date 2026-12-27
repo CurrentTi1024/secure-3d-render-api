@@ -25,9 +25,7 @@ def factory():
 
     async def verify(candidate):
         if hmac.compare_digest(candidate, token):
-            return OfficialClaims(
-                "local-fixture-member", False, name="Local Fixture Member"
-            )
+            return OfficialClaims('local-fixture-member', "fixture:" + 'local-fixture-member', name='Local Fixture Member')
         return None
 
     return verify

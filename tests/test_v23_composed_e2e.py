@@ -89,7 +89,7 @@ def test_composed_import_calibrate_assembly_and_scope():
             w1, w2 = uuid4(), uuid4()
             with psycopg.connect(dsn) as conn:
                 conn.execute(
-                    "INSERT INTO workshop.team_workspaces"
+                    "INSERT INTO workbench.team_workspaces"
                     "(id,official_team_id,team_name,member_nt,roster_revision)"
                     "VALUES(%s,'TEAM1','one',ARRAY['one'],1),"
                     "(%s,'TEAM2','two',ARRAY['two'],1)",
@@ -114,9 +114,9 @@ def test_composed_import_calibrate_assembly_and_scope():
 
             async def verifier(token):
                 if token == "one-test-token":
-                    return OfficialClaims("one", False, ("TEAM1",), "TEAM1")
+                    return OfficialClaims('one', "fixture:" + 'one')
                 if token == "two-test-token":
-                    return OfficialClaims("two", False, ("TEAM2",), "TEAM2")
+                    return OfficialClaims('two', "fixture:" + 'two')
                 return None
 
             identity = OfficialIdentityAdapter(db, verifier)
@@ -138,7 +138,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                 two = {"Authorization": "Bearer two-test-token"}
 
                 def post(path, body, auth=one):
-                    result = client.post("/api/v1/" + path, json=body, headers=auth)
+                    result = client.post("/api/workbench/v1/" + path, json=body, headers=auth)
                     assert result.status_code == 200, (
                         path,
                         result.status_code,
@@ -157,7 +157,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                     "mediaSha256": hashlib.sha256(raw).hexdigest(),
                 }
                 result = client.post(
-                    "/api/v1/asset/import",
+                    "/api/workbench/v1/asset/import",
                     headers=one,
                     data=upload,
                     files={"file": ("box.glb", raw, "model/gltf-binary")},
@@ -171,7 +171,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                 assert summary["name"] == "SINGLE-Box"
                 for view in ("front", "back", "left", "right", "top", "bottom"):
                     png = client.post(
-                        "/api/v1/asset/preview",
+                        "/api/workbench/v1/asset/preview",
                         headers=one,
                         json={
                             "assetId": asset,
@@ -184,7 +184,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                         png.text[:200] if not png.content.startswith(b"\x89PNG") else ""
                     )
                 wrong = client.post(
-                    "/api/v1/asset/detail",
+                    "/api/workbench/v1/asset/detail",
                     headers=two,
                     json={"assetId": asset, "source": "workspace"},
                 )
@@ -206,7 +206,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                         started = monotonic()
                         try:
                             result = client.post(
-                                "/api/v1/editor/frame", headers=one,
+                                "/api/workbench/v1/editor/frame", headers=one,
                                 json={"frameSeq": seq, "scene": scene, "view": "front"},
                             )
                         finally:
@@ -270,7 +270,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                     with psycopg.connect(dsn) as conn:
                         saved_revision, key, digest = conn.execute(
                             "SELECT revision,model_key,file_manifest->'model'->>'sha256' "
-                            "FROM workshop.assets WHERE id=%s", (asset,),
+                            "FROM workbench.assets WHERE id=%s", (asset,),
                         ).fetchone()
                     assert saved_revision == revision
                     assert digest == hashlib.sha256(raw).hexdigest()
@@ -316,7 +316,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                     "pin" in item and item["pin"] for item in reopened["scene"]["instances"]
                 )
                 protected = client.post(
-                    "/api/v1/asset/preview",
+                    "/api/workbench/v1/asset/preview",
                     headers=one,
                     json={
                         "assetId": assembly["id"],
@@ -329,7 +329,7 @@ def test_composed_import_calibrate_assembly_and_scope():
                 tasks = post("job/list", {"page": 1, "pageSize": 9})
                 assert tasks["total"] == 0
                 unavailable = client.post(
-                    "/api/v1/job/text-create",
+                    "/api/workbench/v1/job/text-create",
                     headers=one,
                     json={
                         "requestId": str(uuid4()),

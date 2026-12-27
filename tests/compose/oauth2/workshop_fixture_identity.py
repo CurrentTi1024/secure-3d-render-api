@@ -32,9 +32,7 @@ def factory():
                                 issuer=ISSUER, options={"require": ["exp", "iat", "sub", "email"]})
             nt = IDENTITIES.get(claims["email"])
             if nt and claims.get("email_verified") is True:
-                return OfficialClaims(
-                    nt, nt == "local-fixture-admin", name=claims.get("name") or nt
-                )
+                return OfficialClaims(nt, "fixture:" + nt, name=claims.get('name') or nt)
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
         return None

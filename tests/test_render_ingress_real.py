@@ -42,7 +42,7 @@ def test_required_ingress_real_two_assets_and_negative_assertions():
         hdr = {"X-API-Key": token}
 
         def inspect(parts, status, code):
-            r = client.post(origin + "/api/v1/render/inspect", headers=hdr,
+            r = client.post(origin + "/api/render/v1/inspect", headers=hdr,
                             files=parts, data={"options": "{}"})
             assert r.status_code == status and r.json()["code"] == code
             if status == 503:
@@ -65,7 +65,7 @@ def test_required_ingress_real_two_assets_and_negative_assertions():
         # Reject only the bad second part even when the scene was rendered before.
         bad = verified_render_parts(files)
         bad["b"][3]["X-Render-Asset-Sha256"] = "0"*64
-        r = client.post(origin + "/api/v1/render/frame", headers=hdr, files=bad,
+        r = client.post(origin + "/api/render/v1/frame", headers=hdr, files=bad,
                         data={"options": json.dumps(opts)})
         assert r.status_code == 503 and r.json()["code"] == 503
         assert r.headers["Retry-After"] == "1" and r.json()["data"] is None

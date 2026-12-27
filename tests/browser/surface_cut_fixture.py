@@ -56,14 +56,15 @@ async def main(check_origin=None):
     admin, token = uuid4().hex, uuid4().hex
     admin_nt = "cut-browser-admin"
     with psycopg.connect(dsn) as conn:
+        conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin_nt,))
         conn.execute(
-            "INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
+            "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
             "VALUES(%s,%s,'Disposable cut browser team',ARRAY[%s],1)",
             (ws, team, member),
         )
         if check_origin:
             conn.execute(
-                "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24', "
+                "UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24', "
                 "admission_open=true WHERE scope='text'"
             )
     s3config = dict(
@@ -87,9 +88,9 @@ async def main(check_origin=None):
 
     async def verify(value):
         if value == admin:
-            return OfficialClaims(admin_nt, True, ())
+            return OfficialClaims(admin_nt, "fixture:" + admin_nt)
         if value == token:
-            return OfficialClaims(member, False, (team,), team)
+            return OfficialClaims(member, "fixture:" + member)
         return None
 
     identity = OfficialIdentityAdapter(db, verify)
@@ -149,17 +150,17 @@ async def main(check_origin=None):
             owner_headers, name="Cut browser generated box")
         headers = {"Authorization": "Bearer " + admin, "X-Workspace-Id": str(ws)}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
-            opened = await client.post("/api/v1/editor/open", headers=owner_headers,
+            opened = await client.post("/api/workbench/v1/editor/open", headers=owner_headers,
                                        json={"assetId":asset})
             assert opened.status_code == 200 and opened.json()["code"] == 0, opened.text
             scene = opened.json()["data"]["scene"]
             scene["instances"][0]["dimensionsMm"] = [240,150,96]
-            saved = await client.post("/api/v1/editor/save", headers=owner_headers,
+            saved = await client.post("/api/workbench/v1/editor/save", headers=owner_headers,
                 json={"kind":"single","id":asset,"expectedRevision":0,
                       "requestId":str(uuid4()),"scene":scene})
             assert saved.status_code == 200 and saved.json()["code"] == 0, saved.text
             revision = saved.json()["data"]["revision"]
-            response = await client.post("/api/v1/editor/surface-cut-capability",
+            response = await client.post("/api/workbench/v1/editor/surface-cut-capability",
                 headers=headers, json={"assetId": asset, "expectedRevision": revision})
             assert response.status_code == 200 and response.json()["code"] == 0, response.text
             data = response.json()["data"]
@@ -185,7 +186,7 @@ class SyntheticPromptHandler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        assert self.path == "/api/v1/generation/prompt-check"
+        assert self.path == "/api/text2cad/v1/generation/prompt-check"
         assert self.headers.get("Authorization") is None and self.headers.get("Cookie") is None
         assert self.headers.get("X-API-Key") == "synthetic-interview-provider-"+"x"*32
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

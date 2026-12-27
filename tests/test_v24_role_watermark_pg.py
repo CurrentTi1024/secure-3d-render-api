@@ -19,7 +19,6 @@ from workshop_api.platform.identity import (
     recheck_admin,
     recheck_workspace,
 )
-from workshop_api.roster_sync import audit_official_admin_observation
 
 
 def request(token, workspace=None):
@@ -34,158 +33,51 @@ def test_admin_observation_order_and_grant_fence(dsn):
 
     async def scenario():
         first = V23Database(dsn, allow_local_plaintext=True)
-        second = V23Database(dsn, allow_local_plaintext=True)
-        workspace, own_workspace = uuid4(), uuid4()
-        actor = "watermark-actor"
-        old_started = asyncio.Event()
-        release_old = asyncio.Event()
-        stale_false_started = asyncio.Event()
-        release_false = asyncio.Event()
+        actor, workspace = "watermark-actor", uuid4()
+        started, release = asyncio.Event(), asyncio.Event()
 
         async def verify(token):
-            if token == "old-true":
-                old_started.set()
-                await release_old.wait()
-            elif token == "old-false":
-                stale_false_started.set()
-                await release_false.wait()
-            return OfficialClaims(actor, token not in {"false", "old-false"}, ("own",), "own")
+            if token == "delayed":
+                started.set()
+                await release.wait()
+            return OfficialClaims(actor, "fixture:"+actor)
 
-        a = OfficialIdentityAdapter(first, verify)
-        b = OfficialIdentityAdapter(second, verify)
-
-        async def check_rows():
-            async with first.transaction() as session:
-                rows = (
-                    (
-                        await session.execute(
-                            text("""SELECT id,granted_by,granted_at,revoked_at,observed_at
-                        FROM workshop.workspace_role_grants WHERE nt=:nt ORDER BY observed_at"""),
-                            {"nt": actor},
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
-                return rows
-
+        adapter = OfficialIdentityAdapter(first,verify)
         try:
             async with first.transaction() as s:
-                for ident, team, member in (
-                    (workspace, "foreign", "other"),
-                    (own_workspace, "own", actor),
-                ):
-                    await s.execute(
-                        text("""INSERT INTO workshop.team_workspaces
-                        (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:id,:team,:team,ARRAY[CAST(:nt AS text)],1)"""),
-                        {"id": ident, "team": team, "nt": member},
-                    )
-            # Old grant result in flight, later actual deny with no historical grant.
-            task = asyncio.create_task(a.resolve(request("old-true")))
-            await asyncio.wait_for(old_started.wait(), 5)
-            denied = await b.resolve(request("false"))
-            assert not denied.is_admin and denied.workspace_id == own_workspace
-            release_old.set()
-            old = await task
-            assert not old.is_admin and old.admin_grant_id is None
-            assert [w["id"] for w in old.workspaces] == [str(own_workspace)]
-            records = await check_rows()
-            assert len(records) == 1
-            assert records[0]["granted_by"] == "official-identity-deny-observation"
-            assert records[0]["granted_at"] == records[0]["revoked_at"]
-            await b.resolve(request("false"))
-            assert len(await check_rows()) == 1
-
-            # New legitimate positive: grant ID bound to both platform and jobs.
-            p = await b.resolve(request("true", workspace))
-            assert p.is_admin and p.admin_grant_id and not p.can_submit_registration
-            scope = Scope(
-                workspace, actor, "foreign", True, True, True, False, p.admin_grant_id
-            )
-            service = GenerationV23Service(first, None)
+                await s.execute(text("INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) VALUES(:w,'foreign','foreign',ARRAY['other'],1)"),{"w":workspace})
+            pending = asyncio.create_task(adapter.resolve(request("delayed",workspace)))
+            await asyncio.wait_for(started.wait(),5)
             async with first.transaction() as s:
-                await recheck_admin(s, p)
-                await recheck_workspace(s, p, write=False)
-                await service.check_scope(s, scope, write=True)
-
-            # A delayed negative must not revoke newer genuine positive.
-            task = asyncio.create_task(a.resolve(request("old-false")))
-            await asyncio.wait_for(stale_false_started.wait(), 5)
-            renewed = await b.resolve(request("true", workspace))
-            assert renewed.admin_grant_id == p.admin_grant_id
-            release_false.set()
-            assert not (await task).is_admin
+                await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
+            release.set()
+            old=await pending
+            assert old.is_admin and old.admin_role_create_time
+            scope=Scope(workspace,actor,"foreign",True,True,True,False,old.admin_role_create_time)
+            service=GenerationV23Service(first,None)
             async with first.transaction() as s:
-                await recheck_admin(s, renewed)
-
-            # Revoke then regrant: old already issued identity is not a new grant.
-            await b.resolve(request("false"))
-            regranted = await b.resolve(request("true", workspace))
-            assert regranted.admin_grant_id != p.admin_grant_id
-            # Repeat the positive race around a revoke/regrant to prove the
-            # delayed response cannot borrow either the retired or new grant.
-            old_started.clear()
-            release_old.clear()
-            task = asyncio.create_task(a.resolve(request("old-true")))
-            await asyncio.wait_for(old_started.wait(), 5)
-            await b.resolve(request("false"))
-            newest = await b.resolve(request("true", workspace))
-            release_old.set()
-            assert not (await task).is_admin
-            assert newest.admin_grant_id != regranted.admin_grant_id
-            regranted = newest
-            # Parallel positives within the same uninterrupted, already-issued
-            # grant may finish in reverse order, without borrowing a new grant
-            # or moving the newest observation watermark backward.
-            old_started.clear()
-            release_old.clear()
-            task = asyncio.create_task(a.resolve(request("old-true")))
-            await asyncio.wait_for(old_started.wait(), 5)
-            newest = await b.resolve(request("true", workspace))
-            watermark_before = (await check_rows())[-1]["observed_at"]
-            release_old.set()
-            delayed = await task
-            assert delayed.is_admin and delayed.admin_grant_id == regranted.admin_grant_id
-            assert newest.admin_grant_id == regranted.admin_grant_id
-            assert (await check_rows())[-1]["observed_at"] == watermark_before
-            for check in (
-                lambda c: recheck_admin(c, p),
-                lambda c: recheck_workspace(c, p),
-                lambda c: service.check_scope(c, scope),
-            ):
+                await recheck_admin(s,old)
+                await recheck_workspace(s,old)
+                await service.check_scope(s,scope,write=True)
+                await s.execute(text("DELETE FROM workbench.user_roles WHERE nt=:nt"),{"nt":actor})
+            async with first.transaction() as s:
+                await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
+            new=await adapter.resolve(request("true",workspace))
+            assert new.admin_role_create_time != old.admin_role_create_time
+            for check in (lambda s: recheck_admin(s,old),lambda s: recheck_workspace(s,old),lambda s: service.check_scope(s,scope)):
                 async with first.transaction() as s:
                     with pytest.raises(HTTPException) as exc:
                         await check(s)
                     assert exc.value.status_code == 403
             async with first.transaction() as s:
-                await recheck_admin(s, regranted)
-                await recheck_workspace(s, regranted)
-                # DB-time equality cannot be used to elevate a caller.
-                watermark = await s.scalar(
-                    text("""SELECT observed_at FROM workshop.workspace_role_grants
-                    WHERE id=:id"""),
-                    {"id": regranted.admin_grant_id},
-                )
-            async with second.transaction() as s:
-                effective, ident = await audit_official_admin_observation(
-                    s, actor, True, observed_at=watermark
-                )
-                assert not effective and ident is None
-            assert (
-                len(await check_rows()) == 4
-            )  # tombstone + two revoked grants + current grant
+                await recheck_admin(s,new)
+                await recheck_workspace(s,new)
         finally:
-            release_old.set()
-            release_false.set()
+            release.set()
             await first.dispose()
-            await second.dispose()
-
     asyncio.run(scenario())
-    result = alembic(dsn, "downgrade", "0006_text_callback_scope", ok=False)
-    assert "official role observation watermark evidence exists" in (
-        result.stdout + result.stderr
-    )
+    result=alembic(dsn,"downgrade","0006_text_callback_scope",ok=False)
+    assert "Role/schema cutover is irreversible" in (result.stdout+result.stderr)
 
 
 def test_watermark_backfill_and_pristine_downgrade(dsn):
@@ -194,7 +86,7 @@ def test_watermark_backfill_and_pristine_downgrade(dsn):
         conn.execute("""INSERT INTO workshop.workspace_role_grants
             (nt,role,granted_by,granted_at,revoked_by,revoked_at)
             VALUES ('old','admin','test','2020-01-01T00:00:00Z','test','2020-01-02T00:00:00Z')""")
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0007_v24_role_watermark")
     with psycopg.connect(dsn) as conn:
         assert conn.execute(
             "SELECT observed_at=revoked_at FROM workshop.workspace_role_grants"
@@ -222,8 +114,8 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
 
         async def verify(token):
             if token == "guard-admin":
-                return OfficialClaims("guard-admin", True, (), None)
-            return OfficialClaims(actor, False, ("B",), "B", name="Guard member")
+                return OfficialClaims('guard-admin', "fixture:" + 'guard-admin')
+            return OfficialClaims(actor, "fixture:" + actor, name='Guard member')
 
         def expected(ident, token="guard-member"):
             return Request({"type": "http", "headers": [
@@ -235,9 +127,10 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
         b = OfficialIdentityAdapter(second, verify)
         try:
             async with first.transaction() as session:
+                await session.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('guard-admin',1,'fixture')"))
                 for ident, team in ((a_id, "A"), (b_id, "B")):
                     await session.execute(
-                        text("""INSERT INTO workshop.team_workspaces
+                        text("""INSERT INTO workbench.team_workspaces
                         (id,official_team_id,team_name,member_nt,roster_revision)
                         VALUES(:id,:team,:team,CAST(:members AS text[]),1)"""),
                         {"id": ident, "team": team, "members": [actor] if team == "A" else []},
@@ -248,11 +141,11 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
             assert principal.actor_name == "Guard member"
             # An additional later-sorted membership preserves the current deterministic default.
             async with second.transaction() as session:
-                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
+                await session.execute(text("UPDATE workbench.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
             assert (await a.resolve(request("guard-member"))).workspace_id == a_id
             assert (await a.resolve_fresh(original)).workspace_id == a_id
             async with first.transaction() as session:
-                await session.execute(text("UPDATE workshop.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
+                await session.execute(text("UPDATE workbench.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
             assert (await b.resolve(expected(b_id))).workspace_id == b_id
             with pytest.raises(HTTPException) as denied:
                 await b.resolve(expected(a_id))
@@ -293,10 +186,10 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
         second = V23Database(dsn, allow_local_plaintext=True)
         workspace, actor = uuid4(), "concurrent-read-admin"
         requests = [
-            ("/api/v1/asset/list", {"scope": "single"}),
-            ("/api/v1/asset/list", {"scope": "assembly"}),
-            ("/api/v1/asset/list", {"scope": "library", "includeUnlisted": True}),
-            ("/api/v1/config/query", {"group": "vendor", "includeInactive": True}),
+            ("/api/workbench/v1/asset/list", {"scope": "single"}),
+            ("/api/workbench/v1/asset/list", {"scope": "assembly"}),
+            ("/api/workbench/v1/asset/list", {"scope": "library", "includeUnlisted": True}),
+            ("/api/workbench/v1/config/query", {"group": "vendor", "includeInactive": True}),
         ]
         rounds = 3 if role_change == "refresh" else 1
         arrived = [asyncio.Event() for _ in range(rounds)]
@@ -305,19 +198,20 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
         tasks = []
 
         async def verify(token):
-            return OfficialClaims(actor, token != "deny", (), None)
+            return OfficialClaims(actor, "fixture:" + actor)
 
         try:
             async with first.transaction() as s:
+                await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
                 await s.execute(
-                    text("""INSERT INTO workshop.team_workspaces
+                    text("""INSERT INTO workbench.team_workspaces
                         (id,official_team_id,team_name,member_nt,roster_revision)
                         VALUES(:w,'foreign','foreign',ARRAY['other'],1)"""),
                     {"w": workspace},
                 )
             writer = OfficialIdentityAdapter(second, verify)
             principal = await writer.resolve(request("admin", workspace))
-            assert principal.is_admin and principal.admin_grant_id
+            assert principal.is_admin and principal.admin_role_create_time
             assert principal.explicit_workspace and not principal.owns_active_team
 
             class VerifiedIdentity:
@@ -335,9 +229,9 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
 
                 async def scalar(self, stmt, values=None, **kwargs):
                     query = str(stmt)
-                    if "FROM workshop.workspace_role_grants" in query and "FOR SHARE" in query:
-                        assert values["grant"] == principal.admin_grant_id
-                        guard_attempts.append(values["grant"])
+                    if "FROM workbench.user_roles" in query and "FOR SHARE" in query:
+                        assert values["created"] == principal.admin_role_create_time
+                        guard_attempts.append(values["created"])
                         round_index = (len(guard_attempts) - 1) // len(requests)
                         if round_index < rounds:
                             # Establish the same database snapshot that the guard
@@ -383,14 +277,20 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
                                  and t.exception() is None]
                         raise AssertionError((len(snapshots), len(guard_attempts), early)) from None
                     if role_change == "refresh":
+                        async with second.transaction() as s:
+                            await s.execute(text("UPDATE workbench.user_roles SET update_time=clock_timestamp() WHERE nt=:nt"),{"nt":actor})
                         renewed = await writer.resolve(request("admin", workspace))
-                        assert renewed.admin_grant_id == principal.admin_grant_id
+                        assert renewed.admin_role_create_time == principal.admin_role_create_time
                     else:
+                        async with second.transaction() as s:
+                            await s.execute(text("DELETE FROM workbench.user_roles WHERE nt=:nt"),{"nt":actor})
                         denied = await writer.resolve(request("deny"))
                         assert not denied.is_admin
                         if role_change == "regrant":
+                            async with second.transaction() as s:
+                                await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
                             renewed = await writer.resolve(request("admin", workspace))
-                            assert renewed.admin_grant_id != principal.admin_grant_id
+                            assert renewed.admin_role_create_time != principal.admin_role_create_time
                     release[round_index].set()
                 results = await asyncio.wait_for(asyncio.gather(*tasks), 15)
 
@@ -398,7 +298,7 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
             # must preserve the original verified grant.
             assert len(snapshots) == rounds * len(requests)
             assert failures == ["40001"] * (rounds * len(requests))
-            assert guard_attempts == [principal.admin_grant_id] * ((rounds + 1) * len(requests))
+            assert guard_attempts == [principal.admin_role_create_time] * ((rounds + 1) * len(requests))
             for result in results:
                 assert result.status_code == 200, result.text
                 if role_change == "refresh":

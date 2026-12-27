@@ -18,8 +18,8 @@ try {
       const input=`Slow${seconds} synthetic missing dimensions`;
       await name.fill(`PromptContract-${seconds}-${Date.now()}`); await prompt.fill(input);
       let requests=0;
-      p.on("request",r=>{ if(r.url().endsWith("/api/v1/job/text-create")) requests++; });
-      const response=p.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create"),{timeout:390_000});
+      p.on("request",r=>{ if(r.url().endsWith("/api/workbench/v1/job/text-create")) requests++; });
+      const response=p.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/job/text-create"),{timeout:390_000});
       const start=Date.now(); await submit.click();
       const checking=p.locator("[data-phase=checking]"); await checking.waitFor();
       assert(await p.locator("[data-testid=prompt-check-no-refresh]").isVisible());

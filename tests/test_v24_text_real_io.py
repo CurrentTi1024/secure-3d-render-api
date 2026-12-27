@@ -104,7 +104,7 @@ def test_text_callback_real_io():
     def callback(event, source):
         with httpx.Client(trust_env=False, timeout=10) as client:
             response = client.post(
-                state["origin"] + "/api/v1/job/callback", json=event,
+                state["origin"] + "/api/workbench/v1/internal/job-callback", json=event,
                 headers={"X-API-Key": "test-internal", "X-Provider-Source": "text" if source == "text" else "image_video"}
             )
         assert response.status_code == 200, response.text
@@ -125,7 +125,7 @@ def test_text_callback_real_io():
         def do_POST(self):
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if self.path == "/api/v1/generation/prompt-check":
+                if self.path == "/api/text2cad/v1/generation/prompt-check":
                     assert set(body) <= {"requestId", "messages", "locale"}
                     assert {"requestId", "messages"} <= set(body)
                     assert not any(
@@ -165,9 +165,9 @@ def test_text_callback_real_io():
                     return
                 source = body["sourceType"]
                 assert self.path == (
-                    "/api/v1/generation/execute"
+                    "/api/text2cad/v1/generation/execute"
                     if source == "text"
-                    else "/api/v1/reconstruction/execute"
+                    else "/api/image2cad/v1/reconstruction/execute"
                 )
                 assert not any(
                     self.headers.get(h) is not None
@@ -226,32 +226,34 @@ def test_text_callback_real_io():
         async with db.transaction() as conn:
             migrated = await row(
                 conn,
-                "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='text'",
+                "SELECT provider_protocol FROM workbench.job_runtime_config WHERE scope='text'",
             )
             assert migrated["provider_protocol"] == "receipt_v23"
         sc = await seed(db, team, "text-qa")
         async with db.transaction() as conn:
+            await conn.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('text-qa-admin',1,'fixture')"))
+        async with db.transaction() as conn:
             await conn.execute(
                 text(
-                    "UPDATE workshop.job_runtime_config SET rate_paused_until=NULL, admission_open=true, worker_max_active=CASE WHEN scope='text' THEN 0 ELSE 1 END"
+                    "UPDATE workbench.job_runtime_config SET rate_paused_until=NULL, admission_open=true, worker_max_active=CASE WHEN scope='text' THEN 0 ELSE 1 END"
                 )
             )
             await conn.execute(
                 text(
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24' WHERE scope IN ('image_video','text')"
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24' WHERE scope IN ('image_video','text')"
                 )
             )
             await conn.execute(
                 text(
-                    "UPDATE workshop.job_runtime_config SET max_active=CASE scope WHEN 'global' THEN 3 WHEN 'text' THEN 2 ELSE 2 END, max_starts=CASE WHEN scope='global' THEN 3 ELSE 100 END"
+                    "UPDATE workbench.job_runtime_config SET max_active=CASE scope WHEN 'global' THEN 3 WHEN 'text' THEN 2 ELSE 2 END, max_starts=CASE WHEN scope='global' THEN 3 ELSE 100 END"
                 )
             )
 
         async def verify(token):
             if token == "text-admin":
-                return OfficialClaims(sc.actor, True, (sc.team_id,), sc.team_id)
+                return OfficialClaims("text-qa-admin", "fixture:text-qa-admin")
             return (
-                OfficialClaims(sc.actor, False, (sc.team_id,), sc.team_id)
+                OfficialClaims(sc.actor, "fixture:" + sc.actor)
                 if token == "text-browser"
                 else None
             )
@@ -309,13 +311,13 @@ def test_text_callback_real_io():
                 requestId=str(uuid4()), name=name, prompt=prompt, options={"format": fmt}
             )
             response = await http.post(
-                "/api/v1/job/text-create",
+                "/api/workbench/v1/job/text-create",
                 content=json.dumps(body, ensure_ascii=True).encode("ascii"),
                 headers={"Content-Type": "application/json"},
             )
             result = response.json()
             assert result["code"] == 0, result
-            duplicate = (await http.post("/api/v1/job/text-create", json=body)).json()
+            duplicate = (await http.post("/api/workbench/v1/job/text-create", json=body)).json()
             assert duplicate["data"]["jobId"] == result["data"]["jobId"]
             return UUID(result["data"]["jobId"])
 
@@ -336,7 +338,7 @@ def test_text_callback_real_io():
             )
             response = (
                 await http.post(
-                    "/api/v1/job/create",
+                    "/api/workbench/v1/job/create",
                     data=fields,
                     files={"file": ("source.png", raw, "image/png")},
                 )
@@ -348,7 +350,7 @@ def test_text_callback_real_io():
             async with db.transaction() as conn:
                 await conn.execute(
                     text(
-                        "UPDATE workshop.job_execute_log SET dispatch_deadline=clock_timestamp()-interval '1 second',due_at=clock_timestamp() WHERE job_id=:id"
+                        "UPDATE workbench.job_execute_log SET dispatch_deadline=clock_timestamp()-interval '1 second',due_at=clock_timestamp() WHERE job_id=:id"
                     ),
                     {"id": jid},
                 )
@@ -415,7 +417,7 @@ def test_text_callback_real_io():
                 trust_env=False,
             ) as http:
                 oversized = await http.post(
-                    "/api/v1/job/text-create",
+                    "/api/workbench/v1/job/text-create",
                     json=dict(
                         requestId=str(uuid4()),
                         name="TooLong",
@@ -425,7 +427,7 @@ def test_text_callback_real_io():
                 )
                 assert oversized.status_code == 200 and oversized.json()["code"] == 422
                 malformed_unicode = await http.post(
-                    "/api/v1/job/text-create",
+                    "/api/workbench/v1/job/text-create",
                     content=json.dumps(
                         dict(
                             requestId=str(uuid4()),
@@ -438,7 +440,7 @@ def test_text_callback_real_io():
                 )
                 assert malformed_unicode.status_code == 400
                 malformed_key = await http.post(
-                    "/api/v1/job/text-create",
+                    "/api/workbench/v1/job/text-create",
                     content=json.dumps({chr(0xD800): "not allowed"}).encode("ascii"),
                     headers={"Content-Type": "application/json"},
                 )
@@ -494,19 +496,19 @@ def test_text_callback_real_io():
                 assert (await cb(result2, "text"))["code"] == 0
                 for jid in (first, second):
                     detail = (
-                        await http.post("/api/v1/job/detail", json={"jobId": str(jid)})
+                        await http.post("/api/workbench/v1/job/detail", json={"jobId": str(jid)})
                     ).json()
                     assert detail["data"]["phase"] == "pending_review"
                     assert set(detail["data"]["availableViews"]) == VIEWS
                     for view in VIEWS:
                         preview = await http.post(
-                            "/api/v1/job/preview",
+                            "/api/workbench/v1/job/preview",
                             json=dict(jobId=str(jid), attemptNo=1, view=view),
                         )
                         assert preview.content.startswith(b"\x89PNG")
                     decision = (
                         await http.post(
-                            "/api/v1/job/decide",
+                            "/api/workbench/v1/job/decide",
                             json=dict(jobId=str(jid), attemptNo=1, requestId=str(uuid4()), action="save"),
                         )
                     ).json()
@@ -514,7 +516,7 @@ def test_text_callback_real_io():
                     asset_id = decision["data"]["assetId"]
                     for view in VIEWS:
                         saved_preview = await http.post(
-                            "/api/v1/asset/preview",
+                            "/api/workbench/v1/asset/preview",
                             json=dict(assetId=asset_id, expectedRevision=0, view=view),
                         )
                         assert saved_preview.status_code == 200, saved_preview.text[:400]
@@ -526,7 +528,7 @@ def test_text_callback_real_io():
                         async with db.transaction() as conn:
                             meta = await row(
                                 conn,
-                                "SELECT file_manifest FROM workshop.assets WHERE id=:id",
+                                "SELECT file_manifest FROM workbench.assets WHERE id=:id",
                                 id=UUID(asset_id),
                             )
                         original = meta["file_manifest"]["front"]
@@ -540,7 +542,7 @@ def test_text_callback_real_io():
                         )
                         async with db.transaction() as conn:
                             await conn.execute(
-                                text("UPDATE workshop.assets SET file_manifest=CAST(:payload AS jsonb) WHERE id=:id"),
+                                text("UPDATE workbench.assets SET file_manifest=CAST(:payload AS jsonb) WHERE id=:id"),
                                 {
                                     "id": UUID(asset_id),
                                     "payload": json.dumps({
@@ -555,8 +557,8 @@ def test_text_callback_real_io():
                                 },
                             )
                         for api_path, payload in (
-                            ("/api/v1/job/preview", dict(jobId=str(jid), attemptNo=1, view="front")),
-                            ("/api/v1/asset/preview", dict(assetId=asset_id, expectedRevision=0, view="front")),
+                            ("/api/workbench/v1/job/preview", dict(jobId=str(jid), attemptNo=1, view="front")),
+                            ("/api/workbench/v1/asset/preview", dict(assetId=asset_id, expectedRevision=0, view="front")),
                         ):
                             rejected = await http.post(api_path, json=payload)
                             assert rejected.status_code == 502, rejected.text
@@ -566,7 +568,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     await conn.execute(
                         text(
-                            "UPDATE workshop.job_runtime_config SET admission_timestamps=(SELECT jsonb_agg((v::text::bigint)-((window_seconds+1)::bigint*1000000)) FROM jsonb_array_elements(admission_timestamps) AS v) WHERE scope='global'"
+                            "UPDATE workbench.job_runtime_config SET admission_timestamps=(SELECT jsonb_agg((v::text::bigint)-((window_seconds+1)::bigint*1000000)) FROM jsonb_array_elements(admission_timestamps) AS v) WHERE scope='global'"
                         )
                     )
                 # Explicit preclaim quota BUSY safely requeues; 429 does not imply busy.
@@ -598,7 +600,7 @@ def test_text_callback_real_io():
                 assert bad["released_at"] is not None
                 retried = (
                     await http.post(
-                        "/api/v1/job/retry",
+                        "/api/workbench/v1/job/retry",
                         json=dict(
                             jobId=str(third), requestId=str(uuid4()), expectedAttemptNo=1
                         ),
@@ -608,7 +610,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     saved = await row(
                         conn,
-                        "SELECT input_payload,input_expires_at FROM workshop.generation_jobs WHERE id=:id",
+                        "SELECT input_payload,input_expires_at FROM workbench.generation_jobs WHERE id=:id",
                         id=third,
                     )
                 assert saved["input_payload"]["prompt"] == "第三個模型"
@@ -620,10 +622,10 @@ def test_text_callback_real_io():
                     async with db.transaction() as conn:
                         cfg = await row(
                             conn,
-                            "SELECT revision FROM workshop.job_runtime_config WHERE scope='text'",
+                            "SELECT revision FROM workbench.job_runtime_config WHERE scope='text'",
                         )
                     response = await http.post(
-                        "/api/v1/runtime/update",
+                        "/api/workbench/v1/runtime/update",
                         headers={"Authorization": "Bearer text-admin"},
                         json=dict(
                             scope="text",
@@ -637,7 +639,7 @@ def test_text_callback_real_io():
                 assert (await update({"admissionOpen": False}))["code"] == 0
                 denied = (
                     await http.post(
-                        "/api/v1/job/text-create",
+                        "/api/workbench/v1/job/text-create",
                         json=dict(
                             requestId=str(uuid4()),
                             name="Closed",
@@ -656,7 +658,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     await conn.execute(
                         text(
-                            "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb WHERE scope='global'"
+                            "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb WHERE scope='global'"
                         )
                     )
                 assert await tw.tick()
@@ -674,7 +676,7 @@ def test_text_callback_real_io():
                 service.prompt_checker = PromptChecker(
                     provider_origin, allow_loopback=True, client=provider_http
                 )
-                gate_path = "/api/v1/job/text-create"
+                gate_path = "/api/workbench/v1/job/text-create"
 
                 async def submit(prompt, rid=None, *, cid=None, messages=None, **extra):
                     return await http.post(
@@ -702,11 +704,11 @@ def test_text_callback_real_io():
 
                 await asyncio.wait_for(wait_check_started(), timeout=5)
                 assert not slow_task.done() and db.engine.pool.checkedout() == 0
-                listed = await http.post("/api/v1/job/list", json={"page": 1, "pageSize": 9})
+                listed = await http.post("/api/workbench/v1/job/list", json={"page": 1, "pageSize": 9})
                 assert listed.status_code == 200 and listed.json()["code"] == 0
                 async with db.transaction() as conn:
                     assert await row(conn,
-                        "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                        "SELECT id FROM workbench.generation_jobs WHERE request_id=:id",
                         id=slow_rid,
                     ) is None
                 assert not slow_task.done()
@@ -730,7 +732,7 @@ def test_text_callback_real_io():
                     assert (
                         await row(
                             conn,
-                            "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                            "SELECT id FROM workbench.generation_jobs WHERE request_id=:id",
                             id=rejected_rid,
                         )
                         is None
@@ -738,7 +740,7 @@ def test_text_callback_real_io():
                     assert (
                         await row(
                             conn,
-                            "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                            "SELECT id FROM workbench.generation_jobs WHERE request_id=:id",
                             id=unavailable_rid,
                         )
                         is None
@@ -756,7 +758,7 @@ def test_text_callback_real_io():
                 assert timed_out.status_code == 504 and timed_out.json()["code"] == 504
                 async with db.transaction() as conn:
                     assert await row(conn,
-                        "SELECT id FROM workshop.generation_jobs WHERE request_id=:id",
+                        "SELECT id FROM workbench.generation_jobs WHERE request_id=:id",
                         id=checked_rid,
                     ) is None
                 state["checker_recovered"] = True
@@ -797,7 +799,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     stored = await row(
                         conn,
-                        "SELECT input_payload FROM workshop.generation_jobs WHERE id=:id",
+                        "SELECT input_payload FROM workbench.generation_jobs WHERE id=:id",
                         id=checked_id,
                     )
                     assert stored["input_payload"]["options"] == {"format": "urdf"}
@@ -806,7 +808,7 @@ def test_text_callback_real_io():
                     )
                     await conn.execute(
                         text(
-                            "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                            "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb"
                         )
                     )
                 assert await tw.tick()
@@ -828,7 +830,7 @@ def test_text_callback_real_io():
                         (
                             await conn.execute(
                                 text(
-                                    "SELECT j.name,j.input_state,e.attempt_no,e.state,e.finished_at FROM workshop.generation_jobs j JOIN workshop.job_execute_log e ON e.job_id=j.id WHERE j.source_type='text' ORDER BY j.name,e.attempt_no"
+                                    "SELECT j.name,j.input_state,e.attempt_no,e.state,e.finished_at FROM workbench.generation_jobs j JOIN workbench.job_execute_log e ON e.job_id=j.id WHERE j.source_type='text' ORDER BY j.name,e.attempt_no"
                                 )
                             )
                         )
@@ -841,7 +843,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     cfg = await row(
                         conn,
-                        "SELECT provider_protocol FROM workshop.job_runtime_config WHERE scope='image_video'",
+                        "SELECT provider_protocol FROM workbench.job_runtime_config WHERE scope='image_video'",
                     )
                     assert (
                         cfg["provider_protocol"] == "callback_v24"
@@ -862,7 +864,7 @@ def test_text_callback_real_io():
                 async with db.transaction() as conn:
                     asset = await row(
                         conn,
-                        "SELECT preview_keys FROM workshop.assets WHERE attempt_id=:id",
+                        "SELECT preview_keys FROM workbench.assets WHERE attempt_id=:id",
                         id=leg["id"],
                     )
                     assert set(asset["preview_keys"]) == VIEWS - {"iso"}
@@ -917,7 +919,7 @@ def test_text_callback_real_io():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "Cannot downgrade while official role observation watermark evidence exists"
+                    and "Role/schema cutover is irreversible"
                     in (downgrade.stdout + downgrade.stderr)
                 ), downgrade.stdout + downgrade.stderr
             finally:

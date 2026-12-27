@@ -86,7 +86,7 @@ def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monke
     calls = []
     router = APIRouter()
 
-    @router.post("/api/v1/job/detail")
+    @router.post("/api/workbench/v1/job/detail")
     async def route(request: Request):
         calls.append(await request.json())
         # Body deadline must not bound a legitimate long-running handler.
@@ -109,14 +109,14 @@ def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monke
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            stalled = await client.post("/api/v1/job/detail", content=drip(), headers=headers)
+            stalled = await client.post("/api/workbench/v1/job/detail", content=drip(), headers=headers)
             assert stalled.status_code == 408 and stalled.json()["code"] == 408
             assert not calls
-            success = await client.post("/api/v1/job/detail", json={"slow": True}, headers=headers)
+            success = await client.post("/api/workbench/v1/job/detail", json={"slow": True}, headers=headers)
             assert success.status_code == 200 and calls == [{"slow": True}]
 
         scope = {
-            "type": "http", "path": "/api/v1/job/detail", "method": "POST",
+            "type": "http", "path": "/api/workbench/v1/job/detail", "method": "POST",
             "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
             "state": {}, "query_string": b"",
         }
@@ -144,7 +144,7 @@ def test_json_body_timeout_disconnect_and_release_without_limiting_handler(monke
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            assert (await client.post("/api/v1/job/detail", json={}, headers=headers)).status_code == 200
+            assert (await client.post("/api/workbench/v1/job/detail", json={}, headers=headers)).status_code == 200
 
     asyncio.run(scenario())
 
@@ -161,8 +161,8 @@ def test_public_body_lane_cannot_starve_callback_lane(monkeypatch):
             await send({"type":"http.response.body","body":b""})
 
         network = SimpleNamespace(resolve=lambda *_: "text")
-        callback = "/api/v1/job/callback"
-        path = "/api/v1/job/detail"
+        callback = "/api/workbench/v1/internal/job-callback"
+        path = "/api/workbench/v1/job/detail"
         boundary = app_module.V23Boundary(
             downstream, origin="http://127.0.0.1", identity=Identity(),
             routes=[callback,path], callback_keys=network

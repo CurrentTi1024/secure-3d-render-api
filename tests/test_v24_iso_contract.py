@@ -158,7 +158,7 @@ def test_private_preview_uses_canonical_render_wire_contract():
     )
 
     def reply(request):
-        assert str(request.url) == "http://render.test/api/v1/render/preview-views"
+        assert str(request.url) == "http://render.test/api/render/v1/preview-views"
         assert request.method == "POST"
         assert bool(request.headers["X-API-Key"])
         body = request.read()

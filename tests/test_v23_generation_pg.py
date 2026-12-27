@@ -156,7 +156,7 @@ async def seed(db, team, actor):
     async with db.transaction() as c:
         await run(
             c,
-            """INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
+            """INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
           VALUES(:id,:team,:team,ARRAY[:nt],1)""",
             id=team,
             team="TEST-" + str(team),
@@ -164,7 +164,7 @@ async def seed(db, team, actor):
         )
         await run(
             c,
-            "UPDATE workshop.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
+            "UPDATE workbench.job_runtime_config SET max_active=10,max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
         )
     return Scope(team, actor, "TEST-" + str(team), True, member_verified=True)
 
@@ -173,7 +173,7 @@ async def due_now(db, jid):
     async with db.transaction() as c:
         await run(
             c,
-            "UPDATE workshop.job_execute_log SET due_at=clock_timestamp() WHERE job_id=:id",
+            "UPDATE workbench.job_execute_log SET due_at=clock_timestamp() WHERE job_id=:id",
             id=jid,
         )
 
@@ -182,7 +182,7 @@ async def attempt(db, jid):
     async with db.transaction() as c:
         return await row(
             c,
-            "SELECT * FROM workshop.job_execute_log WHERE job_id=:id ORDER BY attempt_no DESC LIMIT 1",
+            "SELECT * FROM workbench.job_execute_log WHERE job_id=:id ORDER BY attempt_no DESC LIMIT 1",
             id=jid,
         )
 
@@ -190,13 +190,13 @@ async def attempt(db, jid):
 async def cleanup(db, teams):
     async with db.transaction() as c:
         for team in teams:
-            await run(c, "DELETE FROM workshop.assets WHERE workspace_id=:w", w=team)
-            await run(c, "DELETE FROM workshop.job_execute_log WHERE workspace_id=:w", w=team)
-            await run(c, "DELETE FROM workshop.generation_jobs WHERE workspace_id=:w", w=team)
-            await run(c, "DELETE FROM workshop.team_workspaces WHERE id=:w", w=team)
+            await run(c, "DELETE FROM workbench.assets WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workbench.job_execute_log WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workbench.generation_jobs WHERE workspace_id=:w", w=team)
+            await run(c, "DELETE FROM workbench.team_workspaces WHERE id=:w", w=team)
         await run(
             c,
-            "UPDATE workshop.job_runtime_config SET max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,max_starts=2,worker_max_active=2,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
+            "UPDATE workbench.job_runtime_config SET max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,max_starts=2,worker_max_active=2,rate_paused_until=NULL,admission_timestamps='[]'::jsonb",
         )
 
 
@@ -224,7 +224,7 @@ def test_real_pg_http_generation_lifecycle():
                 is_admin=False,
                 explicit_workspace=False,
                 owns_active_team=True,
-                admin_grant_id=None,
+                admin_role_create_time=None,
             )
 
         app = FastAPI()
@@ -258,23 +258,23 @@ def test_real_pg_http_generation_lifecycle():
 
                 async def call(path, data, other_scope=False):
                     x = await client.post(
-                        "/api/v1/job/" + path,
+                        "/api/workbench/v1/job/" + path,
                         json=data,
                         headers={"x-test-scope": "other"} if other_scope else {},
                     )
                     return x.json()
 
-                response = await client.post("/api/v1/job/create", files=files())
+                response = await client.post("/api/workbench/v1/job/create", files=files())
                 assert response.json()["code"] == 0, response.text
                 created = response.json()["data"]
                 jid = UUID(created["jobId"])
                 assert created["attemptNo"] == 1 and created["phase"] == "queued"
-                duplicate = await client.post("/api/v1/job/create", files=files())
+                duplicate = await client.post("/api/workbench/v1/job/create", files=files())
                 assert duplicate.json()["data"]["jobId"] == str(jid)
                 # New request ID cannot reuse the name reserved by the queued job.
                 old_rid = rid
                 rid = str(uuid4())
-                clash = await client.post("/api/v1/job/create", files=files())
+                clash = await client.post("/api/workbench/v1/job/create", files=files())
                 assert clash.json()["code"] == 409
                 assert "model name" in clash.json()["message"].lower()
                 rid = old_rid
@@ -303,7 +303,7 @@ def test_real_pg_http_generation_lifecycle():
                 detail = (await call("detail", {"jobId": str(jid)}))["data"]
                 assert detail["phase"] == "pending_review", detail
                 preview = await client.post(
-                    "/api/v1/job/preview",
+                    "/api/workbench/v1/job/preview",
                     json={"jobId": str(jid), "attemptNo": 1, "view": "front"},
                 )
                 assert preview.headers[
@@ -333,10 +333,8 @@ def test_real_pg_http_generation_lifecycle():
                 async def revoked():
                     return Scope(s.workspace_id, "NT-admin", s.team_id, False, False)
 
-                from workshop_api.roster_sync import audit_official_admin_observation
-
                 async with db.transaction() as c:
-                    _, grant_id = await audit_official_admin_observation(c, "NT-admin", True, observed_at=await c.scalar(text("SELECT clock_timestamp()")))
+                    grant_id = await c.scalar(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('NT-admin',1,'fixture') ON CONFLICT(nt) DO UPDATE SET update_nt=EXCLUDED.update_nt RETURNING create_time"))
                 admin = Scope(s.workspace_id, "NT-admin", s.team_id, True, True, True, False, grant_id)
                 with pytest.raises(HTTPException) as deny:
                     await service.preview(admin, jid, 1, "front", reauthorize=revoked)
@@ -345,7 +343,7 @@ def test_real_pg_http_generation_lifecycle():
                 async with db.transaction() as c:
                     old = await row(
                         c,
-                        "SELECT input_state,input_payload FROM workshop.generation_jobs WHERE id=:id",
+                        "SELECT input_state,input_payload FROM workbench.generation_jobs WHERE id=:id",
                         id=jid,
                     )
                 assert (
@@ -354,13 +352,13 @@ def test_real_pg_http_generation_lifecycle():
                 )
                 assert (
                     await client.post(
-                        "/api/v1/job/preview",
+                        "/api/workbench/v1/job/preview",
                         json={"jobId": str(jid), "attemptNo": 1, "view": "front"},
                     )
                 ).status_code == 200
                 # A failed upload is attempt 0 and does not enter the worker queue.
                 rid = str(uuid4())
-                failed = await client.post("/api/v1/job/create", files=files("0" * 64))
+                failed = await client.post("/api/workbench/v1/job/create", files=files("0" * 64))
                 assert failed.json()["code"] == 422
                 status = (
                     await call("list", {"page": 1, "pageSize": 9, "phase": "upload_failed"})
@@ -424,13 +422,15 @@ def test_real_pg_admin_generation_delegation():
         db = V23Database(DSN, allow_local_plaintext=True)
         teams = [uuid4(), uuid4()]
         owner = await seed(db, teams[0], "owner")
-        other = await seed(db, teams[1], "other")
+        await seed(db, teams[1], "other")
         actor = "admin-" + uuid4().hex[:10]
+        async with db.transaction() as c:
+            await c.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
         claims = {
-            "admin": OfficialClaims(actor, True, ()),
-            "owner": OfficialClaims("owner", False, (owner.team_id,), owner.team_id),
-            "other": OfficialClaims("other", False, (other.team_id,), other.team_id),
-            "judge": OfficialClaims("judge", False, ()),
+            "admin": OfficialClaims(actor, "fixture:" + actor),
+            "owner": OfficialClaims('owner', "fixture:" + 'owner'),
+            "other": OfficialClaims('other', "fixture:" + 'other'),
+            "judge": OfficialClaims('judge', "fixture:" + 'judge'),
         }
 
         async def verify(token):
@@ -456,7 +456,7 @@ def test_real_pg_admin_generation_delegation():
                     if target is not None:
                         headers["X-Workspace-Id"] = str(target)
                     resp = await client.post(
-                        "/api/v1/job/" + path, json=payload, files=files, headers=headers
+                        "/api/workbench/v1/job/" + path, json=payload, files=files, headers=headers
                     )
                     assert resp.status_code == code, (path, resp.text)
                     return resp
@@ -519,13 +519,13 @@ def test_real_pg_admin_generation_delegation():
                 async with db.transaction() as c:
                     j = await row(
                         c,
-                        "SELECT workspace_id,created_by FROM workshop.generation_jobs WHERE id=:id",
+                        "SELECT workspace_id,created_by FROM workbench.generation_jobs WHERE id=:id",
                         id=ijid,
                     )
                     assert j == {"workspace_id": teams[0], "created_by": actor}
                     asset = await row(
                         c,
-                        "SELECT workspace_id,created_by,decided_by,model_key FROM workshop.assets WHERE id=CAST(:id AS uuid)",
+                        "SELECT workspace_id,created_by,decided_by,model_key FROM workbench.assets WHERE id=CAST(:id AS uuid)",
                         id=saved["assetId"],
                     )
                     assert (
@@ -537,17 +537,19 @@ def test_real_pg_admin_generation_delegation():
                     )
                     retry_actor = await row(
                         c,
-                        "SELECT requested_by FROM workshop.job_execute_log WHERE job_id=:id AND attempt_no=2",
+                        "SELECT requested_by FROM workbench.job_execute_log WHERE job_id=:id AND attempt_no=2",
                         id=tjid,
                     )
                     assert retry_actor["requested_by"] == actor
-                claims["admin"] = OfficialClaims(actor, False, ())
+                async with db.transaction() as c:
+                    await c.execute(text("DELETE FROM workbench.user_roles WHERE nt=:nt"),{"nt":actor})
                 await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
-                claims["admin"] = OfficialClaims(actor, True, ())
+                async with db.transaction() as c:
+                    await c.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
                 async with db.transaction() as c:
                     await run(
                         c,
-                        "UPDATE workshop.team_workspaces SET is_active=false WHERE id=:id",
+                        "UPDATE workbench.team_workspaces SET is_active=false WHERE id=:id",
                         id=teams[0],
                     )
                 await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
@@ -555,7 +557,7 @@ def test_real_pg_admin_generation_delegation():
             await cleanup(db, teams)
             async with db.transaction() as c:
                 await run(
-                    c, "DELETE FROM workshop.workspace_role_grants WHERE nt=:nt", nt=actor
+                    c, "DELETE FROM workbench.user_roles WHERE nt=:nt", nt=actor
                 )
             await db.dispose()
 
@@ -579,7 +581,7 @@ def test_concurrent_claims_and_stale_fence():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET max_active=1 WHERE scope='global'",
+                    "UPDATE workbench.job_runtime_config SET max_active=1 WHERE scope='global'",
                 )
             one, two = await asyncio.gather(a.claim(), b.claim())
             assert (one is None) != (two is None)
@@ -588,7 +590,7 @@ def test_concurrent_claims_and_stale_fence():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_execute_log SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
+                    "UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
                     id=old.id,
                 )
             new = await next_worker.claim()
@@ -690,12 +692,12 @@ def test_orphan_upload_gc_never_touches_current_or_future_fence():
             async with db.transaction() as c:
                 job = await row(
                     c,
-                    "SELECT created_at FROM workshop.generation_jobs WHERE id=:id",
+                    "SELECT created_at FROM workbench.generation_jobs WHERE id=:id",
                     id=old.job_id,
                 )
                 await run(
                     c,
-                    "UPDATE workshop.generation_jobs SET upload_lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
+                    "UPDATE workbench.generation_jobs SET upload_lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",
                     id=old.job_id,
                 )
             new = await svc.reserve_upload(scope, meta)
@@ -747,14 +749,14 @@ def test_confirmed_failed_delivery_gc_exact_keys():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET created_at=clock_timestamp()-interval '3 hours',
+                    """UPDATE workbench.job_execute_log SET created_at=clock_timestamp()-interval '3 hours',
                  admitted_at=clock_timestamp()-interval '3 hours',sent_at=clock_timestamp()-interval '3 hours',
                  released_at=clock_timestamp()-interval '2 hours',finished_at=clock_timestamp()-interval '2 hours' WHERE id=:id""",
                     id=a["id"],
                 )
                 asset = await row(
                     c,
-                    "SELECT model_key,preview_keys FROM workshop.assets WHERE attempt_id=:id",
+                    "SELECT model_key,preview_keys FROM workbench.assets WHERE attempt_id=:id",
                     id=a["id"],
                 )
             keys = [asset["model_key"], *asset["preview_keys"].values()]
@@ -806,7 +808,7 @@ def test_http_image_provider_contract_paths_and_envelope():
             assert (await provider.execute({"requestId": rid}, "image"))["state"] == "accepted"
             with pytest.raises(ProviderUnavailable):
                 await provider.receipt(rid, "image")
-        assert seen == ["/api/v1/reconstruction/execute", "/api/v1/reconstruction/receipt"]
+        assert seen == ["/api/image2cad/v1/reconstruction/execute", "/api/image2cad/v1/reconstruction/receipt"]
 
     asyncio.run(scenario())
 
@@ -907,13 +909,13 @@ def test_four_replicas_75_team_admission_and_source_limits():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET
+                    """UPDATE workbench.job_runtime_config SET
                     max_active=CASE WHEN scope='global' THEN 4 ELSE 2 END,
                     max_starts=2,window_seconds=60,worker_max_active=2""",
                 )
                 total = await row(
                     c,
-                    "SELECT count(*) AS n FROM workshop.job_execute_log "
+                    "SELECT count(*) AS n FROM workbench.job_execute_log "
                     "WHERE workspace_id=ANY(CAST(:teams AS uuid[]))",
                     teams=teams,
                 )
@@ -936,7 +938,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
                         """SELECT count(*) AS total,
                         count(*) FILTER(WHERE j.source_type='text') texts,
                         count(*) FILTER(WHERE j.source_type<>'text') images
-                        FROM workshop.job_execute_log e JOIN workshop.generation_jobs j
+                        FROM workbench.job_execute_log e JOIN workbench.generation_jobs j
                         ON j.id=e.job_id WHERE e.admitted_at IS NOT NULL
                         AND e.released_at IS NULL AND e.workspace_id=ANY(CAST(:teams AS uuid[]))""",
                         teams=teams,
@@ -947,7 +949,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
                     per_worker = await row(
                         c,
                         """SELECT coalesce(max(n),0) AS n FROM
-                        (SELECT count(*) n FROM workshop.job_execute_log
+                        (SELECT count(*) n FROM workbench.job_execute_log
                         WHERE admitted_at IS NOT NULL AND released_at IS NULL
                         AND workspace_id=ANY(CAST(:teams AS uuid[]))
                         GROUP BY admission_worker) x""",
@@ -962,14 +964,14 @@ def test_four_replicas_75_team_admission_and_source_limits():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log
+                    """UPDATE workbench.job_execute_log
                     SET admitted_at=clock_timestamp()-interval '61 seconds'
                     WHERE admitted_at IS NOT NULL AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
                     teams=teams,
                 )
             async with db.transaction() as c:
                 await run(
-                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                    c, "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb"
                 )
             second = await burst()
             assert len(second) == 2 and await counts() == 4
@@ -985,7 +987,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log
+                    """UPDATE workbench.job_execute_log
                     SET due_at=clock_timestamp()-interval '1 second',
                         lease_until=clock_timestamp()-interval '1 second',
                         lease_owner=:owner WHERE id=:id""",
@@ -1003,7 +1005,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log
+                    """UPDATE workbench.job_execute_log
                     SET admitted_at=clock_timestamp()-interval '62 seconds'
                     WHERE admitted_at IS NOT NULL AND sent_at IS NULL
                     AND workspace_id=ANY(CAST(:teams AS uuid[]))""",
@@ -1011,7 +1013,7 @@ def test_four_replicas_75_team_admission_and_source_limits():
                 )
             async with db.transaction() as c:
                 await run(
-                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                    c, "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb"
                 )
             third = await burst()
             assert len(third) == 1 and await counts() == 4
@@ -1038,7 +1040,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET
+                    """UPDATE workbench.job_runtime_config SET
                 max_active=2,worker_max_active=2,
                 max_starts=CASE WHEN scope='text' THEN 1 ELSE 10 END,
                 window_seconds=CASE WHEN scope='text' THEN 120 ELSE 30 END""",
@@ -1059,7 +1061,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET
+                    """UPDATE workbench.job_execute_log SET
                 admitted_at=clock_timestamp()-interval '80 seconds',
                 created_at=clock_timestamp()-interval '80 seconds'
                 WHERE id=:id""",
@@ -1068,7 +1070,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                    """UPDATE workbench.job_runtime_config SET admission_timestamps=jsonb_build_array(
                   (extract(epoch FROM (clock_timestamp()-interval '80 seconds'))*1000000)::bigint)
                   WHERE scope IN ('global','text')""",
                 )
@@ -1077,7 +1079,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET
+                    """UPDATE workbench.job_execute_log SET
                 admitted_at=clock_timestamp()-interval '130 seconds',
                 created_at=clock_timestamp()-interval '130 seconds'
                 WHERE id=:id""",
@@ -1086,7 +1088,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET admission_timestamps=jsonb_build_array(
+                    """UPDATE workbench.job_runtime_config SET admission_timestamps=jsonb_build_array(
                   (extract(epoch FROM (clock_timestamp()-interval '130 seconds'))*1000000)::bigint)
                   WHERE scope IN ('global','text')""",
                 )
@@ -1095,17 +1097,17 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_execute_log SET
+                    """UPDATE workbench.job_execute_log SET
                 admitted_at=clock_timestamp()-interval '130 seconds',
                 created_at=clock_timestamp()-interval '130 seconds'
                 WHERE id=:id""",
                     id=second.id,
                 )
-                await run(c, "UPDATE workshop.job_runtime_config SET max_active=1")
+                await run(c, "UPDATE workbench.job_runtime_config SET max_active=1")
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb""",
+                    """UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb""",
                 )
             # The old, still unresolved permit must count even outside both windows.
             assert await worker.claim() is None
@@ -1125,7 +1127,7 @@ def test_admission_keeps_old_unreleased_and_longer_scope_recent_starts():
         finally:
             await cleanup(db, [team])
             async with db.transaction() as c:
-                await run(c, "UPDATE workshop.job_runtime_config SET window_seconds=60")
+                await run(c, "UPDATE workbench.job_runtime_config SET window_seconds=60")
             await db.dispose()
 
     asyncio.run(scenario())
@@ -1162,14 +1164,14 @@ def test_v24_closed_admission_and_mixed_callback_text_rate():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24' WHERE scope='image_video'",
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24' WHERE scope='image_video'",
                 )
             meta = metadata()
             reservation = await service.reserve_upload(scope, meta)
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET admission_open=false WHERE scope='image_video'",
+                    "UPDATE workbench.job_runtime_config SET admission_open=false WHERE scope='image_video'",
                 )
             with pytest.raises(HTTPException) as err:
                 await service.reserve_upload(scope, metadata())
@@ -1181,7 +1183,7 @@ def test_v24_closed_admission_and_mixed_callback_text_rate():
             await service.finish_upload(scope, reservation, meta, io.BytesIO(raw), len(raw))
             await service.create_text(scope, uuid4(), "Text drain", "Prompt", {})
             async with db.transaction() as c:
-                await run(c, "UPDATE workshop.job_runtime_config SET max_starts=1")
+                await run(c, "UPDATE workbench.job_runtime_config SET max_starts=1")
             visual = GenerationV24Worker(service, FakeProvider(store), scope="image_video")
             text_worker = GenerationV23Worker(service, FakeProvider(store), scope="text")
             old = GenerationV23Worker(legacy, FakeProvider(store), scope="image_video")
@@ -1193,7 +1195,7 @@ def test_v24_closed_admission_and_mixed_callback_text_rate():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb WHERE scope='global'",
+                    "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb WHERE scope='global'",
                 )
             assert await text_worker.claim() is not None
         finally:
@@ -1201,7 +1203,7 @@ def test_v24_closed_admission_and_mixed_callback_text_rate():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope='image_video'",
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope='image_video'",
                 )
             await db.dispose()
 
@@ -1244,7 +1246,7 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='callback_v24' WHERE scope IN ('image_video','text')",
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24' WHERE scope IN ('image_video','text')",
                 )
             for i in range(75):
                 team = uuid4()
@@ -1273,7 +1275,7 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
             async with db.transaction() as c:
                 await run(
                     c,
-                    """UPDATE workshop.job_runtime_config SET
+                    """UPDATE workbench.job_runtime_config SET
                     max_active=CASE scope WHEN 'global' THEN 4 WHEN 'image_video' THEN 3 ELSE 2 END,
                     max_starts=CASE WHEN scope='global' THEN 4 ELSE 100 END,
                     window_seconds=60,worker_max_active=CASE WHEN scope='text' THEN 0 ELSE 1 END,
@@ -1282,7 +1284,7 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
                 assert (
                     await row(
                         c,
-                        "SELECT count(*) AS n FROM workshop.job_execute_log WHERE workspace_id=ANY(CAST(:teams AS uuid[]))",
+                        "SELECT count(*) AS n FROM workbench.job_execute_log WHERE workspace_id=ANY(CAST(:teams AS uuid[]))",
                         teams=teams,
                     )
                 )["n"] == 75
@@ -1303,7 +1305,7 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
                         """SELECT count(*) AS n,
                         count(*) FILTER(WHERE j.source_type='text') AS texts,
                         count(*) FILTER(WHERE j.source_type<>'text') AS images
-                        FROM workshop.job_execute_log e JOIN workshop.generation_jobs j ON j.id=e.job_id
+                        FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                         WHERE e.workspace_id=ANY(CAST(:teams AS uuid[])) AND e.admitted_at IS NOT NULL AND e.released_at IS NULL""",
                         teams=teams,
                     )
@@ -1359,11 +1361,11 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
             async with db.transaction() as c:
                 # Advance only this disposable test's durable ledger; no production SQL bypass.
                 await run(
-                    c, "UPDATE workshop.job_runtime_config SET admission_timestamps='[]'::jsonb"
+                    c, "UPDATE workbench.job_runtime_config SET admission_timestamps='[]'::jsonb"
                 )
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET max_active=2 WHERE scope='global'",
+                    "UPDATE workbench.job_runtime_config SET max_active=2 WHERE scope='global'",
                 )
             assert not await burst()  # cap shrink does not evict already granted work.
             await finish(*owners[2])
@@ -1378,7 +1380,7 @@ def test_v24_callback_four_replicas_75_team_capacity_and_shrink():
             async with db.transaction() as c:
                 await run(
                     c,
-                    "UPDATE workshop.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope IN ('image_video','text')",
+                    "UPDATE workbench.job_runtime_config SET provider_protocol='receipt_v23',admission_open=true WHERE scope IN ('image_video','text')",
                 )
             await asyncio.gather(*(worker_db.dispose() for worker_db in worker_dbs))
             await db.dispose()
@@ -1467,7 +1469,7 @@ def test_concurrent_same_request_replay_precedes_late_name_conflict(monkeypatch)
             assert not unlocked, "The preflight name lock must guard the replay read."
             async with db.transaction() as c:
                 count = await c.scalar(
-                    text("SELECT count(*) FROM workshop.generation_jobs "
+                    text("SELECT count(*) FROM workbench.generation_jobs "
                          "WHERE workspace_id=:w AND request_id=:rid"),
                     {"w": workspace, "rid": request_id},
                 )

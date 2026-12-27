@@ -35,8 +35,8 @@ def test_iso_view_constraints_real_postgres(dsn):
 
             def check(ks, mf):
                 return conn.execute(
-                    "SELECT workshop.valid_view_keys(%s::jsonb,%s), "
-                    "workshop.valid_manifest(%s::jsonb,%s,%s::jsonb,'glb')",
+                    "SELECT workbench.valid_view_keys(%s::jsonb,%s), "
+                    "workbench.valid_manifest(%s::jsonb,%s,%s::jsonb,'glb')",
                     (json.dumps(ks), model, json.dumps(mf), model, json.dumps(ks)),
                 ).fetchone()
 
@@ -52,7 +52,7 @@ def test_iso_view_constraints_real_postgres(dsn):
 
 
 def test_iso_downgrade_refuses_historical_and_uncommitted_operation_evidence(dsn):
-    alembic(dsn, "upgrade", "head")
+    alembic(dsn, "upgrade", "0011_admin_readonly_bypass")
     model, keys, six = _descriptors(ORTHOGONAL_VIEWS)
     _, _, seven = _descriptors(PREVIEW_VIEWS)
     asset, operation = uuid4(), uuid4()

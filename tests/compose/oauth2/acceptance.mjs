@@ -10,23 +10,21 @@ const feDir = process.env.WORKSHOP_E2E_FRONTEND;
 assert(feDir, "WORKSHOP_E2E_FRONTEND must point to the local frontend checkout");
 const req = createRequire(path.resolve(feDir, "package.json"));
 const { chromium } = req("playwright-core");
-const routes = readFileSync(path.join(feDir, "src/shared/public-api-routes.ts"),"utf8");
 const config = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "compose.oauth2.yaml"),"utf8");
-for (const [name,target] of [["imageRoutes","image-fixture:8080"],["platformRoutes","api:8000"]]) {
-  const block = routes.match(new RegExp("export const "+name+" = \\[([\\s\\S]*?)\\] as const"))[1];
-  const expected=[...block.matchAll(/"([^"]+)"/g)].map(m=>m[1]).sort();
-  const actual=[...config.matchAll(new RegExp("--upstream=http://"+target+"/api/v1/([^\\r\\n]+)","g"))].map(m=>m[1]).sort();
-  assert.deepEqual(actual,expected,name+" contract drift");
-}
-console.log("PASS route inventory matches frontend canonical routes exactly");
+const approvedUpstreams=[
+  ...["image","video"].map(feature=>"http://image-fixture:8080/api/image2cad/v1/"+feature+"/"),
+  ...["access","job","asset","editor","library","config","runtime","role"].map(feature=>"http://api:8000/api/workbench/v1/"+feature+"/"),
+].sort();
+const actualUpstreams=config.split(/\r?\n/).map(line=>line.trim()).filter(line=>line.startsWith("- --upstream=")&&line.includes("/api/")).map(line=>line.slice("- --upstream=".length)).sort();
+assert.deepEqual(actualUpstreams,approvedUpstreams,"OAuth2 feature prefix contract drift");
 const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-proxy-server"]});
 try {
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   // Deliberately invalid bearer. Only the real proxy may replace this with a signed Dex ID token.
   const poison="intentionally-invalid-browser-placeholder-not-a-jwt";
   // No injected client identity bridge: the real OAuth session must suffice.
-  for(const route of ["access/context","image/segment"]){
-    const r=await context.request.post(origin+"/api/v1/"+route,{data:{},headers:{"X-API-Key":"test-browser",Authorization:"Bearer "+poison},maxRedirects:0});
+  for(const route of ["/api/workbench/v1/access/context","/api/image2cad/v1/image/segment"]){
+    const r=await context.request.post(origin+route,{data:{},headers:{"X-API-Key":"test-browser",Authorization:"Bearer "+poison},maxRedirects:0});
     assert.equal(r.status(),401,route+" must reject unauthenticated session");
   }
   console.log("PASS unauthenticated browser cannot use A or C even with browser key");
@@ -42,7 +40,7 @@ try {
   const cookie=(await context.cookies()).find(c=>c.name==="_oauth2_proxy");
   assert(cookie?.httpOnly,"expected HttpOnly browser session cookie");
   console.log("PASS real Dex login, signed callback and HttpOnly OAuth2 Proxy session");
-  const uiAccess=page.waitForResponse(r=>r.url().endsWith("/api/v1/access/context")&&r.request().method()==="POST",{timeout:30000});
+  const uiAccess=page.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/access/context")&&r.request().method()==="POST",{timeout:30000});
   await page.reload({waitUntil:"domcontentloaded"});
   const ui=await uiAccess;
   assert.equal(ui.request().headers().authorization,undefined,"Browser must not send an Authorization token in proxy mode");
@@ -60,7 +58,7 @@ try {
   assert.match(runtimeText,/X-Auth-Request-User/i,"Real proxy opaque User ID configured as display ID only");
   console.log("PASS real frontend opens with OAuth cookie only, no fixture token prompt or client bearer, no internal key exposure");
   const access=await page.evaluate(async token=>{
-    const r=await fetch("/api/v1/access/context",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:"{}"});
+    const r=await fetch("/api/workbench/v1/access/context",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:"{}"});
     return {status:r.status,body:await r.json(),identity:{email:r.headers.get("x-auth-request-email"),userId:r.headers.get("x-auth-request-user"),authorization:r.headers.get("authorization"),accessToken:r.headers.get("x-auth-request-access-token")}};
   },poison);
   assert.equal(access.status,200);
@@ -78,7 +76,7 @@ try {
   const textName="OAuth-Text-"+Date.now();
   await page.locator(".model-name-control input").fill(textName);
   await page.locator(".generation-panel textarea").fill("Robot gripper with one actuated hinge, base dimension 100 mm");
-  const textResponse=()=>page.waitForResponse(r=>r.url().endsWith("/api/v1/job/text-create")&&r.request().method()==="POST",{timeout:30000});
+  const textResponse=()=>page.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/job/text-create")&&r.request().method()==="POST",{timeout:30000});
   const describing=textResponse();
   await page.locator(".generation-submit").click();
   const checked=await describing;
@@ -97,7 +95,7 @@ try {
   assert.equal(acceptedBody.data.stage,"passed");assert(acceptedBody.data.job?.jobId);
   await page.waitForURL(/\/tasks(?:\?|$)/u,{timeout:30000});
   const listed=await page.evaluate(async keyword=>{
-    const r=await fetch("/api/v1/job/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:1,pageSize:9,keyword})});
+    const r=await fetch("/api/workbench/v1/job/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:1,pageSize:9,keyword})});
     return r.json();
   },textName);
   assert.equal(listed.code,0);assert.equal(listed.data.total,1);
@@ -107,7 +105,7 @@ try {
   const pngData=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d");g.fillStyle="#e0e5ef";g.fillRect(0,0,64,64);g.fillStyle="#345b9a";g.fillRect(8,8,48,48);return c.toDataURL("image/png").split(",")[1]});
   await page.locator('input[type=file]').setInputFiles({name:"oauth-synthetic-machine.png",mimeType:"image/png",buffer:Buffer.from(pngData,"base64")});
   await page.locator(".generation-photo").click({timeout:30000});
-  const uiMask=page.waitForResponse(r=>r.url().endsWith("/api/v1/image/segment"),{timeout:30000});
+  const uiMask=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/image/segment"),{timeout:30000});
   await page.locator(".generation-segment").click();
   const uiMaskResponse=await uiMask;
   assert.equal(uiMaskResponse.request().headers().authorization,undefined);
@@ -124,7 +122,7 @@ try {
       const form=new FormData(); form.append("requestId",crypto.randomUUID?.()??"10000000-1000-4000-8000-100000000000".replace(/[018]/g,c=>(Number(c)^crypto.getRandomValues(new Uint8Array(1))[0]&15>>Number(c)/4).toString(16)));
       form.append("points",JSON.stringify([{x:.5,y:.5,positive:true}]));
       form.append("file",bytes,"synthetic.png");
-      const r=await fetch("/api/v1/image/segment",{method:"POST",headers:{"X-API-Key":key},body:form});
+      const r=await fetch("/api/image2cad/v1/image/segment",{method:"POST",headers:{"X-API-Key":key},body:form});
       const type=r.headers.get("content-type")||"";
       return {status:r.status,body:type.includes("json")?await r.json():await r.text()};
     }
@@ -133,13 +131,13 @@ try {
   assert.equal(segmented.ok.status,200);assert.equal(segmented.ok.body.code,0,JSON.stringify(segmented.ok));
   assert(segmented.wrong.status>=400||segmented.wrong.body.code!==0,"internal key must not authorize A");
   console.log("PASS authenticated A route directly accepts only browser key and returns mask");
-  for(const route of ["job/callback","generation/execute","render/frame","system/ready","unapproved"]){
-    const r=await context.request.post(origin+"/api/v1/"+route,{data:{},headers:{"X-API-Key":"test-browser"},maxRedirects:0});
+  for(const route of ["/api/workbench/v1/internal/job-callback","/api/image2cad/v1/reconstruction/execute","/api/text2cad/v1/generation/execute","/api/render/v1/frame","/api/workbench/v1/system/ready","/api/workbench/v1/unapproved"]){
+    const r=await context.request.post(origin+route,{data:{},headers:{"X-API-Key":"test-browser"},maxRedirects:0});
     assert([403,404,405].includes(r.status()),route+" must not reach private service ("+r.status()+")");
   }
   console.log("PASS signed browser session cannot reach private callback, execute or Render routes");
   await context.clearCookies();
-  const logout=await context.request.post(origin+"/api/v1/access/context",{data:{},maxRedirects:0});
+  const logout=await context.request.post(origin+"/api/workbench/v1/access/context",{data:{},maxRedirects:0});
   assert.equal(logout.status(),401);
   console.log("PASS session removal revokes browser access");
   // Real signed identity without any roster membership; not a failed login.
@@ -160,7 +158,7 @@ try {
   try {
     const eligibility=blocked.getByTestId("workspace-eligibility-page");
     await eligibility.waitFor({timeout:30000});
-    const ctxResponse=await noTeam.request.post(origin+"/api/v1/access/context",{data:{}});
+    const ctxResponse=await noTeam.request.post(origin+"/api/workbench/v1/access/context",{data:{}});
     const principal=await ctxResponse.json();
     assert.equal(ctxResponse.status(),200);
     assert.equal(principal.code,0);
@@ -182,7 +180,7 @@ try {
       }
     }
     for(const route of ["asset/list","editor/open","job/list","library/reference"]){
-      const res=await noTeam.request.post(origin+"/api/v1/"+route,{data:{}});
+      const res=await noTeam.request.post(origin+"/api/workbench/v1/"+route,{data:{}});
       assert.equal(res.status(),200,route+" must use business response");
       assert.equal((await res.json()).code,403,route+" must forbid no-team use");
     }
@@ -191,7 +189,7 @@ try {
 
   const {ctx:multi,p:teamPage}=await loginAs("local-fixture-multiteam@example.test");
   try {
-    const response=await multi.request.post(origin+"/api/v1/access/context",{data:{}});
+    const response=await multi.request.post(origin+"/api/workbench/v1/access/context",{data:{}});
     const principal=await response.json();
     assert.equal(principal.code,0);assert.equal(principal.data.actorNt,"local-fixture-multiteam");
     const alpha=principal.data.workspaces.find(w=>w.teamName==="Alpha Test Team");

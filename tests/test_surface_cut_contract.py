@@ -503,7 +503,7 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
     }
     row["file_manifest"] = {"model": {"key": row["model_key"], "sha256": opts["sourceSha256"]}}
     intent = {
-        "source_sha": opts["sourceSha256"], "admin_grant_id": None,
+        "source_sha": opts["sourceSha256"], "admin_role_create_time": None,
         "derived_sha": data["derivedSha256"],
         "recipe": {k: v for k, v in opts.items() if k != "view"},
         "result_faces": data["resultFaces"],
@@ -534,20 +534,20 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
         async def execute(self, query, params):
             statement = str(query)
             database_calls.append(statement.strip())
-            if "SELECT * FROM workshop.asset_write_ops" in statement:
+            if "SELECT * FROM workbench.asset_write_ops" in statement:
                 return Query(None)
-            if "SELECT * FROM workshop.surface_cut_intents" in statement:
+            if "SELECT * FROM workbench.surface_cut_intents" in statement:
                 return Query(intent)
             return Query(None)
 
         async def scalar(self, query, params):
             statement = str(query)
             database_calls.append(statement.strip())
-            if "JOIN workshop.generation_jobs" in statement:
+            if "JOIN workbench.generation_jobs" in statement:
                 return True
             if "SELECT EXISTS" in statement:
                 return False
-            if "UPDATE workshop.asset_write_ops" in statement:
+            if "UPDATE workbench.asset_write_ops" in statement:
                 return uuid4()
             raise AssertionError(statement)
 
@@ -616,7 +616,7 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
     )
     with TestClient(app) as test_client:
         response = test_client.post(
-            f"/api/v1/editor/surface-cut-{route}",
+            f"/api/workbench/v1/editor/surface-cut-{route}",
             json=body,
             headers={"Authorization": "Bearer test-token"},
         )
@@ -627,11 +627,11 @@ def test_public_route_rejects_render_non_raster_bytes(monkeypatch, route):
     assert "glTF" not in response.text
     assert storage_calls == []
     if route == "preview":
-        assert not any("INSERT INTO workshop.surface_cut_intents" in q for q in database_calls)
+        assert not any("INSERT INTO workbench.surface_cut_intents" in q for q in database_calls)
     else:
-        assert any("INSERT INTO workshop.asset_write_ops" in q for q in database_calls)
+        assert any("INSERT INTO workbench.asset_write_ops" in q for q in database_calls)
         assert any("SET state='failed'" in q for q in database_calls)
-        assert not any("UPDATE workshop.assets" in q for q in database_calls)
+        assert not any("UPDATE workbench.assets" in q for q in database_calls)
 
 
 def test_noncanonical_base64_padding_bits_rejected():
@@ -691,7 +691,7 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
 
     from workshop_api.app import create_v23_app
     from workshop_api.platform import surface_cut as cut
-    from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+    from workshop_api.platform.identity import OfficialIdentityAdapter
     from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
 
     source, derived, opts, data = prism_fixture() if prism else fixture()
@@ -710,37 +710,40 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
         async def execute(self, stmt, values=None):
             sql = str(stmt)
             calls.append((sql, dict(values or {})))
-            if "SELECT * FROM workshop.assets" in sql:
-                return Result([row] if values["workspace"] == workspace and values["id"] == asset else [])
-            if "SELECT * FROM workshop.asset_write_ops" in sql:
+            if "SELECT pg_advisory_xact_lock" in sql:
+                assert values["id"] == workspace
                 return Result([])
-            if "SELECT * FROM workshop.surface_cut_intents" in sql:
+            if "SELECT * FROM workbench.assets" in sql:
+                return Result([row] if values["workspace"] == workspace and values["id"] == asset else [])
+            if "SELECT * FROM workbench.asset_write_ops" in sql:
+                return Result([])
+            if "SELECT * FROM workbench.surface_cut_intents" in sql:
                 return Result([intent] if intent and
                               all(values[k] == intent[k] for k in ("id", "a", "w", "nt", "rev"))
                               else [])
-            if "INSERT INTO workshop.asset_write_ops" in sql:
+            if "INSERT INTO workbench.asset_write_ops" in sql:
                 assert values["nt"] == self.claims[token].nt
                 return Result([])
-            if "DELETE FROM workshop.surface_cut_intents" in sql:
+            if "DELETE FROM workbench.surface_cut_intents" in sql:
                 intent.clear()
                 return Result([])
-            if "UPDATE workshop.assets" in sql or "UPDATE workshop.asset_write_ops" in sql:
+            if "UPDATE workbench.assets" in sql or "UPDATE workbench.asset_write_ops" in sql:
                 return Result([])
             return await super().execute(stmt, values)
 
         async def scalar(self, stmt, values=None):
             sql = str(stmt)
             calls.append((sql, dict(values or {})))
-            if "JOIN workshop.generation_jobs" in sql:
+            if "JOIN workbench.generation_jobs" in sql:
                 return True
             if "SELECT EXISTS" in sql:
                 return False
-            if "INSERT INTO workshop.surface_cut_intents" in sql:
+            if "INSERT INTO workbench.surface_cut_intents" in sql:
                 intent.update(values, source_sha=values["src"], derived_sha=values["dst"],
-                              admin_grant_id=values["grant"],
+                              admin_role_create_time=values["role_time"],
                               recipe=json.loads(values["recipe"]), result_faces=values["faces"])
                 return datetime.now(timezone.utc)
-            if "UPDATE workshop.asset_write_ops" in sql or "SELECT id FROM workshop.asset_write_ops" in sql:
+            if "UPDATE workbench.asset_write_ops" in sql or "SELECT id FROM workbench.asset_write_ops" in sql:
                 return uuid4()
             return await super().scalar(stmt, values)
 
@@ -764,7 +767,7 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
             if action == "surface-cut-preview":
                 assert options == opts
                 if revocation == "preview":
-                    db.claims[token] = OfficialClaims("operator", False, ())
+                    db.revoke("operator")
                 return data
             assert action == "surface-cut-derive"
             assert options == {
@@ -792,7 +795,7 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
         writes.append(prefix)
         if revocation == "apply":
             # Slow IO succeeded, but authority is revoked before pointer commit.
-            db.claims[token] = OfficialClaims("operator", False, ())
+            db.revoke("operator")
         return prefix + "/model.glb", {}, {}, []
 
     monkeypatch.setattr(cut, "get_verified", get_source)
@@ -808,31 +811,32 @@ def test_surface_cut_shared_authority(monkeypatch, token, selected, revocation, 
     body = {"assetId": str(asset), "expectedRevision": 0}
     preview = {**body, **{k: v for k, v in opts.items() if k not in ("algorithm", "sourceSha256")}}
     with TestClient(app) as http:
-        result = http.post("/api/v1/editor/surface-cut-preview", json=preview, headers=headers)
+        result = http.post("/api/workbench/v1/editor/surface-cut-preview", json=preview, headers=headers)
         if result.status_code == 200 and result.json()["code"] == 0:
             assert result.json()["code"] == 0
             assert intent["nt"] == db.claims[token].nt and intent["w"] == workspace
             assert intent["recipe"] == {k: v for k, v in opts.items() if k != "view"}
             if revocation == "regrant":
-                db.observations["operator"]["id"] = uuid4()
+                db.revoke("operator")
+                db.grant("operator")
             target = {**body, "previewId": result.json()["data"]["previewId"], "requestId": str(uuid4())}
-            result = http.post("/api/v1/editor/surface-cut-apply", json=target, headers=headers)
+            result = http.post("/api/workbench/v1/editor/surface-cut-apply", json=target, headers=headers)
     assert result.status_code == 200 and result.json()["code"] == (0 if expected == 200 else expected), (result.text, calls)
     queries = [sql for sql, _ in calls]
     if expected == 200:
         assert result.json()["data"] == {"id": str(asset), "revision": 1}
         assert len(writes) == 1
-        assert any("UPDATE workshop.assets" in sql for sql in queries)
+        assert any("UPDATE workbench.assets" in sql for sql in queries)
         assert any("SET state='done'" in sql for sql in queries)
     else:
-        assert not any("UPDATE workshop.assets" in sql for sql in queries)
+        assert not any("UPDATE workbench.assets" in sql for sql in queries)
         if revocation == "apply":
             assert len(writes) == 1
             assert any("SET state='failed'" in sql for sql in queries)
         else:
             assert not writes
             if revocation != "regrant":
-                assert not any("INSERT INTO workshop.surface_cut_intents" in sql for sql in queries)
+                assert not any("INSERT INTO workbench.surface_cut_intents" in sql for sql in queries)
         if revocation is None:
             assert not rendered
     if revocation and revocation != "regrant":
@@ -899,7 +903,7 @@ def test_hard_deadline_surface_cut_no_retry_on_real_loopback():
                 render_deadline.reset(ctx)
             assert exc.value.status_code == 503
             assert time.monotonic()-started < 1.5
-            assert calls == ["/api/v1/render/surface-cut-preview"]
+            assert calls == ["/api/render/v1/surface-cut-preview"]
     finally:
         server.shutdown()
         server.server_close()
@@ -1071,7 +1075,7 @@ def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mo
 
     from workshop_api.app import create_v23_app
     from workshop_api.platform import surface_cut as cut
-    from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
+    from workshop_api.platform.identity import OfficialIdentityAdapter
 
     src, opts, payload = projection_fixture()
     reads = []
@@ -1088,19 +1092,19 @@ def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mo
         async def execute(self, stmt, values=None):
             sql = str(stmt)
             calls.append((sql, dict(values or {})))
-            if "SELECT * FROM workshop.assets" in sql:
+            if "SELECT * FROM workbench.assets" in sql:
                 return Result([row] if mode != "foreign" else [])
-            assert "INSERT INTO workshop.surface_cut_intents" not in sql
-            assert "INSERT INTO workshop.asset_write_ops" not in sql
-            assert "UPDATE workshop.assets" not in sql
+            assert "INSERT INTO workbench.surface_cut_intents" not in sql
+            assert "INSERT INTO workbench.asset_write_ops" not in sql
+            assert "UPDATE workbench.assets" not in sql
             return await super().execute(stmt, values)
 
         async def scalar(self, stmt, values=None):
             sql = str(stmt)
             calls.append((sql, dict(values or {})))
-            if "JOIN workshop.generation_jobs" in sql:
+            if "JOIN workbench.generation_jobs" in sql:
                 return True
-            assert "INSERT INTO workshop.surface_cut_intents" not in sql
+            assert "INSERT INTO workbench.surface_cut_intents" not in sql
             return await super().scalar(stmt, values)
 
     db = DB()
@@ -1119,7 +1123,7 @@ def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mo
             assert action == "surface-cut-source" and raw == src and options == opts
             reads.append(action)
             if mode == "revoked":
-                db.claims["admin"] = OfficialClaims("operator", False, ())
+                db.revoke("operator")
             if mode == "sha-race":
                 row["file_manifest"]["model"]["sha256"] = "d"*64
             if mode == "revision-race":
@@ -1142,7 +1146,7 @@ def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mo
         headers["X-Workspace-Id"] = str(db.b)
     body = {"assetId": str(asset), "expectedRevision": 0, "view": "front"}
     with TestClient(app) as http:
-        result = http.post("/api/v1/editor/surface-cut-source", json=body, headers=headers)
+        result = http.post("/api/workbench/v1/editor/surface-cut-source", json=body, headers=headers)
     assert result.status_code == (502 if expected == 502 else 200), result.text
     assert result.json()["code"] == expected, result.text
     assert result.headers["cache-control"] == "private, no-store"
@@ -1158,7 +1162,7 @@ def test_prism_source_actual_route_is_read_only_and_reauthorizes(monkeypatch, mo
         assert result.json()["data"] is None
     assert reads == ([] if mode in ("disabled", "foreign", "unauthorized", "stale")
                      else ["surface-cut-source"])
-    assert all("INSERT INTO workshop.surface_cut_intents" not in sql for sql, _ in calls)
+    assert all("INSERT INTO workbench.surface_cut_intents" not in sql for sql, _ in calls)
 
 
 def test_prism_source_actual_private_hard_deadline_large_png():
@@ -1198,7 +1202,7 @@ def test_prism_source_actual_private_hard_deadline_large_png():
                 canonical=True, strict=True, hard_deadline=True,
             )
             assert render.surface_cut("surface-cut-source", src, **opts) == payload
-            assert calls == ["/api/v1/render/surface-cut-source"]
+            assert calls == ["/api/render/v1/surface-cut-source"]
     finally:
         server.shutdown()
         server.server_close()

@@ -44,8 +44,9 @@ def main():
     team, member = "BROWSER-" + suffix[:12], "member-" + suffix[:12]
     admin, member_token = uuid4().hex, uuid4().hex
     with psycopg.connect(dsn) as conn:
+        conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('browser-stock-admin',1,'fixture')")
         conn.execute(
-            "INSERT INTO workshop.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
+            "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
             "VALUES(%s,%s,'Disposable browser team',ARRAY[%s],1)",
             (ws, team, member),
         )
@@ -74,9 +75,9 @@ def main():
 
     async def verify(token):
         if token == admin:
-            return OfficialClaims("browser-stock-admin", True, ())
+            return OfficialClaims('browser-stock-admin', "fixture:" + 'browser-stock-admin')
         if token == member_token:
-            return OfficialClaims(member, False, (team,), team)
+            return OfficialClaims(member, "fixture:" + member)
         return None
 
     identity = OfficialIdentityAdapter(db, verify)
