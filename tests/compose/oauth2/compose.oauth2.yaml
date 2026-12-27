@@ -4,6 +4,7 @@ services:
     ports: !reset []
     environment:
       WORKSHOP_USER_ID_HEADER: X-Auth-Request-User
+      WORKSHOP_FIXTURE_MODE: "0" # OAuth2 fixture must test direct routing, not Web API relay.
   api:
     image: workshop-api:oauth2-fixture
     build:

@@ -1,6 +1,6 @@
 # V2.4 一鍵 Compose：本機與公司環境
 
-**唯一有效版本：V2.4。** 包含兩個 callback 生成鏈、Text2CAD Prompt Check、七張原生預覽、受保護 Render 與平台 API。三倉需同步 checkout 本次 `feat/workshop-v24-compose`（或同一批已合併的 main）；不要混用 V2.3 介面或舊前端。`compose.yaml` 位於 API 倉庫根目錄，是三倉唯一跨服務啟動入口；既有 K8s 範例仍是正式叢集不同的部署方式，並非第二套規格。
+**唯一有效版本：V2.4。** 包含兩個 callback 生成鏈、Text2CAD Prompt Check、七張原生預覽、受保護 Render 與平台 API。三倉需同步 checkout 本次 `feat/workbench-20261227-ap-prefix-rbac`（或同一批已合併的 main）；不要混用 V2.3 介面或舊前端。`compose.yaml` 位於 API 倉庫根目錄，是三倉唯一跨服務啟動入口；既有 K8s 範例仍是正式叢集不同的部署方式，並非第二套規格。
 
 ## 五個服務及網路
 
@@ -8,7 +8,7 @@
 flowchart LR
     U["瀏覽器（同源 Cookie）"] -->|"SSO；公開唯一路由"| O["既有 OAuth2 Proxy／本機 Dex"]
     O -->|"靜態頁面與資源"| W["Web / Nginx"]
-    O -->|"C：精確業務 POST＋注入正式 Bearer"| A["API：驗證 Bearer / PG roster"]
+    O -->|"C：精確業務 POST＋注入正式 Bearer"| A["Workbench backend：驗證 Bearer / PG roster + user_roles"]
     O -->|"A：六條精確分割路由＋公開 A-only Key"| I["Image2CAD"]
     A -->|私有同步 HTTP| R[Render]
     A --> P[(PostgreSQL)]
@@ -65,7 +65,7 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 
 複製 `.env.company.example` 為該 checkout 的 `.env`（若已有本機環境，先保護原 .env，勿覆寫後誤操作資料）。**`COMPOSE_PROFILES=`、`WORKSHOP_COMPOSE_LOCAL_STORAGE=0`、`WORKSHOP_FIXTURE_MODE=0`**（勿以 shell 的舊 profile 覆蓋 .env；LOCAL_PG_PASSWORD、LOCAL_MINIO_* 保持空白）。設定 `DATABASE_URL`（不用 DSN query 或明碼連線；密碼 URL encode）、`MINIO_ENDPOINT_URL`、Bucket/least-privilege credentials、`PG_CA_FILE` / `MINIO_CA_BUNDLE`（可用系統 CA 或公司 CA 掛載）、provider origins、WORKSHOP_INTERNAL_API_KEY / IMAGE_CAD_BROWSER_API_KEY（Vault 同步 Secret 或核准的本機秘密注入）、WORKSHOP_ENV=production、真實公司 identity factory 與離線權威 roster JSON。`.env` 只留在部署機，勿提交、勿貼到聊天室或 CI 日誌。把 adapter Python 模組放到 `WORKSHOP_ADAPTER_DIR`（預設 `./.local/adapters`），憑證放 `WORKSHOP_CERT_DIR`，已驗證的 cutover report 放 `WORKSHOP_CUTOVER_DIR`；都是唯讀掛載，無底層官方串接假設。
 
-`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端正式環境透過 IMAGE_CAD_BROWSER_API_KEY 注入 window.workshopDeployment.imageCadBrowserApiKey 傳專用公開 A-only X-API-Key；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback；公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie，Image2CAD A 路由必須忽略且不得使用、記錄或轉發。不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。若使用獨立 Nginx Web，保留既有 trusted gateway proof：外部 gateway 清除使用者自帶 X-Workshop-Gateway-Key 再注入核准 WORKSHOP_GATEWAY_SHARED_SECRET，Web 直接代理 A 並轉送 browser key，移除 Authorization/Cookie；本機合成測試不得繞過 OAuth2 Proxy，且 A-only key 仍必須存在。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
+`WORKSHOP_ORIGIN=https://<公司正式網址>` 必須符合正式 HTTPS gateway。公司既有 OAuth2 Proxy 登入/ACL 後，六個 A 路徑直接代理至 Image2CAD，無 Workshop Backend relay。前端正式環境透過 IMAGE_CAD_BROWSER_API_KEY 注入 window.workshopDeployment.imageCadBrowserApiKey 傳專用公開 A-only X-API-Key；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback；公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie，Image2CAD A 路由必須忽略且不得使用、記錄或轉發。不得使用私網密鑰、不能把此 key 當使用者認證，provider 不得讓它呼叫 execute / receipt / callback。正式環境不提供預設 fallback；development 的 test-browser 只限合成測試。正式 Web 僅提供靜態資源；不配置 API proxy、gateway shared secret 或內部密鑰。本機直接開發才允許獨立合成 relay；OAuth2 fixture 使用與正式相同的直連路由。禁止直曝未經 ACL 的 Web／provider；TLS SNI/CA 驗證及限流不可停用。公司正式私網 callback 獨立路徑必須驗證 X-Provider-Source＋共同私網 key，Web 永遠不代理 callback，不把 API 或 Render 開為公網 port。公司既有 K8s 私網服務規範參考 [正式部署](README.md)。
 
 前端統一經 OAuth2 Proxy 登入並使用同源 Cookie；C 路由由 Proxy 注入正式 Bearer，Workshop API 仍逐次驗證。無手動 token 登入。
 
@@ -106,3 +106,14 @@ docker compose down
 ### 每 AP PG 連線池
 
 在 `.env` 分別設定 `WORKSHOP_API_PG_POOL_SIZE`/`WORKSHOP_API_PG_MAX_OVERFLOW`、`WORKSHOP_IMAGE_WORKER_PG_POOL_SIZE`/`WORKSHOP_IMAGE_WORKER_PG_MAX_OVERFLOW`、`WORKSHOP_TEXT_WORKER_PG_POOL_SIZE`/`WORKSHOP_TEXT_WORKER_PG_MAX_OVERFLOW`。預設 4/2、2/1、2/1，Compose 給各 process 統一鍵名 `WORKSHOP_PG_POOL_SIZE`（1–100）和 `WORKSHOP_PG_MAX_OVERFLOW`（0–100）。調整後 `docker compose up -d --force-recreate <api|image-worker|text-worker>`；不用 build。詳見 [容量估算與 K8s 部署](README.md)。
+
+## 專用 Workbench Host 路由
+
+| Prefix | Upstream |
+|---|---|
+| /api/workbench/v1/{access,job,asset,editor,library,config,runtime,role}/ | Workbench backend:8000（公開 POST；Bearer 由 OAuth2 Proxy 注入） |
+| /api/image2cad/v1/{image,video}/ | Image2CAD（公開 A-only） |
+| 其他 /api/* | 404（不回 SPA） |
+| / | Frontend:8080（靜態資源與 React deep links） |
+
+API 匹配優先；不需要網頁 path prefix。internal/job-callback、system/ready、reconstruction、Text2CAD、Render 不公開。AP/DB 全名 robotic-3d-workbench 不影響公開 API 短名稱 workbench 或根 Web 路徑。

@@ -204,12 +204,9 @@ Cookie，由 OAuth2 Proxy 注入正式 Bearer，Workshop API
 仍驗證。前端不取得或輸入 Bearer。部署端須避免記錄 Authorization、各服務
 X-API-Key 與 videoId，公司 OAuth2 Proxy 可能轉發 Authorization 與
 Cookie；Image2CAD A
-路由必須忽略兩者、不使用／記錄／轉發，私網路由仍拒絕瀏覽器授權標頭。獨立
-Docker Nginx 保留原 trusted-gateway gate：清除使用者自帶的
-X-Workshop-Gateway-Key，由外部 gateway 注入 approved
-WORKSHOP_GATEWAY_SHARED_SECRET，A 直接代理 Image2CAD 並保留專用 browser
-key，移除 Authorization/Cookie；本機隔離合成環境也使用真正 OAuth2 Proxy
-+ Dex 驗證；不允許繞過登入。A 維持精確白名單、受控訪問者與
+路由必須忽略兩者、不使用／記錄／轉發，私網路由仍拒絕瀏覽器授權標頭。正式
+Web 僅提供靜態資源；OAuth2 Proxy 直接路由 A，本機隔離合成環境亦使用
+OAuth2 Proxy + Dex 驗證。A 維持精確白名單、受控訪問者與
 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為
 128-bit 以上 CSPRNG 能力標識，僅由 body
 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網
@@ -1887,8 +1884,8 @@ Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 </tbody>
 </table>
 <h3
-id="421--post-apirobotic-3d-workbenchv1jobcreate--确认生成完整输入后才入队">4.2.1
-· POST <code>/api/workbench/v1/job/create</code> ·
+id="421--post-apiworkbenchv1jobcreate--确认生成完整输入后才入队">4.2.1 ·
+POST <code>/api/workbench/v1/job/create</code> ·
 确认生成，完整输入后才入队</h3>
 <p>建立前於同一工作區檢查 SINGLE-
 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。HTTP 200 code=409
@@ -2201,7 +2198,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb33-1"><a href=
 <span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="422--post-apirobotic-3d-workbenchv1joblist--公共任务中心分页筛选与状态统计">4.2.2
+id="422--post-apiworkbenchv1joblist--公共任务中心分页筛选与状态统计">4.2.2
 · POST <code>/api/workbench/v1/job/list</code> ·
 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -2351,10 +2348,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb36-1"><a href=
 <span id="cb36-3"><a href="#cb36-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported page size.&quot;</span><span class="fu">,</span></span>
 <span id="cb36-4"><a href="#cb36-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb36-5"><a href="#cb36-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="423--post-apirobotic-3d-workbenchv1jobdetail--公共任务详情">4.2.3 ·
-POST <code>/api/workbench/v1/job/detail</code> ·
-公共任务详情</h3>
+<h3 id="423--post-apiworkbenchv1jobdetail--公共任务详情">4.2.3 · POST
+<code>/api/workbench/v1/job/detail</code> · 公共任务详情</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
 <p>读取最新执行与资产决定；不直接调用 AI、不启动任务。失败返回
@@ -2515,10 +2510,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb39-1"><a href=
 <span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Job not found.&quot;</span><span class="fu">,</span></span>
 <span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="424--post-apirobotic-3d-workbenchv1jobretry--原任务安全重试">4.2.4 ·
-POST <code>/api/workbench/v1/job/retry</code> ·
-原任务安全重试</h3>
+<h3 id="424--post-apiworkbenchv1jobretry--原任务安全重试">4.2.4 · POST
+<code>/api/workbench/v1/job/retry</code> · 原任务安全重试</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
 <p>只允许 canRetry 且 attemptNo 匹配的 confirmed failed，锁 job + active
@@ -2628,7 +2621,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb42-1"><a href=
 <span id="cb42-4"><a href="#cb42-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="425--post-apirobotic-3d-workbenchv1jobpreview--读取指定执行版本的单张预览">4.2.5
+id="425--post-apiworkbenchv1jobpreview--读取指定执行版本的单张预览">4.2.5
 · POST <code>/api/workbench/v1/job/preview</code> ·
 读取指定执行版本的单张预览</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -2692,10 +2685,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb44-1"><a href=
 <span id="cb44-3"><a href="#cb44-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Preview not ready or attempt changed.&quot;</span><span class="fu">,</span></span>
 <span id="cb44-4"><a href="#cb44-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb44-5"><a href="#cb44-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="426--post-apirobotic-3d-workbenchv1jobdecide--保存或废弃指定执行">4.2.6
-· POST <code>/api/workbench/v1/job/decide</code> ·
-保存或废弃指定执行</h3>
+<h3 id="426--post-apiworkbenchv1jobdecide--保存或废弃指定执行">4.2.6 ·
+POST <code>/api/workbench/v1/job/decide</code> · 保存或废弃指定执行</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
 <p>仅当前 pending_review；同一事务锁 job/asset，持久记录决定的
@@ -2809,7 +2800,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb47-1"><a href=
 <span id="cb47-4"><a href="#cb47-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb47-5"><a href="#cb47-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="427--post-apirobotic-3d-workbenchv1internaljob-callback--内部启动授权及执行结果回调">4.2.7
+id="427--post-apiworkbenchv1internaljob-callback--内部启动授权及执行结果回调">4.2.7
 · POST <code>/api/workbench/v1/internal/job-callback</code> ·
 内部启动授权及执行结果回调</h3>
 <p><strong>通道 D | application/json | 私網 X-API-Key:

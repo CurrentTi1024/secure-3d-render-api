@@ -18,9 +18,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: 1e6567f024b861f2695c58e5f898c7724f937eb3
+          ref: 91429569d1bd374fd0b89debb48b5a9bdae18be7
           path: .ci/render
           persist-credentials: false
+      - name: Checkout coordinated Workbench frontend
+        uses: actions/checkout@v4
+        with:
+          repository: CurrentTi1024/secure-3d-render-frontend
+          ref: feat/workbench-20261227-ap-prefix-rbac
+          path: .ci/frontend
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify deployed browser public API union
+        run: node --experimental-strip-types .ci/frontend/scripts/verify-public-contract.mjs docs/v2.4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

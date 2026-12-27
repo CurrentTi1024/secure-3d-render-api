@@ -1,6 +1,6 @@
 """Local role administration; only existing super administrators may manage role 1."""
-from datetime import datetime, timezone
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator

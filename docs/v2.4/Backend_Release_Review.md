@@ -1,3 +1,5 @@
+> **歷史基準（2026-12-26）**：現行日期分支 0012 與 API 短 prefix 的驗收請見 [Workbench AP/RBAC 2026-12-27](Workbench_AP_RBAC_20261227_Verification.md)。以下是原始基準證據，未改寫歷史實驗。
+
 # V2.4 後端釋出稽核（2026-12-26）
 
 本檔是目前規格與程式的驗收索引，不另建立一套設計。適用 API 程式基準 `b6ff5d0251924711c3f7516161257f4b3d5b2c5a`；正式契約仍為 [Platform](Workshop_Platform_API_v2.4.md)、[Image2CAD](Image2CAD_API_v2.4.md)、[Text2CAD](Text2CAD_API_v2.4.md)、[Render](Render_Service_API_v2.4.md)、[Architecture/PG](Workshop_V2.4_Architecture_and_PG.md) 與 [部署指南](../../deploy/v2.4/README.md)。Markdown 是權威來源，配套 HTML 自同一版本重新產生。ERD [Mermaid](workshop-pg-v2.4-erd.mmd)／[SVG](workshop-pg-v2.4-erd.svg)／[PNG](workshop-pg-v2.4-erd.png) 同步至 migration 0011。

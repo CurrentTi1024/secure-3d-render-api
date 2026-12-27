@@ -1,7 +1,7 @@
-# Robotic Workshop API — V2.4
+# Robotic 3D Workbench — Workbench backend V2.4
 
 Current production-oriented code and contract; the sole active design is V2.4.
-The three repository main releases passed remote CI on 2026-12-24. Actual company
+The 2026-12-27 dated feature branch introduces /api/workbench/v1, PostgreSQL schema workbench and local user_roles. See the [current verification](docs/v2.4/Workbench_AP_RBAC_20261227_Verification.md). Earlier main CI is historical, not qualification of this branch. Actual company
 SSO, AI providers, ingress/TLS/IAM and target K8s capacity remain external rollout gates.
 Do not treat successful local synthetic tests as production qualification.
 
@@ -12,7 +12,7 @@ Do not treat successful local synthetic tests as production qualification.
 | Image / Video CAD | [API](docs/v2.4/Image2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Image2CAD_API_v2.4.openapi.json) |
 | Text CAD and Prompt Check | [API](docs/v2.4/Text2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Text2CAD_API_v2.4.openapi.json) |
 | Render and Editor | [API](docs/v2.4/Render_Service_API_v2.4.md) | [OpenAPI](docs/v2.4/Render_Service_API_v2.4.openapi.json) |
-| Workshop platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
+| Workbench platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
 | GLB surface cut (disabled by default) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Surface_Cut_API.openapi.json) |
 
 - [Seven-AP architecture, PostgreSQL/MinIO, Job state machine](docs/v2.4/Workshop_V2.4_Architecture_and_PG.md); [architecture diagram](docs/v2.4/workshop-seven-ap-architecture-v2.4.svg) and [PG ERD](docs/v2.4/workshop-pg-v2.4-erd.svg).
