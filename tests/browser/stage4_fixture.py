@@ -46,8 +46,8 @@ def main():
     with psycopg.connect(dsn) as conn:
         conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('browser-stock-admin',1,'fixture')")
         conn.execute(
-            "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
-            "VALUES(%s,%s,'Disposable browser team',ARRAY[%s],1)",
+            "INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members) "
+            "VALUES('fixture',%s,%s,'Disposable browser team',jsonb_build_array(jsonb_build_object('nt',%s::text,'username',NULL)))",
             (ws, team, member),
         )
     s3config = dict(

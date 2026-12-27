@@ -14,11 +14,11 @@ erDiagram
     uuid id PK
     text official_team_id UK
     text team_name
-    text_array member_nt
-    bigint roster_revision
-    bool is_active
+    jsonb members
     bool read_only
-    timestamptz roster_updated_at
+    timestamptz create_time
+    timestamptz update_time
+    text update_nt
   }
   USER_ROLES {
     text nt PK

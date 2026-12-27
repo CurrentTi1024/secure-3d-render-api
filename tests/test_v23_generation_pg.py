@@ -156,8 +156,8 @@ async def seed(db, team, actor):
     async with db.transaction() as c:
         await run(
             c,
-            """INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
-          VALUES(:id,:team,:team,ARRAY[:nt],1)""",
+            """INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members)
+          VALUES('fixture',:id,:team,:team,jsonb_build_array(jsonb_build_object('nt',CAST(:nt AS text),'username',NULL)))""",
             id=team,
             team="TEST-" + str(team),
             nt=actor,
@@ -550,10 +550,10 @@ def test_real_pg_admin_generation_delegation():
                 async with db.transaction() as c:
                     await run(
                         c,
-                        "UPDATE workbench.team_workspaces SET is_active=false WHERE id=:id",
+                        "UPDATE workbench.team_workspaces SET members='[]'::jsonb WHERE id=:id",
                         id=teams[0],
                     )
-                await call("text-create", {**payload, "requestId": str(uuid4())}, code=403)
+                await call("text-create", {**payload, "requestId": str(uuid4())}, token="owner", code=403)
         finally:
             await cleanup(db, teams)
             async with db.transaction() as c:

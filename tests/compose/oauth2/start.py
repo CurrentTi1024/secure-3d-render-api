@@ -48,7 +48,7 @@ if not args.no_build:
     run("build", "api", "web", "render")
 run("up", "-d", "--no-build")
 run("exec", "-T", "api", "python", "-m", "workshop_api.roster_sync",
-    "--file", "/run/workshop-adapters/roster.json", "--expect-count", "2", "--apply")
+    "--file", "/run/workshop-adapters/roster.json", "--expect-count", "2", "--apply", "--operator-nt", "fixture")
 origin = next((line.split("=", 1)[1] for line in env_file.read_text().splitlines()
                if line.startswith("WORKSHOP_ORIGIN=")), "http://127.0.0.1:52980")
 print("OAuth browser URL:", origin)

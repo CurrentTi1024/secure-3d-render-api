@@ -36,7 +36,7 @@ COMMIT;`);
 assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
 assert.equal(docker(["exec",apiContainer,"python","-c","import os; print(os.getenv('WORKSHOP_OAUTH2_FIXTURE'),os.getenv('WORKSHOP_FIXTURE_MODE'),os.getenv('WORKSHOP_COMPOSE_LOCAL_STORAGE'),os.getenv('WORKSHOP_ENV'))"]),"1 1 1 development");
 assert.equal(sql("SELECT current_database()"),"robotic-3d-workbench");
-assert.equal(sql("SELECT count(*) FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team' AND 'local-fixture-member'=ANY(member_nt)"),"1");
+assert.equal(sql("SELECT count(*) FROM workbench.team_workspaces WHERE official_team_id='local-fixture-team' AND members @> jsonb_build_array(jsonb_build_object('nt','local-fixture-member'))"),"1");
 assert.deepEqual(flagSnapshot(),{team:false,global:false},"Start this test only on the writable synthetic baseline");
 let changed=false;
 function restore() {

@@ -103,8 +103,8 @@ def test_real_delegated_cut_persists_actor_and_target_workspace():
             with psycopg.connect(dsn) as db_conn:
                 db_conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin_actor,))
                 db_conn.execute(
-                    "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) "
-                    "VALUES(%s,%s,'Synthetic audit team',ARRAY[%s],1)",
+                    "INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members) "
+                    "VALUES('fixture',%s,%s,'Synthetic audit team',jsonb_build_array(jsonb_build_object('nt',%s::text,'username',NULL)))",
                     (workspace, team, owner_actor),
                 )
             s3.create_bucket(Bucket=bucket)

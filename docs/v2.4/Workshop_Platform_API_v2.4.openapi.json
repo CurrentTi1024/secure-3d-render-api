@@ -3293,10 +3293,16 @@
                             "memberNt": [
                               "NT001"
                             ],
-                            "revision": 3,
+                            "members": [
+                              {
+                                "nt": "NT001",
+                                "username": "Example Member"
+                              }
+                            ],
                             "readOnly": false,
-                            "isActive": true,
-                            "updatedAt": "2026-12-27T10:00:00Z"
+                            "createTime": "2026-12-27T10:00:00Z",
+                            "updateTime": "2026-12-27T10:00:00Z",
+                            "updateNt": "SUPER001"
                           }
                         ],
                         "total": 1,
@@ -3346,7 +3352,7 @@
             "description": "Transport response; gateway errors may not be JSON"
           }
         },
-        "description": "Local role 0/1, independent of selected workspace. Active teams only. Query by ID/name/member NT. Read-only toggle compares authoritative roster revision and expected current readOnly under row lock; changes only read_only, no roster revision/timestamp or membership mutation. Stale 409, inactive/missing 404."
+        "description": "Local role 0/1, independent of selected workspace. Query all retained teams by ID/name/member NT. Ordinary eligibility is membership only; read-only is the only team access policy flag."
       }
     },
     "/api/workbench/v1/team/set-readonly": {
@@ -3367,7 +3373,7 @@
               },
               "example": {
                 "id": "d16091e1-d7f9-4a12-b23d-10fe265fdab0",
-                "expectedRevision": 3,
+                "expectedUpdateTime": "2026-12-27T10:00:00Z",
                 "expectedReadOnly": false,
                 "readOnly": true
               }
@@ -3425,10 +3431,16 @@
                         "memberNt": [
                           "NT001"
                         ],
-                        "revision": 3,
+                        "members": [
+                          {
+                            "nt": "NT001",
+                            "username": "Example Member"
+                          }
+                        ],
                         "readOnly": true,
-                        "isActive": true,
-                        "updatedAt": "2026-12-27T10:00:00Z"
+                        "createTime": "2026-12-27T10:00:00Z",
+                        "updateTime": "2026-12-27T10:01:00Z",
+                        "updateNt": "SUPER001"
                       }
                     }
                   }
@@ -3473,7 +3485,7 @@
             "description": "Transport response; gateway errors may not be JSON"
           }
         },
-        "description": "Local role 0/1, independent of selected workspace. Active teams only. Query by ID/name/member NT. Read-only toggle compares authoritative roster revision and expected current readOnly under row lock; changes only read_only, no roster revision/timestamp or membership mutation. Stale 409, inactive/missing 404."
+        "description": "Local role 0/1, independent of selected workspace. Compare exact updateTime and current readOnly under row lock; successful change updates admin NT/time, no membership mutation. Stale 409, missing 404. No-op leaves audit unchanged."
       }
     },
     "/health/live": {
@@ -3740,7 +3752,7 @@
             }
           },
           "activeWorkspaceId": {
-            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first accessible active team for READ ONLY in permissions (canEdit=false). Explicitly select that workspace via X-Workspace-Id and pass current local role incarnation and read-only policy before delegated writes. Own-team default may write if not frozen. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other workspace C routes are forbidden; super administrator role management is global (HTTP 200 code 403); permissions and libraryAdmin false.",
+            "description": "First eligible own team (official_team_id ASC COLLATE C, id); admin with no own team defaults to first accessible team for READ ONLY in permissions (canEdit=false). Explicitly select that workspace via X-Workspace-Id and pass current local role incarnation and read-only policy before delegated writes. Own-team default may write if not frozen. Explicit authorized workspace overrides; null only if no eligible team. A canonical explicit selector on context also returns empty context if zero eligible teams; if eligible teams exist but selector is unauthorized return 403. Other workspace C routes are forbidden; super administrator role management is global (HTTP 200 code 403); permissions and libraryAdmin false.",
             "anyOf": [
               {
                 "type": "string",
@@ -5951,21 +5963,21 @@
             "format": "uuid",
             "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
           },
-          "expectedRevision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
           "expectedReadOnly": {
             "type": "boolean"
           },
           "readOnly": {
             "type": "boolean"
+          },
+          "expectedUpdateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Exact canonical UTC updateTime from current TeamDTO; preserve raw fractional seconds."
           }
         },
         "required": [
           "id",
-          "expectedRevision",
+          "expectedUpdateTime",
           "expectedReadOnly",
           "readOnly"
         ],
@@ -5997,23 +6009,61 @@
               "maxLength": 128
             },
             "maxItems": 1000,
-            "uniqueItems": true
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+            "uniqueItems": true,
+            "description": "Derived NT compatibility projection; not persisted separately."
           },
           "readOnly": {
             "type": "boolean"
           },
-          "isActive": {
-            "const": true
+          "members": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "nt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "nt",
+                "username"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Canonical member list; NT unique, unknown legacy username is null."
           },
-          "updatedAt": {
+          "createTime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Platform record creation time; null for unknown legacy record."
+          },
+          "updateTime": {
             "type": "string",
             "format": "date-time",
-            "description": "Authoritative roster timestamp; unchanged by read-only toggle."
+            "description": "Current authoritative audit timestamp and optimistic concurrency token."
+          },
+          "updateNt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Verified operator/admin NT; unknown legacy actor null."
           }
         },
         "required": [
@@ -6021,10 +6071,11 @@
           "teamId",
           "teamName",
           "memberNt",
-          "revision",
           "readOnly",
-          "isActive",
-          "updatedAt"
+          "members",
+          "createTime",
+          "updateTime",
+          "updateNt"
         ],
         "additionalProperties": false
       },

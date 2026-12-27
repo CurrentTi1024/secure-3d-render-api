@@ -250,7 +250,7 @@ def test_table_constraints_and_readiness(dsn):
     with psycopg.connect(dsn) as conn:
         base = (
             "INSERT INTO workbench.team_workspaces"
-            "(official_team_id,team_name,roster_revision) VALUES (%s,'Team',0)"
+            "(official_team_id,team_name,update_nt) VALUES (%s,'Team','fixture')"
         )
         conn.execute(base, ("T1",))
         for statement, args in [
@@ -328,8 +328,8 @@ def _creation_keys(asset, fence):
 
 def _team(conn):
     return conn.execute(
-        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,roster_revision) "
-        "VALUES ('Tcreate','Team',0) RETURNING id"
+        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,update_nt) "
+        "VALUES ('Tcreate','Team','fixture') RETURNING id"
     ).fetchone()[0]
 
 
@@ -525,7 +525,7 @@ def test_retired_creation_prefix_validation(dsn):
         ).fetchone() == (False,)
 
 
-def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
+def test_authoritative_roster_sync_timestamp_cas_and_role_audit(dsn):
     from workshop_api.roster_sync import (
         RosterSnapshot,
         sync_verified_roster,
@@ -536,35 +536,24 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
     async def scenario():
         db = V23Database(dsn, allow_local_plaintext=True)
         try:
-            first = RosterSnapshot("UNIQUE_TEAM", "One", 1, ("Alice", "Bob"))
-            created = await sync_verified_roster(db, first)
-            assert created.status == "created"
-            replay = await sync_verified_roster(
-                db, RosterSnapshot("UNIQUE_TEAM", "One", 1, ("Bob", "Alice"))
-            )
-            assert replay.status == "replayed" and replay.workspace_id == created.workspace_id
+            first=RosterSnapshot("UNIQUE_TEAM","One",(("Alice",None),("Bob",None)))
+            created=await sync_verified_roster(db,first,operator_nt="fixture")
+            assert created.status=="created" and created.update_time
+            replay=await sync_verified_roster(db,RosterSnapshot("UNIQUE_TEAM","One",(("Bob",None),("Alice",None))),operator_nt="fixture")
+            assert replay.status=="replayed" and replay.workspace_id==created.workspace_id
             with pytest.raises(ValueError):
-                await sync_verified_roster(
-                    db,
-                    RosterSnapshot("UNIQUE_TEAM", "Changed but same revision", 1, ("Alice",)),
-                )
-            await asyncio.gather(
-                sync_verified_roster(db, RosterSnapshot("UNIQUE_TEAM", "Two", 2, ("Alice",))),
-                sync_verified_roster(db, RosterSnapshot("UNIQUE_TEAM", "Three", 3, ("Carol",))),
+                await sync_verified_roster(db,RosterSnapshot("UNIQUE_TEAM","Changed",(("Alice",None),)),operator_nt="fixture")
+            outcomes=await asyncio.gather(
+                sync_verified_roster(db,RosterSnapshot("UNIQUE_TEAM","Two",(("Alice",None),),expected_update_time=created.update_time),operator_nt="fixture"),
+                sync_verified_roster(db,RosterSnapshot("UNIQUE_TEAM","Three",(("Carol",None),),expected_update_time=created.update_time),operator_nt="fixture"),
             )
-            stale = await sync_verified_roster(db, first)
-            assert stale.status == "stale" and stale.revision == 3
+            assert sorted(x.status for x in outcomes)==["stale","updated"]
+            winner=next(x for x in outcomes if x.status=="updated")
             async with db.transaction() as c:
-                row = (
-                    await c.execute(
-                        text("""
-                    SELECT team_name,member_nt,roster_revision,is_active
-                    FROM workbench.team_workspaces WHERE id=:id
-                """),
-                        {"id": created.workspace_id},
-                    )
-                ).one()
-                assert tuple(row) == ("Three", ["Carol"], 3, True)
+                row=(await c.execute(text("""SELECT team_name,members,update_time
+                    FROM workbench.team_workspaces WHERE id=:id"""),{"id":created.workspace_id})).one()
+                assert row[2]==winner.update_time
+                assert (row[0],row[1]) in (("Two",[{"nt":"Alice","username":None}]),("Three",[{"nt":"Carol","username":None}]))
                 first_stamp = await c.scalar(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('Alice',1,'fixture') RETURNING create_time"))
             async with db.transaction() as c:
                 assert await c.scalar(text("SELECT count(*) FROM workbench.user_roles WHERE nt='Alice'")) == 1
@@ -573,23 +562,14 @@ def test_authoritative_roster_sync_monotonic_and_role_audit(dsn):
             async with db.transaction() as c:
                 second_stamp = await c.scalar(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('Alice',1,'fixture') RETURNING create_time"))
                 assert second_stamp != first_stamp
-            await sync_verified_roster(
-                db, RosterSnapshot("UNIQUE_TEAM", "Three", 4, (), is_active=False)
-            )
+            cleared=await sync_verified_roster(db,RosterSnapshot("UNIQUE_TEAM",row[0],(),expected_update_time=winner.update_time),operator_nt="fixture")
+            assert cleared.status=="updated"
             async with db.transaction() as c:
-                assert (
-                    await c.scalar(
-                        text("""
-                    SELECT NOT is_active FROM workbench.team_workspaces WHERE id=:id
-                """),
-                        {"id": created.workspace_id},
-                    )
-                    is True
-                )
+                assert await c.scalar(text("SELECT members FROM workbench.team_workspaces WHERE id=:id"),{"id":created.workspace_id})==[]
             with pytest.raises(ValueError):
-                RosterSnapshot("robot_library", "Reserved", 1, ("Alice",))
+                RosterSnapshot("robot_library","Reserved",(("Alice",None),))
             with pytest.raises(ValueError):
-                RosterSnapshot("TEAM", "One", 1, ("Alice", "Alice"))
+                RosterSnapshot("TEAM","One",(("Alice",None),("Alice",None)))
         finally:
             await db.dispose()
 
@@ -759,8 +739,8 @@ def test_legacy_preflight_blocks_nonempty_cutover_without_verified_report(dsn, t
             async with db.transaction() as c:
                 await c.execute(
                     text(
-                        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,roster_revision)"
-                        " VALUES('NEWTEAM','New team',0)"
+                        "INSERT INTO workbench.team_workspaces(official_team_id,team_name,update_nt)"
+                        " VALUES('NEWTEAM','New team','fixture')"
                     )
                 )
             # Normal post-cutover additions do not fail runtime readiness;

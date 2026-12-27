@@ -1,6 +1,7 @@
 """Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
 
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Awaitable, Callable
@@ -237,13 +238,13 @@ class OfficialIdentityAdapter:
                     await session.execute(
                         text("""
                 SELECT id, official_team_id, team_name, read_only,
-                       (:nt = ANY(member_nt)) AS owns
+                       (members @> CAST(:member AS jsonb)) AS owns
                 FROM workbench.team_workspaces
-                WHERE is_active AND (:admin OR :nt = ANY(member_nt))
+                WHERE (:admin OR members @> CAST(:member AS jsonb))
                 ORDER BY official_team_id COLLATE "C", id
             """),
                         {
-                            "nt": claims.nt,
+                            "member": json.dumps([{"nt": claims.nt}], ensure_ascii=False),
                             "admin": effective_admin,
                         },
                     )
@@ -342,8 +343,8 @@ async def recheck_workspace(session, p: Principal, *, write=True):
     current = (
         (
             await session.execute(
-                text("""SELECT member_nt,read_only FROM workbench.team_workspaces
-                    WHERE id=:workspace AND official_team_id=:team AND is_active FOR SHARE"""),
+                text("""SELECT members,read_only FROM workbench.team_workspaces
+                    WHERE id=:workspace AND official_team_id=:team FOR SHARE"""),
                 {"workspace": workspace, "team": p.team_id},
             )
         )
@@ -354,7 +355,7 @@ async def recheck_workspace(session, p: Principal, *, write=True):
         raise HTTPException(403, "Workspace membership has changed.")
     if write and current["read_only"] and not admin_current:
         raise HTTPException(403, "This workspace is read-only.")
-    if p.owns_active_team and p.nt in current["member_nt"]:
+    if p.owns_active_team and any(member["nt"] == p.nt for member in current["members"]):
         return workspace
     if delegated:
         return workspace

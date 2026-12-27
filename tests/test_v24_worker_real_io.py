@@ -727,7 +727,7 @@ def test_v24_real_callback_http_and_storage():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "role/schema cutover is irreversible"
+                    and "team roster cutover is irreversible"
                     in (downgrade.stdout + downgrade.stderr).lower()
                 ), downgrade.stdout + downgrade.stderr
             finally:

@@ -130,8 +130,8 @@ async def seed():
             await sync_verified_roster(
                 db,
                 RosterSnapshot(
-                    "local-fixture-team", "Synthetic fixture team", 1, ("local-fixture-member",)
-                ),
+                    "local-fixture-team", "Synthetic fixture team", (("local-fixture-member",None),)
+                ),operator_nt="fixture",
             )
         await ensure_bucket()
     finally:

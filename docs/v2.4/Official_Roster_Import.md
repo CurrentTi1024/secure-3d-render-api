@@ -1,53 +1,30 @@
-# 官方身分與參賽名單匯入
+# Workbench 官方隊伍名單匯入｜0013
 
-## 權限邊界
+## 權限與資料結構
 
-- 官網 Token 由真實部署的 WORKSHOP_IDENTITY_FACTORY 驗證；只需要官方 NT 與已驗證 Admin 布林值，姓名為選填顯示資料。不可由使用者 Header、舊 PG Admin 紀錄、部門或 NT 字樣推論 Admin。
-- 官方 verifier 回傳 OfficialClaims(nt=..., user_id=..., name=..., department_id=..., department_name=...)，不包含角色/隊伍授權；本地 user_roles 與已匯入名單分別管理。
-- PG workbench.team_workspaces 中 is_active 且 member_nt 包含該 NT 的紀錄是唯一成員名單。預設第一個本人所属 active 隊伍（official_team_id ASC COLLATE C，id tie-break），多隊可切換，頁首始終標示目前隊伍。無可用隊伍僅可查 context（空 workspaces、activeWorkspaceId:null、permissions 全 false、libraryAdmin:false），即使 context 帶合法格式的顯式 workspace 選擇，零隊仍回空 context；有 eligible 隊伍但選擇未授權者仍 403。其他 C 路由於 body 解析前拒絕 HTTP200 code=403；前端不顯示工作台、Robot Library 或可直達頁面。
-- 無本人隊伍的管理員預設第一個 active 隊伍，亦可指定任一 active 工作區做授權管理/編輯，但只有自己實際加入的隊伍可報名；既有角色撤銷水位與交易內活躍名單再驗證不變。
-- POST /api/workbench/v1/access/context 新增 actorName（string 或 null），從已驗證官方姓名取值；不可用於權限判定。保留 actorNt 作為稽核及顯示 fallback。官網可在同源 response header 提供 NT／姓名／使用者 ID／部門做顯示同步；Header 不授權。如 NT 改變，前端清除舊 scope 並重新透過 context 確認官方身份及 PG roster，缺失不抹除目前顯示。配置見 [Platform API](Workshop_Platform_API_v2.4.md)。
+官網 OAuth2 身分只提供經驗證 user_id、NT、姓名、部門 ID、部門名稱。角色由本地 user_roles 決定；一般資格唯一依 workbench.team_workspaces.members 中 exact NT 授權。管理員 role0/1 可依既有規則顯式選擇任意保留隊伍、忽略唯讀；報名仍限定實際隊伍成員。隊伍沒有 is_active、roster_revision 或 roster_updated_at，read_only 為唯一隊伍操作開關。無資格者沒有任何成員關係。
 
-## 離線匯入：部署者執行一次
+單表：id UUID、official_team_id、team_name、members JSONB [{nt,username}]、read_only、create_time、update_time、update_nt。NT 隊內唯一且精確比對、跨隊可重複；username 歷史未知可 null，新正式名單應提供真實名稱。create_time/update_nt 歷史未知保持 NULL；update_time 由已知舊 roster_updated_at 回填，不宣稱為未知歷史事件。
 
-由官方來源匯出經核准的複賽清單，不提供公開 HTTP 匯入接口，不需要從 Token 取得隊伍。以下為匿名範例；正式名單僅以受控檔案傳送，不提交於 Git。
+## 官方名單格式（離線受控，不提供 HTTP CRUD）
 
-UTF-8 JSON，頂層為陣列，每隊一筆，所有欄位必填：
+新隊伍範例：
 
-```json
+~~~json
 [
-  {
-    "teamId": "TEAM001",
-    "teamName": "Example Team",
-    "revision": 1,
-    "memberNt": ["EXAMPLE001", "EXAMPLE002"],
-    "isActive": true
-  }
+  {"teamId":"TEAM001","teamName":"Example Team","members":[{"nt":"EXAMPLE001","username":"Example Member"}]}
 ]
-```
+~~~
 
-- teamId：官方唯一穩定 ID，ASCII A-Z/a-z/0-9/_/-，1..128；保留 robot_library 不可用。
-- teamName：可列印名稱，trim 後 1..256。
-- revision：官方逐隊版本（非負 int64）。首次可 1，後續變更必須提高；同版同內容重放無改動、同版異動或較舊版整次拒絕。
-- memberNt：官方 NT 原文（可列印、1..128、不可前後空白），每隊最多 1000 個、隊內不可重複。多隊同 NT 合法。
-- isActive：必須明確 true/false。檔案未列出的隊伍保持不變；停用須另提供該隊新版本且 false。
-- 檔案上限 2 MiB、1..1000 隊；可加 --expect-count 75 驗證完整複賽名單筆數。空匯出、未知欄位、重複欄位/隊伍、非法 Unicode 或錯誤型別拒絕。
+既有隊伍實際變更須由部署者審閱並提供原 updateTime 字串作 expectedUpdateTime（精確 UTC，避免舊匯出默默覆寫新狀態）。相同內容重放不寫入。既有舊格式 memberNt[] 仍可初次匯入/完全相同重放；舊 revision 不儲存、不作授權；isActive=false 舊列拒絕，需人工備份與資格核對，防止將歷史無資格者授權。NT-only 舊輸入不擦除已知 username。
 
-部署 API 環境已配置 DATABASE_URL、PG CA（使用既有部署配置），先 dry-run：
+teamId ASCII 1–128 且非保留 robot_library；teamName trim 1–256 可列印；每隊最多1000 unique NT（1–128精確原文），正式 members username 1–256 可列印。上限 2 MiB、一份 1–1000 隊，未知/重複欄位、非法型別或 Unicode 拒絕。未列隊伍保持原狀；不自動刪除或停用。
 
-```shell
+~~~sh
 python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75
-```
+python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply --operator-nt APPROVED_OPERATOR_NT
+~~~
 
-確認輸出的 created/updated/replayed 筆數，再明確提交：
+Dry-run 不改 DB；apply 必須提供實際授權操作人 NT（--operator-nt 或部署環境 WORKBENCH_ROSTER_OPERATOR_NT），重新核對 update_time，依 teamId 同交易處理完整檔案。所有衝突原子回滾。任何新成員名單或名稱變更僅由可信 operator 匯入，既有 readonly 保留，成功只修改對應資料及 audit。禁止提交實際名單至 Git；CLI 僅顯示統計。站台角色以 verified SSO + user_roles 授權，username 只顯示。
 
-```shell
-python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply
-```
-
-Dry-run 不修改 DB；apply 重新驗證資料，依 teamId 順序在同一交易內處理整份檔案。任一隊版本落後、衝突或 DB 錯誤，完整回滾。既有 workspace UUID/資產/Job 不重新建立、不刪除。成功後不需重啟 API，下一次驗證 Token 即使用新名單。
-
-注意：CLI 只是一個受控匯入入口，不自行驗證匯出檔來源；部署者必須先確認官方資料與相符版本。禁止把名單、Token 或角色欄位置入公開資料、Git 或瀏覽器。CLI 僅輸出統計，不列印 NT 名單。既有 WORKSHOP_ROSTER_FACTORY 方式仍可由官方整合層提供可信快照；不需要時直接使用離線檔案模式。
-
-名單資格與唯讀獨立：已參賽但停止建立作品的隊伍維持 isActive=true，經核准以 team_workspaces.read_only=true 保留歷史查看；不要用 isActive=false 代替唯讀。全站與隊伍開關詳見 [部署指南](../../deploy/v2.4/README.md)。
-隊伍管理頁僅查詢及更新 read_only；不提供新增或刪除隊伍、修改名稱或成員。read_only 更新不改官方 roster_revision 或 roster_updated_at，既有官方名單匯入流程保持不變。
+0013 會安全拒絕舊 is_active=false 且仍有成員或未完成工作的資料；不得在未確認實際資格、備份和排空後自動清空。現行管理頁僅 team/list、team/set-readonly，使用 updateTime + expectedReadOnly CAS，不改成員/隊伍名稱。

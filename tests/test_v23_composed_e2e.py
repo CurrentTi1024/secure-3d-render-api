@@ -90,9 +90,9 @@ def test_composed_import_calibrate_assembly_and_scope():
             with psycopg.connect(dsn) as conn:
                 conn.execute(
                     "INSERT INTO workbench.team_workspaces"
-                    "(id,official_team_id,team_name,member_nt,roster_revision)"
-                    "VALUES(%s,'TEAM1','one',ARRAY['one'],1),"
-                    "(%s,'TEAM2','two',ARRAY['two'],1)",
+                    "(update_nt,id,official_team_id,team_name,members)"
+                    "VALUES('fixture',%s,'TEAM1','one',jsonb_build_array(jsonb_build_object('nt','one','username',NULL))),"
+                    "('fixture',%s,'TEAM2','two',jsonb_build_array(jsonb_build_object('nt','two','username',NULL)))",
                     (w1, w2),
                 )
             s3admin.create_bucket(Bucket=bucket)

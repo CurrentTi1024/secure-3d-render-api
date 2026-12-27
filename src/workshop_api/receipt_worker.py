@@ -305,7 +305,7 @@ class GenerationV23Worker:
                     """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                  JOIN workbench.team_workspaces w ON w.id=j.workspace_id
                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                 AND w.is_active AND (
+                 AND (
                     (NOT :site_frozen AND NOT w.read_only)
                     OR EXISTS (SELECT 1 FROM workbench.user_roles g
                        WHERE g.create_time=e.readonly_bypass_role_create_time AND g.nt=e.requested_by

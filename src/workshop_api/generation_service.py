@@ -250,15 +250,15 @@ class GenerationV23Service:
             raise err(403, "The workshop is read-only.")
         r = await row(
             conn,
-            """SELECT official_team_id,member_nt,is_active,read_only
+            """SELECT official_team_id,members,read_only
             FROM workbench.team_workspaces WHERE id=:workspace FOR SHARE""",
             workspace=scope.workspace_id,
         )
-        if not r or not r["is_active"] or r["official_team_id"] != scope.team_id:
+        if not r or r["official_team_id"] != scope.team_id:
             raise err(404, "Workspace not found.")
         if write and (not scope.can_edit or (r["read_only"] and not admin_current)):
             raise err(403, "Workspace access is not permitted.")
-        if scope.member_verified and scope.actor in r["member_nt"]:
+        if scope.member_verified and any(member["nt"] == scope.actor for member in r["members"]):
             return
         if delegated:
             return

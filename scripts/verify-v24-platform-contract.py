@@ -52,9 +52,9 @@ invalid("LibraryDelete",{"assetId":id,"expectedRevision":1,"requestId":rid,"dele
 invalid("LibraryDeleteResult",{"id":id,"revision":1,"deleted":False})
 invalid("Option",{"id":id,"slug":"arm","displayName":"Arm"})
 invalid("Option",{"id":id,"slug":"arm","displayName":"Arm","count":-1})
-invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":0,"readOnly":True})
-invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":True,"expectedReadOnly":False,"readOnly":True})
-invalid("TeamReadOnlyRequest",{"id":id,"expectedRevision":0,"expectedReadOnly":False,"readOnly":True,"memberNt":[]})
+invalid("TeamReadOnlyRequest",{"id":id,"expectedUpdateTime":"2026-12-27T10:00:00Z","readOnly":True})
+invalid("TeamReadOnlyRequest",{"id":id,"expectedUpdateTime":True,"expectedReadOnly":False,"readOnly":True})
+invalid("TeamReadOnlyRequest",{"id":id,"expectedUpdateTime":"2026-12-27T10:00:00Z","expectedReadOnly":False,"readOnly":True,"memberNt":[]})
 for route,methods in paths.items():
     assert next(iter(methods.values()))["security"]==([] if route.startswith("/health/") else [{"WorkshopBearer":[]}]),route
 print(f"PASS: 22 POST + 2 private GET, {len(doc['components']['schemas'])} schemas, {count} method examples, {negative_count} negative schema cases.")

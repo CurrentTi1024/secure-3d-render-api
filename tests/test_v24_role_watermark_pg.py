@@ -45,7 +45,7 @@ def test_admin_observation_order_and_grant_fence(dsn):
         adapter = OfficialIdentityAdapter(first,verify)
         try:
             async with first.transaction() as s:
-                await s.execute(text("INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) VALUES(:w,'foreign','foreign',ARRAY['other'],1)"),{"w":workspace})
+                await s.execute(text("INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members) VALUES('fixture',:w,'foreign','foreign',jsonb_build_array(jsonb_build_object('nt','other','username',NULL)))"),{"w":workspace})
             pending = asyncio.create_task(adapter.resolve(request("delayed",workspace)))
             await asyncio.wait_for(started.wait(),5)
             async with first.transaction() as s:
@@ -77,7 +77,7 @@ def test_admin_observation_order_and_grant_fence(dsn):
             await first.dispose()
     asyncio.run(scenario())
     result=alembic(dsn,"downgrade","0006_text_callback_scope",ok=False)
-    assert "Role/schema cutover is irreversible" in (result.stdout+result.stderr)
+    assert "Team roster cutover is irreversible" in (result.stdout+result.stderr)
 
 
 def test_watermark_backfill_and_pristine_downgrade(dsn):
@@ -131,8 +131,8 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
                 for ident, team in ((a_id, "A"), (b_id, "B")):
                     await session.execute(
                         text("""INSERT INTO workbench.team_workspaces
-                        (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:id,:team,:team,CAST(:members AS text[]),1)"""),
+                        (update_nt,id,official_team_id,team_name,members)
+                        VALUES('fixture',:id,:team,:team,(SELECT coalesce(jsonb_agg(jsonb_build_object('nt',member,'username',NULL) ORDER BY member),'[]'::jsonb) FROM unnest(CAST(:members AS text[])) AS member))"""),
                         {"id": ident, "team": team, "members": [actor] if team == "A" else []},
                     )
             original = expected(a_id)
@@ -141,11 +141,11 @@ def test_expected_workspace_guard_across_real_replicas(dsn):
             assert principal.actor_name == "Guard member"
             # An additional later-sorted membership preserves the current deterministic default.
             async with second.transaction() as session:
-                await session.execute(text("UPDATE workbench.team_workspaces SET member_nt=ARRAY[:actor]::text[] WHERE id=:id"), {"actor": actor, "id": b_id})
+                await session.execute(text("UPDATE workbench.team_workspaces SET members=jsonb_build_array(jsonb_build_object('nt',CAST(:actor AS text),'username',NULL)) WHERE id=:id"), {"actor": actor, "id": b_id})
             assert (await a.resolve(request("guard-member"))).workspace_id == a_id
             assert (await a.resolve_fresh(original)).workspace_id == a_id
             async with first.transaction() as session:
-                await session.execute(text("UPDATE workbench.team_workspaces SET member_nt=ARRAY[]::text[] WHERE id=:id"), {"id": a_id})
+                await session.execute(text("UPDATE workbench.team_workspaces SET members='[]'::jsonb WHERE id=:id"), {"id": a_id})
             assert (await b.resolve(expected(b_id))).workspace_id == b_id
             with pytest.raises(HTTPException) as denied:
                 await b.resolve(expected(a_id))
@@ -205,8 +205,8 @@ def test_admin_read_snapshot_retry_preserves_grant_fence(dsn, role_change):
                 await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(:nt,1,'fixture')"),{"nt":actor})
                 await s.execute(
                     text("""INSERT INTO workbench.team_workspaces
-                        (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:w,'foreign','foreign',ARRAY['other'],1)"""),
+                        (update_nt,id,official_team_id,team_name,members)
+                        VALUES('fixture',:w,'foreign','foreign',jsonb_build_array(jsonb_build_object('nt','other','username',NULL)))"""),
                     {"w": workspace},
                 )
             writer = OfficialIdentityAdapter(second, verify)

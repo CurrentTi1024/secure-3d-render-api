@@ -280,7 +280,7 @@ def test_surface_prism_v2_actual_qa():
                 conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES(%s,1,'fixture')",(admin,))
                 for ws, t, m in ((workspace, team, owner), (foreign_ws, foreign_team, foreign)):
                     conn.execute(
-                        "INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision) VALUES(%s,%s,'Disposable QA workspace',ARRAY[%s],1)",
+                        "INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members) VALUES('fixture',%s,%s,'Disposable QA workspace',jsonb_build_array(jsonb_build_object('nt',%s::text,'username',NULL)))",
                         (ws, t, m),
                     )
             s3.create_bucket(Bucket=bucket)

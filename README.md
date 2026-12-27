@@ -59,14 +59,14 @@ the API/worker/preflight/roster commands together in the deployment manifest.
 python -m alembic upgrade head
 python -m workshop_api.preflight
 python -m workshop_api.roster_sync --file roster.json --expect-count 75  # dry-run
-python -m workshop_api.roster_sync --file roster.json --expect-count 75 --apply
+python -m workshop_api.roster_sync --file roster.json --expect-count 75 --apply --operator-nt APPROVED_OPERATOR_NT
 # API and independent worker processes/containers, not three extra services.
 python -m uvicorn workshop_api.bootstrap:create_app --factory --host 0.0.0.0 --port 8000 --no-proxy-headers
 python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active schema head is `0011_admin_readonly_bypass` (9 core tables, two auxiliary
+The active schema head is `0013_workbench_team_members` (9 core tables, two auxiliary
 tables: surface-cut intents and short-lived PromptCheck conversation receipts); Alembic never executes at runtime startup. Do not edit historical
 migration IDs or use a fresh database assumption for real legacy content.
 See the current deployment guide for required environment variables and safe
@@ -78,7 +78,7 @@ GLB/URDF model is returned to a browser.
 ## Verification
 
 ```bash
-docker build -t workshop-api:v2.4-local .
+docker build -t workbench-backend:v2.4-local .
 python -m pip install '.[test]'
 python -m ruff check src tests
 python scripts/verify-receipt-compat-contract.py

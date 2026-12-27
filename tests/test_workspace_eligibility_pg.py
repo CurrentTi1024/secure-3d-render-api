@@ -49,17 +49,16 @@ def test_real_pg_default_eligibility_and_direct_api_gate(dsn):
         try:
             async with db.transaction() as s:
                 await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES ('admin',1,'fixture'),('own-admin',1,'fixture')"))
-                for wid, tid, name, members, active in (
-                    (b, "B", "First display", ["member", "own-admin"], True),
-                    (a, "A", "Last display", ["member"], True),
-                    (c, "C", "Private", [], True),
-                    (inactive, "0", "Inactive", ["inactive", "member"], False),
+                for wid, tid, name, members in (
+                    (b, "B", "First display", ["member", "own-admin"]),
+                    (a, "A", "Last display", ["member"]),
+                    (c, "C", "Private", []),
                 ):
                     await s.execute(
                         text("""INSERT INTO workbench.team_workspaces
-                        (id,official_team_id,team_name,member_nt,is_active,roster_revision)
-                        VALUES(:id,:tid,:name,:members,:active,1)"""),
-                        dict(id=wid, tid=tid, name=name, members=members, active=active),
+                        (update_nt,id,official_team_id,team_name,members)
+                        VALUES('fixture',:id,:tid,:name,(SELECT coalesce(jsonb_agg(jsonb_build_object('nt',member,'username',NULL) ORDER BY member),'[]'::jsonb) FROM unnest(CAST(:members AS text[])) AS member))"""),
+                        dict(id=wid, tid=tid, name=name, members=members),
                     )
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
@@ -163,11 +162,11 @@ def test_real_pg_default_eligibility_and_direct_api_gate(dsn):
                 # When current default is removed, guarded pending operations must
                 # fail instead of silently targeting the newly chosen team.
                 async with db.transaction() as s:
-                    await s.execute(text("UPDATE workbench.team_workspaces SET is_active=false WHERE id=:id"), {"id": a})
+                    await s.execute(text("UPDATE workbench.team_workspaces SET members='[]'::jsonb WHERE id=:id"), {"id": a})
                 await post("access/context", "member", expected=a, code=409)
                 assert (await post("access/context", "member"))["activeWorkspaceId"] == str(b)
                 async with db.transaction() as s:
-                    await s.execute(text("UPDATE workbench.team_workspaces SET is_active=false"))
+                    await s.execute(text("DELETE FROM workbench.team_workspaces"))
                 context = await post("access/context", "admin")
                 assert not context["permissions"]["canRead"] and not context["libraryAdmin"]
                 await post("asset/list", "admin", {"scope":"library"}, code=403)
@@ -196,8 +195,8 @@ def test_read_only_fences_stale_writes_pauses_admission_and_allows_callback(dsn)
             async with db.transaction() as s:
                 for wid, team in ((a,"A"), (b,"B")):
                     await s.execute(text("""INSERT INTO workbench.team_workspaces
-                        (id,official_team_id,team_name,member_nt,roster_revision)
-                        VALUES(:id,:team,:team,ARRAY['member'],1)"""), {"id":wid,"team":team})
+                        (update_nt,id,official_team_id,team_name,members)
+                        VALUES('fixture',:id,:team,:team,jsonb_build_array(jsonb_build_object('nt','member','username',NULL)))"""), {"id":wid,"team":team})
                 await s.execute(text("""UPDATE workbench.job_runtime_config SET max_active=10,
                      max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb"""))
                 await s.execute(text("""UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24',
@@ -305,8 +304,8 @@ def test_admin_readonly_override_queues_only_exact_active_grant(dsn):
             async with db.transaction() as s:
                 await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('admin',1,'fixture')"))
                 await s.execute(text("""INSERT INTO workbench.team_workspaces
-                    (id,official_team_id,team_name,member_nt,roster_revision)
-                    VALUES(:id,'A','A',ARRAY['member'],1)"""), {"id":a})
+                    (update_nt,id,official_team_id,team_name,members)
+                    VALUES('fixture',:id,'A','A',jsonb_build_array(jsonb_build_object('nt','member','username',NULL)))"""), {"id":a})
                 await s.execute(text("""UPDATE workbench.job_runtime_config SET max_active=10,
                      max_starts=100,worker_max_active=10,rate_paused_until=NULL,admission_timestamps='[]'::jsonb"""))
                 await s.execute(text("""UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24',

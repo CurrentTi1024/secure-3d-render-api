@@ -56,7 +56,7 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 
 `scripts/init-local-compose.py` 與 base `docker compose up -d --build` 保留給隔離的 backend regression；不提供手動 token 登入或替代 OAuth2 Proxy。不得把 base Web 直接當工作台入口。
 
-本機 storage 只允許連到 Docker postgres:5432/robotic-3d-workbench 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration 0012、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算及裁切預設關閉維持配置預設；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
+本機 storage 只允許連到 Docker postgres:5432/robotic-3d-workbench 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration 0013、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算及裁切預設關閉維持配置預設；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
 
 [最新本機整合證據](../../docs/v2.4/Final_Integration_20261226.json) 不代表公司實際 OAuth2、PG／MinIO、AI 服務或叢集性能已通過。
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
@@ -76,7 +76,7 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 docker compose run --rm --no-deps -e WORKSHOP_MIGRATION_DATABASE_URL -e WORKSHOP_DATABASE_CA_FILE=/run/workshop-certs/company-ca.pem api python -m alembic upgrade head
 docker compose run --rm --no-deps api python -m workshop_api.preflight
 docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro api python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75
-docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro api python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply
+docker compose run --rm --no-deps -v /approved/roster.json:/run/roster.json:ro api python -m workshop_api.roster_sync --file /run/roster.json --expect-count 75 --apply --operator-nt APPROVED_OPERATOR_NT
 # 已完成兩條 callback 來源與路由資格驗證後：
 docker compose up -d --build
 docker compose ps

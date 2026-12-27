@@ -2,14 +2,14 @@
 
 For the same five services on one Docker Compose host (local or existing external PG/MinIO), see [Compose deployment](compose.md).
 
-- Apply Alembic head 0012 with dedicated migration principal and verified backup, with old API/Worker pods stopped. Historical 0001–0011 are immutable. 0012 changes schema workshop -> workbench and replaces old role observations with local user_roles. No automatic promotion, no data copy, no mixed-version rolling cutover. See cutover below.
+- Apply Alembic head 0013 with dedicated migration principal and verified backup, with old API/Worker pods stopped. Historical 0001–0012 are immutable. 0012 changes schema workshop -> workbench and replaces old role observations with local user_roles. No automatic promotion, no data copy, no mixed-version rolling cutover. See cutover below.
 - python -m workshop_api.preflight prints only counts, table presence and migration head. It detects both public.projects and historical phase-one domain rows; the exact untouched bootstrap runtime row alone is not business data. Nonempty source or modified phase-one seed requires a deployment-owned reviewed reconciliation report, not merely a hash. Configure WORKSHOP_LEGACY_CUTOVER_EVIDENCE with the approved report file's SHA256 and WORKSHOP_LEGACY_CUTOVER_REPORT with its read-only mounted file path (example /var/run/workshop-cutover/reconciliation.json). Both API and Workers must receive the same two values and report. Report is a bounded local JSON document created and reviewed by authorized deployment operators; decline approval unless the actual migration/identity/object and rollback checks have been completed. CLI strict preflight validates exact source and target inventory immediately before opening traffic. Runtime readiness checks the same frozen source counts and target at least the approved baseline, allowing legitimate post-cutover additions but not disappearance below baseline. Count-only inventory cannot prove unchanged content or equivalent mappings: stop/revoke all old writers and reconcile actual record-level mappings independently. No startup bypass is permitted solely by setting an arbitrary digest.
 
 - Set API `DATABASE_URL`, `PG_CA_FILE`, `MINIO_ENDPOINT_URL` (TLS), `MINIO_BUCKET`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_CA_BUNDLE` if needed, `WORKSHOP_ORIGIN`, `WORKSHOP_IDENTITY_FACTORY=company_module:factory`, `RENDER_URL`, `IMAGE_CAD_URL`, `WORKSHOP_INTERNAL_API_KEY`. Factory returns an authoritative async token verifier; no fabricated website token endpoint or demo fallback is included.
 - Internal credentials: 私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 Coordinate rotation and break-before-make deployment; company OAuth2 Proxy routes the six A paths directly to Image2CAD after official login/ACL. Browser attaches separate public A-only IMAGE_CAD_BROWSER_API_KEY (production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY is development fallback only); it is not confidential or an authentication substitute. A-only key must not authorize execute, receipt or callback, and must differ from the shared internal key. No Workshop Backend relay. Health-only probes remain private and exempt.
 - Company browser authentication: same-origin Cookie only; existing OAuth2 Proxy authenticates the user and injects official Bearer server-side. Browser C requests omit Authorization, Workshop API verifies through the identity factory. No manual token input, bridge or alternate browser login. Local synthetic acceptance uses actual OAuth2 Proxy + Dex; company keeps its immutable proxy. Private paths and keys stay server-side.
 - Optional current-user display response headers: configure WORKSHOP_USER_NT_HEADER / WORKSHOP_USER_NAME_HEADER / WORKSHOP_USER_ID_HEADER / WORKSHOP_USER_DEPARTMENT_HEADER to actual same-origin response header names (defaults X-User-NT / X-User-Name / X-User-ID / X-User-Department; company names not confirmed). These are display-only, memory-only; missing fields preserve current values, changed NT forces authoritative context revalidation and old scope cancellation. Never expose response Bearer or token to frontend; no company proxy modification required. See [Platform API](../../docs/v2.4/Workshop_Platform_API_v2.4.md).
-- Official roster import: official Bearer verifies NT, user_id, optional name and department fields; local PG determines role; no token team claim authorizes a workspace. Import an approved authoritative offline roster JSON via `python -m workshop_api.roster_sync --file roster.json --expect-count 75` (dry-run), then add `--apply` for atomic write. Use explicit teamId, teamName, revision, memberNt, isActive; absent teams are not implicitly disabled. No public import endpoint. See [roster import](../../docs/v2.4/Official_Roster_Import.md).
+- Official roster import: official Bearer verifies NT, user_id, optional name and department fields; local PG determines role; no token team claim authorizes a workspace. Import an approved authoritative offline roster JSON via `python -m workshop_api.roster_sync --file roster.json --expect-count 75` (dry-run), then add `--apply --operator-nt APPROVED_OPERATOR_NT` for atomic write. Use explicit teamId, teamName, members and optional expectedUpdateTime for a reviewed existing team update; absent teams remain unchanged. No public import endpoint. See [roster import](../../docs/v2.4/Official_Roster_Import.md).
 - Image and Text workers share PG configuration locks/rate windows but use separate source capacities. Keep the receipt adapter only for legacy work/controlled protocol switching. Configure IMAGE_CAD_PROTOCOL and TEXT_CAD_PROTOCOL to match PG provider_protocol. New Text admission requires callback_v24 and TEXT_CAD_PROMPT_CHECK_URL; missing configuration fails closed. See the [Image runbook](../../docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) and [Text runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) for the exact close/drain/switch procedure, shared private service key, private ingress, and Text timeout budget (300s API / >=360s gateway / 390s UI). Do not mix binary releases that differ on the durable PG rate ledger.
 - API and two Worker roles are three containers in each of four Pods, not three additional services. Initial pool budget: (API 6 + Image Worker 3 + Text Worker 3) × 4 = 48 peak connections; one surge Pod => 60; add migration/observability and reserve for other services before requesting PG capacity. No persisted Render queue. The separate Render service uses private synchronous HTTP.
 - Public ingress via company OAuth2 Proxy directs only explicit Workbench feature prefixes access/job/asset/editor/library/config/runtime/role/team and Image2CAD image/video to their respective upstream. No entire-AP wildcard. /api/workbench/v1/internal/job-callback is private (X-API-Key + X-Provider-Source); never route internal/reconstruction/Text2CAD/Render or health probes to browser. Frontend serves static assets and React deep links only; dedicated host defaults to /, API feature routes take priority, unknown /api/* returns 404 (never SPA). No mandatory Web path prefix. Local isolated fixture may use explicit local relay; production does not.
@@ -61,7 +61,7 @@ second independently scheduled workload. This cleanup renamed the Python modules
 to the stable entry points `workshop_api.bootstrap:create_app`, `python -m
 workshop_api.bootstrap --scope image_video|text`, `workshop_api.preflight` and
 `workshop_api.roster_sync`. Change image and commands together in the same
-controlled rollout. Alembic revision IDs and external route paths did not change.
+controlled rollout. Historical Alembic revision IDs remain unchanged; 0012–0013 and current AP path changes require coordinated cutover.
 Do not inject old environment or expose historical test/stage entry points.
 
 See [Operations and Observability](../../docs/v2.4/Operations_and_Observability.md)
@@ -97,12 +97,12 @@ K8s 每個 container 指定共同鍵名的獨立值，實例見 `deployment.exam
 
 ## 受控參賽唯讀政策
 
-Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；非 Admin 有效 OR，已驗證 Admin 不受唯讀限制。Migration 0011 保存派發時所需同一有效 grant 的 FK。通用 Web 配置 API 不可查改保留組。不要將淘汰隊伍 is_active=false；應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
+Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；非 Admin 有效 OR，已驗證 Admin 不受唯讀限制。Migration 0011 保存派發時所需同一有效 grant 的 FK。通用 Web 配置 API 不可查改保留組。不再有 is_active 欄位；淘汰隊伍應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
 
 先在實際公司 DB 以核准操作角色執行**只讀查詢**並確認唯一目標及目前值，禁止把參賽名單或憑證寫入 Git。以下 SQL 為操作示例，不自動執行：
 
 ```sql
-SELECT official_team_id, is_active, read_only
+SELECT official_team_id, read_only, update_time, update_nt
 FROM workbench.team_workspaces
 WHERE official_team_id = '<APPROVED_TEAM_ID>';
 SELECT config_group, config_key, value_json, revision
@@ -111,13 +111,16 @@ WHERE config_group = 'workshop_policy' AND config_key = 'read_only'
   AND deleted_at IS NULL;
 ```
 
-先以 **ROLLBACK** 演練個別隊伍或全站開關（不修改資料）；核准後再於維護窗口將對應交易最後的 ROLLBACK 改為 COMMIT。確認每次僅更新一筆，若零筆／多筆或舊值不符，取消。範例由可寫轉唯讀，解除時互換 true/false；避免同交易任意修改其他資料或隊伍資格，記錄核准維護單與操作時間。全站設定操作使用現有 common_configs revision、updated_by、updated_at；隊伍操作不變更官方 roster_revision。
+先以 **ROLLBACK** 演練個別隊伍或全站開關（不修改資料）；核准後再於維護窗口將對應交易最後的 ROLLBACK 改為 COMMIT。確認每次僅更新一筆，若零筆／多筆或舊值不符，取消。範例由可寫轉唯讀，解除時互換 true/false；避免同交易任意修改其他資料或隊伍資格，記錄核准維護單與操作時間。全站設定操作使用現有 common_configs revision、updated_by、updated_at；隊伍操作核對 update_time 與 read_only，更新 update_time、update_nt，不變更 members。
 
 ```sql
 BEGIN;
-UPDATE workbench.team_workspaces SET read_only = true
+UPDATE workbench.team_workspaces SET read_only = true,
+    update_time = GREATEST(clock_timestamp(),update_time+interval '1 microsecond'),
+    update_nt = '<APPROVED_OPERATOR_NT>'
 WHERE official_team_id = '<APPROVED_TEAM_ID>' AND read_only = false
-RETURNING official_team_id, read_only;
+  AND update_time = '<APPROVED_CURRENT_UPDATE_TIME>'::timestamptz
+RETURNING official_team_id, read_only, update_time, update_nt;
 ROLLBACK;
 ```
 
@@ -152,3 +155,7 @@ All new AP paths require colleague cutover together; no old public aliases. Call
 | Image2CAD / Text2CAD（同事服務） | 要求 GET /health/live + /health/ready 雙探針 | process/event loop only | 模型或 API client 初始化且能接單，異常 503，BUSY 由業務配額處理，不能等任務完成才 ready |
 
 Workbench API 深度 schema/legacy cutover 檢核保留於 lifespan startup 和 preflight CLI，不在頻繁 probe 中重算 legacy counts。依賴 PG 故障只影響 readiness，不造成 liveness 重啟風暴；Render/生成服務故障保持獨立。Worker 用既有 pool 每 5s 取輕量 bounded PG 樣本，不開 HTTP port、不寫 DB heartbeat；exec 只讀本容器 /tmp 原子 marker/PID、無網路。API/Render/生成 health 均不得放入 OAuth2 public upstream；專用 Web 根 fallback 對 /health 或 /health/* 404。正式 Web Nginx 只是靜態 SPA，不負責 API 路由。Docker Compose isolated fixtures 實作同名 probes；正式 colleague services 尚待實際契約確認。
+
+## 0013 單表名單與 audit cutover
+
+0013 移除 member_nt、is_active、roster_revision、roster_updated_at，改用 canonical members JSONB 與 create_time/update_time/update_nt；資料庫原本 inactive 且有名單或未完成工作時必須阻斷 migration，不能自動讓未授權歷史成員取得資格。部署者先備份、獨立核對並排空/修正真實資格後才重試；舊 inactive 空名單保留且 read_only=true。歷史未知 username/create_time/update_nt 不杜撰。新官方匯入及 admin readonly 都核對 update_time，匯入須實際 operator NT。0013 不可逆，必要時還原已驗證備份。

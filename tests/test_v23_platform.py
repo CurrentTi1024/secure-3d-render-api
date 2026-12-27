@@ -112,8 +112,8 @@ def test_v23_platform_disposable():
         async with db.transaction() as s:
             for i, team, nt in zip(ids, [ta, tb], ["alice", "bob"]):
                 await s.execute(
-                    text("""INSERT INTO workbench.team_workspaces(id,official_team_id,team_name,member_nt,roster_revision)
-                    VALUES(:id,:t,:t,ARRAY[CAST(:nt AS text)],1)"""),
+                    text("""INSERT INTO workbench.team_workspaces(update_nt,id,official_team_id,team_name,members)
+                    VALUES('fixture',:id,:t,:t,jsonb_build_array(jsonb_build_object('nt',CAST(:nt AS text),'username',NULL)))"""),
                     {"id": i, "t": team, "nt": nt},
                 )
             await s.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES ('admin',1,'fixture'),('revoked-writer',1,'fixture')"))
@@ -996,8 +996,9 @@ def test_v23_platform_disposable():
                         SELECT requested_by FROM workbench.asset_write_ops
                         WHERE asset_id=CAST(:id AS uuid) AND state='done'
                     """), {"id": delegated["id"]}) == "admin"
-                    await s.execute(text("UPDATE workbench.team_workspaces SET is_active=false WHERE id=:id"), {"id": ids[1]})
-                await call("access/context", {}, token="admin", scope=ids[1], code=403)
+                    await s.execute(text("UPDATE workbench.team_workspaces SET members='[]'::jsonb WHERE id=:id"), {"id": ids[1]})
+                assert (await call("access/context", {}, token="bob"))["activeWorkspaceId"] is None
+                assert (await call("access/context", {}, token="admin", scope=ids[1]))["permissions"]["canRead"]
         finally:
             await storage.aclose()
             clean = sdk_client(**settings)

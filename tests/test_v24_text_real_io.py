@@ -919,7 +919,7 @@ def test_text_callback_real_io():
                 )
                 assert (
                     downgrade.returncode != 0
-                    and "Role/schema cutover is irreversible"
+                    and "Team roster cutover is irreversible"
                     in (downgrade.stdout + downgrade.stderr)
                 ), downgrade.stdout + downgrade.stderr
             finally:

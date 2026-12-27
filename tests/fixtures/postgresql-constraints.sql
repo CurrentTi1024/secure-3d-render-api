@@ -13,9 +13,9 @@ SELECT pg_temp.assert_true('reject model/view collision',NOT valid_view_keys('{"
 SELECT pg_temp.assert_true('valid scale',valid_scale('[1,2,3]'));
 SELECT pg_temp.assert_true('zero scale rejected',NOT valid_scale('[1,0,3]'));
 SELECT pg_temp.assert_true('null scale rejected',NOT valid_scale('[1,null,3]'));
-INSERT INTO team_workspaces(id,official_team_id,team_name,roster_revision,member_nt) VALUES ('00000000-0000-4000-8000-000000000001','T001','Test',1,ARRAY['a']);
-SELECT pg_temp.reject('global team uniqueness',$q$INSERT INTO team_workspaces(official_team_id,team_name,roster_revision) VALUES('T001','Duplicate',1)$q$);
-SELECT pg_temp.reject('reserved team id',$q$INSERT INTO team_workspaces(official_team_id,team_name,roster_revision) VALUES('robot_library','Reserved',1)$q$);
+INSERT INTO team_workspaces(id,official_team_id,team_name,update_nt,members) VALUES ('00000000-0000-4000-8000-000000000001','T001','Test','fixture',jsonb_build_array(jsonb_build_object('nt','a','username',NULL)));
+SELECT pg_temp.reject('global team uniqueness',$q$INSERT INTO team_workspaces(official_team_id,team_name,update_nt) VALUES('T001','Duplicate','fixture')$q$);
+SELECT pg_temp.reject('reserved team id',$q$INSERT INTO team_workspaces(official_team_id,team_name,update_nt) VALUES('robot_library','Reserved','fixture')$q$);
 SELECT pg_temp.reject('bad negative runtime limit',$q$UPDATE job_runtime_config SET max_active=-1 WHERE scope='global'$q$);
 SELECT pg_temp.reject('bad heartbeat lease',$q$UPDATE job_runtime_config SET heartbeat_seconds=180 WHERE scope='global'$q$);
 INSERT INTO generation_jobs(id,workspace_id,created_by,request_id,request_fingerprint,source_type,name,input_payload,input_state) VALUES ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001','a','00000000-0000-4000-8000-000000000003',repeat('a',64),'text','SINGLE-test','{"prompt":"create gripper"}','ready');

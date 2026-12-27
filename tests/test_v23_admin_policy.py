@@ -1,6 +1,7 @@
 """Isolated contract checks; the PG/MinIO gate also exercises durable writes."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -46,24 +47,14 @@ class RosterDB:
                 id=self.a,
                 official_team_id="A",
                 team_name="A",
-                member_nt=["alice", "dual"],
-                is_active=True,
+                members=[{"nt":"alice","username":"Alice"},{"nt":"dual","username":None}],
                 read_only=False,
             ),
             dict(
                 id=self.b,
                 official_team_id="B",
                 team_name="B",
-                member_nt=["bob"],
-                is_active=True,
-                read_only=False,
-            ),
-            dict(
-                id=self.disabled,
-                official_team_id="D",
-                team_name="D",
-                member_nt=["off"],
-                is_active=False,
+                members=[{"nt":"bob","username":None}],
                 read_only=False,
             ),
         ]
@@ -125,16 +116,16 @@ class RosterDB:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = values["nt"] in team["member_nt"]
-                    if team["is_active"] and (owns or values["admin"]):
+                    owns = json.loads(values["member"])[0]["nt"] in {m["nt"] for m in team["members"]}
+                    if owns or values["admin"]:
                         result.append({**team, "owns": owns})
                 return Result(result)
             selected = [t for t in self.teams if t["id"] == values["workspace"]]
-            if "official_team_id=:team AND is_active" in sql:
+            if "official_team_id=:team" in sql:
                 selected = [
                     t
                     for t in selected
-                    if t["official_team_id"] == values["team"] and t["is_active"]
+                    if t["official_team_id"] == values["team"]
                 ]
             if "FOR SHARE" in sql:
                 self.locked.append(("workspace", values["workspace"]))
@@ -236,13 +227,13 @@ def test_mutation_rechecks_active_roster_role_and_explicit_scope():
             await recheck_workspace(db, replace(p, is_admin=False))
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, replace(p, explicit_workspace=False))
-        db.teams[1]["is_active"] = False
+        db.teams.pop(1)
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, p)
         # Even an official admin whose own implicit default roster changes must select deliberately.
         own = await adapter.resolve(request("dual"))
         assert own.owns_active_team and not own.explicit_workspace
-        db.teams[0]["member_nt"].remove("dual")
+        db.teams[0]["members"] = [m for m in db.teams[0]["members"] if m["nt"] != "dual"]
         with pytest.raises(HTTPException, match="403"):
             await recheck_workspace(db, own)
         fresh = await adapter.resolve(request("dual", db.a))
@@ -265,7 +256,7 @@ def test_fresh_after_io_rejects_revoked_role_and_removed_target():
         with pytest.raises(HTTPException, match="403"):
             await fresh_identity(adapter, req, p, write=True)
         db.grant("operator")
-        db.teams[1]["is_active"] = False
+        db.teams.pop(1)
         with pytest.raises(HTTPException, match="403"):
             await fresh_identity(adapter, req, p, write=True)
 
@@ -301,12 +292,12 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         db.roles.clear()
         with pytest.raises(HTTPException, match="403"):
             await svc.check_scope(db, s, write=True)
-        db.teams[1]["is_active"] = False
+        db.teams.pop(1)
         with pytest.raises(HTTPException, match="404"):
             await svc.check_scope(db, s)
         member = Scope(db.a, "alice", "A", True, member_verified=True)
         await svc.check_scope(db, member, write=True)
-        db.teams[0]["member_nt"].remove("alice")
+        db.teams[0]["members"] = [m for m in db.teams[0]["members"] if m["nt"] != "alice"]
         with pytest.raises(HTTPException, match="403"):
             await svc.check_scope(db, member, write=True)
 
@@ -342,14 +333,14 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
             with pytest.raises(HTTPException) as exc:
                 await adapter.resolve(invalid_req)
             assert exc.value.status_code == code
-        db.teams[1]["member_nt"].append("alice")
+        db.teams[1]["members"].append({"nt":"alice","username":None})
         # Both teams are authoritative; default is first by official ID, not token claims.
         multi = await adapter.resolve(request("alice"))
         assert multi.workspace_id == db.a and len(multi.workspaces) == 2
         assert multi.can_edit
         assert (await adapter.resolve(request("alice", db.b))).workspace_id == db.b
         assert (await adapter.resolve_fresh(req)).workspace_id == db.a
-        db.teams[0]["member_nt"].remove("alice")
+        db.teams[0]["members"] = [m for m in db.teams[0]["members"] if m["nt"] != "alice"]
         with pytest.raises(HTTPException) as exc:
             await adapter.resolve_fresh(req)
         assert exc.value.status_code == 409

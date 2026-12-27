@@ -83,8 +83,8 @@ def test_stage4_platform_security_and_publish(monkeypatch):
                 conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('stock-admin',1,'fixture')")
                 conn.execute(
                     "INSERT INTO workbench.team_workspaces "
-                    "(id,official_team_id,team_name,member_nt,roster_revision) "
-                    "VALUES(%s,'STAGE4','stage4',ARRAY['member'],1)",
+                    "(update_nt,id,official_team_id,team_name,members) "
+                    "VALUES('fixture',%s,'STAGE4','stage4',jsonb_build_array(jsonb_build_object('nt','member','username',NULL)))",
                     (ws,),
                 )
             s3admin.create_bucket(Bucket=bucket)

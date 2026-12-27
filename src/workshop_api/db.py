@@ -12,7 +12,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
-V23_REVISION = "0012_workbench_user_roles"
+V23_REVISION = "0013_workbench_team_members"
 V23_SCHEMA_TABLES = frozenset(
     {
         "team_workspaces",
@@ -302,6 +302,13 @@ class V23Database(AsyncDatabase):
             ))).all())
             if role_columns != {"nt","role","update_nt","create_time","update_time"}:
                 raise RuntimeError("Workbench local role table is incompatible.")
+            team_columns = set((await session.scalars(text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema='workbench' AND table_name='team_workspaces'"
+            ))).all())
+            if team_columns != {"id","official_team_id","team_name","members","read_only",
+                                "create_time","update_time","update_nt"}:
+                raise RuntimeError("Workbench team roster table is incompatible.")
             scopes = set(
                 (
                     await session.scalars(
