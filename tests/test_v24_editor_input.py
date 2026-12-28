@@ -72,3 +72,19 @@ def test_invalid_scene_cycle_or_native_names():
     scene.instances[0].joints = {"bad\nname": 0}
     with pytest.raises(HTTPException):
         _scene_check(scene)
+
+def test_viewport_budget():
+    with pytest.raises(HTTPException) as exc:
+        _check_frame_input(frame(viewport=[1000, 701]))
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.parametrize("viewport", [[64.0, 100], [True, 100], ["640", 100], [640], [63, 100], [1601, 64]])
+def test_viewport_requires_two_strict_integers(viewport):
+    with pytest.raises(ValidationError):
+        frame(viewport=viewport)
+
+
+def test_viewport_replay():
+    _check_frame_input(frame(viewport=[400, 1000], points=[[.5, .5]], spanMm=50, centerMm=[0, 0, 0]))
+    assert frame().viewport == (1000, 700)

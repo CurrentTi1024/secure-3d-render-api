@@ -179,7 +179,7 @@ STL/OBJ/DAE/PLY/内嵌GLB
 </tr>
 <tr class="odd">
 <td>editor frame</td>
-<td>1000×700；总 JSON response≤12 MiB；最多 image+background+layer</td>
+<td>viewport（默认1000×700，64..1600/轴，≤700,000 pixels）；总 JSON response≤12 MiB；最多 image+background+layer</td>
 </tr>
 <tr class="even">
 <td>inspect/rig</td>
@@ -596,7 +596,7 @@ pick/measure</h3>
 <td>deg；azimuth±360000，elevation ±89.99</td>
 </tr>
 <tr class="odd">
-<td>options.span/center</td>
+<td>options.viewport</td><td>否</td><td>[width,height] 整数；64..1600/轴，乘积≤700000，默认[1000,700]，精确点选/量测重放相同尺寸</td></tr><tr><td>options.span/center</td>
 <td>否</td>
 <td>span=0自动，或 .01..10M mm；center xyz有限±1e7
 mm，非零span需要center</td>
@@ -629,7 +629,7 @@ workspace 时省略可选 scope，不伪造 UUID</td>
 <div class="sourceCode" id="cb7"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;nodes&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;bed&quot;</span><span class="fu">,</span><span class="dt">&quot;asset&quot;</span><span class="fu">:</span><span class="st">&quot;bed&quot;</span><span class="fu">,</span><span class="dt">&quot;position&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;rotation&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">}</span><span class="ot">,</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;arm1&quot;</span><span class="fu">,</span><span class="dt">&quot;asset&quot;</span><span class="fu">:</span><span class="st">&quot;arm&quot;</span><span class="fu">,</span><span class="dt">&quot;position&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">900</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">200</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;rotation&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;joints&quot;</span><span class="fu">:{</span><span class="dt">&quot;shoulder&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">}}</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;rigs&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;arm&quot;</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;view&quot;</span><span class="fu">:</span><span class="st">&quot;iso&quot;</span><span class="fu">,</span><span class="dt">&quot;span&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;selected&quot;</span><span class="fu">:</span><span class="st">&quot;arm1&quot;</span><span class="fu">,</span><span class="dt">&quot;interactionProxy&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;cacheScope&quot;</span><span class="fu">:</span><span class="st">&quot;d16091e1-d7f9-4a12-b23d-10fe265fdab0&quot;</span><span class="fu">}</span></span></code></pre></div>
 <p>成功 data 分型： | 字段 | 条件 | 类型 | |---|---|---| | image |
-0或1点成功 | 1000×700 PNG base64 | |
+0或1点成功 | 按请求 viewport 尺寸的 PNG base64 | |
 view/azimuth/elevation/span/center/right/up | 同上 |
 真实相机；span/center mm；right/up单位方向；角度deg | | selected | 同上
 | 真实 node ID 或"" | | linkId | 单点命中rig | 实际 link ID | |
@@ -674,7 +674,7 @@ byte-identical axes。</p>
 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64
 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON
 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持
-512×360；編輯互動 1000×700 不變。既有 Catalog 512×360
+512×360；編輯互動以 viewport 協商（預設 1000×700）。既有 Catalog 512×360
 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。</p>
 </blockquote>
 <p>请求与 preview-six 相同；views增加且仅增加 <code>iso</code>，正交
@@ -831,7 +831,7 @@ revision；二者必须都无/null或都为非null合法值</td>
 <td>默认0，±360/±89.99 deg</td>
 </tr>
 <tr class="even">
-<td>spanMm</td>
+<td>viewport</td><td>[width,height]</td><td>否</td><td>实际画布 CSS 像素等比例限制，64..1600/轴，乘积≤700000；默认[1000,700]；API 原样传 R，pick/measure 重放同尺寸</td></tr><tr><td>spanMm</td>
 <td>number</td>
 <td>否</td>
 <td>默认0自动，或 .01..10,000,000</td>
@@ -875,7 +875,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href=
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;frameSeq&quot;</span><span class="fu">:</span><span class="dv">42</span><span class="fu">,</span><span class="dt">&quot;scene&quot;</span><span class="fu">:{</span><span class="dt">&quot;schemaVersion&quot;</span><span class="fu">:</span><span class="dv">1</span><span class="fu">,</span><span class="dt">&quot;instances&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;arm1&quot;</span><span class="fu">,</span><span class="dt">&quot;assetId&quot;</span><span class="fu">:</span><span class="st">&quot;d16091e1-d7f9-4a12-b23d-10fe265fdab0&quot;</span><span class="fu">,</span><span class="dt">&quot;assetRevision&quot;</span><span class="fu">:</span><span class="dv">3</span><span class="fu">,</span><span class="dt">&quot;positionMm&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">900</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">200</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;rotationDeg&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;joints&quot;</span><span class="fu">:{</span><span class="dt">&quot;shoulder&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">}}</span><span class="ot">]</span><span class="fu">},</span></span>
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;view&quot;</span><span class="fu">:</span><span class="st">&quot;iso&quot;</span><span class="fu">,</span><span class="dt">&quot;spanMm&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;selected&quot;</span><span class="fu">:</span><span class="st">&quot;arm1&quot;</span><span class="fu">,</span><span class="dt">&quot;points&quot;</span><span class="fu">:</span><span class="ot">[]</span></span>
 <span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p>响应模式（统一 code=0）：</p>
+<p>画布尺寸由布局而非图片决定，ResizeObserver 跟踪侧栏、视窗、全屏变化；相机 span 为纵向毫米，自动取景覆盖横纵边界；显式相机重放保留 span、center、方向。DPR 不改变几何单位；≤700k像素预算等比采样，不 cover/stretch。新 viewport 取消过时渲染、点选、量测锚点。部署 Render→API→FE，省略 viewport 兼容旧客户端。七视角与裁切固定投影不变。</p><p>响应模式（统一 code=0）：</p>
 <ul>
 <li>0
 points：data.frameSeq、calibrated、view、azimuth/elevation、imageBase64、spanMm/centerMm、right/up、selected；若选中有
@@ -899,7 +899,7 @@ server mm。 示例：</li>
 class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="st">&quot;Success&quot;</span><span class="fu">,</span><span class="dt">&quot;data&quot;</span><span class="fu">:{</span><span class="dt">&quot;frameSeq&quot;</span><span class="fu">:</span><span class="dv">43</span><span class="fu">,</span><span class="dt">&quot;hit&quot;</span><span class="fu">:{</span><span class="dt">&quot;instanceId&quot;</span><span class="fu">:</span><span class="st">&quot;arm1&quot;</span><span class="fu">,</span><span class="dt">&quot;linkId&quot;</span><span class="fu">:</span><span class="st">&quot;jaw_link&quot;</span><span class="fu">}}}</span></span></code></pre></div>
 <div class="sourceCode" id="cb14"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="st">&quot;Success&quot;</span><span class="fu">,</span><span class="dt">&quot;data&quot;</span><span class="fu">:{</span><span class="dt">&quot;frameSeq&quot;</span><span class="fu">:</span><span class="dv">44</span><span class="fu">,</span><span class="dt">&quot;calibrated&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;distanceMm&quot;</span><span class="fu">:</span><span class="fl">142.857</span><span class="fu">}}</span></span></code></pre></div>
-<p>后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA
+<p>后台必须request-aware验证输出：0点必须整套与请求 viewport 一致的真实单帧RGBA
 PNG+有限且可重放相机和真实display/exact
 stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig
 link或明确R 422
@@ -1593,4 +1593,4 @@ HTTP503（未初始化、drain、native stall）。正常忙碌不等於 not-rea
 /health 保留 readiness 相容，最新 K8s 與 Workbench client
 使用新路徑，不對公開 OAuth2 host 暴露。</p>
 
-</main></body></html>
+<h2>2026-12-28 GLB 預覽相容性</h2><p>2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。</p></main></body></html>

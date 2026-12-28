@@ -221,3 +221,13 @@ def test_foreground_only_retries_explicit_native_precompute_busy(mode, expected_
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_dynamic_frame_requires_requested_dimensions_on_every_bitmap():
+    size = (400, 1000)
+    payload = frame() | {"image": png(size), "background": png(size), "layer": png(size)}
+    opts = {"viewport": list(size)}
+    assert validate_render_data("frame", payload, point_count=0, strict=True, options=opts)
+    for key in ("image", "background", "layer"):
+        with pytest.raises(HTTPException) as exc:
+            validate_render_data("frame", payload | {key: png()}, point_count=0, strict=True, options=opts)
+        assert exc.value.status_code == 502

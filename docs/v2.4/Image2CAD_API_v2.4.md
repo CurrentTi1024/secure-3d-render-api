@@ -106,7 +106,45 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按 revision 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频 Session。后台可验证文件对应性与数据结构，但在会话已经关闭且未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。
 
-**视频会话跨 Pod 独立验收：** A 的 upload/segment/propagate/masks/close 仍按 videoId、revision 工作。生成 Callback 不解决视频交互会话的路由；若会话驻留某个 Pod 内存，模型团队必须通过可验证的会话路由或共享会话存储保证 videoId 连续，不能依赖普通 K8s Service 随机分流。会话所在 Pod 已失效时返回明确 410 并重新上传，不静默伪造会话；图片接口无会话。保持 A API 既有请求字段不变。
+**視頻會話跨 Pod（2026-12-28 設計修正；上游尚未聯調）：** A 的四個核心互動 API upload、segment、propagate、masks 與 close 皆可由任意 Image2CAD Pod 處理。K8s Service 不保證同一 Pod、禁止依靠 sticky session、Pod IP、進程內 session 字典或本地磁碟作權威。這五個 API 的方法、路徑、請求／回應欄位不變，僅補足模型服務內部實作責任。
+
+#### 1.7.1 無狀態視頻 Pipeline（Image2CAD 負責）
+
+| 步驟 | 可落到任意 Pod | 共用狀態與完成條件 |
+|---|---|---|
+| 1 · upload | Pod A：串流接收原片及真實解碼時間軸 | 先完整寫入原片、PTS／尺寸等不可變資料；原子提交 upload requestId 的唯一會話及回應後才返回 videoId |
+| 2 · segment | Pod B：取原片＋當前 revision 點選資料，計算 mask | 原子取得操作權，寫新 revision 的完整提示與關鍵幀 mask；僅在 expectedRevision、操作 fence 均符合時一次性發布 |
+| 3 · propagate | Pod C：重建追蹤狀態並雙向傳播 | 讀同一 revision 的原片及提示／mask，逐批寫不可變 masks；完整索引與最終 selected（成功恰好 16 幀，不足則空）均可讀後才原子發布結果 |
+| 4 · masks | Pod D：讀發布的指定 revision | 僅按索引精確 GET 必要批次物件，依 30 幀／8 MiB 限額返回；不重跑推理，不讀未發布候選 |
+| 5 · close | 任意 Pod：關閉或到期回收 | 原子關閉，拒絕後續寫入發布，安全期後刪除 provider 暫存；正式生成與 callback 完全獨立 |
+
+原始影片在此階段只暫存於 Image2CAD 的私有 MinIO bucket／隔離 prefix（例如 `video-sessions/{videoId}/`；實際 bucket 由部署配置）。不經 Workbench API、不新增 Workbench PG 表、不在使用者正式資產路徑寫入，也不向前端暴露物件 keys、MinIO 憑證或 presigned URL。videoId 是短期 128-bit 以上 CSPRNG bearer capability，不是使用者 NT、隊伍 ID 或永久認證；沿用通道 A OAuth2 Proxy、公開 A-only key 與資源限流，絕不記錄 videoId、原片或點集。只有使用者點擊正式生成時，前端凍結原片與最新 valid selected、依既有 C job/create 傳回 Workbench 儲存；後者生成資料不依賴暫存會話。
+
+#### 1.7.2 MinIO 共用資料與原子性
+
+- 最小權威：每個會話一個小型 state 物件，記錄 open/closed、current revision、objectId、到期、當前操作 lease/fence、最近提交的結果及去重索引指標；不可變原片、幀 metadata（包含相對首幀的實際 PTS、校正尺寸、frameCount、duration）、完整點選 snapshot、mask 批次、selected／收據另存物件。可按 `revisions/{revision}/{epoch}/...` 等唯一候選路徑區隔操作；名稱僅內部示例，無新增 API 欄位。state 不塞全部 PNG、GPU tensor 或無界操作歷史。
+- 原子機制：真實部署的共享 MinIO 必須支援並實測同一物件條件 PUT（初次 `If-None-Match: *`、後續 `If-Match: <current ETag>`），包含跨 Pod 同時寫、過期 ETag 與連線中斷。ETag 是物件版本比較值，不是媒體 SHA；使用 SDK 或具簽名的 S3 呼叫實際送出條件標頭。競爭者只有一方成功，412/409 後讀新 state、重新判斷，不做 HEAD→無條件 PUT 的假 CAS。讀取精確 key，儲存服務暫時不可達回 503，不把存取失敗誤判為不存在或 410。同步原子更新由單一權威 state 或 upload requestId 對映物件的條件提交決定。
+- Idempotency：upload 以 requestId + 實際媒體 SHA 去重。同時重送只可有一個已提交 videoId，對映先準備完整 session、再條件發布穩定結果；未勝出的候選由回收機制處理。同 requestId 同內容重播原結果（已過期 410）；不同內容同 requestId 409。segment/propagate 的 requestId + 規範化業務內容以共享收據去重，先查已提交收據，再驗最新 revision；收據與新 state 指標同一 CAS 提交，未獲發布權的候選收據不成立。收據可分物件保存，但只能讀權威索引引用的已提交項，不能讀出暫存輸出。使用已配置的 session TTL、操作數與位元組上限限制索引大小。提交成功但 HTTP 回應丟失時，任何 Pod 重試可回同一結果。
+- lease 與 fence：長操作先 CAS 領取短 lease，連同唯一執行 epoch/fence，心跳續約須再次 CAS 核對權限，不能超過 session 絕對壽命。Pod 異常時 lease 過期才可由其他 Pod 重算；舊 Pod 即使稍後恢復也因 fence 不符而無法發布。先完整寫不可變候選、核對可讀，再比較當前 OPEN／revision／fence／lease 原子發布。新 segment 使舊 revision 傳播與預覽失效，close 也原子撤銷發布權；不允許舊候選覆蓋新結果。這確保一份可見結果，不宣稱故障時推理只執行一次。跨 Pod 時鐘須同步並保守設 lease、安全餘量與整體期限。
+- 只有實際部署 MinIO 通過上述條件寫測試才可採此最小架構，無須 provider PG、Redis、sticky routing。如果該版本／部署未支援必要語義，暫停上線，改經雙方評審的最小共享強一致協調儲存；不得退回 Pod-local session 或寫入無條件覆蓋。
+
+#### 1.7.3 跨 Pod 推理、限額與回收
+
+任意 Pod 計算時讀取原片及該 revision 完整提示 snapshot（跨關鍵幀提示保留；同一幀新 points 代表完整替換而非疊加）與已發布關鍵幀 mask，依統一的模型／解碼配置重建 SAM 追蹤狀態；同一 session 的模型版本須一致。不可序列化或從外部載入 Python pickle、GPU predictor、tensor/cuda context。Pod 本地 emptyDir 只作有界解碼快取，遺失不影響會話正確性。
+
+傳播將每批原尺寸二值 PNG 與 frameIndex/PTS 對應寫入不可變資料，使用小型索引映射幀區間到分段物件，不掃整個 bucket、不是一份巨型 JSON，也不將 18,000 幀全部塞入記憶體。每物件、全 session mask bytes／操作數、活躍 session／推理／temp disk 與總暫存量都有部署硬上限；按 §1.5 的單 mask/批次/selected HTTP 上限回應。容量暫滿 429/503，資料超過明確硬上限 422，不截斷 selected 冒充成功。canGenerate=true 精確選出 16 個不同、非空且依實際幀號／PTS 排序的 mask；false 不生成、不返部分 selected。
+
+idle TTL 預設 10 min，活動 lease 在部署設定的有限期限內續約，另設固定絕對壽命（建議初始 60 min，聯調確認）；到期只拒絕新操作／發布，不續傳或偽造同一會話。過期／關閉保留短期 tombstone 與 upload 去重記錄至少覆蓋已約定重試窗口；防止相同 upload requestId 在有效重送窗口內創造新會話。清理只在權威確認 closed/expired、無有效發布 lease 且過安全餘量後刪除候選、mask、原片與會話；晚到候選寫入亦有後續回收，bucket lifecycle 為保底而非即時刪除依據，不可先刪仍使用中的物件。正式生成輸入／輸出不在此 prefix，絕不可被此回收刪除。
+
+#### 1.7.4 必須以真實部署驗收的場景
+
+1. 強制 A→B→C→D 四個不同 Pod 執行上述核心 API，任一步 Pod 重啟仍可跨 Pod 延續同一 videoId；單 Pod 與隨機分流結果使用同一權威 revision、PTS 及已提交 masks。
+2. upload、segment、propagate 分別注入「物件已寫但未提交」和「已 CAS 提交但回應遺失」故障；同 requestId 同內容重放結果，不同內容 409；未提交候選不可見，完成結果不重算。
+3. 兩個 Pod 同時提交同 expectedRevision、雙重 propagation、修改中舊 propagation 完成、lease 過期後舊執行者恢復、close 與發布競爭；只允許權威 fence 提交，無舊結果回寫。暫時存儲故障 503，真正關閉／過期 410；close 多次均成功。
+4. 非零起始 PTS、edit list、VFR、旋轉方向、追蹤丟失、長片及高解析度、16 幀不足、部分物件缺失、批次 8 MiB 上限；未完成批不可讀，選中幀均對應真實原片。
+5. 正式生成後關閉／TTL／回收及 Pod 滾動更新，既有 Workbench C/B/D 正式生成照常完成，不受互動暫存清理影響。
+
+以上是供模型同事落地並聯調的契約，不表示目前 Image2CAD 已完成實作。
 
 
 ## 2. 完整状态与时序
@@ -338,7 +376,7 @@ stateDiagram-v2
 
 **通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。
+真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。 共用 MinIO 完整提交後才簽發 videoId；任一 Pod 重送透過 upload 去重對映取得原會話，不依賴本地解碼資料。
 
 
 **请求字段**
@@ -422,7 +460,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。
+首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。 同一 revision 之完整提示及關鍵幀 mask 存於共用 MinIO；新 revision 以條件 PUT 及 fence 原子發布，舊傳播不可覆寫。
 
 
 **请求字段**
@@ -517,7 +555,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。
+单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。 任一 Pod 從共用原片和提示／mask 重建追蹤狀態，分段寫入不可變結果；lease/fence 所有者完全提交後才會對外可讀。
 
 
 **请求字段**
@@ -679,7 +717,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。
+请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。 僅讀目前已完整發布的同 revision 結果；仍計算中或 revision 不符回業務 409，關閉／到期回 410。讀取前後核對權威狀態，丟棄已失效批次。
 
 
 **请求字段**
@@ -751,7 +789,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。
+videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。 close 以共用 state 條件更新撤銷所有在途發布權，延後安全回收；不依賴原處理 Pod。
 
 
 **请求字段**
@@ -1769,7 +1807,7 @@ flowchart LR
     API --> M
 ```
 
-K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.6的路由/共享验证。
+K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.7.1–1.7.4 的跨 Pod 共用 MinIO 驗收，禁止 sticky routing。
 
 | runtime 配置 | 范围／语义 | 推荐初始值（仅示例，非固定） |
 |---|---|---|
@@ -1827,7 +1865,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 - execute 校验 JSON 和实际允许的 key、占用本地槽，算 requestSha256、创建本地 executionId 调 claim；只有实际 grant ACK 后注册任务并启动一次 GPU compute。已 BUSY 或 claim 拒绝，不计算、释放本地槽。收到授权后短 ACK 返回 accepted；启动失败确认从未执行则权威失败回调。
 - 一次执行所有对象按给定完整路径保存，不读取/写入任意其他 key。推理结束且 GPU/所有占用生成配额的计算资源实际停止后才释放本地 slot；如能分离上传阶段可发送 delivering，并对上传 I/O 的并发、临时空间单独有界管理。按既有相机坐标生成七张真实图，不假异构角度；包括 iso 正交相机沿 (+X,+Y,+Z)，投影中心与六视角一致。验证输出成功后持久终态 receipt 再 callback；回调重送固定身份与事件，不伪造失败；本地任务/Model 在正常路径不需要共享 PG 或队列。重启后禁止恢复旧 executionId 的计算任务；如有已完成回执，可以补发终态，但不能重新计算。
 - 固定私网 Worker→模型 与 模型→Workshop 路由，仅部署配置；MinIO 权限最小化，不记录 token/密钥/原始文件或 masks。优雅下线停止接收新生成并关闭就绪，但保持 callback 私网连通至 drain 结束；terminationGracePeriodSeconds 依据真实最差生成＋交付时间设置，强制终止后不虚报失败/释放；异常终止要能提供执行实例与资源已释放的实际证据。禁止在无有效授权下启动或用超时后新身份复跑。
-- 视频 session 层仍需保证跨 Pod 路由／共享，另按 A 组验收。原则：无 PG 访问，只 HTTP 与既有 MinIO。
+- 视频 session 层须按 §1.7.1–1.7.4 跨 Pod 共用 MinIO、條件寫與 fence 驗收；禁止 sticky routing、無條件覆蓋及 Pod 本地權威狀態，不新增 provider PG。
 
 ### 6.5 生产可观测性与发布验收
 
@@ -1872,7 +1910,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 | 01 | 14 POST、A6/B1/C6/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
 | 02 | 跨队伪造、Admin、旧 attempt、伪造 callback | 业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务 |
 | 03 | 图片点选/纠正、正点、尺寸、Mask/MIME/SHA | 保留 V2.3 校验 |
-| 04 | 视频会话16帧、revision、PTS/VFR、batch、close/expire | 六个交互 API 全回归；多 Pod session 路由或共享，丢失明确410 |
+| 04 | 视频会话16帧、revision、PTS/VFR、batch、close/expire | 六个交互 API 全回归；強制不同 Pod、共享 CAS、重啟／重試／close／TTL、revision fence；詳見 §1.7.4 |
 | 05 | 上传不完整/owner fence/重复任务/输入过期 | 0 attempt、真实解码、原有幂等/权限保持 |
 | 06 | 1/4/8 Worker、不同 AI replicas、global/source/worker cap | 同一 PG 锁控制许可，不依赖固定 Pod；0暂停，缩容/调低 drain |
 | 07 | 同 requestId 被不同 Pod claim | 只有一个 executionId Granted；相同活跃 claim 重放、实际 GPU 只启动一次 |

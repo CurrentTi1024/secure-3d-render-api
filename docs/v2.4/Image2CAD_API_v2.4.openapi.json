@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Image2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 design candidate based on V2.3 f6fc63e. 14 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials."
+    "description": "V2.4 design candidate based on V2.3 f6fc63e. 14 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Video interaction is stateless across pods using provider-private temporary MinIO, verified conditional state writes, revision/lease fencing and bounded cleanup; no sticky routing, new wire fields or Workbench PG tables. See MD sections 1.7.1–1.7.4. Provider runtime acceptance pending."
   },
   "servers": [
     {
@@ -167,7 +167,7 @@
           "Segmentation"
         ],
         "summary": "视频上传与初始化",
-        "description": "真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
+        "description": "真实解码后才返回可用会话，frameCount 是实际可显示帧数，不是容器声明值；durationUs 包含最后一帧。framePtsUs 是实际显示帧的完整 PTS 数组，长度等于 frameCount，首项 0 且严格递增，末项小于 durationUs；浏览器使用 requestVideoFrameCallback 实际 mediaTime，而非 currentTime 或平均 FPS；按浏览器首个展示样本 mediaTime 作为偏移量，归一化到首帧 PTS=0 的同一展示时间轴，转换微秒并在相邻 PTS 区间定位。多轨、不一致 edit list/PTS、非单调时间轴、浏览器不支持而无法确认一致时拒绝并提示用户转码，不靠近似选帧。上传超时用原 requestId 重发，实际媒体摘要相同才复用仍有效的 session；过期的原 requestId 返回 HTTP 200 code=410，不得悄悄创建替代会话；用户重新选择或重启上传时生成新 requestId。 共用 MinIO 完整提交後才簽發 videoId；任一 Pod 重送透過 upload 去重對映取得原會話，不依賴本地解碼資料。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -327,7 +327,7 @@
           "Segmentation"
         ],
         "summary": "视频关键帧点选及修正",
-        "description": "首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
+        "description": "首次 expectedRevision=0 禁止 objectId；后续必须提供当前 objectId 且 expectedRevision≥1。原子版本比较，成功仅递增一次；同 requestId 重播原结果。修正使旧传播、旧 preview cache、selected 失效。传播时修正提交可取消旧传播或排队，旧传播结束不得覆盖新 revision。 同一 revision 之完整提示及關鍵幀 mask 存於共用 MinIO；新 revision 以條件 PUT 及 fence 原子發布，舊傳播不可覆寫。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -478,7 +478,7 @@
           "Segmentation"
         ],
         "summary": "双向传播及自动选择16帧",
-        "description": "单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
+        "description": "单 revision 同时只允许一个 propagation；相同 requestId 超时后查询式重放，未完成返回业务 409 后退避；新 revision 抢占旧结果的可见性。成功 true 必须精确 16 个非空 mask、帧号和 PTS 严格升序、在真实视频内且不同帧；validFrameCount≤frameCount。false 时 selected=[]、reasonCode 必填，不允许降级成单帧；角度不足仅在模型具备可靠检测后返回。 任一 Pod 從共用原片和提示／mask 重建追蹤狀態，分段寫入不可變結果；lease/fence 所有者完全提交後才會對外可讀。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -699,7 +699,7 @@
           "Segmentation"
         ],
         "summary": "按需读取预览 Mask 批次",
-        "description": "请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
+        "description": "请求 count 1–30，响应同时受 8 MiB UTF-8 JSON 总量约束；允许提前结束，从 nextStart 继续；必须有进度，空批只允许 start=frameCount 且无 nextStart。以帧号连续升序返回，目标消失用全黑 mask；超出帧数拒绝。缓存命中同 revision，旧响应丢弃。预览批不得替代 selected。 僅讀目前已完整發布的同 revision 結果；仍計算中或 revision 不符回業務 409，關閉／到期回 410。讀取前後核對權威狀態，丟棄已失效批次。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -849,7 +849,7 @@
           "Segmentation"
         ],
         "summary": "主动释放视频会话",
-        "description": "videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
+        "description": "videoId 本身幂等。格式有效且会话已关闭／过期／不存在时统一成功，不泄露存在性；关闭时阻止新推理，已在途安全停止或完成后释放，禁止阻塞永久。断网依空闲回收，关闭不影响已保存原件及 selected 的正式提交。 close 以共用 state 條件更新撤銷所有在途發布權，延後安全回收；不依賴原處理 Pod。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -2654,7 +2654,7 @@
           },
           "averageFps": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "maximum": 240,
             "description": "仅供显示的平均帧率，可省略"
           }

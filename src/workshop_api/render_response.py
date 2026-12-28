@@ -202,10 +202,11 @@ def _strict_result(op, p, *, interaction_proxy, point_count, options):
             reject((a in p) != (b in p))
         if "localRight" in p:
             reject(any(not _vector(p[k], -1e10, 1e10) for k in ("localRight", "localUp")))
-        _png(p["image"], (1000,700))
+        size = tuple((options or {}).get("viewport", (1000, 700)))
+        _png(p["image"], size)
         if "layer" in p:
-            _png(p["background"], (1000,700), visible=False)
-            _png(p["layer"], (1000,700))
+            _png(p["background"], size, visible=False)
+            _png(p["layer"], size)
         if point_count == 1:
             reject(not p["selected"] or bool(stats & p.keys()) or interaction_proxy)
         else:

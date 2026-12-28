@@ -7355,6 +7355,21 @@
             "type": "boolean",
             "default": false,
             "description": "Only 0-point frame. Original geometry exact display to enable precision selection after an approximate frame."
+          },
+          "viewport": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 1600
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": [
+              1000,
+              700
+            ],
+            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
           }
         },
         "required": [
@@ -9962,6 +9977,29 @@
             "maximum": 9007199254740991.0,
             "minimum": 0.0,
             "title": "Frameseq"
+          },
+          "viewport": {
+            "prefixItems": [
+              {
+                "type": "integer",
+                "maximum": 1600.0,
+                "minimum": 64.0
+              },
+              {
+                "type": "integer",
+                "maximum": 1600.0,
+                "minimum": 64.0
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Viewport",
+            "description": "[width,height] raster pixels; product <=700000; replay the displayed viewport for pick/measure.",
+            "default": [
+              1000,
+              700
+            ]
           },
           "scene": {
             "$ref": "#/components/schemas/Req_Scene"

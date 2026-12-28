@@ -132,3 +132,7 @@ API 為當時已整合 0014 精簡 PG schema 的本地 Workbench 日期分支工
 
 **建議：** Render 單程序擴容而非取消保護上限；將短暫 503 作明確、可重試 UI 狀態。模型上傳寫入已失敗時，新一次明確重試應使用新 request UUID，避免相同 request 409；成功結果重送則必須沿用同 UUID。多實例、持續到達、單 CPU K8s quota 和 2 GiB 真實 memory limit、較重 texture 與多模型裝配仍待上線容量驗收。
 
+
+## 12/28 擴充 GLB 和 viewport follow-up
+
+Render `cee5978b33b3bc0e487ff57638d1a73fa3ad375e` / Frontend `84a444ce798c8b7ce63ea7fc7e4d306531aca0ad`；新分支 `fix/workbench-20261228`。原生 Render 361/361 passed；API 71/71 regression passed；前端 78 unit 及 Chromium editor E2E passed。Khronos 7 真實 GLB 的 HTTP preview-views 49/49 PNG 非空，涵蓋 optional sheen/texture material fallback 與獨立實際 Draco/Meshopt/WebP/UV fixture。公司原檔與正式 K8s 驗收未完成，不冒充已驗證；PG/MinIO 全鏈路需要協調 CI。

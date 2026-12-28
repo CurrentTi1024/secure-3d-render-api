@@ -147,6 +147,9 @@ def test_multipart_container_metadata_is_derived_from_bytes(raw, name, mime):
     "GLB uses animation, skinning, morph targets or sparse accessors; export a static mesh.",
     "GLB contains unsupported geometry; export triangulated surface meshes.",
     "GLB texture budget exceeded",
+    "GLB requires an extension without a supported preview decoder.",
+    "GLB extension data or its fallback geometry is invalid.",
+    "GLB decoded preview exceeds the safe rendering resource budget.",
 ])
 def test_known_glb_model_diagnostics_are_not_erased(message):
     failure = error_payload(422, message)

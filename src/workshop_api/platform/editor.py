@@ -9,7 +9,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from anyio import CapacityLimiter, WouldBlock, move_on_after, to_thread
@@ -265,6 +265,11 @@ class Frame(Body):
     draftId: UUID | None = None
     draftRevision: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
     frameSeq: StrictInt = Field(ge=0, le=2**53 - 1)
+    viewport: tuple[Annotated[StrictInt, Field(ge=64, le=1600)],
+                    Annotated[StrictInt, Field(ge=64, le=1600)]] = Field(
+        default=(1000, 700),
+        description="[width,height] raster pixels; product <=700000; replay the displayed viewport for pick/measure.",
+    )
     scene: Scene
     view: Literal["iso", "front", "back", "left", "right", "top", "bottom", "orbit"] = "iso"
     azimuth: StrictFloat = Field(default=0, ge=-360, le=360)
@@ -316,6 +321,9 @@ def _scene_check(scene):
 
 
 def _check_frame_input(body):
+    width, height = body.viewport
+    if width * height > 700_000:
+        failure(422, "Invalid frame viewport.")
     if (body.draftId is None) != (body.draftRevision is None):
         failure(422, "Draft ID and revision must be supplied together.")
     if any(not 0 <= x <= 1 for point in body.points for x in point):
@@ -1074,6 +1082,7 @@ def create_editor_router(
                 center=list(body.centerMm),
                 selected=body.selected or "",
                 points=body.points,
+                viewport=list(body.viewport),
                 **(
                     {
                         "interactionProxy": True,
@@ -1089,7 +1098,10 @@ def create_editor_router(
                 interaction_proxy=not body.points and not body.exactDisplay,
                 point_count=len(body.points),
                 strict=strict_wire or body.exactDisplay,
-                options={**opts, "selected": body.selected or "", "view": body.view},
+                options={
+                    **opts, "selected": body.selected or "", "view": body.view,
+                    "viewport": list(body.viewport),
+                },
             )
             if len(body.points) == 1:
                 hit = result.get("selected")

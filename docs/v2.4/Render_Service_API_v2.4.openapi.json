@@ -178,7 +178,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/resize": {
@@ -480,7 +481,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/urdf": {
@@ -604,7 +606,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/frame": {
@@ -771,7 +774,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/preview-six": {
@@ -929,7 +933,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/preview-views": {
@@ -1087,7 +1092,8 @@
           "504": {
             "description": "Transport failure; gateway response may be non-JSON"
           }
-        }
+        },
+        "description": "2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。"
       }
     },
     "/api/render/v1/export": {
@@ -2544,6 +2550,21 @@
             },
             "minItems": 0,
             "maxItems": 2
+          },
+          "viewport": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 1600
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": [
+              1000,
+              700
+            ],
+            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
           }
         },
         "required": [
@@ -3478,6 +3499,21 @@
             "type": "boolean",
             "default": false,
             "description": "Only 0-point frame. Original geometry exact display to enable precision selection after an approximate frame."
+          },
+          "viewport": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 1600
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": [
+              1000,
+              700
+            ],
+            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
           }
         },
         "required": [

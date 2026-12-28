@@ -18,6 +18,14 @@ Only approved Workbench public feature prefixes may route publicly, including /a
 
 MinIO service identities: model reads allocated input and creates its authorized output/receipt; no List/Delete unless required. API owns final verification, user edit saves and cleanup. Static trusted provider credentials do not cryptographically bind each path to a dispatch. Use conditional create and IAM role restrictions; never expose these credentials to browser or log.
 
+## Video interaction: multi-Pod deployment gate (2026-12-28)
+
+- Configure the same provider-private temporary MinIO bucket/prefix, credentials, decode/model version, timeout and bounded storage/compute budgets for every Image2CAD replica. Separate this storage from Workbench's durable generation inputs and outputs. No sticky session, Pod-local authority, Workbench relay, extra PG tables or new public API routes.
+- Verify actual deployed MinIO conditional PUT with If-None-Match and If-Match on the same key across at least two replicas: exactly one concurrent CAS winner, stale ETag rejected, committed update readable from another Pod, conditional-header preservation, lost acknowledgment and temporary outage recovery. Do not use an unconditioned overwrite fallback. If CAS semantics are missing, block rollout and agree on a shared strong-consistency coordinator before implementation.
+- Force the upload → segment → propagate → masks → close sequence across independent Pods; restart the original Pod at each boundary and inject failure before and after commit. Check requestId replays, revision and fence races, immutable published artifacts and bounded mask chunk reads, 16-frame selection, genuine expiry versus storage unavailability, and close/TTL cleanup without deleting durable Workbench generation data. See Image2CAD_API_v2.4.md §1.7.1–1.7.4.
+- The same session uses one pinned model/decode configuration across rolling deployments; if not compatible, drain or expire existing interactive sessions before switching. Observe low-cardinality active sessions, CAS conflicts, lease expiry, discarded candidates, temp bytes, compute time, TTL/GC failures, and 429/503 outcomes. Never log videoId, source media or prompt/mask contents.
+- This is a contract and deployment checklist, not evidence the colleague's current provider has implemented it. Release remains blocked until that provider passes the real multi-Pod suite.
+
 ## Recovery
 
 - On explicit BUSY or safely revoked ungranted dispatch: same requestId, new dispatchId next eligible admission; rolling starts remain counted.

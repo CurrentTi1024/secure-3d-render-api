@@ -42,7 +42,7 @@ POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無
 | 纹理 | 场景 decoded pixel 实际上限 32,000,000（重复实例计入） |
 | URDF | 原始扩展URDF/ZIP/未加密不分卷7z≤32MiB，≤256条目/展开≤64MiB，唯一扩展URDF；本地依赖 STL/OBJ/DAE/PLY/内嵌GLB 等依据实际loader支持，无路径逃逸/外部资源；关节FK；默认 native links 不降面；实验动态link LOD仍关闭 |
 | 预览图片 | 固定512×360，透明 RGBA PNG，6/7 views；总 JSON response≤8 MiB |
-| editor frame | 1000×700；总 JSON response≤12 MiB；最多 image+background+layer |
+| editor frame | viewport（默认1000×700，64..1600/轴，≤700,000 pixels）；总 JSON response≤12 MiB；最多 image+background+layer |
 | inspect/rig | JSON response≤43 MiB / 8 MiB，inspect optional proxy 私网 |
 | 计算上限 | WORKER_MAX_INFLIGHT 默认1（1..16是admission排队而非16并行native compute）；固定一个 pinned native executor thread，preview-six/-views 共用单预览 slot；额外请求 HTTP503 Retry-After:1。PROD固定1直到实际测试资源预算支持提升。 |
 | HTTP timeouts | body30s；API HTTPX connect3s/pool3s/read/write45s阶段/不活动超时，不是整体native硬截止。从API获取render I/O slot及读取MinIO之前即建立单调整体deadline，所有等待/读取、connect/pool/read/write、退避sleep及第二次完整性重送共享剩余预算，慢trickle不能刷新总时限。响应send deadline独立执行。初始部署建议slot等待3s、body30s、API逻辑frame/preview预算60s、较大save的单次R调用预算90s（均为配置建议须实测P99，不是已达SLA）；deadline后停止新retry、丢弃过时result、native及尚运行hash线程仍保持各自资源许可直到实际结束。私网固定HTTPS origin、显式信任CA、HTTPX trust_env=False及禁止redirect，不继承环境proxy。 |
@@ -187,6 +187,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 | options.rigs | 否 | 原始扩展URDF/ZIP/7z alias[]，unique，默认[] |
 | options.view | 是 | front/back/left/right/top/bottom/iso/orbit |
 | options.azimuth/elevation | orbit 是 | deg；azimuth±360000，elevation ±89.99 |
+| options.viewport | 否 | [width,height] 两个整数；64..1600/轴，乘积≤700000，默认[1000,700]；与精确 pick/measure 一起重放 |
 | options.span/center | 否 | span=0自动，或 .01..10M mm；center xyz有限±1e7 mm，非零span需要center |
 | options.selected | 否 | node.id 或"" |
 | options.points | 否 | 0、1或2点，normalized [x,y]每值0..1 |
@@ -200,7 +201,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 成功 data 分型：
 | 字段 | 条件 | 类型 |
 |---|---|---|
-| image | 0或1点成功 | 1000×700 PNG base64 |
+| image | 0或1点成功 | 按请求 viewport 尺寸的 PNG base64 |
 | view/azimuth/elevation/span/center/right/up | 同上 | 真实相机；span/center mm；right/up单位方向；角度deg |
 | selected | 同上 | 真实 node ID 或"" |
 | linkId | 单点命中rig | 实际 link ID |
@@ -222,7 +223,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 multipart options nodes/rigs/interactionProxy/cacheScope，完整资产 alias。legacy preview-six 为兼容旧调用接受既有合法 common camera/view字段但忽略（旧caller/tests传view/center/span/selected/空 points=[]；view=orbit 仍需有限 azimuth+elevation，非零span仍需center，selected若非空仍需真实scene ID；不接受非空 points），不可用于实际 pick/measure；新 preview-views 严格仅nodes/rigs/interactionProxy/cacheScope（cacheScope仅proxy=true）。六正交相同中心/尺度 framing，返回 `data.views` fixed keys front/back/left/right/top/bottom；每值512×360 RGBA PNG base64。display flags true 时额外4项 approx/original/rendered/dimensionsMm；其余保持六旧兼容，包括 byte-identical axes。
 ### 3.2.7 · POST `/api/render/v1/preview-views` · 七向
 
-> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/render/v1/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動 1000×700 不變。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
+> **2026-12-25 Robot Library 預覽品質修正**：只有私有 `POST /api/render/v1/preview-views` 接受選用布林欄位 `catalogQuality`。true 時僅允許一個 node，Catalog 產出七張 768×540 RGBA PNG，每張先以 1536×1080 渲染並抗鋸齒縮小；超出 7 MiB base64 集合門檻時整組降至 512×360，仍保留抗鋸齒且 8 MiB JSON 上限不變。舊版七向、六向、Image2CAD/Text2CAD 產出尺寸皆維持 512×360；編輯互動以 viewport 協商（預設 1000×700）。既有 Catalog 512×360 圖可以讀取，不會自動重建；部署時 Render 先於 API 更新。
 
 请求与 preview-six 相同；views增加且仅增加 `iso`，正交 (+1,+1,+1)/√3 等角相机，投影 Y-up=(-1,2,-1)/√6，right=(1,0,-1)/√2；前六与旧 route 相同，历史6模型不伪造 iso。编辑画布 iso preset 当前 (1,0.7,1.4) 不擅自改为等角。成功示意：
 ```json
@@ -264,6 +265,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 |---|---|---|---|
 | draftId/draftRevision | UUID/int | 条件 | 持久模型或组装编辑当前 revision；二者必须都无/null或都为非null合法值 |
 | frameSeq | int | 是 | 0..2^53−1，客户端请求序号 |
+| viewport | [width,height] | 否 | 浏览器实际画布 CSS 像素按比例缩小至预算，64..1600/轴，乘积≤700000；默认[1000,700]；API 原样传 R，pick/measure 重放收到的 frame viewport |
 | scene | Scene | 是 | 1..24 instance，空画布前端本地显示 |
 | view | view | 否 | 默认 iso，含 orbit |
 | azimuth/elevation | number | 否 | 默认0，±360/±89.99 deg |
@@ -281,6 +283,8 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
  "view":"iso","spanMm":0,"selected":"arm1","points":[]
 }
 ```
+画布尺寸由布局而非图片决定，ResizeObserver 跟踪侧栏、视窗、全屏变化；相机 span 是纵向毫米范围，自动取景覆盖横纵边界，显式相机重放保留原 span、center、方向。DPR 不改变几何单位；达到原 700k 像素预算仅按原比例缩采样，不用 cover/stretch。对新 viewport 取消过时渲染、精确点选和量测锚点；旧图只以 contain 过渡，禁止用旧图发新点选。七视角图库及裁切固定投影不受影响。部署顺序 Render → API → FE；API 与 Render 均接受省略 viewport 的旧客户端。
+
 响应模式（统一 code=0）：
 - 0 points：data.frameSeq、calibrated、view、azimuth/elevation、imageBase64、spanMm/centerMm、right/up、selected；若选中有 backgroundBase64/layerBase64，只有 selected为真实附属实例才允许成对 localRight/localUp，均为单位正交向量；显示模式 approximate/originalTriangles/renderedTriangles（完整成组）。exactDisplay=true 时原始帧必须来自未降面的真实几何，approximate=false且 rendered=original≤1.5M；普通display仍≤1M，R exact frame(0 points)提供真实计数，永不从proxy计数伪造。
 - 1 point：data 恰为 frameSeq 与 hit（null 或 `{instanceId,linkId}`，linkId可null）；返回命中的实际 instance，不返回整景 PNG（R内部可以有图，C不暴露无用数据）；空面点击 hit:null。
@@ -292,7 +296,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 ```json
 {"code":0,"message":"Success","data":{"frameSeq":44,"calibrated":true,"distanceMm":142.857}}
 ```
-后台必须request-aware验证输出：0点必须整套真实1000×700单帧RGBA PNG+有限且可重放相机和真实display/exact stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，完成每实例独立授权/manifest验证后，重复的已验证相同bytes+format可dedup wire alias而保留独立pose/scale/preset/metadata、仍计实例faces；不能仅按pin instance或公共assetId盲目合并不同文件；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端仅对当前仍是最新的幂等frame意图执行最多一次带jitter退避（例如250–1000ms，并校验/限制Retry-After≤2s；不得循环），camera/scene/selection generation变化取消等待重试；每次私网调用至多一次经确认的precompute integrity retry，不叠加无限重试；HTTP503 transport由Axios处理，业务503独立显示，取消不触发保存。
+后台必须request-aware验证输出：0点必须整套与请求 viewport 一致的真实单帧RGBA PNG+有限且可重放相机和真实display/exact stats，成对有效图层/局部basis；1点仅真实命中scene id及真实rig link或明确R 422 NoSurface→hit:null，不能从非法/缺失selected推断miss；2点仅明确有限distance、无image/LOD。违反协议502，不可计作成功。right/up单位且正交，真实 PNG 检查尺寸/模式/alpha/解码；预览精确6/7字段及真实512×360 PNG；rig真实link/control不重复、有限合法范围；raw GLB验证结构、体积及相关资源再持久化，而非只验magic/header。后台 resolve 优先根据本队资产或可读库模型+revision确定数据，pins校验同组装实际依赖，完成每实例独立授权/manifest验证后，重复的已验证相同bytes+format可dedup wire alias而保留独立pose/scale/preset/metadata、仍计实例faces；不能仅按pin instance或公共assetId盲目合并不同文件；校验输入实例数量、position/rotation/scale、joint bounds和 parent link；已知 exact超限可在入 native前拒绝。用 R frame display / exact 分支、最终 fresh identity/revision+pin验证，任何变化拒绝，用户刷新。API 的 response shape 必须验证所有必要字段、PNG及向量类型，不能把缺字段/无效颜色当可用帧。Render busy HTTP503/Retry-After 传递可感知等待，前端仅对当前仍是最新的幂等frame意图执行最多一次带jitter退避（例如250–1000ms，并校验/限制Retry-After≤2s；不得循环），camera/scene/selection generation变化取消等待重试；每次私网调用至多一次经确认的precompute integrity retry，不叠加无限重试；HTTP503 transport由Axios处理，业务503独立显示，取消不触发保存。
 ### 4.2.3 · POST `/api/workbench/v1/editor/save` · 新建组合或覆盖原模型
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -463,3 +467,7 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 私有 Render 核心 9 POST + 裁切 feature 4 POST（surface-cut-capability/source/preview/derive，見 surface-cut-feature-contract.md）以及運維 GET /health/live、/health/ready；舊 /health 為私網 readiness 相容 alias。Workbench editor 路徑以本 AP prefix 送往 Workbench backend。
 
 私網 GET /health/live 200 data.alive=true，僅 process health；GET /health/ready 200 data.ready=true、backend 或 HTTP503（未初始化、drain、native stall）。正常忙碌不等於 not-ready。舊 /health 保留 readiness 相容，最新 K8s 與 Workbench client 使用新路徑，不對公開 OAuth2 host 暴露。
+
+
+### 2026-12-28 GLB 預覽相容性
+2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。
