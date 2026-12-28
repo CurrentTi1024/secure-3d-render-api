@@ -117,3 +117,5 @@ After both Compose projects/relays were removed, the exact API source `835eaf990
 - 真實 Compose AP 個別設置 API 3+1、Image Worker 1+1、Text Worker 2+0，從各自 container 建立 SQLAlchemy engine 讀實際 config，size/overflow 皆正確；原生 PostgreSQL/MinIO/Render/兩合成 provider 搭配 FE 的完整瀏覽器 13/13 流程、93 次 API POST、24 HTTP 檢查，22.464s 全通過，零 JS 錯誤/原始模型外洩。已清理本次資源。
 - 完整 API release gate **322/322 通過，168.25s**，零失敗、錯誤、跳過，隔離 PG/MinIO/Render OOM=false。既有 TestClient deprecation warning 非新錯誤。這是功能與設定回歸，不是正式公司 PG throughput/latency SLA。
 - 估算方法與 per-AP 配置參見 [部署指南](../../deploy/v2.4/README.md)；依實際 transaction RPS×耗時和池等待調整，容量總數為各 role 副本數×process數×(pool_size+overflow)，預留 rollout 與其他 DB clients。
+
+> 2026-12-28 更正：本文件屬 12/24 舊版實測歷史，不能驗證最新視頻無狀態契約。最新 API 使用完整 prompts、不可變 propagationId、owner 綁定；請按 Image2CAD_API_v2.4.md §1.7.3 重新聯調，不再以 session routing 或 revision 為驗收依據。

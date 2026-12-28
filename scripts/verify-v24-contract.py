@@ -66,9 +66,31 @@ assert security["ImageBrowserApiKey"]["type"]=="apiKey" and security["ImageBrows
 for route,methods in doc["paths"].items():
     op=methods["post"]
     expected="ImageBrowserApiKey" if route.startswith(("/api/image2cad/v1/image/","/api/image2cad/v1/video/")) else ("ImageApiKey" if route.startswith("/api/image2cad/v1/reconstruction/") or route=="/api/workbench/v1/internal/job-callback" else "WorkshopBearer")
-    assert op["security"] == [{expected:[]}],route
+    assert op["security"] == [{expected:[], **({"VideoOwnerBearer": []} if route.startswith("/api/image2cad/v1/video/") else {})}],route
 cb=doc["paths"]["/api/workbench/v1/internal/job-callback"]["post"]
 source=[param for param in cb["parameters"] if param["name"]=="X-Provider-Source"]
 assert len(source)==1 and source[0]["in"]=="header" and source[0]["required"] is True and source[0]["schema"]["const"]=="image_video"
 assert "403" in cb["responses"]
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 11 negative schema cases; exact claim digest and 9 distinct object keys verified.")
+video_prefix="/api/image2cad/v1/video/"
+vsegment=doc["paths"][video_prefix+"segment"]["post"]["requestBody"]["content"]["application/json"]["example"]
+vprop=doc["paths"][video_prefix+"propagate"]["post"]["requestBody"]["content"]["application/json"]["example"]
+vmasks=doc["paths"][video_prefix+"masks"]["post"]["requestBody"]["content"]["application/json"]["example"]
+assert set(vsegment)=={"videoId","frameIndex","prompts"}
+assert set(vprop)=={"videoId","requestId","prompts"}
+assert set(vmasks)=={"videoId","propagationId","start","count"}
+negative("VideoSegmentRequest",{**vsegment,"requestId":vprop["requestId"]})
+negative("VideoSegmentRequest",{**vsegment,"objectId":"O1","expectedRevision":0})
+negative("VideoSegmentRequest",{**vsegment,"prompts":[]})
+negative("VideoSegmentRequest",{**vsegment,"prompts":[{"frameIndex":0,"points":[{"x":.5,"y":.5,"positive":False}]}]})
+negative("PropagateRequest",{**vprop,"revision":1})
+negative("MasksRequest",{**vmasks,"propagationId":"not-a-v4-uuid"})
+selection=doc["paths"][video_prefix+"propagate"]["post"]["responses"]["200"]["content"]["application/json"]["examples"]["success"]["value"]["data"]
+frozen={"propagationId":selection["propagationId"],"width":2,"height":2,"frameCount":selection["frameCount"],"masks":selection["selected"]}
+assert validator({"$ref":"#/components/schemas/VideoSelection"}).is_valid(frozen)
+negative("VideoSelection",{**frozen,"objectId":"O1","revision":1})
+negative("VideoSelection",{**frozen,"propagationId":"invalid"})
+platform=json.loads(doc_path.with_name("Workshop_Platform_API_v2.4.openapi.json").read_text())
+platform_selection=copy.deepcopy(platform["components"]["schemas"]["Job_VideoSelection"])
+platform_selection["properties"]["masks"]["items"]["$ref"]="#/components/schemas/FrameMask"
+assert platform_selection==schemas["VideoSelection"]
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 19 negative schema cases; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")

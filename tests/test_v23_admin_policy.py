@@ -75,7 +75,7 @@ class RosterDB:
 
     def grant(self, nt):
         self.tick += timedelta(microseconds=1)
-        self.roles[nt] = {"nt":nt, "role":1, "created_at":self.tick, "updated_at":self.tick}
+        self.roles[nt] = {"nt":nt, "role":"admin", "priority":1, "created_at":self.tick, "updated_at":self.tick}
 
     def revoke(self, nt):
         self.roles.pop(nt, None)
@@ -98,7 +98,7 @@ class RosterDB:
             if "FOR SHARE" in sql:
                 self.locked.append(("role", values["nt"]))
             row = self.roles.get(values["nt"])
-            if row is None or values.get("created", row["created_at"]) != row["created_at"]:
+            if row is None or row["role"] != "admin" or row["priority"] not in (0, 1) or values.get("created", row["created_at"]) != row["created_at"]:
                 return None
             return row["created_at"]
         raise AssertionError(sql)

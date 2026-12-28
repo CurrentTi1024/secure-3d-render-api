@@ -3,3 +3,13 @@ Local Windows Python 3.12 / jsonschema Draft 2020-12 validation at 919b0bb231e45
 PASS: 14 POST paths, 40 schemas, 46 request/response examples, 10 negative schema cases; exact claim digest and 9 distinct object keys verified.
 Offline HTML regenerated from reviewed Markdown, four existing SVG diagrams verified against identical Mermaid source text.
 Design accepted for implementation only. Actual code integration, PG/MinIO, genuine AI pod, gateway identity, workload tests remain distinct release gates.
+
+2026-12-28: revised stateless video contract (immutable source/results, owner-bound prompts and propagationId).
+Dot Cloud local tests:
+- verify-v24-contract.py: PASS 14 POST paths, 41 schemas, 46 request/response examples, 19 negative cases; exact generation claim digest, 9 output keys.
+- verify-v24-platform-contract.py: PASS 37 public POST, private callback, two private GET, runtime request parity; Image2CAD/Platform OpenAPI spec validator PASS. Non-video operations (including image segmentation, execute, callback) unchanged; shared VideoSelection schema intentionally revised.
+- verify-receipt-compat-contract.py: historical fixture only; 146 assertions PASS.
+- test_generation_selection_multipart.py: 14 PASS; malformed/legacy selection rejected.
+- tests/compose/test_producer.py: 9 PASS. Four independent synthetic FastAPI apps share S3 double; forced concurrent publication, replay/mismatch, owner rejection, failure/retry, close/expiry, selected and batch limits. Actual FFmpeg-generated video and actual Workbench FFprobe validation after close, tampered PTS rejected.
+- HTML unique heading/format validation and git diff --check PASS.
+No actual external provider code available; Docker/MinIO not available here (official archive request HTTP410). Real provider MinIO CAS, actual OAuth Proxy deployment, production GPU performance and full Compose integration are required separate acceptance gates.

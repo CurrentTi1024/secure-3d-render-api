@@ -17,8 +17,7 @@ def request_parts(source="image", filename="blob", media_type="application/json"
         selection = {"width": 2, "height": 2, "maskBase64": "fixture"}
     else:
         selection = {
-            "objectId": "fixture",
-            "revision": 1,
+            "propagationId": "3f837f9a-de59-460d-a899-f66be787b366",
             "width": 2,
             "height": 2,
             "frameCount": 16,
@@ -95,6 +94,23 @@ def test_only_json_selection_blob_is_accepted(case):
         )
     else:
         parts.insert(5, ("unexpected", ("blob", "{}", "application/json")))
+    with pytest.raises(HTTPException) as error:
+        parse(parts)
+    assert error.value.status_code == 422
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda v: {k: x for k, x in v.items() if k != "propagationId"},
+    lambda v: {**v, "propagationId": "not-a-uuid"},
+    lambda v: {**v, "propagationId": "3f837f9a-de59-160d-a899-f66be787b366"},
+    lambda v: {**v, "objectId": "old", "revision": 1},
+    lambda v: {**v, "masks": v["masks"][:-1]},
+    lambda v: {**v, "masks": [v["masks"][0]] * 16},
+])
+def test_new_video_selection_rejects_old_and_invalid_contract(mutate):
+    parts = request_parts("video")
+    payload = mutate(json.loads(parts[4][1][1]))
+    parts[4] = ("selection", ("blob", json.dumps(payload), "application/json"))
     with pytest.raises(HTTPException) as error:
         parse(parts)
     assert error.value.status_code == 422

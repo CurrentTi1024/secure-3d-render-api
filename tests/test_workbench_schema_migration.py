@@ -16,13 +16,14 @@ from workshop_api.db import (
 )
 
 
-def test_fresh_migrate_exact_122_and_readiness(dsn):
+def test_fresh_migrate_exact_123_and_readiness(dsn):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for future in [pool.submit(alembic, dsn, "upgrade", "head") for _ in range(2)]:
             future.result()
     with psycopg.connect(dsn) as conn:
         assert conn.execute("""SELECT count(DISTINCT table_name),count(*) FROM information_schema.columns
-            WHERE table_schema='workbench'""").fetchone() == (10, 122)
+            WHERE table_schema='workbench'""").fetchone() == (10, 123)
+        assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             WORKBENCH_REVISION,
         )
@@ -63,6 +64,7 @@ def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatc
         "etag": "fake",
     }
     with psycopg.connect(dsn) as conn:
+        conn.execute("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES ('Root',0,'seed'),('Normal',1,'seed')")
         conn.execute(
             """INSERT INTO workbench.team_workspaces
             (id,official_team_id,team_name,members,update_nt) VALUES (%s,'T001','Synthetic',
@@ -80,6 +82,16 @@ def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatc
     monkeypatch.setenv("WORKBENCH_SCHEMA_BACKUP_CONFIRMED", "1")
     monkeypatch.setenv("WORKBENCH_SCHEMA_DRAIN_CONFIRMED", "1")
     monkeypatch.setenv("WORKBENCH_SCHEMA_BACKUP_REF", "synthetic-populated-fixture")
+    # External dependencies must prevent the staging DROP rather than be
+    # removed via CASCADE. PostgreSQL rolls back all preceding DDL.
+    with psycopg.connect(dsn) as conn:
+        conn.execute("CREATE VIEW public.retained_roles AS SELECT nt FROM workbench.user_roles")
+    assert alembic(dsn, "upgrade", "head", ok=False).returncode != 0
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
+        assert conn.execute("SELECT count(*) FROM public.retained_roles").fetchone() == (2,)
+        assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == ("0013_workbench_team_members",)
+        conn.execute("DROP VIEW public.retained_roles")
     alembic(dsn, "upgrade", "head")
     with psycopg.connect(dsn) as conn:
         row = conn.execute(
@@ -93,8 +105,11 @@ def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatc
             v: manifest[v] for v in views
         }
         assert row[4][0]["nt"] == "user01"
-        assert conn.execute(
-            "SELECT count(*) FROM workbench_archive_0013.assets"
-        ).fetchone() == (1,)
-        with pytest.raises(psycopg.Error), conn.transaction():
-            conn.execute("UPDATE workbench_archive_0013.assets SET name='changed'")
+        assert conn.execute("SELECT nt,role,priority FROM workbench.user_roles ORDER BY nt").fetchall() == [
+            ("normal", "admin", 1), ("root", "admin", 0),
+        ]
+        assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
+        for role, priority in (("viewer", 0), ("admin", 2), ("admin", -1)):
+            with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                conn.execute("INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES (%s,%s,%s,'test')",
+                             (f"invalid-{role}-{priority}",role,priority))

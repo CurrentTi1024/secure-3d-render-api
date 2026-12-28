@@ -34,7 +34,7 @@ def test_config_runtime_typed_cas(dsn):
             )
             await tx.execute(
                 text(
-                    "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES ('admin',0,'seed')"
+                    "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES ('admin','admin',0,'seed')"
                 )
             )
         identity = OfficialIdentityAdapter(db, verify)

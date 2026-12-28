@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — PostgreSQL DB Schema 獨立設計規格
 
-**2026-12-28 00:59 UTC+8（ID 生命週期與重送機制再審查）｜設計定稿基線，尚未改碼／執行 migration。**
-資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 122 欄**（含 generated、3 個 audit 欄），少 123 欄、約 50.2%。數字不是效能實測，也不是為減欄犧牲安全。
+**2026-12-28 00:59 UTC+8（ID 生命週期與重送機制再審查）｜設計定稿基線，本版 0014 實作同步；未於公司環境執行。**
+資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 123 欄**（含 generated、3 個 audit 欄），少 122 欄、約 49.8%。數字不是效能實測，也不是為減欄犧牲安全。
 
 本稿取代全部先前提案。維持 Image2CAD、Text2CAD 已約定的 V2.4 API（完整 schema、routes、bucket/key、requestId/dispatchId/executionId、claim 和 callback）不變。Workbench 自有 API、SQLAlchemy model、前端和 worker 的內部欄位須同步。不得操作公司電腦、正式 DB；實施經測試後按已約定日期分支交付。
 
@@ -10,7 +10,7 @@
 | 表 | 現行欄位數 | 目標欄位數 | 責任 |
 |---|---:|---:|---|
 | `team_workspaces` | 8 | 7 | 隊伍與成員；官網 ID 為唯一主鍵 |
-| `user_roles` | 5 | 5 | 平台管理員；無記錄即普通使用者 |
+| `user_roles` | 5 | 6 | 平台管理員；無記錄即普通使用者 |
 | `generation_jobs` | 17 | 12 | 一次使用者提交的生成需求與輸入 |
 | `job_execute_log` | 38 | 26 | 一次正式生成執行；自動重派仍同一筆 |
 | `job_runtime_config` | 27 | 8 | 三個 scope 的動態生成額度 |
@@ -21,7 +21,7 @@
 | `common_configs` | 15 | 9 | 通用字典與可調整政策；配置項為資料列 |
 | prompt_check_conversations | 12 | 0 | 前端歷史與通過判斷，不落 PG |
 | surface_cut_intents | 12 | 0 | stateless preview；正式保存時查 revision 並重新執行 |
-| **總計** | **245** | **122** | **11 → 10 表** |
+| **總計** | **245** | **123** | **11 → 10 表** |
 
 原 asset_write_ops 改名統一為 file_ops。未新增 grant、roster、文件逐檔、草稿、版本、assembly_items、GC 日誌、dispatch log、逾時表。job_execute_log 保留為 durable 執行控制資料，不是 console log。
 
@@ -52,7 +52,8 @@ erDiagram
   }
   USER_ROLES {
     text nt PK
-    smallint role
+    text role
+    smallint priority
     timestamptz created_at
     timestamptz updated_at
     text updated_by
@@ -205,14 +206,15 @@ erDiagram
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
 
-### 3.2 user_roles（5 欄） — 管理員權限
+### 3.2 user_roles（6 欄） — 管理員權限
 
-每列一個平台管理員。0 為超級管理員、1 為普通管理員；一般使用者不必在表中建立資料。
+每列一個平台管理員。角色名稱 role 固定為 admin；priority=0 為超級管理員、1 為普通管理員。兩欄同時核對；一般使用者無記錄。
 
 | 欄位 | PostgreSQL 型別／約束 | 必填（DB） | 簡短說明 | 單欄示例 | 必要性／命名審查 |
 |---|---|:---:|---|---|---|
 | `nt` | text PK | 是 | SSO NT，canonical | `admin01` | SSO 主體、角色查詢鍵 |
-| `role` | smallint CHECK (0,1) | 是 | 0 超級管理員；1 普通管理員；不存一般使用者角色 | `0` | 管理權限層級，無列即普通使用者 |
+| `role` | text CHECK (role='admin') | 是 | 角色名稱；無列即普通使用者 | `admin` | 角色與權限優先值分離，避免數字角色名稱 |
+| `priority` | smallint CHECK (0,1) | 是 | 0 超級管理員；1 普通管理員；必須與 role=admin 同時核對 | `0` | 管理權限層級 |
 | `created_at` | timestamptz DEFAULT now() | 是 | 建立時間，UTC instant | `2026-12-28T00:00:00+00:00` | 建立時間；不與狀態變更時間混用 |
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
@@ -582,12 +584,12 @@ erDiagram
 
 ### 3.12 逐欄審查結論
 
-全部 122 個實體欄位已逐一核對資料粒度、業務用途、可推導性、命名及異常處理必要性，逐欄的最後一格即結論。維持必要的獨立事實，不為降低欄數犧牲 integrity。
+全部 123 個實體欄位已逐一核對資料粒度、業務用途、可推導性、命名及異常處理必要性，逐欄的最後一格即結論。維持必要的獨立事實，不為降低欄數犧牲 integrity。
 - 本次改善：`admission_worker` → `admission_worker_id`，由 text 調整為 uuid，符合目前 Worker 程序 uuid4() 事實，避免任意文字 ID。舊欄需 migration 驗證可轉 UUID，非字串不可強行轉換。其他欄位保持前次已核准名稱，包括 `reserved_output_keys`、`is_competition_registered`、`is_deleted`。不改上游 Wire API。
 - 容易誤判為重複但不可刪：admission 與 lease 識別、dispatch 與 execution ID、admitted/claimed/released 時點、busy 起始與最近、前端與 provider fingerprint、計畫 keys 與已驗證 manifest、source/kind/format、state/soft-delete/參賽 flag、created_by/updated_by、audit 三欄。各欄的相異語義見資料字典。
 - 唯二可推導的 generated 常量 vendor_group/category_group 保留以讓 PG 本身強制 typed FK，不需人工維護；不是為了查詢而新增冗餘資料。
 - 額外安全判斷：`lease_token` 與 `lease_until` 同時為空或非空；已授權的 `execution_id` 應對應 `claimed_at`；終態 `due_at=NULL`；成功已保存資產 manifest 非空；`is_competition_registered=true` 僅 saved assembly 且 is_deleted=false；`file_ops` asset/library write command 的 request_id 與 request_fingerprint 在合適類型時同時存在。目標 DB 以 CHECK 或交易層落實跨表規則。生成／輸入／檔案狀態的可空不是 UI 選填。
-- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 122 欄，不因名稱調整增加欄數。
+- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 123 欄；角色名稱與優先權為獨立概念。
 
 ## 4. 身分、唯讀、模型與元資料
 
@@ -796,7 +798,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 | 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 只有真正釋放才 release，source/global row locks。Readonly 於 claim 重驗；未知保持額度。 |
 | 4 交易、MinIO 保存與清理 | 重複 bucket 語義、草稿、GC full scan、過期欄、人為清理後更新时间被污染 | bucket/key 不改外約；candidate+atomic pointer swap；cleanup_keys exact；無 expires_at/gc_after，daily once、orphan grace 共用；不刪 active 及任何邏輯刪除已保存資產、typed indexed owner join；partial delete retry，stdout log，不落 GC stats。 |
 | 5 安全及業務相容 | admin 例外可能越權、跨隊 FK 消失、報名 freeze 假成功、PromptCheck 混安全功能 | Team_asset owner 唯一、同交易授權；管理員即時重驗，已報名不可改，官網正式結果需 CAS/補償；PromptCheck 不落 PG，明確產品前端 gate；provider API 及 format allowlist 不改，真實舊六視角保留。 |
-| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 122 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
+| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 123 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
 
 **審查結論：可作為實施定稿。** 六輪是對最新設計、現有 source evidence 的桌面推演和修正，不等於六次已跑 migration 或實機壓測。重點不是欄位越少越好，而是**同一事實只有一個權威來源，任何欄位都能指向真實業務或故障處理機制**。仍需正式上線驗收。
 

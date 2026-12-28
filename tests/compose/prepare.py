@@ -120,7 +120,7 @@ async def seed():
             # Synthetic fixture only: tune isolated empty DB for deterministic smoke tests.
             # Never perform this shortcut in external storage/company mode.
             if not count and os.getenv("WORKSHOP_FIXTURE_MODE") == "1":
-                await conn.execute(text("INSERT INTO workbench.user_roles(nt,role,update_nt) VALUES('local-fixture-admin',1,'fixture') ON CONFLICT(nt) DO NOTHING"))
+                await conn.execute(text("INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES('local-fixture-admin','admin',1,'fixture') ON CONFLICT(nt) DO NOTHING"))
                 await conn.execute(
                     text(
                         "UPDATE workbench.job_runtime_config SET poll_seconds=1, rate_paused_until=NULL, window_seconds=1, max_starts=4 WHERE revision=0"

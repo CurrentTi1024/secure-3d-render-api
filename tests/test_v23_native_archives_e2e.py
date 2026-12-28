@@ -161,7 +161,7 @@ def test_native_archive_calibration_and_pins():
             vendor, category = uuid4(), uuid4()
             with psycopg.connect(dsn) as conn:
                 conn.execute(
-                    "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES('admin',0,'fixture')"
+                    "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES('admin','admin',0,'fixture')"
                 )
                 conn.execute(
                     """INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)

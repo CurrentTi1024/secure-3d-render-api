@@ -241,7 +241,7 @@ class WorkbenchBoundary:
             # use their independent authentication above.
             if path in ROLE_PATHS and not principal.is_super_admin:
                 return await reject(403, "Super administrator access is required.", transport=False)
-            if path in TEAM_PATHS and (not principal.is_admin or principal.role not in (0,1)):
+            if path in TEAM_PATHS and (not principal.is_admin or principal.role != "admin" or principal.priority not in (0, 1)):
                 return await reject(403, "Administrator access is required.", transport=False)
             if path not in GLOBAL_ADMIN_PATHS and path != "/api/workbench/v1/access/context" and (
                 not principal.team_id or not principal.can_read

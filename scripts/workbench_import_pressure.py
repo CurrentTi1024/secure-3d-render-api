@@ -471,7 +471,7 @@ def run(path, heavy):
             conn.execute("""INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by) VALUES
                 ('TEAM1','One','[{"nt":"one","username":"One"}]','fixture'),('TEAM2','Two','[{"nt":"two","username":"Two"}]','fixture')""")
             conn.execute(
-                "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES('admin',0,'fixture')"
+                "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES('admin','admin',0,'fixture')"
             )
             conn.execute(
                 """INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by) VALUES

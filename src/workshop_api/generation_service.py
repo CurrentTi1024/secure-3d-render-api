@@ -199,7 +199,7 @@ _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.cr
  CASE WHEN e.id IS NULL THEN op.error_message ELSE e.error_message END error_message,
  e.state execution_state,
  (e.state='queued' AND (EXISTS(SELECT 1 FROM workbench.job_runtime_config cfg WHERE cfg.scope IN ('global',CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END) AND (NOT cfg.admission_open OR cfg.max_active=0 OR cfg.cooldown_until>clock_timestamp()))
- OR (NOT EXISTS(SELECT 1 FROM workbench.user_roles r WHERE r.nt=e.created_by AND r.role IN (0,1))
+ OR (NOT EXISTS(SELECT 1 FROM workbench.user_roles r WHERE r.nt=e.created_by AND r.role='admin' AND r.priority IN (0,1))
  AND (EXISTS(SELECT 1 FROM workbench.team_workspaces w WHERE w.team_id=j.team_id AND w.read_only)
  OR coalesce((SELECT (config_value#>>'{}')::boolean FROM workbench.common_configs WHERE config_group='workbench_policy' AND config_key='global_read_only' AND is_active),true))))) paused,
  CASE WHEN coalesce(a.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(e.updated_at,j.created_at),coalesce(op.updated_at,j.created_at)) THEN coalesce(a.updated_by,j.updated_by) WHEN coalesce(e.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(op.updated_at,j.created_at)) THEN coalesce(e.updated_by,j.updated_by) WHEN coalesce(op.updated_at,j.created_at)>=j.updated_at THEN coalesce(op.updated_by,j.updated_by) ELSE j.updated_by END updated_by,

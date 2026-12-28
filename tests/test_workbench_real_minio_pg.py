@@ -97,7 +97,7 @@ def test_real_pg_minio_admin_collection(dsn):
             )
             await s.execute(
                 text(
-                    "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES ('admin',0,'seed')"
+                    "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES ('admin','admin',0,'seed')"
                 )
             )
             await s.execute(

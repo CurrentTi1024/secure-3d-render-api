@@ -12,15 +12,23 @@ import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event, Lock
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
+import httpx
 import producer
+from botocore.exceptions import ClientError
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
+
+from workshop_api.generation_input import FFprobeDecoder, MultipartInput
 
 ENV = {
     "WORKSHOP_COMPOSE_FIXTURE": "1",
@@ -39,16 +47,23 @@ PREFIX = "robotic_workshop/fixture/"
 class Store:
     def __init__(self):
         self.data = {}
+        self.lock = Lock()
+        self.before_put = lambda _: None
 
     def put_object(self, *, Bucket, Key, Body, ContentType, IfNoneMatch):
         assert Bucket == ENV["MINIO_BUCKET"] and IfNoneMatch == "*"
-        if Key in self.data:
-            raise ValueError("Immutable object already exists")
-        self.data[Key] = (Body, ContentType)
+        self.before_put(Key)
+        with self.lock:
+            if Key in self.data:
+                raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            self.data[Key] = (Body, ContentType)
 
     def get_object(self, *, Bucket, Key):
         assert Bucket == ENV["MINIO_BUCKET"]
-        return {"Body": io.BytesIO(self.data[Key][0])}
+        with self.lock:
+            if Key not in self.data:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            return {"Body": io.BytesIO(self.data[Key][0])}
 
 
 class Callbacks:
@@ -361,77 +376,238 @@ class ProducerTests(unittest.TestCase):
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
         "FFmpeg/FFprobe required for real fixture timeline",
     )
-    def test_video_timeline_revision_and_replay(self):
-        client = self.setup_app("image")
+    def test_video_stateless_cross_replica_owner_replay_and_expiry(self):
+        async def verify(token):
+            if token in {"actor-a", "actor-b"}:
+                return SimpleNamespace(user_id=token)
+            return None
+
+        with patch.object(producer, "fixture_video_verifier", return_value=verify):
+            self.setup_app("image", {"WORKSHOP_OAUTH2_FIXTURE": "1"})
+            # Distinct FastAPI apps are separate provider Pod stand-ins, sharing
+            # only the object-store double. No shared in-process session dictionary.
+            clients = [
+                TestClient(producer.make_app("image"), headers={
+                    "X-API-Key": "test-browser", "Authorization": "Bearer actor-a",
+                })
+                for _ in range(4)
+            ]
+            other = TestClient(producer.make_app("image"), headers={
+                "X-API-Key": "test-browser", "Authorization": "Bearer actor-b",
+            })
+            forged = TestClient(producer.make_app("image"), headers={
+                "X-API-Key": "test-browser", "X-User-Id": "actor-a",
+            })
+
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "clip.mp4"
             subprocess.run(
                 [
-                    "ffmpeg",
-                    "-v",
-                    "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                     "color=c=blue:s=64x64:r=25:d=0.64",
-                    "-c:v",
-                    "mpeg4",
-                    "-threads",
-                    "1",
-                    str(path),
+                    "-c:v", "mpeg4", "-threads", "1", str(path),
                 ],
-                check=True,
-                timeout=15,
+                check=True, timeout=15,
             )
             video = path.read_bytes()
         rid = str(uuid4())
+        api = "/api/image2cad/v1/video/"
 
-        def upload():
+        def upload(client, raw=video, request_id=rid):
             return client.post(
-                "/api/image2cad/v1/video/upload",
-                data={"requestId": rid},
-                files={"file": ("clip.mp4", video, "video/mp4")},
+                api + "upload", data={"requestId": request_id},
+                files={"file": ("clip.mp4", raw, "video/mp4")},
             ).json()
 
-        result = upload()
-        self.assertEqual(result["code"], 0, result)
-        data = result["data"]
+        def post(client, route, body):
+            return client.post(api + route, json=body).json()
+
+        barrier = Barrier(2)
+        suffix = "/" + rid + ".json"
+        self.store.before_put = lambda key: barrier.wait(timeout=15) if key.endswith(suffix) else None
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(upload, clients[0])
+            second = executor.submit(upload, clients[1])
+            uploaded, same_upload = first.result(), second.result()
+        self.store.before_put = lambda _: None
+        self.assertEqual(uploaded["code"], 0, uploaded)
+        self.assertEqual(same_upload, uploaded)
+        data = uploaded["data"]
         self.assertEqual(data["framePtsUs"], list(range(0, 640000, 40000)))
-        self.assertEqual(upload(), result)
+        self.assertEqual(upload(clients[1]), uploaded)
+        self.assertEqual(upload(clients[1], video + b"x")["code"], 409)
+        # requestId is scoped to the verified actor, not a browser-selected NT.
+        second_owner = upload(other)
+        self.assertEqual(second_owner["code"], 0, second_owner)
+        self.assertNotEqual(second_owner["data"]["videoId"], data["videoId"])
+
         point = [{"x": 0.5, "y": 0.5, "positive": True}]
-        segment = {
-            "requestId": str(uuid4()),
-            "videoId": data["videoId"],
-            "expectedRevision": 0,
-            "frameIndex": 0,
-            "points": point,
-        }
-        hit = client.post("/api/image2cad/v1/video/segment", json=segment).json()
+        prompts = [{"frameIndex": 0, "points": point}, {"frameIndex": 2, "points": point}]
+        segment = {"videoId": data["videoId"], "frameIndex": 2, "prompts": prompts}
+        hit = post(clients[1], "segment", segment)
         self.assertEqual(hit["code"], 0, hit)
-        self.assertEqual(client.post("/api/image2cad/v1/video/segment", json=segment).json(), hit)
-        track = {
-            "requestId": str(uuid4()),
-            "videoId": data["videoId"],
-            "revision": 1,
-            "objectId": "O1",
-        }
-        output = client.post("/api/image2cad/v1/video/propagate", json=track).json()
+        self.assertEqual(hit["data"]["mask"]["frameIndex"], 2)
+        self.assertEqual(hit["data"]["mask"]["ptsUs"], 80000)
+        self.assertEqual(post(clients[3], "segment", segment), hit)
+        self.assertEqual(post(other, "segment", segment)["code"], 410)
+        denied = forged.post(api + "segment", json=segment)
+        self.assertEqual((denied.status_code, denied.json()["code"]), (403, 403))
+        denied = forged.post(api + "segment", json=segment, headers={"Authorization": "Bearer fabricated"})
+        self.assertEqual((denied.status_code, denied.json()["code"]), (403, 403))
+        for invalid in (
+            {**segment, "frameIndex": 1},
+            {**segment, "prompts": list(reversed(prompts))},
+            {**segment, "prompts": [prompts[0], prompts[0]]},
+            {**segment, "prompts": [{"frameIndex": 2, "points": [{"x":0.5,"y":0.5,"positive":False}]}]},
+            {**segment, "prompts": [{"frameIndex": 16, "points": point}]},
+            {**segment, "prompts": []},
+        ):
+            self.assertEqual(post(clients[1], "segment", invalid)["code"], 422)
+        track = {"requestId": str(uuid4()), "videoId": data["videoId"], "prompts": prompts}
+        # Force both independent replicas to reach the conditional publication
+        # of the same request receipt. A single committed result is observable.
+        barrier = Barrier(2)
+        receipt_suffix = "/requests/" + track["requestId"] + ".json"
+        self.store.before_put = lambda key: barrier.wait(timeout=10) if key.endswith(receipt_suffix) else None
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(post, clients[2], "propagate", track)
+            second = executor.submit(post, clients[3], "propagate", track)
+            output, replay = first.result(), second.result()
+        self.store.before_put = lambda _: None
         self.assertEqual(output["code"], 0, output)
+        self.assertEqual(replay, output)
         self.assertEqual([m["ptsUs"] for m in output["data"]["selected"]], data["framePtsUs"])
-        batch = {k: track[k] for k in ("videoId", "revision", "objectId")}
-        batch.update(start=0, count=3)
-        result2 = client.post("/api/image2cad/v1/video/masks", json=batch).json()
+        self.assertTrue(producer.uuid_ok(output["data"]["propagationId"]))
+        batch = {"videoId": data["videoId"], "propagationId": output["data"]["propagationId"],
+                 "start": 0, "count": 3}
+        result2 = post(clients[3], "masks", batch)
         self.assertEqual(result2["data"]["nextStart"], 3)
         self.assertEqual(len(result2["data"]["items"]), 3)
-        segment["requestId"] = str(uuid4())
-        segment["expectedRevision"] = 1
-        self.assertEqual(
-            client.post("/api/image2cad/v1/video/segment", json=segment).json()["data"]["revision"], 2
-        )
-        self.assertEqual(client.post("/api/image2cad/v1/video/propagate", json=track).json()["code"], 409)
-        close = client.post("/api/image2cad/v1/video/close", json={"videoId": data["videoId"]})
-        self.assertEqual(close.json()["data"], {"done": True})
-        self.assertEqual(upload()["code"], 410)
+        self.assertEqual(post(other, "masks", batch)["code"], 410)
+        self.assertEqual(post(clients[0], "propagate", track), output)
+        changed = [{"frameIndex": 3, "points": point}]
+        self.assertEqual(post(clients[0], "propagate", {**track, "prompts": changed})["code"], 409)
+        # A later prompt edit and new propagation do not invalidate the old
+        # immutable result. Client owns the visible snapshot, not the provider.
+        next_result = post(clients[1], "propagate", {**track, "requestId": str(uuid4()), "prompts": changed})
+        self.assertEqual(next_result["code"], 0, next_result)
+        self.assertNotEqual(next_result["data"]["propagationId"], batch["propagationId"])
+        self.assertEqual(post(clients[2], "masks", batch), result2)
+
+        # A failure after immutable output writes but before receipt publication
+        # leaves no visible orphan; the same request can safely retry.
+        failed = {**track, "requestId": str(uuid4())}
+        def fail_receipt(key):
+            if key.endswith("/requests/" + failed["requestId"] + ".json"):
+                raise ClientError({"Error":{"Code":"ServiceUnavailable"}}, "PutObject")
+        self.store.before_put = fail_receipt
+        before = set(self.store.data)
+        self.assertEqual(post(clients[0], "propagate", failed)["code"], 503)
+        self.store.before_put = lambda _: None
+        orphan = next(k.rsplit("/", 1)[-1].removesuffix(".json")
+                      for k in set(self.store.data) - before if "/results/" in k)
+        self.assertEqual(post(clients[1], "masks", {**batch, "propagationId": orphan})["code"], 404)
+        self.assertEqual(post(clients[3], "propagate", failed)["code"], 0)
+
+        # Closing another actor's opaque ID reveals nothing and cannot affect it.
+        self.assertEqual(post(other, "close", {"videoId": data["videoId"]})["data"], {"done": True})
+        self.assertEqual(post(clients[2], "masks", batch), result2)
+        for client in clients[:2]:
+            self.assertEqual(post(client, "close", {"videoId": data["videoId"]})["data"], {"done": True})
+        self.assertEqual(upload(clients[3])["code"], 410)
+        self.assertEqual(post(clients[1], "masks", batch)["code"], 410)
+        # Workbench stores a frozen selection with the original media. The
+        # parser and actual FFprobe decoder must not look up provider session state.
+        selection = {
+            "propagationId": output["data"]["propagationId"],
+            "width": data["width"], "height": data["height"], "frameCount": data["frameCount"],
+            "masks": output["data"]["selected"],
+        }
+        def formal_generation(sel):
+            body = httpx.Request("POST", "https://example.invalid/api/workbench/v1/job/create", files=[
+                ("requestId", (None, str(uuid4()))), ("name", (None, "Synthetic")),
+                ("sourceType", (None, "video")), ("mediaSha256", (None, producer.digest(video))),
+                ("selection", ("blob", json.dumps(sel), "application/json")),
+                ("file", ("clip.mp4", video, "video/mp4")),
+            ])
+            raw = body.read()
+            parser = MultipartInput(body.headers["Content-Type"])
+            try:
+                for i in range(0, len(raw), 113):
+                    parser.feed(raw[i:i + 113])
+                parser.finish()
+                return FFprobeDecoder(shutil.which("ffprobe"))(parser.file, parser.meta.selection)
+            finally:
+                parser.close()
+
+        self.assertEqual(formal_generation(selection), ("mp4", "video/mp4"))
+        tampered = deepcopy(selection)
+        tampered["masks"][1]["ptsUs"] += 1
+        with self.assertRaises(HTTPException) as error:
+            formal_generation(tampered)
+        self.assertEqual(error.exception.status_code, 422)
+        # Simulate an independently advanced wall clock without editing stored artifacts.
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(minutes=20)
+        with patch.object(producer, "datetime", Later):
+            self.assertEqual(upload(other)["code"], 410)
+
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_video_chunk_boundaries_and_insufficient_frames(self):
+        client = self.setup_app("image")
+        api = "/api/image2cad/v1/video/"
+        prompts = [{"frameIndex": 0, "points": [{"x": 0.2, "y": 0.2, "positive": True}]}]
+        for frames in (15, 40):
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "clip.mp4"
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        f"color=c=red:s=32x32:r=25:d={frames / 25}",
+                        "-c:v", "mpeg4", "-threads", "1", str(path),
+                    ],
+                    check=True, timeout=15,
+                )
+                raw = path.read_bytes()
+            upload = client.post(api + "upload", data={"requestId": str(uuid4())},
+                                 files={"file": ("clip.mp4", raw, "video/mp4")}).json()
+            self.assertEqual(upload["code"], 0, upload)
+            session = upload["data"]
+            self.assertEqual(session["frameCount"], frames)
+            result = client.post(api + "propagate", json={
+                "requestId": str(uuid4()), "videoId": session["videoId"], "prompts": prompts,
+            }).json()
+            self.assertEqual(result["code"], 0, result)
+            tracked = result["data"]
+            self.assertEqual(tracked["canGenerate"], frames >= 16)
+            if frames < 16:
+                self.assertEqual(tracked["selected"], [])
+                self.assertEqual(tracked["reasonCode"], "INSUFFICIENT_VALID_FRAMES")
+            else:
+                self.assertEqual(len({f["frameIndex"] for f in tracked["selected"]}), 16)
+                self.assertEqual(tracked["selected"][0]["frameIndex"], 0)
+                self.assertEqual(tracked["selected"][-1]["frameIndex"], frames - 1)
+                body = {"videoId": session["videoId"], "propagationId": tracked["propagationId"]}
+                page = client.post(api + "masks", json={**body, "start": 27, "count": 8}).json()
+                self.assertEqual(page["code"], 0, page)
+                self.assertEqual([f["frameIndex"] for f in page["data"]["items"]], list(range(27, 35)))
+                self.assertEqual(page["data"]["nextStart"], 35)
+                end = client.post(api + "masks", json={**body, "start": 40, "count": 1}).json()
+                self.assertEqual(end["data"], {"propagationId": tracked["propagationId"], "items": []})
+                self.assertEqual(client.post(api + "masks", json={**body, "start": 0, "count":31}).json()["code"], 422)
+                self.assertEqual(client.post(api + "masks", json={**body, "start": 41, "count":1}).json()["code"], 422)
+                self.assertEqual(client.post(api + "masks", json={
+                    **body, "propagationId": str(uuid4()), "start": 0, "count": 1,
+                }).json()["code"], 404)
+                # Artifact corruption/outage must be retryable, not a false expiry.
+                chunk_key = next(k for k in self.store.data if tracked["propagationId"] in k and k.endswith("/30.json"))
+                previous = self.store.data.pop(chunk_key)
+                self.assertEqual(client.post(api + "masks", json={**body, "start": 27, "count":8}).json()["code"], 503)
+                self.store.data[chunk_key] = previous
+                self.assertEqual(client.post(api + "masks", json={**body, "start": 27, "count":8}).json(), page)
 
 
 if __name__ == "__main__":

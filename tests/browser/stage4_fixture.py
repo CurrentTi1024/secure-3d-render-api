@@ -55,7 +55,7 @@ def main():
     vendor, category = uuid4(), uuid4()
     with psycopg.connect(dsn) as conn:
         conn.execute(
-            "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES(%s,1,'fixture')",
+            "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES(%s,'admin',1,'fixture')",
             (admin_nt,),
         )
         conn.execute(

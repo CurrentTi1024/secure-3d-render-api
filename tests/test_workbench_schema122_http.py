@@ -71,7 +71,7 @@ def test_team_scope_delete_and_admin_collection(dsn):
             )
             await s.execute(
                 text(
-                    "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES ('admin',0,'seed')"
+                    "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES ('admin','admin',0,'seed')"
                 )
             )
             await s.execute(
@@ -153,9 +153,21 @@ def test_team_scope_delete_and_admin_collection(dsn):
                 assert reply.headers["content-type"] == "application/zip"
                 with ZipFile(io.BytesIO(reply.content)) as zipped:
                     assert zipped.read("model.glb") == b"synthetic-model"
-                assert (await call(c, "admin", "role/list", {})).json()["data"]["items"][0][
-                    "nt"
-                ] == "admin"
+                admin_context = (await call(c, "admin", "access/context", {})).json()["data"]
+                assert (admin_context["role"], admin_context["priority"], admin_context["isSuperAdmin"]) == ("admin", 0, True)
+                assert context["role"] is None and context["priority"] is None
+                roles = (await call(c, "admin", "role/list", {})).json()["data"]["items"]
+                assert (roles[0]["nt"], roles[0]["role"], roles[0]["priority"]) == ("admin", "admin", 0)
+                created = (await call(c, "admin", "role/create", {"nt": "outsider"})).json()["data"]
+                assert (created["role"], created["priority"]) == ("admin", 1)
+                ordinary = (await call(c, "outsider", "access/context", {})).json()["data"]
+                assert ordinary["isAdmin"] and not ordinary["isSuperAdmin"] and ordinary["priority"] == 1
+                assert (await call(c, "outsider", "role/list", {})).json()["code"] == 403
+                assert (await call(c, "outsider", "role/create", {"nt": "member"})).json()["code"] == 403
+                assert (await call(c, "admin", "role/delete", {"nt": "admin", "expectedCreatedAt": roles[0]["createdAt"]})).json()["code"] == 403
+                assert (await call(c, "admin", "role/delete", {"nt": "outsider", "expectedCreatedAt": created["createdAt"]})).json()["code"] == 0
+                revoked = (await call(c, "outsider", "access/context", {})).json()["data"]
+                assert not revoked["isAdmin"] and revoked["role"] is None and revoked["priority"] is None
                 assert {
                     x["teamId"]
                     for x in (await call(c, "admin", "team/list", {})).json()["data"]["items"]

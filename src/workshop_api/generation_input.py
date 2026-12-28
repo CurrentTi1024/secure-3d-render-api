@@ -168,7 +168,7 @@ def validate_metadata(fields):
     required = (
         {"width", "height", "maskBase64"}
         if source_type == "image"
-        else {"objectId", "revision", "width", "height", "frameCount", "masks"}
+        else {"propagationId", "width", "height", "frameCount", "masks"}
     )
     if (
         not _keys(sel, required)
@@ -180,9 +180,8 @@ def validate_metadata(fields):
     if source_type == "video":
         masks = sel["masks"]
         if (
-            not isinstance(sel["objectId"], str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", sel["objectId"])
-            or not _number(sel["revision"], 1, 2147483647)
+            not isinstance(sel["propagationId"], str)
+            or not UUID4.fullmatch(sel["propagationId"])
             or not _number(sel["frameCount"], 16, MAX_FRAMES)
             or not isinstance(masks, list)
             or len(masks) != 16

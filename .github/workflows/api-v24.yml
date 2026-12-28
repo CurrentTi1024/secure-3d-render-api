@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: 84a444ce798c8b7ce63ea7fc7e4d306531aca0ad
+          ref: be28391dd461370e5ef8b432d22e72f41e23288f
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -60,7 +60,7 @@ jobs:
         run: |
           docker build -t workshop-render-ci .ci/render
           docker build -t workshop-minio-ci -f .ci/render/benchmarks/minio-test.Dockerfile .ci/render
-      - name: Full Workbench schema122 isolated release suite (real PG, MinIO, Render)
+      - name: Full Workbench current schema isolated release suite (real PG, MinIO, Render)
         shell: bash
         run: |
           set -euo pipefail

@@ -13,6 +13,16 @@ services:
     environment:
       WORKSHOP_OAUTH2_FIXTURE: "1"
       OAUTH2_FIXTURE_ISSUER: ${OAUTH2_FIXTURE_ISSUER:-http://127.0.0.1:52981/dex}
+  image-fixture:
+    image: workshop-api:oauth2-fixture
+    build:
+      context: .
+      dockerfile: tests/compose/oauth2/Dockerfile
+    environment:
+      WORKSHOP_OAUTH2_FIXTURE: "1"
+      WORKSHOP_FIXTURE_MODE: "1"
+      WORKSHOP_COMPOSE_LOCAL_STORAGE: "1"
+      OAUTH2_FIXTURE_ISSUER: ${OAUTH2_FIXTURE_ISSUER:-http://127.0.0.1:52981/dex}
   dex:
     image: ghcr.io/dexidp/dex@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86
     volumes:

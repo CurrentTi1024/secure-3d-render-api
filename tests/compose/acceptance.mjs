@@ -50,7 +50,7 @@ record("Real Dex login and HttpOnly OAuth2 Proxy session; no browser identity br
 const browserKey=process.env.IMAGE_CAD_BROWSER_API_KEY; assert(browserKey==="test-browser");
 const isMedia=key=>/^(image|video)\//.test(key);
 const request = async (key, value, expect = 0) => {
-  const raw = await fetch(new URL("/api/workbench/v1/" + key, base), {
+  const raw = await fetch(new URL((isMedia(key) ? "/api/image2cad/v1/" : "/api/workbench/v1/") + key, base), {
     method: "POST",
     headers: { ...headers, ...(isMedia(key) ? {"X-API-Key":browserKey}:{}), ...(value instanceof FormData ? {} : {"Content-Type":"application/json"}) },
     body: value instanceof FormData ? value : JSON.stringify(value),
@@ -274,6 +274,8 @@ async function reviewAndEdit(job, joint=false){
   const hitData=await (await videoSegment).json();
   assert.equal(hitData.code,0,JSON.stringify(hitData));
   const hit=hitData.data;
+  assert.equal(typeof hit.mask.frameIndex,"number");
+  assert(!("revision" in hit) && !("objectId" in hit));
   await page.locator(".generation-mask img").last().waitFor({timeout});
   const trackResponse=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/video/propagate"),{timeout});
   await page.getByRole("button",{name:"追蹤影片",exact:true}).click({timeout});
@@ -282,9 +284,17 @@ async function reviewAndEdit(job, joint=false){
   const propagation=propagationData.data;
   assert.equal(propagation.canGenerate,true);
   assert.equal(propagation.selected.length,16);
-  const batch=await request("video/masks",{videoId:session.videoId,objectId:hit.objectId,revision:hit.revision,start:0,count:4});
+  assert.match(propagation.propagationId,/^[a-f0-9-]{36}$/);
+  const batchBody={videoId:session.videoId,propagationId:propagation.propagationId,start:0,count:4};
+  const batch=await request("video/masks",batchBody);
   assert.equal(batch.items.length,4);
-  await request("video/segment",{requestId:randomUUID(),videoId:session.videoId,expectedRevision:0,frameIndex:0,points:[{x:.5,y:.5,positive:true}]},409);
+  assert.equal(batch.propagationId,propagation.propagationId);
+  // The provider has no current revision: later stateless segmentation cannot
+  // mutate previously committed propagation data.
+  const videoPrompt={frameIndex:0,points:[{x:.5,y:.5,positive:true}]};
+  await request("video/segment",{videoId:session.videoId,frameIndex:0,prompts:[videoPrompt]});
+  assert.deepEqual(await request("video/masks",batchBody),batch);
+  await request("video/segment",{videoId:session.videoId,frameIndex:1,prompts:[videoPrompt]},422);
   result=page.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/job/create"),{timeout});
   await page.locator(".generation-submit:enabled").waitFor({timeout});
   await page.locator(".generation-submit").click({timeout});

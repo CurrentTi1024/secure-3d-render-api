@@ -1,4 +1,4 @@
-"""Run current Workbench schema122 integration gates against explicitly disposable loopback services.
+"""Run current Workbench current schema integration gates against explicitly disposable loopback services.
 
 No real database or bucket accepted. Test fixtures create isolated DBs/buckets.
 The script fails if any required acceptance test silently skips.

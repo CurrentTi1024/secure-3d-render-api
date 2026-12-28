@@ -13,8 +13,14 @@
 
 **设计 GO，生产发布 NO-GO（待代码及真实联调验收）**。正式服务需具备单 Pod 真实计算名额、独立分割能力、多 Pod session 共享 MinIO、真实内部身份授权、MinIO 条件写和 TLS IAM、官网权限、混合协议迁移、故障注入和 CPU/GPU/内存/延迟测试。七视角以不对称已知几何标定。尚未取得这些生产证据，不能宣称已无风险。
 
-## 2026-12-28 視頻跨 Pod 補充審查
+## 2026-12-28 視頻無狀態契約重新審查
 
-- 已檢查：API wire schema、request/response 範例、路徑、安全配置、execute/callback 的內容均無變動，僅更新視頻行為說明。
-- 必要性：共用狀態承接任意 Pod 請求；條件寫、revision 與 lease/fence 防止故障恢復時競爭覆寫；提交指標隔離未完成產物；無新增 Workbench PG 表、Redis、黏性路由。
-- 發布門檻：在模型同事真實多 Pod 環境以 MinIO 條件 PUT 及故障注入通過 §1.7.4；目前只完成設計規範與契約格式驗證，未測該服務實作。
+| 審查面向 | 改善點 |
+|---|---|
+| 狀態歸屬 | 移除 provider current revision、objectId、lease 與 fence；完整 prompts 由前端按本地編輯序列保留，任意 Pod 重建推理。 |
+| 一致性 | 來源／結果不可變；條件 create 指定唯一發布結果，重試同 requestId 同快照返回同一 propagationId；不同快照409。無持久 GPU session。 |
+| 身分 | videoId 不再當認證；模型端驗證代理簽署身分，原片與結果綁定 owner，close 不能刪除他人資料。 |
+| 業務邊界 | job/create 選定資料含 propagationId 及完整16 mask，API 驗證實際原片與 PTS；B execute/D callback 外層不變，不增加 PG 表。 |
+| 交付風險 | 固定期限、close marker、有界候選與分段 mask、儲存故障 503；切換前排空舊視頻任務。尚無真實模型 repo／K8s 生產驗收證據。 |
+
+發布門檻：按 §1.7.3 完成真實 provider 多 Pod、MinIO 原子 create、認證及故障注入。合成 fixture 或 schema 驗證不等於真實模型實作與性能已通過。

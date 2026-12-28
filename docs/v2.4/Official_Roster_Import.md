@@ -2,7 +2,7 @@
 
 ## 權限與資料結構
 
-官網 OAuth2 身分只提供經驗證 user_id、NT、姓名、部門 ID、部門名稱。角色由本地 user_roles 決定；一般資格唯一依 workbench.team_workspaces.members 中 exact NT 授權。管理員 role0/1 可依既有規則顯式選擇任意保留隊伍、忽略唯讀；報名仍限定實際隊伍成員。隊伍沒有 is_active、roster_revision 或 roster_updated_at，read_only 為唯一隊伍操作開關。無資格者沒有任何成員關係。
+官網 OAuth2 身分只提供經驗證 user_id、NT、姓名、部門 ID、部門名稱。角色由本地 user_roles 決定；一般資格唯一依 workbench.team_workspaces.members 中 exact NT 授權。管理員 role=admin、priority=0/1 可依既有規則顯式選擇任意保留隊伍、忽略唯讀；報名仍限定實際隊伍成員。隊伍沒有 is_active、roster_revision 或 roster_updated_at，read_only 為唯一隊伍操作開關。無資格者沒有任何成員關係。
 
 單表：id UUID、official_team_id、team_name、members JSONB [{nt,username}]、read_only、create_time、update_time、update_nt。NT 隊內唯一且精確比對、跨隊可重複；username 歷史未知可 null，新正式名單應提供真實名稱。create_time/update_nt 歷史未知保持 NULL；update_time 由已知舊 roster_updated_at 回填，不宣稱為未知歷史事件。
 

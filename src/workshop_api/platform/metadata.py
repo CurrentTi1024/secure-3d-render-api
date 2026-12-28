@@ -807,6 +807,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "readOnly": p.read_only,
                 "isAdmin": p.is_admin,
                 "role": p.role,
+                "priority": p.priority,
                 "isSuperAdmin": p.is_super_admin,
                 "actorUserId": p.actor_user_id,
                 "actorDepartmentId": p.actor_department_id,

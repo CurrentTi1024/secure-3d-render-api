@@ -10,7 +10,7 @@ WORKBENCH_COLUMNS = {
         "updated_at",
         "updated_by",
     ),
-    "user_roles": ("nt", "role", "created_at", "updated_at", "updated_by"),
+    "user_roles": ("nt", "role", "priority", "created_at", "updated_at", "updated_by"),
     "generation_jobs": (
         "id",
         "team_id",

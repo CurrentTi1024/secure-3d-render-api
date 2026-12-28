@@ -28,6 +28,7 @@ import boto3
 import httpx
 import uvicorn
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import JSONResponse
 from PIL import Image, ImageDraw, ImageOps
@@ -36,9 +37,12 @@ from starlette.datastructures import UploadFile
 
 VIEWS = {"front", "back", "left", "right", "top", "bottom", "iso"}
 MAX_FIXTURE_BYTES = 2 * 1024**2
-MAX_SESSIONS = 32
 MAX_EXECUTIONS = 512
 SESSION_TTL = timedelta(minutes=10)
+# The disposable provider fixture uses a distinct temporary prefix in the local bucket.
+VIDEO_PREFIX = "image2cad-fixture/video-sessions/"
+MAX_VIDEO_JSON = 512 * 1024
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{32}")
 PUBLIC_A_ROUTES = frozenset({
     "/api/image2cad/v1/image/segment", "/api/image2cad/v1/video/upload", "/api/image2cad/v1/video/segment",
     "/api/image2cad/v1/video/propagate", "/api/image2cad/v1/video/masks", "/api/image2cad/v1/video/close",
@@ -183,6 +187,15 @@ def valid_points(points):
     )
 
 
+
+def fixture_video_verifier():
+    # Only the OAuth2 fixture image contains the adapter and PyJWT dependency.
+    # Reuse exactly the validated Dex ID token claims used by the Workbench API.
+    from oauth2.workshop_fixture_identity import factory
+
+    return factory()
+
+
 def make_app(scope):
     if os.environ.get("WORKSHOP_COMPOSE_FIXTURE") != "1":
         raise RuntimeError("Explicit isolated fixture opt-in is required")
@@ -224,8 +237,6 @@ def make_app(scope):
             return JSONResponse(failure(403, "Private API key required."), status_code=403)
         return await call_next(request)
 
-    sessions = {}
-    uploads = {}
     executions = {}
     lock = threading.Lock()
     # Image2CAD permits one GPU generation per pod; Text fixture caps only its own test resources.
@@ -235,7 +246,8 @@ def make_app(scope):
     def no_browser_credentials(request):
         is_a = scope == "image" and request.url.path in PUBLIC_A_ROUTES
         # OAuth2 Proxy forwards its signed-in session cookie and Authorization to A.
-        # A relies exclusively on its browser key; never store or forward these headers.
+        # Image segmentation is unchanged. Video additionally verifies the proxy identity.
+        # Never persist or forward the Authorization or Cookie headers.
         return (is_a or not any(h in request.headers for h in ("authorization", "cookie"))) and not any(
             h in request.headers
             for h in (
@@ -586,7 +598,7 @@ def make_app(scope):
             duration = int(Decimal(info["format"]["duration"]) * 1_000_000)
             if not 0 < duration <= 180_000_000:
                 raise ValueError("Unsupported video duration")
-            # Bounded count; the test doubles do not retain the media or decode arbitrary streams.
+            # Bounded count; the fixture retains the source in shared MinIO, not local memory.
             from workshop_api.generation_input import FFprobeDecoder
 
             decoder = FFprobeDecoder("ffprobe")
@@ -659,198 +671,354 @@ def make_app(scope):
             "averageFps": min(240, len(times) * 1_000_000 / duration),
         }
 
-    def expire_sessions():
-        now = datetime.now(timezone.utc)
-        for key, state in list(sessions.items()):
-            if state["expiry"] <= now:
-                del sessions[key]
-        for key, (_, _, expiry) in list(uploads.items()):
-            if expiry + SESSION_TTL <= now:
-                del uploads[key]
+    # This verifier is required only in the real OAuth2 Compose overlay. The
+    # non-OAuth local fixture has exactly one development-only synthetic actor;
+    # it never attributes identity based on caller-controlled headers.
+    verifier = (
+        fixture_video_verifier()
+        if os.getenv("WORKSHOP_OAUTH2_FIXTURE") == "1"
+        else None
+    )
+    video_slots = threading.BoundedSemaphore(2)
 
-    @app.post("/api/image2cad/v1/video/upload")
-    async def video_upload(request: Request):
+    class VideoError(Exception):
+        def __init__(self, code, message):
+            self.code, self.message = code, message
+
+    def invalid():
+        return VideoError(422, "Invalid synthetic video request.")
+
+    def gone():
+        return VideoError(410, "Synthetic video session expired.")
+
+    async def video_owner(request):
+        if not no_browser_credentials(request):
+            raise invalid()
+        if verifier is not None:
+            auth = request.headers.getlist("authorization")
+            if len(auth) != 1 or not auth[0].startswith("Bearer ") or len(auth[0]) > 16384:
+                raise VideoError(403, "Verified video identity required.")
+            claims = await verifier(auth[0][7:])
+            if claims is None or not claims.user_id:
+                raise VideoError(403, "Verified video identity required.")
+            owner = claims.user_id
+        elif os.getenv("WORKSHOP_ENV") == "development":
+            owner = "isolated-fixture:single-synthetic-actor"
+        else:
+            raise VideoError(403, "Verified video identity required.")
+        return digest(owner.encode("utf-8"))
+
+    async def video_json(request):
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > MAX_VIDEO_JSON:
+                raise invalid()
+            raw.extend(part)
         try:
-            rid, _points, raw = await form_input(request, ("requestId", "file"))
-            fingerprint = digest(raw)
-            expire_sessions()
-            previous = uploads.get(rid)
-            if previous:
-                if previous[0] != fingerprint:
-                    return failure(409, "Synthetic video request changed.")
-                state = sessions.get(previous[1])
-                return (
-                    success(state["data"])
-                    if state
-                    else failure(410, "Synthetic video session expired.")
-                )
-            if len(sessions) >= MAX_SESSIONS or len(uploads) >= 2 * MAX_SESSIONS:
-                return failure(503, "Synthetic fixture session capacity exceeded.")
-            data = await run_in_threadpool(probe_video, raw)
-            # Re-check after the threadpool yield to avoid duplicate sessions and unbounded admission.
-            expire_sessions()
-            previous = uploads.get(rid)
-            if previous:
-                if previous[0] != fingerprint:
-                    return failure(409, "Synthetic video request changed.")
-                state = sessions.get(previous[1])
-                return (
-                    success(state["data"])
-                    if state
-                    else failure(410, "Synthetic video session expired.")
-                )
-            if len(sessions) >= MAX_SESSIONS or len(uploads) >= 2 * MAX_SESSIONS:
-                return failure(503, "Synthetic fixture session capacity exceeded.")
-            video_id = secrets.token_urlsafe(24)
-            expiry = datetime.now(timezone.utc) + SESSION_TTL
-            data.update(videoId=video_id, expiresAt=expiry.isoformat().replace("+00:00", "Z"))
-            sessions[video_id] = {
-                "data": data,
-                "revision": 0,
-                "expiry": expiry,
-                "propagated": False,
-                "last_segment": None,
-            }
-            uploads[rid] = (fingerprint, video_id, expiry)
-            return success(data)
-        except Exception:
-            return failure(422, "Synthetic fixture supports small MP4 up to 300 frames.")
+            from workshop_api.generation_input import strict_json
 
-    def video_state(body):
-        expire_sessions()
-        video_id = body.get("videoId")
-        if not isinstance(video_id, str):
-            return None
-        state = sessions.get(video_id)
-        if not state:
-            return None
+            body = strict_json(bytes(raw))
+        except Exception:
+            raise invalid() from None
+        if not isinstance(body, dict):
+            raise invalid()
+        return body
+
+    def load_bytes(key, limit):
+        try:
+            response = s3.get_object(Bucket=bucket, Key=key)
+            with response["Body"] as stream:
+                raw = stream.read(limit + 1)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in {"NoSuchKey", "404", "NotFound"}:
+                return None
+            raise
+        if len(raw) > limit:
+            raise VideoError(503, "Synthetic video artifact exceeds storage bounds.")
+        return raw
+
+    def get_json(key, limit=MAX_VIDEO_JSON):
+        raw = load_bytes(key, limit)
+        try:
+            return json.loads(raw) if raw is not None else None
+        except (ValueError, UnicodeError):
+            raise VideoError(503, "Synthetic video metadata unavailable.") from None
+
+    def create(key, raw, mime="application/json"):
+        # Conditional publication. Neither a HEAD followed by overwrite nor a
+        # process-local cache can establish authoritative state across replicas.
+        try:
+            s3.put_object(Bucket=bucket, Key=key, Body=raw, ContentType=mime, IfNoneMatch="*")
+            return True
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in {"PreconditionFailed", "412"}:
+                return False
+            # Conflict is retryable, not proof that another write committed.
+            raise
+
+    def prefix(video_id):
+        return VIDEO_PREFIX + digest(video_id.encode("ascii")) + "/"
+
+    def video_session(owner, video_id):
+        if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
+            raise invalid()
+        base = prefix(video_id)
+        state = get_json(base + "source.json")
+        if (
+            state is None
+            or state["owner"] != owner
+            or datetime.fromisoformat(state["data"]["expiresAt"]) <= datetime.now(timezone.utc)
+            or get_json(base + "closed.json") is not None
+        ):
+            raise gone()
         return state
 
-    def frame(state, index):
-        data = state["data"]
+    def read_source(state):
+        raw = load_bytes(prefix(state["data"]["videoId"]) + "source.mp4", MAX_FIXTURE_BYTES)
+        if raw is None or digest(raw) != state["mediaSha256"]:
+            raise VideoError(503, "Synthetic video source unavailable.")
+        # Synthetic processing uses decoded metadata; the real provider decodes
+        # this immutable media to rebuild model state on any available Pod.
+        return raw
+
+    def validate_prompts(prompts, frame_count, focus=None):
+        if not isinstance(prompts, list) or not 1 <= len(prompts) <= 64:
+            raise invalid()
+        previous = -1
+        seen_focus = False
+        for entry in prompts:
+            if not isinstance(entry, dict) or set(entry) != {"frameIndex", "points"}:
+                raise invalid()
+            index = entry["frameIndex"]
+            if (
+                type(index) is not int
+                or not previous < index < frame_count
+                or not valid_points(entry["points"])
+            ):
+                raise invalid()
+            previous = index
+            seen_focus |= index == focus
+        if focus is not None and not seen_focus:
+            raise invalid()
+
+    def frame(data, index, mask_base64):
         return {
             "frameIndex": index,
             "ptsUs": data["framePtsUs"][index],
-            "maskBase64": mask(data["width"], data["height"]),
+            "maskBase64": mask_base64,
         }
 
-    @app.post("/api/image2cad/v1/video/segment")
-    async def video_segment(request: Request):
-        body = await request.json()
-        state = video_state(body)
-        if not state:
-            return failure(410, "Synthetic video session expired.")
-        if (
-            not no_browser_credentials(request)
-            or set(body) != {"requestId", "videoId", "expectedRevision", "frameIndex", "points"}
-            or not valid_points(body.get("points"))
-            or not uuid_ok(body.get("requestId"))
+    def upload(owner, rid, raw):
+        # Per-owner request receipt is immutable. A losing candidate is never
+        # reachable through the winning receipt; the disposable fixture bucket
+        # is removed at teardown (production must configure a bounded lifecycle).
+        receipt_key = VIDEO_PREFIX + "uploads/" + owner + "/" + rid + ".json"
+        fingerprint = digest(raw)
+
+        def replay(receipt):
+            if receipt["mediaSha256"] != fingerprint:
+                raise VideoError(409, "Synthetic video request changed.")
+            return video_session(owner, receipt["videoId"])["data"]
+
+        previous = get_json(receipt_key)
+        if previous is not None:
+            return replay(previous)
+        try:
+            data = probe_video(raw)
+        except Exception:
+            # Only media probing is inside this handler; S3 failures are never
+            # mislabeled as invalid media.
+            raise VideoError(422, "Synthetic fixture supports small MP4 up to 300 frames.") from None
+        video_id = secrets.token_urlsafe(24)
+        expiry = datetime.now(timezone.utc) + SESSION_TTL
+        data.update(videoId=video_id, expiresAt=expiry.isoformat().replace("+00:00", "Z"))
+        state = {"owner": owner, "mediaSha256": fingerprint, "data": data}
+        base = prefix(video_id)
+        if not create(base + "source.mp4", raw, "video/mp4") or not create(
+            base + "source.json", json_bytes(state)
         ):
-            return failure(422, "Invalid synthetic segment.")
-        last = state["last_segment"]
-        if last and last[0] == body["requestId"]:
-            return (
-                success(last[2])
-                if last[1] == digest(json_bytes(body))
-                else failure(409, "Synthetic segment request changed.")
-            )
-        if (
-            type(body.get("expectedRevision")) is not int
-            or body["expectedRevision"] != state["revision"]
-        ):
-            return failure(409, "Synthetic mask revision changed.")
-        index = body.get("frameIndex")
+            raise VideoError(503, "Synthetic video allocation conflict.")
+        receipt = {"videoId": video_id, "mediaSha256": fingerprint}
+        if create(receipt_key, json_bytes(receipt)):
+            return data
+        winner = get_json(receipt_key)
+        if winner is None:
+            raise VideoError(503, "Synthetic upload receipt unavailable.")
+        return replay(winner)
+
+    def segment(owner, body):
+        if set(body) != {"videoId", "frameIndex", "prompts"}:
+            raise invalid()
+        state = video_session(owner, body["videoId"])
         data = state["data"]
+        index = body["frameIndex"]
         if type(index) is not int or not 0 <= index < data["frameCount"]:
-            return failure(422, "Invalid synthetic frame.")
-        if state["revision"] >= 100:
-            return failure(422, "Synthetic fixture revision limit reached.")
-        state["revision"] += 1
-        state["propagated"] = False
+            raise invalid()
+        validate_prompts(body["prompts"], data["frameCount"], focus=index)
+        read_source(state)
         result = {
-            "objectId": "O1",
-            "revision": state["revision"],
             "width": data["width"],
             "height": data["height"],
-            "mask": frame(state, index),
+            "mask": frame(data, index, mask(data["width"], data["height"])),
         }
-        state["last_segment"] = (body["requestId"], digest(json_bytes(body)), result)
-        return success(result)
+        video_session(owner, body["videoId"])
+        return result
 
-    @app.post("/api/image2cad/v1/video/propagate")
-    async def video_propagate(request: Request):
-        body = await request.json()
-        state = video_state(body)
-        if not state:
-            return failure(410, "Synthetic video session expired.")
-        if (
-            not no_browser_credentials(request)
-            or set(body) != {"requestId", "videoId", "objectId", "revision"}
-            or not uuid_ok(body.get("requestId"))
-            or type(body.get("revision")) is not int
-            or body["revision"] != state["revision"]
-            or body.get("objectId") != "O1"
-            or state["revision"] < 1
-        ):
-            return failure(409, "Synthetic mask revision changed.")
-        count = state["data"]["frameCount"]
-        state["propagated"] = True
+    def propagate(owner, body):
+        if set(body) != {"requestId", "videoId", "prompts"} or not uuid_ok(body["requestId"]):
+            raise invalid()
+        video_id, rid = body["videoId"], body["requestId"]
+        state = video_session(owner, video_id)
+        data = state["data"]
+        validate_prompts(body["prompts"], data["frameCount"])
+        base = prefix(video_id)
+        receipt_key = base + "requests/" + rid + ".json"
+        fingerprint = digest(json_bytes(body["prompts"]))
+
+        def replay(receipt):
+            if receipt["promptSha256"] != fingerprint:
+                raise VideoError(409, "Synthetic propagation request changed.")
+            published = get_json(base + "results/" + receipt["propagationId"] + ".json",
+                                 limit=8 * 1024**2)
+            if published is None or published["requestId"] != rid:
+                raise VideoError(503, "Synthetic propagation result unavailable.")
+            video_session(owner, video_id)
+            return published["result"]
+
+        previous = get_json(receipt_key)
+        if previous is not None:
+            return replay(previous)
+        read_source(state)
+        # A new request is pure compute over complete prompts and immutable media.
+        # The mock generates one deterministic PNG for all frames; the real
+        # provider reconstructs tracking state and writes bounded frame chunks.
+        count = data["frameCount"]
+        propagation_id = str(uuid4())
+        mask_base64 = mask(data["width"], data["height"])
         result = {
-            "revision": state["revision"],
+            "propagationId": propagation_id,
             "frameCount": count,
             "validFrameCount": count,
             "canGenerate": count >= 16,
-            "selected": [frame(state, i * (count - 1) // 15) for i in range(16)]
-            if count >= 16
-            else [],
+            "selected": [
+                frame(data, i * (count - 1) // 15, mask_base64) for i in range(16)
+            ] if count >= 16 else [],
         }
         if count < 16:
             result["reasonCode"] = "INSUFFICIENT_VALID_FRAMES"
-        return success(result)
+        for start in range(0, count, 30):
+            chunk = [
+                frame(data, i, mask_base64) for i in range(start, min(start + 30, count))
+            ]
+            if not create(
+                base + "chunks/" + propagation_id + "/" + str(start) + ".json", json_bytes(chunk)
+            ):
+                raise VideoError(503, "Synthetic mask chunk allocation conflict.")
+        published = {"requestId": rid, "result": result}
+        if not create(base + "results/" + propagation_id + ".json", json_bytes(published)):
+            raise VideoError(503, "Synthetic result allocation conflict.")
+        video_session(owner, video_id)
+        receipt = {"propagationId": propagation_id, "promptSha256": fingerprint}
+        if not create(receipt_key, json_bytes(receipt)):
+            receipt = get_json(receipt_key)
+            if receipt is None:
+                raise VideoError(503, "Synthetic propagation receipt unavailable.")
+        return replay(receipt)
+
+    def masks(owner, body):
+        if set(body) != {"videoId", "propagationId", "start", "count"} or not uuid_ok(
+            body["propagationId"]
+        ):
+            raise invalid()
+        video_id, propagation_id = body["videoId"], body["propagationId"]
+        state = video_session(owner, video_id)
+        base = prefix(video_id)
+        published = get_json(base + "results/" + propagation_id + ".json", limit=8 * 1024**2)
+        if published is None:
+            raise VideoError(404, "Synthetic propagation result not found.")
+        receipt = get_json(base + "requests/" + published["requestId"] + ".json")
+        if receipt is None or receipt["propagationId"] != propagation_id:
+            raise VideoError(404, "Synthetic propagation result not found.")
+        start, count = body["start"], body["count"]
+        frames = state["data"]["frameCount"]
+        if (
+            type(start) is not int or type(count) is not int
+            or not 0 <= start <= frames or not 1 <= count <= 30
+        ):
+            raise invalid()
+        end = min(start + count, frames)
+        items = []
+        for offset in range(start // 30 * 30, end, 30) if end > start else ():
+            chunk = get_json(base + "chunks/" + propagation_id + "/" + str(offset) + ".json",
+                             limit=8 * 1024**2)
+            if chunk is None:
+                raise VideoError(503, "Synthetic mask chunk unavailable.")
+            items.extend(f for f in chunk if start <= f["frameIndex"] < end)
+        if len(items) != end - start:
+            raise VideoError(503, "Synthetic mask chunk incomplete.")
+        result = {"propagationId": propagation_id, "items": items}
+        if end < frames:
+            result["nextStart"] = end
+        video_session(owner, video_id)
+        return result
+
+    def close(owner, body):
+        if set(body) != {"videoId"}:
+            raise invalid()
+        try:
+            video_session(owner, body["videoId"])
+        except VideoError as exc:
+            if exc.code != 410:
+                raise
+            # No existence/owner oracle; cannot close another actor's session.
+            return {"done": True}
+        create(prefix(body["videoId"]) + "closed.json", b"{}")
+        return {"done": True}
+
+    async def video_operation(request, operation, multipart=False):
+        try:
+            owner = await video_owner(request)
+            if not video_slots.acquire(blocking=False):
+                raise VideoError(429, "Synthetic video fixture busy.")
+            try:
+                if multipart:
+                    try:
+                        rid, _, raw = await form_input(request, ("requestId", "file"))
+                    except Exception:
+                        raise invalid() from None
+                    result = await run_in_threadpool(operation, owner, rid, raw)
+                else:
+                    body = await video_json(request)
+                    result = await run_in_threadpool(operation, owner, body)
+            finally:
+                video_slots.release()
+            return success(result)
+        except VideoError as exc:
+            if exc.code == 403:
+                return JSONResponse(failure(exc.code, exc.message), status_code=403)
+            return failure(exc.code, exc.message)
+        except (BotoCoreError, ClientError, OSError):
+            return failure(503, "Synthetic video storage unavailable.")
+
+    @app.post("/api/image2cad/v1/video/upload")
+    async def video_upload(request: Request):
+        return await video_operation(request, upload, multipart=True)
+
+    @app.post("/api/image2cad/v1/video/segment")
+    async def video_segment(request: Request):
+        return await video_operation(request, segment)
+
+    @app.post("/api/image2cad/v1/video/propagate")
+    async def video_propagate(request: Request):
+        return await video_operation(request, propagate)
 
     @app.post("/api/image2cad/v1/video/masks")
     async def video_masks(request: Request):
-        body = await request.json()
-        state = video_state(body)
-        if not state:
-            return failure(410, "Synthetic video session expired.")
-        if (
-            not no_browser_credentials(request)
-            or set(body) != {"videoId", "objectId", "revision", "start", "count"}
-            or type(body.get("revision")) is not int
-            or body["revision"] != state["revision"]
-            or body.get("objectId") != "O1"
-            or not state["propagated"]
-        ):
-            return failure(409, "Synthetic mask revision changed.")
-        start, count = body.get("start"), body.get("count")
-        if (
-            type(start) is not int
-            or type(count) is not int
-            or not 0 <= start <= state["data"]["frameCount"]
-            or not 1 <= count <= 30
-        ):
-            return failure(422, "Invalid synthetic mask range.")
-        end = min(start + count, state["data"]["frameCount"])
-        data = {
-            "revision": state["revision"],
-            "items": [frame(state, index) for index in range(start, end)],
-        }
-        if end < state["data"]["frameCount"]:
-            data["nextStart"] = end
-        return success(data)
+        return await video_operation(request, masks)
 
     @app.post("/api/image2cad/v1/video/close")
     async def video_close(request: Request):
-        body = await request.json()
-        if (
-            not no_browser_credentials(request)
-            or set(body) != {"videoId"}
-            or not isinstance(body["videoId"], str)
-        ):
-            return failure(422, "Invalid synthetic video close.")
-        sessions.pop(body["videoId"], None)
-        return success({"done": True})
+        return await video_operation(request, close)
 
     return app
 

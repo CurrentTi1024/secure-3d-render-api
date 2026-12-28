@@ -38,14 +38,15 @@ class Principal:
     actor_name: str | None = None
     read_only: bool = False
     global_read_only: bool = False
-    role: int | None = None
+    role: str | None = None
     actor_user_id: str | None = None
     actor_department_id: str | None = None
     actor_department_name: str | None = None
+    priority: int | None = None
 
     @property
     def is_super_admin(self) -> bool:
-        return self.is_admin is True and self.role == 0
+        return self.is_admin is True and self.role == "admin" and self.priority == 0
 
     @property
     def owns_active_team(self) -> bool:
@@ -85,7 +86,7 @@ def require_workspace(p: Principal, *, write: bool = False):
 
 
 def require_admin(p: Principal, *, write=False):
-    if p.is_admin is not True or p.role not in (0,1):
+    if p.is_admin is not True or p.role != "admin" or p.priority not in (0, 1):
         raise HTTPException(403, "Administrator access is required.")
     return p
 
@@ -224,11 +225,12 @@ class OfficialIdentityAdapter:
         async with self.db.transaction() as session:
             site_frozen = await global_read_only(session)
             role_row = (await session.execute(text(
-                "SELECT role,created_at FROM workbench.user_roles WHERE nt=:nt"
+                "SELECT role,priority,created_at FROM workbench.user_roles WHERE nt=:nt"
             ), {"nt": claims.nt.lower()})).mappings().one_or_none()
-            role = role_row["role"] if role_row else None
-            admin_role_create_time = role_row["created_at"] if role_row else None
-            effective_admin = role in (0,1)
+            effective_admin = bool(role_row and role_row["role"] == "admin" and role_row["priority"] in (0, 1))
+            role = role_row["role"] if effective_admin else None
+            priority = role_row["priority"] if effective_admin else None
+            admin_role_create_time = role_row["created_at"] if effective_admin else None
             rows = [] if request.scope.get("path") in GLOBAL_ADMIN_PATHS else (
                 (
                     await session.execute(
@@ -291,7 +293,7 @@ class OfficialIdentityAdapter:
             actor_name,
             bool(not effective_admin and (site_frozen or (row and row["read_only"]))),
             bool(not effective_admin and site_frozen),
-            role, claims.user_id, actor_department_id, actor_department_name,
+            role, claims.user_id, actor_department_id, actor_department_name, priority,
         )
 
 
@@ -302,7 +304,7 @@ async def has_current_admin_role(
     if create_time is None:
         return False
     sql = """SELECT nt FROM workbench.user_roles
-        WHERE nt=:nt AND role IN (0,1) AND created_at=:created"""
+        WHERE nt=:nt AND role='admin' AND priority IN (0,1) AND created_at=:created"""
     return await session.scalar(text(sql + (" FOR SHARE" if lock else "")),
                                 {"nt": nt, "created": create_time}) is not None
 

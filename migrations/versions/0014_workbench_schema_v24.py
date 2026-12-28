@@ -1,6 +1,7 @@
-"""Consolidate Workbench database to 10 tables / 122 fields.
+"""Consolidate Workbench database to 10 tables / 123 fields.
 
-The immutable prior schema is retained in a restricted archival namespace.
+The prior tables move to a restricted transaction-local staging namespace for verified backfill;
+it is dropped before the migration commits.
 No MinIO objects or public legacy tables are deleted.
 """
 import os
@@ -56,10 +57,11 @@ STATEMENTS = (
     "COMMENT ON COLUMN workbench.team_workspaces.created_at IS 'timestamptz DEFAULT now(); 是; 建立時間，UTC instant; 建立時間；不與狀態變更時間混用'",
     "COMMENT ON COLUMN workbench.team_workspaces.updated_at IS 'timestamptz DEFAULT now(); 是; 應用業務或執行狀態最近更新；GC 純技術清理不刷新; 最後業務/執行轉移；刪除稽核及 GC 選取依據'",
     "COMMENT ON COLUMN workbench.team_workspaces.updated_by IS 'text; 是; 實際更新 NT 或 service actor; 最後實際更新 actor；保留更新人稽核'",
-    'CREATE TABLE workbench.user_roles (\n nt text NOT NULL,\n role smallint NOT NULL,\n created_at timestamptz NOT NULL DEFAULT now(),\n updated_at timestamptz NOT NULL DEFAULT now(),\n updated_by text NOT NULL,\n PRIMARY KEY(nt),\n CHECK(role IN (0,1)),\n CHECK(length(nt) BETWEEN 1 AND 128 AND nt=btrim(nt)),\n CHECK(updated_at>=created_at),\n CHECK(length(btrim(updated_by)) BETWEEN 1 AND 128)\n)',
+    'CREATE TABLE workbench.user_roles (\n nt text NOT NULL,\n role text NOT NULL,\n priority smallint NOT NULL,\n created_at timestamptz NOT NULL DEFAULT now(),\n updated_at timestamptz NOT NULL DEFAULT now(),\n updated_by text NOT NULL,\n PRIMARY KEY(nt),\n CHECK(role = \'admin\'),\n CHECK(priority IN (0,1)),\n CHECK(length(nt) BETWEEN 1 AND 128 AND nt=btrim(nt)),\n CHECK(updated_at>=created_at),\n CHECK(length(btrim(updated_by)) BETWEEN 1 AND 128)\n)',
     "COMMENT ON TABLE workbench.user_roles IS 'user_roles — Workbench V2.4 authoritative user roles'",
     "COMMENT ON COLUMN workbench.user_roles.nt IS 'text PK; 是; SSO NT，canonical; SSO 主體、角色查詢鍵'",
-    "COMMENT ON COLUMN workbench.user_roles.role IS 'smallint CHECK (0,1); 是; 0 超級管理員；1 普通管理員；不存一般使用者角色; 管理權限層級，無列即普通使用者'",
+    "COMMENT ON COLUMN workbench.user_roles.role IS 'text CHECK (admin); 必填; 角色名稱 admin；無列即普通使用者'",
+    "COMMENT ON COLUMN workbench.user_roles.priority IS 'smallint CHECK (0,1); 必填; 0 超級管理員；1 普通管理員；授權時與 role 一起核對'",
     "COMMENT ON COLUMN workbench.user_roles.created_at IS 'timestamptz DEFAULT now(); 是; 建立時間，UTC instant; 建立時間；不與狀態變更時間混用'",
     "COMMENT ON COLUMN workbench.user_roles.updated_at IS 'timestamptz DEFAULT now(); 是; 應用業務或執行狀態最近更新；GC 純技術清理不刷新; 最後業務/執行轉移；刪除稽核及 GC 選取依據'",
     "COMMENT ON COLUMN workbench.user_roles.updated_by IS 'text; 是; 實際更新 NT 或 service actor; 最後實際更新 actor；保留更新人稽核'",
@@ -248,8 +250,8 @@ COPY = (
     SELECT official_team_id,team_name,(SELECT coalesce(jsonb_agg(jsonb_set(m,'{nt}',to_jsonb(lower(m->>'nt'))) ORDER BY m->>'nt'),'[]'::jsonb) FROM jsonb_array_elements(members) m),read_only,
       coalesce(create_time,update_time),update_time,coalesce(update_nt,'migration:unknown')
     FROM workbench_archive_0013.team_workspaces""",
-    """INSERT INTO workbench.user_roles
-    SELECT lower(nt),role,create_time,update_time,update_nt FROM workbench_archive_0013.user_roles""",
+    """INSERT INTO workbench.user_roles (nt,role,priority,created_at,updated_at,updated_by)
+    SELECT lower(nt),'admin',role,create_time,update_time,update_nt FROM workbench_archive_0013.user_roles""",
     """INSERT INTO workbench.generation_jobs
     SELECT j.id,w.official_team_id,j.request_id,j.request_fingerprint,j.source_type,j.name,j.input_payload,
       CASE WHEN j.input_state='upload_failed' THEN 'pending' ELSE j.input_state END,
@@ -325,7 +327,7 @@ def upgrade():
     db.exec_driver_sql("LOCK TABLE " + ",".join("workbench."+t for t in OLD_TABLES)
                        + " IN ACCESS EXCLUSIVE MODE")
     if db.exec_driver_sql("SELECT to_regnamespace('workbench_archive_0013') IS NOT NULL").scalar():
-        raise RuntimeError("Existing migration archive; inspect verified backup before continuing.")
+        raise RuntimeError("Existing migration staging namespace; inspect before continuing.")
     for reason, query in BLOCKERS.items():
         if db.exec_driver_sql(f"SELECT EXISTS({query})").scalar():
             raise RuntimeError(f"Workbench schema cutover requires reconciliation: {reason}.")
@@ -390,13 +392,6 @@ def upgrade():
       FOR EACH ROW EXECUTE FUNCTION workbench.reject_owner_change()""")
     db.exec_driver_sql("""CREATE TRIGGER job_owner_immutable BEFORE UPDATE ON workbench.generation_jobs
       FOR EACH ROW EXECUTE FUNCTION workbench.reject_owner_change()""")
-    # Archive records are evidence, not a second writable production design.
-    db.exec_driver_sql("""CREATE FUNCTION workbench_archive_0013.reject_write() RETURNS trigger
-      LANGUAGE plpgsql SET search_path=pg_catalog AS $$
-      BEGIN RAISE EXCEPTION 'Migration archive is read-only' USING ERRCODE='25006'; END $$""")
-    for table in OLD_TABLES:
-        db.exec_driver_sql(f"CREATE TRIGGER archive_read_only BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE "
-                           f"ON {ARCHIVE}.{table} FOR EACH STATEMENT EXECUTE FUNCTION {ARCHIVE}.reject_write()")
     # Cross-row AI ownership is checked at commit time.
     db.exec_driver_sql("""CREATE FUNCTION workbench.check_asset_owner() RETURNS trigger
       LANGUAGE plpgsql SET search_path=pg_catalog AS $$
@@ -418,6 +413,11 @@ def upgrade():
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION workbench.check_asset_owner()""")
     db.exec_driver_sql("""CREATE CONSTRAINT TRIGGER team_asset_owner_v24 AFTER INSERT OR UPDATE OR DELETE ON workbench.team_assets
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION workbench.check_asset_owner()""")
+
+    # Keep no backup schema. RESTRICT is intentional: external dependencies
+    # abort the whole transaction rather than cascading into unrelated objects.
+    db.exec_driver_sql("DROP TABLE " + ",".join(f"{ARCHIVE}.{t}" for t in OLD_TABLES) + " RESTRICT")
+    db.exec_driver_sql("DROP SCHEMA " + ARCHIVE + " RESTRICT")
 
 
 def downgrade():

@@ -286,7 +286,7 @@ class CallbackWorkerBase:
                     """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                    JOIN workbench.team_workspaces w ON w.team_id=j.team_id
                    WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                   AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=e.created_by AND g.role IN (0,1) FOR SHARE SKIP LOCKED))
+                   AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=e.created_by AND g.role='admin' AND g.priority IN (0,1) FOR SHARE SKIP LOCKED))
                    AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
                    ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,

@@ -4210,10 +4210,18 @@
           },
           "role": {
             "enum": [
+              "admin",
+              null
+            ],
+            "description": "Role name; admin is the only persisted role. Ordinary participants have no row."
+          },
+          "priority": {
+            "enum": [
               0,
               1,
               null
-            ]
+            ],
+            "description": "Administrator priority: 0 super administrator, 1 ordinary administrator; null for a participant."
           },
           "isSuperAdmin": {
             "type": "boolean"
@@ -4239,6 +4247,7 @@
           "libraryAdmin",
           "readOnly",
           "role",
+          "priority",
           "isSuperAdmin",
           "actorUserId",
           "actorDepartmentId",
@@ -5880,9 +5889,16 @@
           },
           "role": {
             "enum": [
+              "admin"
+            ],
+            "description": "Role name; admin is the only persisted role. Ordinary participants have no row."
+          },
+          "priority": {
+            "enum": [
               0,
               1
-            ]
+            ],
+            "description": "Administrator priority: 0 super administrator, 1 ordinary administrator; null for a participant."
           },
           "createdAt": {
             "type": "string",
@@ -5899,6 +5915,7 @@
         "required": [
           "nt",
           "role",
+          "priority",
           "createdAt",
           "updatedAt",
           "updatedBy"
@@ -6167,18 +6184,11 @@
       "Job_VideoSelection": {
         "type": "object",
         "properties": {
-          "objectId": {
+          "propagationId": {
             "type": "string",
-            "description": "不透明 ID，区分大小写",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 2147483647,
-            "description": "分割修订号，成功修改递增"
+            "description": "模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
           },
           "width": {
             "type": "integer",
@@ -6208,8 +6218,7 @@
           }
         },
         "required": [
-          "objectId",
-          "revision",
+          "propagationId",
           "width",
           "height",
           "frameCount",
