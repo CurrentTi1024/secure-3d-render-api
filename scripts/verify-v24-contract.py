@@ -93,4 +93,20 @@ platform=json.loads(doc_path.with_name("Workshop_Platform_API_v2.4.openapi.json"
 platform_selection=copy.deepcopy(platform["components"]["schemas"]["Job_VideoSelection"])
 platform_selection["properties"]["masks"]["items"]["$ref"]="#/components/schemas/FrameMask"
 assert platform_selection==schemas["VideoSelection"]
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 19 negative schema cases; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")
+# Interactive BUSY is a strict, unique, opt-in business response. Ordinary errors remain ordinary.
+interactive_busy={"code":429,"message":"Image2CAD busy.","data":None}
+interactive_routes={"/api/image2cad/v1/"+r for r in ("image/segment","video/segment","video/propagate","video/masks")}
+assert validator({"$ref":"#/components/schemas/InteractiveMaskBusy"}).is_valid(interactive_busy)
+negative("InteractiveMaskBusy",{**interactive_busy,"code":503})
+negative("InteractiveMaskBusy",{**interactive_busy,"message":"Other warning"})
+negative("InteractiveMaskBusy",{**interactive_busy,"data":{}})
+negative("InteractiveMaskBusy",{**interactive_busy,"retryAfter":1})
+for route,methods in doc["paths"].items():
+    response=methods["post"]["responses"]["200"]["content"].get("application/json",{})
+    if route in interactive_routes:
+        assert response["examples"]["busy"]["value"]==interactive_busy,route
+        assert validator(response["schema"]).is_valid(interactive_busy),route
+        assert validator(response["schema"]).is_valid({"code":429,"message":"Quota exceeded.","data":None}),route
+    else:
+        assert "busy" not in response.get("examples",{}) or route.endswith("/reconstruction/execute"),route
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 23 negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")

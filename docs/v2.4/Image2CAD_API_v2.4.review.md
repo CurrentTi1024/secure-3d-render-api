@@ -24,3 +24,10 @@
 | 交付風險 | 固定期限、close marker、有界候選與分段 mask、儲存故障 503；切換前排空舊視頻任務。尚無真實模型 repo／K8s 生產驗收證據。 |
 
 發布門檻：按 §1.7.3 完成真實 provider 多 Pod、MinIO 原子 create、認證及故障注入。合成 fixture 或 schema 驗證不等於真實模型實作與性能已通過。
+
+
+## 2026-12-28 互動 Mask BUSY 補充審查
+
+- 四個互動端點使用唯一 HTTP200 429 / Image2CAD busy. / null 未受理結果；模型未開始推理／寫入，與正式 generation execute BUSY 完全分離。
+- 前端初始 + 最多三次退避，保留原 requestId 及 payload，取消或切換來源停止；僅精確 BUSY 抑制中間 warning，其他失敗立即提示，不誤重送。
+- 真實公司模型服務的容量門檻、快拒絕、多 Pod 與 GPU/CPU 共享壓力驗收仍待 provider；不把合成 fixture 誤列為正式上游實測。

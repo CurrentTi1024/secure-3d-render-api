@@ -13,3 +13,9 @@ Dot Cloud local tests:
 - tests/compose/test_producer.py: 9 PASS. Four independent synthetic FastAPI apps share S3 double; forced concurrent publication, replay/mismatch, owner rejection, failure/retry, close/expiry, selected and batch limits. Actual FFmpeg-generated video and actual Workbench FFprobe validation after close, tampered PTS rejected.
 - HTML unique heading/format validation and git diff --check PASS.
 No actual external provider code available; Docker/MinIO not available here (official archive request HTTP410). Real provider MinIO CAS, actual OAuth Proxy deployment, production GPU performance and full Compose integration are required separate acceptance gates.
+
+2026-12-28 (interactive Mask BUSY): exact four-route HTTP200 code429 / Image2CAD busy. / null contract, independent of generation worker.
+- verify-v24-contract.py: PASS 14 POST paths, 42 schemas, 50 request/response examples, 23 negative schema cases; four exact interactive BUSY envelopes, ordinary error branches and existing generation claim digest/output keys.
+- verify-v24-platform-contract.py: PASS 37 public POST, private callback, two private GET, runtime request schema parity. OpenAPI spec validation and HTML anchor uniqueness PASS. Only four interactive response contracts/descriptions changed; request bodies, auth, job/execute/callback operations unchanged.
+- tests/compose/test_producer.py: 10 PASS (synthetic provider). Force both interactive slots occupied by blocked mask computation; all four interactive calls return exact BUSY, no extra computation, S3 reads/writes, request receipt or callback. Same-request propagation succeeds then replays after capacity becomes available; normal failures release permits; upload/close use independent control gate and ordinary503, generation slots independent.
+- Ruff and git diff --check PASS. Real provider implementation and K8s/MinIO/GPU load acceptance are not part of this isolated synthetic fixture verification.

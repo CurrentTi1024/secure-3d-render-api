@@ -27,6 +27,10 @@ MinIO service identities: model reads allocated input and creates its authorized
 - Keep fixed source expiration (initial 60 minutes), one-way close marker, delayed candidate/temporary object GC greater than the maximum running request duration, and separate durable Workbench inputs. Keep tombstones and upload idempotency receipts for the configured retry window; private bucket lifecycle backstops missed cleanup. Verify cross-Pod close and expiry do not break formal generation. See API §1.7.3.
 - Measure actual CPU/GPU/Memory, local disk, mask bytes, concurrent operations, conditional create conflicts, abandoned candidates, retry outcomes and cleanup failures, without logging videoId, prompt or media. This is a contract gate only; the real external Image2CAD provider is not part of the Workbench repository.
 
+## Interactive mask capacity gate (2026-12-28)
+
+Image/video segment, video propagate and video masks must return exactly HTTP 200 `{"code":429,"message":"Image2CAD busy.","data":null}` only when no operation has been admitted; never use it after accepted work or on storage/network failures. Bound nonblocking admission under the actual per-Pod/shared GPU and read capacity; no inference or writes on rejection. The browser retries only this response, up to three times with 1/2/4 seconds plus 0–250ms jitter, same requestId/payload, cancellable and with a single final warning. Upload, close, job/create, HTTP failures, other business errors and the generation worker are unaffected. Verify success after BUSY, all four BUSY, abort/source replacement, real concurrent pressure and no new job records. See API §1.4.1. Actual provider acceptance pending.
+
 ## Recovery
 
 - On explicit BUSY or safely revoked ungranted dispatch: same requestId, new dispatchId next eligible admission; rolling starts remain counted.

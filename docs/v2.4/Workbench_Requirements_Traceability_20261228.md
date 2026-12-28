@@ -81,3 +81,9 @@ Current boundary cleanup: existing HTTP/identity cases now run in `test_v24_api_
 - 合併後本地 API 全套 487 passed、15 個依環境略過、4 subtests passed；Image2CAD/Platform/Render/Text2CAD 四契約檢查、Ruff、前端 API 路徑 union 檢查均通過。Frontend 82/82 unit、format/typecheck、build 通過；分別實際 Chromium 驗證影片流程與管理頁。原生 PostgreSQL 16.2 四項 gate 通過：fresh head、populated 0013、無遷移備份 schema、外部依賴 RESTRICT rollback、角色 CRUD/授權撤銷；此環境未做真實 MinIO/外部 AI/公司 OAuth/K8s。
 - 現行 `user_roles` 為 role='admin' 與 priority=0/1，Schema 10 表 123 欄，0014 成功後不留 staging schema。已執行舊 0014 的 pre-launch DB 不會自動重跑；無需保留資料的 disposable dev DB 可重新建立，有需保留的 DB 先獨立審查資料轉換，不自動刪除。
 - 影片 Provider fixture 使用 4 個獨立 app、共享 S3 double、真實 FFmpeg PTS 與 Workbench 驗證。實際 Image2CAD 模型及 MinIO CAS 跨 Pod 的生產聯調須由服務團隊完成，不宣稱已驗證。
+
+## 12/28 互動 Mask BUSY 回歸
+
+- 同一分支 `fix/workbench-20261228`，Frontend `ea9348ae4cd7fc9f27532b7e84653dc99a2b49de`，Render 延用既有綠燈版本。API CI 固定協調版本。
+- 只接受四個互動接口的 HTTP 200 / code 429 / message `Image2CAD busy.` / data null。前端最多三次退避（1/2/4s + jitter），不中斷現有動畫，同一請求快照，耗盡一次提示。一般 HTTP 錯誤、upload/close、生成 execute/callback/Job 不變。
+- 本地 API 全套 488 passed、15 環境依賴 skipped、4 subtests passed，契約 14 POST/42 schemas/50 examples/23 negative 與 Frontend 路徑 union 通過；Frontend 89/89 unit、format/typecheck/build、Chromium BUSY 成功、耗盡、取消和不誤重試測試通過。Provider 10/10 合成 fixture 測試通過；實際模型 GPU／部署多 Pod 待同事聯調。

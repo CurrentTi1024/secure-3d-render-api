@@ -52,8 +52,8 @@ running、delivering、succeeded/failed）</td>
 <tr class="odd">
 <td>BUSY</td>
 <td>上游不可用语义尚未区分</td>
-<td>明确未受理才安全退回；同 requestId、新
-dispatchId、退避，不无限循环</td>
+<td>互動提取 Mask：明確未受理時前端退避最多三次，不入 Job；正式生成：原
+Worker 同 requestId、新 dispatchId、退避，不无限循环</td>
 </tr>
 <tr class="even">
 <td>恢复</td>
@@ -301,8 +301,8 @@ HTTP 200 理解为生成成功。</p>
 <tr class="odd">
 <td>HTTP 非 200</td>
 <td>400/401/403/404/405/413/415/429/500/502/503/504</td>
-<td>Axios error 原始 message 统一 error toast；401 走登录流程，429
-退避</td>
+<td>Axios error 原始 message 统一 error toast；401 走登录流程；HTTP429
+為原 HTTP error，互動不自動重試</td>
 </tr>
 <tr class="even">
 <td>业务 403/404</td>
@@ -327,14 +327,16 @@ HTTP 200 理解为生成成功。</p>
 <tr class="even">
 <td>业务 429/503</td>
 <td>暂不可用</td>
-<td>退避，幂等操作相同 requestId</td>
+<td>只有 §1.4.1 所定義的互動 BUSY envelope
+可由前端自動重試；其他顯示原英文 warning，不自動重送</td>
 </tr>
 </tbody>
 </table>
 <p>Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP
 response.message，否则 Axios error.message；HTTP 200 JSON code != 0 →
-warning，展示后端英文 message，不二次翻译；code=0 → 解包 data。业务
-403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应
+warning，展示后端英文 message，不二次翻译（§1.4.1 的精確互動 BUSY
+退避耗盡時例外，顯示一次本地語言提示）；code=0 → 解包 data。业务 403/404
+不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应
 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview
 请求 responseType=blob，若 Content-Type=application/json 先解 Blob
 再走同一规则，不能把错误 JSON 当 PNG。成功 PNG 加 Cache-Control:
@@ -342,6 +344,81 @@ private, no-store、nosniff；创建/替换 Blob URL
 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出
 requestId、jobId、状态、时延/大小及错误码，不输出
 Token、模型、点集或原片。</p>
+<h4 id="互動提取-mask-busy-與前端退避">1.4.1 互動提取 Mask BUSY
+與前端退避</h4>
+<p>適用四個
+POST：<code>/api/image2cad/v1/image/segment</code>、<code>/api/image2cad/v1/video/segment</code>、<code>/api/image2cad/v1/video/propagate</code>、<code>/api/image2cad/v1/video/masks</code>（已發布結果的批次讀取）。單
+Pod 的分割、追蹤、Mask
+讀取資源或共享計算預算暫滿時，模型服務須<strong>先確認本次未受理、未啟動推理或任何寫入</strong>，不無界排隊，快速回
+HTTP 200 application/json：</p>
+<div class="sourceCode" id="interactive-busy-example"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="interactive-busy-example-1"><a href="#interactive-busy-example-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="interactive-busy-example-2"><a href="#interactive-busy-example-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">429</span><span class="fu">,</span></span>
+<span id="interactive-busy-example-3"><a href="#interactive-busy-example-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Image2CAD busy.&quot;</span><span class="fu">,</span></span>
+<span id="interactive-busy-example-4"><a href="#interactive-busy-example-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="interactive-busy-example-5"><a href="#interactive-busy-example-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p>此 envelope 為唯一可自動重試的互動 BUSY 訊號，<code>message</code>
+為固定英文契約值，不能改成動態文案或額外 data 欄位。不是
+HTTP429，也不是正式生成的 execute
+<code>code=0,data.state=busy</code>。</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>情況</th>
+<th>前端處理</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>第一次 → BUSY</td>
+<td>保留原請求完整快照及原
+requestId（如接口具有），保持既有處理中動畫；1 秒 + 0–250ms 隨機 jitter
+後發第一次重試</td>
+</tr>
+<tr class="even">
+<td>重試1 → BUSY</td>
+<td>2 秒 + 0–250ms jitter 後重試2</td>
+</tr>
+<tr class="odd">
+<td>重試2 → BUSY</td>
+<td>4 秒 + 0–250ms jitter 後重試3</td>
+</tr>
+<tr class="even">
+<td>重試3 → BUSY</td>
+<td>停止，不再自動發送，解除 loading；只顯示一次本地語言
+warning「目前服務忙碌，請稍後再試。」；保留素材／點選，使用者可手動再試</td>
+</tr>
+<tr class="odd">
+<td>任一次成功</td>
+<td>立即停止退避，按原流程顯示結果；無 BUSY warning</td>
+</tr>
+<tr class="even">
+<td>任一次其他錯誤</td>
+<td>立即停止；HTTP 非200 / timeout / 斷線使用原 error，其他業務 code
+或非精確 BUSY 訊號使用原 warning，不自行重試</td>
+</tr>
+</tbody>
+</table>
+<p>最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立
+jitter，共等待約 7–7.75 秒，另計實際請求耗時。不得在 Axios
+通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY
+在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及
+AbortSignal
+有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變
+file/points/prompts/propagationId/分頁範圍及 requestId；重送不修改
+payload 或產生新 requestId。Segment 無 requestId
+的純計算依既有契約重送相同快照。</p>
+<p><code>video/upload</code>、<code>video/close</code>、<code>job/create</code>、其他
+Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY
+流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY
+不建立任務、無 PG 寫入、不加入自動 Job
+重試。模型端應將互動與生成的容量限制分開並在共享 GPU
+使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多
+Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。</p>
 <h3 id="初始资源与超时预算">1.5 初始资源与超时预算</h3>
 <p>以下是<strong>拟定的可执行初始预算</strong>，发布时与模型部署环境、Render
 接收上限、网关实测共同确认；不是已测吞吐承诺。二进制字节上限按未压缩请求/响应计，避免
@@ -579,15 +656,17 @@ UI 一致。</li>
 推理狀態，不再依賴上一次 segment 的 Python GPU predictor。禁止
 pickle／CUDA context 或 GPU tensor
 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s
-gateway、165s 前端建議），逾時／繁忙依相同 requestId
-重試，已發布結果直接返回；不新增 polling
+gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY
+訊號自動退避；逾時只提示使用者，手動重試沿用同一
+requestId，已發布結果直接返回；不新增 polling
 API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner
 操作配額。</li>
 <li>masks 按 manifest 只讀指定範圍，連續幀，30 幀或 8 MiB UTF-8 JSON；單
 mask ≤2 MiB。源片／所有 mask／每次傳播總暫存 bytes
-設明確部署硬上限，容量滿 429/503、超限 422。禁止整包掃描、無界
-append、所有 PNG 塞入單一 JSON。成功 canGenerate=true 必須精確 16
-個不同幀的非空 mask、真實 PTS；否則 selected=[]、reasonCode。</li>
+設明確部署硬上限，暫時容量未受理回互動 BUSY，其他儲存故障
+503、超過明確硬上限 422。禁止整包掃描、無界 append、所有 PNG 塞入單一
+JSON。成功 canGenerate=true 必須精確 16 個不同幀的非空 mask、真實
+PTS；否則 selected=[]、reasonCode。</li>
 <li>固定有效期初始 60 min（部署可調，返回 expiresAt），不以任意
 keepalive 延長。close 寫不可變
 marker，即時拒絕新互動；長作業發布及返回前重新檢查
@@ -1041,6 +1120,8 @@ Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契�
 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）</strong></p>
 <p>每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与
 Mask，不返回画像、objectId、revision、帧号或置信度。</p>
+<p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
+envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>请求字段</strong></p>
 <table>
 <colgroup>
@@ -1312,6 +1393,8 @@ ID token ＋公開 A-only X-API-Key</strong></p>
 frameIndex；至少一個正點／每幀，最多64個關鍵幀、每幀64點，幀號唯一、升序且焦點必在其中。讀共享原片，重建快取，返回該幀
 mask。無 requestId、revision、objectId 或 provider
 側可變選取狀態，前端丟棄過時回應。</p>
+<p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
+envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
 <table>
 <colgroup>
@@ -1479,10 +1562,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href=
 ID token ＋公開 A-only X-API-Key</strong></p>
 <p>提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同
 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 mask
-分段、索引及回應以不可變 propagationId
-原子發布。同步預算內完成，若超時／忙碌可同 requestId 重試；只有完整 16
-個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode
+分段、索引及回應以不可變 propagationId 原子發布。同步預算內完成；精確
+BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空
+selected 才 canGenerate=true，反之 selected=[]、reasonCode
 必填。結果不因新 prompt 被修改。</p>
+<p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
+envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
 <table>
 <colgroup>
@@ -1707,6 +1792,8 @@ ID token ＋公開 A-only X-API-Key</strong></p>
 owner 的未知 propagationId 回404；未知、跨
 owner、關閉／到期的來源統一410。不可讀未發布候選、不可用批次替代
 selected。</p>
+<p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
+envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
 <table>
 <colgroup>
@@ -4592,17 +4679,23 @@ iso</td>
 <td>一个 Pod 同时最多1生成；分割按资源预算，轻量接口不被主推理阻塞</td>
 </tr>
 <tr class="even">
+<td>21a</td>
+<td>四個互動端點暫滿、前端退避</td>
+<td>BUSY 後成功／四次 BUSY／第N次非BUSY錯誤／取消、換素材或離頁；同
+payload/ID，最多4次、僅最終提示，無 Job/Worker 副作用</td>
+</tr>
+<tr class="odd">
 <td>22</td>
 <td>实际可配置多 Pod 规模、网络中断、过载、长期运行</td>
 <td>按实际 CPU/GPU
 配置和部署规模实测，不承诺四副本固定；无超发、丢单、无界忙循环；另测正式30min/4h</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>23</td>
 <td>V2.3/V2.4 版本切换/旧 Text Adapter</td>
 <td>无混合误调 receipt、旧任务有效接管/排空、旧结果兼容</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>24</td>
 <td>既有尺寸/关节/组装/选择参赛、Render保护、七图适配</td>
 <td>原功能与授权边界不退化，Render不为AI任务补造结果</td>

@@ -241,6 +241,9 @@ def make_app(scope):
     lock = threading.Lock()
     # Image2CAD permits one GPU generation per pod; Text fixture caps only its own test resources.
     slots = threading.BoundedSemaphore(1 if scope == "image" else 2)
+    # Independent per-replica interactive capacity. This gate is not the
+    # reconstruction permit/claim path and must never publish partial work.
+    interactive_slots = threading.BoundedSemaphore(2)
     failed_prompts: set[str] = set()
 
     def no_browser_credentials(request):
@@ -538,24 +541,32 @@ def make_app(scope):
             raw = await file.read(MAX_FIXTURE_BYTES + 1)
             return form["requestId"], points, raw
 
+    def image_mask(raw):
+        with Image.open(io.BytesIO(raw)) as img:
+            if img.format not in {"PNG", "JPEG"} or getattr(img, "n_frames", 1) != 1:
+                raise ValueError("Unsupported image")
+            if not 1 <= img.width <= 1024 or not 1 <= img.height <= 1024:
+                raise ValueError("Image dimensions exceed synthetic bounds")
+            oriented = ImageOps.exif_transpose(img)
+            width, height = oriented.size
+        return {"width": width, "height": height, "maskBase64": mask(width, height)}
+
     @app.post("/api/image2cad/v1/image/segment")
     async def image_segment(request: Request):
+        if not no_browser_credentials(request):
+            return failure(422, "Unexpected credentials.")
+        if not interactive_slots.acquire(blocking=False):
+            # Admission refused: no body parsing, mask compute, or state write.
+            return failure(429, "Image2CAD busy.")
         try:
             _rid, _points, raw = await form_input(request, ("requestId", "points", "file"))
-            with Image.open(io.BytesIO(raw)) as img:
-                if img.format not in {"PNG", "JPEG"} or getattr(img, "n_frames", 1) != 1:
-                    raise ValueError("Unsupported image")
-                if not 1 <= img.width <= 1024 or not 1 <= img.height <= 1024:
-                    raise ValueError("Image dimensions exceed synthetic bounds")
-                oriented = ImageOps.exif_transpose(img)
-                width, height = oriented.size
-            return success(
-                {"width": width, "height": height, "maskBase64": mask(width, height)}
-            )
+            return success(await run_in_threadpool(image_mask, raw))
         except Exception:
             return failure(
                 422, "Synthetic fixture requires a small valid image and positive point."
             )
+        finally:
+            interactive_slots.release()
 
     def probe_video(raw):
         # Local fixture has deliberately smaller limits than the real provider.
@@ -679,7 +690,9 @@ def make_app(scope):
         if os.getenv("WORKSHOP_OAUTH2_FIXTURE") == "1"
         else None
     )
-    video_slots = threading.BoundedSemaphore(2)
+    # Upload and close retain their own ordinary transport/control errors;
+    # they never emit the automatic interactive BUSY retry signal.
+    video_control_slots = threading.BoundedSemaphore(2)
 
     class VideoError(Exception):
         def __init__(self, code, message):
@@ -975,11 +988,16 @@ def make_app(scope):
         create(prefix(body["videoId"]) + "closed.json", b"{}")
         return {"done": True}
 
-    async def video_operation(request, operation, multipart=False):
+    async def video_operation(request, operation, *, interactive=False, multipart=False):
         try:
             owner = await video_owner(request)
-            if not video_slots.acquire(blocking=False):
-                raise VideoError(429, "Synthetic video fixture busy.")
+            admission = interactive_slots if interactive else video_control_slots
+            if not admission.acquire(blocking=False):
+                if interactive:
+                    # No operation admitted; do not read source, compute or
+                    # create a request receipt before returning this signal.
+                    raise VideoError(429, "Image2CAD busy.")
+                raise VideoError(503, "Synthetic video control capacity unavailable.")
             try:
                 if multipart:
                     try:
@@ -991,7 +1009,7 @@ def make_app(scope):
                     body = await video_json(request)
                     result = await run_in_threadpool(operation, owner, body)
             finally:
-                video_slots.release()
+                admission.release()
             return success(result)
         except VideoError as exc:
             if exc.code == 403:
@@ -1006,15 +1024,15 @@ def make_app(scope):
 
     @app.post("/api/image2cad/v1/video/segment")
     async def video_segment(request: Request):
-        return await video_operation(request, segment)
+        return await video_operation(request, segment, interactive=True)
 
     @app.post("/api/image2cad/v1/video/propagate")
     async def video_propagate(request: Request):
-        return await video_operation(request, propagate)
+        return await video_operation(request, propagate, interactive=True)
 
     @app.post("/api/image2cad/v1/video/masks")
     async def video_masks(request: Request):
-        return await video_operation(request, masks)
+        return await video_operation(request, masks, interactive=True)
 
     @app.post("/api/image2cad/v1/video/close")
     async def video_close(request: Request):

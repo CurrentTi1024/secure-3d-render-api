@@ -309,6 +309,154 @@ class ProducerTests(unittest.TestCase):
             "accepted",
         )
 
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required"
+    )
+    def test_interactive_busy_is_no_admission_and_releases_capacity(self):
+        client = self.setup_app("image")
+        api = "/api/image2cad/v1/"
+        point = [{"x": 0.5, "y": 0.5, "positive": True}]
+        prompts = [{"frameIndex": 0, "points": point}]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "clip.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                 "color=c=blue:s=32x32:r=25:d=0.64", "-c:v", "mpeg4",
+                 "-threads", "1", str(path)], check=True, timeout=15,
+            )
+            video = path.read_bytes()
+        upload_id = str(uuid4())
+        image = producer.png(32, 32)
+
+        def upload():
+            return client.post(
+                api + "video/upload", data={"requestId": upload_id},
+                files={"file": ("clip.mp4", video, "video/mp4")},
+            )
+
+        def image_segment():
+            return client.post(
+                api + "image/segment",
+                data={"requestId": str(uuid4()), "points": json.dumps(point)},
+                files={"file": ("photo.png", image, "image/png")},
+            )
+
+        source = upload().json()
+        self.assertEqual(source["code"], 0, source)
+        vid = source["data"]["videoId"]
+        segment = {"videoId": vid, "frameIndex": 0, "prompts": prompts}
+        propagate = {"videoId": vid, "requestId": str(uuid4()), "prompts": prompts}
+        seeded = client.post(api + "video/propagate", json=propagate).json()
+        self.assertEqual(seeded["code"], 0, seeded)
+        masks = {"videoId": vid, "propagationId": seeded["data"]["propagationId"], "start": 0, "count": 2}
+        new_propagate = {**propagate, "requestId": str(uuid4())}
+
+        busy_envelope = {"code": 429, "message": "Image2CAD busy.", "data": None}
+        entered, release = Event(), Event()
+        lock = Lock()
+        calls = 0
+        real_mask = producer.mask
+
+        def block_mask(*args):
+            nonlocal calls
+            with lock:
+                calls += 1
+                if calls == 2:
+                    entered.set()
+            if not release.wait(timeout=15):
+                raise RuntimeError("Test admission barrier timed out")
+            return real_mask(*args)
+
+        with patch.object(producer, "mask", side_effect=block_mask):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                running = [executor.submit(image_segment) for _ in range(2)]
+                try:
+                    self.assertTrue(entered.wait(timeout=10))
+                    before = dict(self.store.data)
+                    with (
+                        patch.object(self.store, "get_object", wraps=self.store.get_object) as reads,
+                        patch.object(self.store, "put_object", wraps=self.store.put_object) as writes,
+                    ):
+                        for response in (
+                            image_segment(),
+                            client.post(api + "video/segment", json=segment),
+                            client.post(api + "video/propagate", json=new_propagate),
+                            client.post(api + "video/masks", json=masks),
+                        ):
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(response.json(), busy_envelope)
+                        self.assertEqual(reads.call_count, 0)
+                        self.assertEqual(writes.call_count, 0)
+                    self.assertEqual(calls, 2)
+                    self.assertEqual(self.store.data, before)
+                    self.assertEqual(self.callbacks.events, [])
+                    # Upload replay and close are independent control operations.
+                    self.assertEqual(upload().json(), source)
+                    self.assertEqual(client.post(
+                        api + "video/close", json={"videoId": "A" * 32}
+                    ).json(), {"code": 0, "message": "Success", "data": {"done": True}})
+                finally:
+                    release.set()
+                for future in running:
+                    self.assertEqual(future.result().json()["code"], 0)
+
+        # The refused new propagation did not create any candidate or receipt.
+        # Retry the identical requestId after capacity is free and verify replay.
+        for response in (
+            image_segment(),
+            client.post(api + "video/segment", json=segment),
+            client.post(api + "video/masks", json=masks),
+        ):
+            self.assertEqual(response.json()["code"], 0, response.text)
+        retry = client.post(api + "video/propagate", json=new_propagate).json()
+        self.assertEqual(retry["code"], 0, retry)
+        self.assertEqual(client.post(api + "video/propagate", json=new_propagate).json(), retry)
+
+        # Invalid media and ordinary validation errors keep their original code;
+        # each error must release its acquired interactive permit.
+        for _ in range(3):
+            invalid = client.post(api + "image/segment", json={})
+            self.assertEqual(invalid.json()["code"], 422)
+            invalid = client.post(api + "video/segment", json={**segment, "prompts": []})
+            self.assertEqual(invalid.json()["code"], 422)
+        self.assertEqual(image_segment().json()["code"], 0)
+
+        # Control saturation is not the interactive BUSY signal: keep upload/
+        # close ordinary 503 and prove the interactive gate remains usable.
+        control_entered, control_release = Event(), Event()
+        control_calls = 0
+        real_get = self.store.get_object
+
+        def block_control_read(**kwargs):
+            nonlocal control_calls
+            if "/uploads/" in kwargs["Key"]:
+                with lock:
+                    control_calls += 1
+                    if control_calls == 2:
+                        control_entered.set()
+                if not control_release.wait(timeout=15):
+                    raise RuntimeError("Test control barrier timed out")
+            return real_get(**kwargs)
+
+        with patch.object(self.store, "get_object", side_effect=block_control_read):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                pending = [executor.submit(upload) for _ in range(2)]
+                try:
+                    self.assertTrue(control_entered.wait(timeout=10))
+                    ordinary = upload().json()
+                    self.assertEqual(ordinary["code"], 503)
+                    self.assertNotEqual(ordinary, busy_envelope)
+                    ordinary = client.post(api + "video/close", json={"videoId": vid}).json()
+                    self.assertEqual(ordinary["code"], 503)
+                    self.assertEqual(image_segment().json()["code"], 0)
+                finally:
+                    control_release.set()
+                for future in pending:
+                    self.assertEqual(future.result().json(), source)
+        self.assertEqual(upload().json(), source)
+        self.assertEqual(client.post(api + "video/close", json={"videoId": vid}).json()["code"], 0)
+        self.assertEqual(client.post(api + "video/segment", json=segment).json()["code"], 410)
+
     def test_text_fixed_urdf_prompt_check_and_replay(self):
         client = self.setup_app("text")
         rid = str(uuid4())
