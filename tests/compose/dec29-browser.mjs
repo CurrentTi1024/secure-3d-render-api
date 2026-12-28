@@ -485,11 +485,19 @@ try{
   const confirmed=await textTurn(async()=>{await answer.fill("Keep the flange clear");await send.click();},"confirm");
   assert.match(confirmed.rq.messages.at(-1).content,/^n\n/u);
   await shot(p,"real-text-prompt-confirmation");
+  // Current V2.4 explicitly separates the stateless checker verdict from
+  // actual final generation submission, although both use text-create.
+  const submitFinal=p.waitForResponse(r=>r.url().endsWith("/job/text-create")&&r.request().method()==="POST"&&typeof r.request().postDataJSON()?.prompt==="string",{timeout});
   const passed=await textTurn(()=>p.getByTestId("prompt-confirm").click(),"passed");
   assert.equal(passed.rq.messages.at(-1).content,"y");
-  assert.equal(passed.data.feedback,"");assert(passed.data.job?.jobId);
-  const textJob=await jobReady(member,passed.data.job.jobId);
-  assert.equal((await call(member,"job/text-create",passed.rq)).job.jobId,textJob.jobId);
+  assert.equal(passed.data.feedback,"");assert(!passed.data.job);
+  const finalResponse=await submitFinal, finalBody=finalResponse.request().postDataJSON();
+  assert.equal(finalBody.prompt,confirmed.data.feedback);assert.deepEqual(finalBody.options,{format:"urdf"});
+  assert(!("messages" in finalBody));assert(!("conversationId" in finalBody));
+  const finalReceipt=await read(finalResponse,"actual final text generation submission");
+  assert(finalReceipt.jobId);
+  const textJob=await jobReady(member,finalReceipt.jobId);
+  assert.equal((await call(member,"job/text-create",finalBody)).jobId,textJob.jobId);
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Text",page:1,pageSize:9})).total,1);
   const textId=await jobSaveAndOpen(member,textJob,"Text");
   assert.equal(sql(`SELECT a.source_material->>'prompt'=j.input_payload->>'prompt' AND (a.source_material-ARRAY['type','prompt'])='{}'::jsonb FROM workbench.assets a JOIN workbench.job_execute_log e ON e.id=a.attempt_id JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE a.id='${textId}'`),"t");
@@ -498,7 +506,9 @@ try{
   const retryInput={conversationId:randomUUID(),requestId:randomUUID(),name:prefix+"-Retry",messages:[{role:"user",content:"Synthetic fail once:"+prefix}],locale:"zh-TW"};
   const retryConfirm=await call(member,"job/text-create",retryInput);assert.equal(retryConfirm.stage,"confirm");
   const retryAccepted=await call(member,"job/text-create",{...retryInput,requestId:randomUUID(),messages:[...retryInput.messages,{role:"assistant",content:retryConfirm.feedback},{role:"user",content:"y"}]});
-  const failId=retryAccepted.job.jobId;let failed;
+  assert.equal(retryAccepted.stage,"passed");assert(!retryAccepted.job);
+  const retryJob=await call(member,"job/text-create",{requestId:randomUUID(),name:retryInput.name,prompt:retryConfirm.feedback,options:{format:"urdf"}});
+  const failId=retryJob.jobId;let failed;
   for(let end=Date.now()+180000;Date.now()<end;){
     const status=await call(member,"job/detail",{jobId:failId});
     if(status.phase==="failed"){failed=status;break;}

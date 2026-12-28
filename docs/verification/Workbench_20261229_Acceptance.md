@@ -83,3 +83,5 @@
 7. **外部 API:** Image2CAD 13 POST/stateless video 4 routes、JPEG/PNG multi 包與原 callback wire；Text final generation 固定 URDF，不改 Provider spec；contract verifier 確認 platform 37 POST/private callback，跨 FE routes 一致。
 8. **Live policy:** MB 十進、動態 DB policy 快照及 submit 重新核實，video FFprobe duration；之前真 Chromium 證明 DB 配置 lower limit 在 Provider API 前拒絕。
 9. **整合 Browser:** 前版真正 PG/MinIO/Render/OAuth2 242/242 backend 與多個可視流程成功；發現旋轉小件遮擋 fixture，已改可視分離後仍驗 PNG + layer hashes。新增 Text 6 turn、retry/discard、rename/soft-delete、角色 UI/PG 和 source hashes；最新版真 CI 未完成不得標全綠。
+
+- `bfb74a6` CI `52360795449`：API real PG+MinIO+Render **253/253，無 skip**。實際 Browser 單張／多張／影片、來源 SHA／影片 NULL、carousels、七視角、相機平移旋轉縮放全部通過；新增 Text oracle 沿用過時的合併 `passed/jobId` 期望，現行 V2.4 正確為 checker passed 及另一筆 final prompt submit。已修驗收同時觀察兩筆 HTTP（確認 prompt 一致、無 history、只建立一個 Job），不修改產品或 Provider。最新重跑待驗。
