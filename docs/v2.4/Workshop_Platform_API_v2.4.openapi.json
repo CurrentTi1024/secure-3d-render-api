@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic 3D Workbench Internal API",
     "version": "2.4",
-    "description": "Canonical current Workbench contract; external producer definitions remain frozen."
+    "description": "Canonical current Workbench contract; external producer definitions remain frozen. Workspace model names share one normalization and conflict policy across generation, imports, rename and editor save: NFKC, trimmed, case-insensitive collapsed whitespace comparison of the full displayed name. SINGLE-/ASSEMBLY- prefixes are assigned solely by Workbench; duplicate live names return 409."
   },
   "servers": [
     {

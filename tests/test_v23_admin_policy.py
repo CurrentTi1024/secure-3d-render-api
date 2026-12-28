@@ -104,6 +104,11 @@ class RosterDB:
 
     async def execute(self, stmt, values=None):
         sql = str(stmt)
+        if "FROM workbench.common_configs" in sql and "image_max_mb" in sql:
+            return Result([{"config_key":key,"config_value":value} for key,value in (
+                ("image_max_mb",10),("video_max_mb",200),("video_max_seconds",180),
+                ("multi_image_max_count",8),
+            )])
         if "FROM workbench.user_roles" in sql:
             row = self.roles.get(values["nt"])
             if "FOR SHARE" in sql:

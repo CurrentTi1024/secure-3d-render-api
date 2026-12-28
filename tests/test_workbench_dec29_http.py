@@ -3,11 +3,13 @@
 import asyncio
 import hashlib
 import json
+import struct
 from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from workbench_fixtures import alembic
@@ -15,10 +17,16 @@ from workbench_fixtures import dsn as dsn
 
 from workshop_api.app import create_workbench_app
 from workshop_api.db import WorkbenchDatabase
-from workshop_api.generation_input import MultiImageLimits
+from workshop_api.generation_input import MultiImageLimits, name_suffix
 from workshop_api.generation_service import GenerationService, Scope, row, run
+from workshop_api.platform.editor import create_editor_router
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
-from workshop_api.platform.metadata import create_metadata_router, resource_link
+from workshop_api.platform.metadata import (
+    assert_name_available,
+    create_metadata_router,
+    normalized_name,
+    resource_link,
+)
 from workshop_api.platform.roles import create_role_router
 from workshop_api.platform.teams import create_team_router
 from workshop_api.preview_views import PREVIEW_VIEWS
@@ -238,4 +246,63 @@ def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
         finally:
             await db.dispose()
 
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("value", ["", "  ", "SINGLE-X", "ＡＳＳＥＭＢＬＹ-X", "a/b", "a:b", 'a"b', "a\nb", "a?b"])
+def test_all_workspace_name_inputs_reject_same_invalid_suffix(value):
+    for validate in (name_suffix,lambda x:normalized_name(x,suffix=True)):
+        with pytest.raises(HTTPException) as err:
+            validate(value)
+        assert err.value.status_code==422
+
+
+def test_workspace_name_lock_rejects_concurrent_generation_and_cross_flow_import(dsn):
+    alembic(dsn,"upgrade","head")
+
+    async def scenario():
+        db=WorkbenchDatabase(dsn,allow_local_plaintext=True)
+        storage=SimpleNamespace(bucket="fixture-bucket")
+        service=GenerationService(db,storage,text_enabled=True,callback_enabled=True,text_callback_enabled=True)
+        async def verify(token):
+            return OfficialClaims("member","fixture-member") if token=="member" else None
+        identity=OfficialIdentityAdapter(db,verify)
+        app=create_workbench_app(db,origin="https://workbench.invalid",identity=identity,
+            routers=[create_editor_router(db,identity,storage,None,seven_views=True)])
+        try:
+            async with db.transaction() as tx:
+                await run(tx,"""INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
+                    VALUES('TEAM','Team','[{"nt":"member","username":"Member"}]','seed')""")
+            scope=Scope("member","TEAM",True,member_verified=True)
+            result=await asyncio.gather(
+                service.create_text(scope,uuid4()," Ｆｏｏ  Bar ","A first fixture",{"format":"urdf"}),
+                service.create_text(scope,uuid4(),"foo bar","A second fixture",{"format":"urdf"}),
+                return_exceptions=True,
+            )
+            assert sum(isinstance(x,dict) for x in result)==1,result
+            rejected=[x for x in result if isinstance(x,HTTPException)]
+            assert len(rejected)==1 and rejected[0].status_code==409
+            assert rejected[0].detail=="This model name is already in use in the workspace."
+            # Exact same displayed name is reserved by the queued generation;
+            # even a separate import request must be rejected before Render.
+            payload=b'{}  '
+            glb=struct.pack("<4sII",b"glTF",2,20+len(payload))+struct.pack("<I4s",len(payload),b"JSON")+payload
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                    base_url="https://workbench.invalid",headers={"Authorization":"Bearer member", "X-Team-Id":"TEAM"}) as client:
+                imported=await client.post("/api/workbench/v1/asset/import",data={
+                    "name":" FOO BAR ","kind":"single","requestId":str(uuid4()),
+                    "mediaSha256":hashlib.sha256(glb).hexdigest()},files={"file":("model.glb",glb,"model/gltf-binary")})
+                assert imported.json()["code"]==409,imported.text
+                assert imported.json()["message"]=="This model name is already in use in the workspace."
+            async with db.transaction() as tx:
+                assert (await row(tx,"SELECT count(*) n FROM workbench.generation_jobs WHERE team_id='TEAM'"))["n"]==1
+                asset_rows=await row(tx,"""SELECT count(*) n,count(*) FILTER (WHERE a.source='ai' AND a.state='staging') generated
+                    FROM workbench.team_assets ta JOIN workbench.assets a ON a.id=ta.asset_id WHERE ta.team_id='TEAM'""")
+                # A queued generation legitimately reserves one staging asset;
+                # the rejected import must not introduce any second asset.
+                assert asset_rows["n"]==asset_rows["generated"]==1
+                # Distinct full displayed type prefix is a distinct name.
+                await assert_name_available(tx,"TEAM","ASSEMBLY-Foo Bar")
+        finally:
+            await db.dispose()
     asyncio.run(scenario())

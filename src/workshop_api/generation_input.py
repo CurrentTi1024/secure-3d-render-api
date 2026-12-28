@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import unicodedata
 import zipfile
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
@@ -20,6 +19,8 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 from python_multipart import MultipartParser
 from python_multipart.multipart import parse_options_header
+
+from .model_names import normalize_name
 
 MAX_IMAGE = 20_000_000
 MAX_VIDEO = 200_000_000
@@ -61,20 +62,10 @@ def strict_uuid(value):
 
 
 def name_suffix(name):
-    if not isinstance(name, str):
-        raise bad("Invalid model name.")
-    name = unicodedata.normalize("NFC", name).strip()
-    if (
-        not name
-        or len(name) > 128
-        or name.upper().startswith(("SINGLE-", "ASSEMBLY-"))
-        or any(
-            c in "/\\" or ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cs"
-            for c in name
-        )
-    ):
-        raise bad("Invalid model name.")
-    return name
+    try:
+        return normalize_name(name, suffix=True)
+    except ValueError:
+        raise bad("Invalid model name.") from None
 
 
 def _unique(pairs):

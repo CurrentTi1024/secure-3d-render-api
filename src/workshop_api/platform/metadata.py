@@ -9,7 +9,6 @@ import logging
 import random
 import re
 import tempfile
-import unicodedata
 from datetime import datetime
 from functools import wraps
 from typing import Literal
@@ -37,6 +36,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..access_policy import POLICY_GROUP
 from ..media_policy import read_media_policy
+from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
@@ -212,17 +212,15 @@ def jsonstr(v):
     )
 
 
-def normalized_name(value, *, limit=128):
-    value = unicodedata.normalize("NFKC", value).strip()
-    if not 1 <= len(value) <= limit or any(
-        not c.isprintable() or c in '\\/<>:*?"|' for c in value
-    ):
+def normalized_name(value, *, limit=128, suffix=False):
+    try:
+        return normalize_name(value, limit=limit, suffix=suffix)
+    except ValueError:
         failure(422, "Enter a valid model name.")
-    return value
 
 
 def _norm(v):
-    return " ".join(unicodedata.normalize("NFKC", v).split()).casefold()
+    return normalized_key(v)
 
 
 async def lock_names(session, workspace):
@@ -1541,7 +1539,7 @@ def create_metadata_router(
     @router.post("/asset/rename")
     async def asset_rename(body: AssetRename, p: Principal = Depends(reader)):
         team = require_workspace(p, write=True)
-        name = normalized_name(body.name)
+        name = normalized_name(body.name, suffix=True)
         _check_new_request(body)
         async with db.transaction() as tx:
             await recheck_workspace(tx, p, write=True)

@@ -20,6 +20,9 @@ Library scope 的 asset/list 回傳 `resourceLinks: [{id,key,label,url}]`，從 
 
 NT 帳號身份、角色、隊伍成員與 Worker 管理員比對忽略大小寫。資料庫角色 PK 及 roster 小寫 CHECK 維持既有約束，SQL 正規化查詢參數並保留索引。
 
+
+工作區模型名稱（生成、匯入、重新命名及組裝保存）共同使用 NFKC 正規化、去除首尾空白；以完整顯示名稱 (`SINGLE-` / `ASSEMBLY-` 為系統管理的種類前綴) 忽略大小寫與連續空白比對。禁止使用者手動輸入種類前綴、控制字元及檔名保留字元；衝突回 409，請改名後重試。待生成、待檢視及已保存未刪除模型同樣保留名稱；同一隊伍的併發寫入共用交易級鎖。Robot Library 另採廠商及分類的名稱範圍。
+
 ### 多照片同一物件生成（選擇性啟用）
 
 `access/context.data.mediaLimits` 一律給 `{imageMaxBytes,videoMaxBytes,videoMaxSeconds}`，DB `common_configs` group `workbench_policy` keys `image_max_mb=10` (1..20)、`video_max_mb=200` (1..200)、`video_max_seconds=180` (1..180)、`multi_image_max_count=8` (2..8)；MB 十進位 ×1,000,000 bytes，DBA 調整不須部署或新增 CRUD 界面。`features.multiImageGeneration` 為部署／可編輯工作區能力；預設 false。為 true 時才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設單張 10MB、影片 200MB／180s、8 張合計 80MB。前端依目前 context 業務值；影片在 video/upload 前須讀取本地 valid metadata，超出大小或 duration 不呼叫 Provider；Provider 驗證真實解碼安全上限；正式 job/create 重新讀取 DB 且以 FFprobe 實際 duration、最後 PTS 驗證目前政策。Provider 無 PG，自有固定安全硬上限單張20MB、影片200MB、原件 aggregate100MiB。既有單照片、影片 multipart 不變。

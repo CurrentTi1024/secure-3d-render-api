@@ -562,7 +562,7 @@ def create_editor_router(
         p: Principal = Depends(reader),
     ):
         workspace = require_workspace(p, write=True)
-        label = kind.upper() + "-" + normalized_name(name)
+        label = kind.upper() + "-" + normalized_name(name, suffix=True)
         data = await _read_upload(file, mediaSha256)
         if storage is None:
             failure(503, "Object storage is not configured.")
@@ -1373,7 +1373,7 @@ def create_editor_router(
         if not existing:
             if body.requestId.version != 4:
                 failure(422, "A new save requires a UUIDv4 request ID.")
-            name = "ASSEMBLY-" + normalized_name(body.name)
+            name = "ASSEMBLY-" + normalized_name(body.name, suffix=True)
             claim, replay = await claim_creation(
                 db,
                 p,
@@ -1438,7 +1438,7 @@ def create_editor_router(
                 name = (
                     row["name"]
                     if body.name is None
-                    else body.kind.upper() + "-" + normalized_name(body.name)
+                    else body.kind.upper() + "-" + normalized_name(body.name, suffix=True)
                 )
                 await assert_name_available(s, workspace, name, skip=ident)
                 try:

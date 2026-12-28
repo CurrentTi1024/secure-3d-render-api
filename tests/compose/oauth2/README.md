@@ -216,3 +216,30 @@ with `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (HTTP 127.0.0.1),
 `WORKSHOP_E2E_FRONTEND`, `WORKSHOP_E2E_VIDEO` (small H.264 MP4 with >=16
 frames), `WORKSHOP_CHROMIUM`, and `WORKSHOP_E2E_EVIDENCE` (output directory).
 Do not use official identities, credentials, storage, or company infrastructure.
+
+### Actual Dec 29 browser baseline result
+
+GitHub Actions [run 52350169317](https://github.com/CurrentTi1024/secure-3d-render-api/actions/runs/52350169317)
+(API `a0d50c8`, frontend `08501b9`, Render `e04e2b1`) passed all
+232 actual PG/MinIO/Render release cases without skips, and all 11 browser
+phases with 176 same-origin browser requests and zero JavaScript errors.
+The [genuine screenshot/report archive](https://github.com/CurrentTi1024/secure-3d-render-api/actions/runs/52350169317/artifacts/18072399398)
+covers all three media modes, actual callback/PNG/save/reopen, playable
+masked video, live DBA business-limit validation, GLB extension
+resize/assembly, native imported cube cut preview/apply, articulated URDF
+seven Native Render PNGs and signed administrator/member library boundaries.
+It also uncovered and drove a fix to obsolete local-prepare SQL from before
+0014. The runner's original screenshots lacked CJK fonts; the subsequent
+gate installs Noto CJK and takes full-page screenshots.
+
+The expanded gate additionally tests every camera view, pan/orbit, zoom,
+selection raster drag/release, instance move/rotate/scale with history,
+two-hit measurement and hover visibility, native shallow ellipse and concave
+polygon preview/cancel and rectangle apply, duplicate save rejection and
+saving interlock, actual articulated URDF joint preview/save and reopen,
+multi-photo carousel/add/drop/card deletion and an ordinary-browser response
+audit for raw model MIME, signed MinIO URLs, and internal storage descriptors.
+These expanded assertions qualify only when the latest pinned CI actually
+passes. A separate mocked-UI test exercises transient 503 save presentation;
+the full-stack test checks the actual save-in-progress interlock and real
+duplicate-name 409 without intentionally forcing a synthetic 503.

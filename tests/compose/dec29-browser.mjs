@@ -39,7 +39,7 @@ const viewOrder=["iso","front","back","left","right","top","bottom"];
 const memberEmail="local-fixture-member@example.test";
 const adminEmail="local-fixture-admin@example.test";
 const actualVideo=readFileSync(process.env.WORKSHOP_E2E_VIDEO);
-const evidence={passed:false, steps:[], requests:0, errors:[]};
+const evidence={passed:false, steps:[], requests:0, errors:[], rawModelLeaks:[]};
 const record=(name,details={})=>{evidence.steps.push({name,...details});console.log("PASS",name,JSON.stringify(details));};
 const browser=await chromium.launch({executablePath:process.env.WORKSHOP_CHROMIUM,headless:true,args:["--no-proxy-server"]});
 let currentPage;
@@ -78,7 +78,7 @@ async function read(response,name){
   return json.data;
 }
 async function go(page,route){currentPage=page;await page.goto(new URL(route+(route.includes("?")?"&":"?")+"lang=zh-TW",origin).href,{waitUntil:"domcontentloaded"});}
-async function shot(page,name){await page.screenshot({path:path.join(evidenceDir,name+".png")});}
+async function shot(page,name){await page.screenshot({path:path.join(evidenceDir,name+".png"),fullPage:true});}
 async function jobReady(session,jobId){
   const end=Date.now()+180_000;
   let job;
@@ -157,12 +157,12 @@ sys.stdout.buffer.write(out.getvalue())
 `;
   return execFileSync("python",["-c",script],{input:boxGLB(),maxBuffer:1024*1024});
 }
-async function importBox(session,extension,name){
+async function importNative(session,buffer,filename,mimeType,name){
   const p=session.page;
   await go(p,"/models");
   await p.getByRole("button",{name:"匯入模型",exact:true}).click({timeout});
   const modal=p.locator(".model-import-modal");
-  await modal.locator("input[type=file]").setInputFiles({name:name+".glb",mimeType:"model/gltf-binary",buffer:boxGLB(extension)});
+  await modal.locator("input[type=file]").setInputFiles({name:filename,mimeType,buffer});
   await modal.locator(".model-name-control input").fill(name);
   const response=post(p,"asset/import");
   await modal.locator("form button[type=submit]").click({timeout});
@@ -173,6 +173,43 @@ async function importBox(session,extension,name){
   await p.locator('[data-frame-bitmap="composite"]').first().waitFor({timeout});
   return {id,data};
 }
+
+async function importBox(session,extension,name){
+  return importNative(session,boxGLB(extension),name+".glb","model/gltf-binary",name);
+}
+const frameCanvas=p=>p.locator(".stage-assembly-canvas");
+const currentFrame=p=>p.locator('[data-frame-layer="current"] [data-frame-bitmap="composite"]');
+async function readyEditor(p){
+  await p.locator(".stage-assembly-canvas[aria-busy=false]").waitFor({timeout});
+  await currentFrame(p).waitFor({timeout});
+}
+async function frameAfter(p,action,predicate=()=>true){
+  const response=p.waitForResponse(r=>r.url().endsWith("/editor/frame")&&r.request().method()==="POST"&&
+    predicate(r.request().postDataJSON()),{timeout});
+  await action();
+  const res=await response, data=await read(res,"real editor frame");
+  if(data.imageBase64){
+    const bytes=Buffer.from(data.imageBase64,"base64");
+    assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+    const request=res.request().postDataJSON();
+    assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],request.viewport);
+    await p.waitForFunction(seq=>document.querySelector(".stage-assembly-canvas")?.getAttribute("data-frame")===String(seq),data.frameSeq,{timeout});
+    await readyEditor(p);
+    return {request,data,hash:crypto(bytes)};
+  }
+  return {request:res.request().postDataJSON(),data};
+}
+async function dragFromImage(p,dx,dy,{button="left",during}={}){
+  const b=await currentFrame(p).boundingBox();
+  assert(b);
+  const x=b.x+b.width/2,y=b.y+b.height/2;
+  await p.mouse.move(x,y);
+  await p.mouse.down({button});
+  await p.mouse.move(x+dx,y+dy,{steps:8});
+  if(during)await during();
+  await p.mouse.up({button});
+}
+const hashFromDOM=async p=>crypto(Buffer.from((await currentFrame(p).getAttribute("src")).split(",")[1],"base64"));
 
 try{
   const member=await login(memberEmail),p=member.page;
@@ -186,7 +223,27 @@ try{
   assert.equal(who.features.multiImageMaxBytes,80000000);
   record("Signed OAuth session and real roster/capability lookup");
 
-  const calls=[];
+  const calls=[], bodyAudit=[];
+  p.on("response",r=>{
+    const u=new URL(r.url());
+    if(!u.pathname.startsWith("/api/"))return;
+    const ct=r.headers()["content-type"]||"";
+    if(/model\/|application\/(octet-stream|zip)|model\/gltf|application\/urdf/i.test(ct))
+      evidence.rawModelLeaks.push(u.pathname+":"+ct);
+    if(!u.pathname.startsWith("/api/workbench/v1/")||!ct.includes("application/json"))return;
+    bodyAudit.push(r.json().then(doc=>{
+      const scan=(value)=>{
+        if(Array.isArray(value))value.forEach(scan);
+        else if(value&&typeof value==="object")for(const [key,v] of Object.entries(value)){
+          if(/^(bucket|modelKey|mediaKey|fileManifest|presignedUrl|signedUrl|renderGlb|meshBytes|objectKey|modelBytes)$/i.test(key))
+            evidence.rawModelLeaks.push(u.pathname+":"+key);
+          scan(v);
+        } else if(typeof value==="string"&&/(?:[?&]X-Amz-(?:Signature|Credential)=|^data:model\/|^data:application\/octet-stream)/i.test(value))
+          evidence.rawModelLeaks.push(u.pathname+":raw-model URL");
+      };
+      scan(doc);
+    }).catch(()=>{}));
+  });
   p.on("request",r=>{
     const u=new URL(r.url());
     if(!u.pathname.startsWith("/api/"))return;
@@ -222,7 +279,7 @@ try{
   const files=await p.evaluate(()=>{
     const c=document.createElement("canvas");c.width=64;c.height=64;
     const g=c.getContext("2d");
-    return ["#385fac","#aa6231","#407e53"].map(color=>{
+    return ["#385fac","#aa6231","#407e53","#ad447e","#873ab2","#4097aa","#aa9530","#243c78"].map(color=>{
       g.fillStyle="#f3f5f8";g.fillRect(0,0,64,64);g.fillStyle=color;g.fillRect(8,8,48,48);
       return c.toDataURL("image/png").split(",")[1];
     });
@@ -247,9 +304,34 @@ try{
   await p.getByTestId("media-mode-multi").click({timeout});
   const panel=p.locator(".multi-image-page");
   await panel.waitFor({timeout});
-  await pickFile(p,panel.locator(".multi-image-toolbar .generation-controls button").first(),photos.slice(0,2));
+  await pickFile(p,panel.getByTestId("multi-photo-upload-area"),photos.slice(0,2));
   const select=panel.getByTestId("multi-photo-select");
   await select.nth(1).waitFor({timeout});
+  // Visible multi-add, multi-file drop, carousel arrows and independent card deletion.
+  await pickFile(p,panel.locator(".multi-photo-add-card button"),photos.slice(2,5));
+  await select.nth(4).waitFor({timeout});
+  await panel.getByTestId("multi-photo-rail").evaluate((el,parts)=>{
+    const transfer=new DataTransfer();
+    for(const photo of parts)transfer.items.add(new File([new Uint8Array(photo.bytes)],photo.name,{type:photo.mimeType}));
+    el.dispatchEvent(new DragEvent("drop",{dataTransfer:transfer,bubbles:true,cancelable:true}));
+  },photos.slice(5).map(f=>({name:f.name,mimeType:f.mimeType,bytes:[...f.buffer]})));
+  await select.nth(7).waitFor({timeout});
+  await p.setViewportSize({width:900,height:1000});
+  const rail=panel.getByTestId("multi-photo-rail");
+  await panel.getByTestId("multi-photo-scroll-right").click({timeout});
+  await p.waitForFunction(()=>document.querySelector('[data-testid="multi-photo-rail"]')?.scrollLeft>0,undefined,{timeout});
+  await shot(p,"multi-photo-carousel-scroll");
+  await panel.getByTestId("multi-photo-scroll-left").click({timeout});
+  await p.waitForFunction(()=>document.querySelector('[data-testid="multi-photo-rail"]')?.scrollLeft<=1,undefined,{timeout});
+  await p.setViewportSize({width:1440,height:1000});
+  for(let i=7;i>=2;i--){
+    await panel.getByTestId("multi-photo-delete").nth(i).click({timeout});
+    await p.waitForFunction(count=>document.querySelectorAll('[data-testid="multi-photo-select"]').length===count,i,{timeout});
+  }
+  assert.equal(await select.count(),2);
+  assert.match(await select.nth(0).getAttribute("aria-label"),/angle-1/);
+  assert.match(await select.nth(1).getAttribute("aria-label"),/angle-2/);
+  record("Multi-photo carousel, multi-add/drop and independent unmarked card deletion");
   await panel.locator(".model-name-control input").fill(prefix+"-Multi");
   const submit=panel.locator(".generation-submit");
   assert.equal(await submit.isEnabled(),false);
@@ -267,14 +349,26 @@ try{
     await confirm.click({timeout});
     assert.match(await select.nth(i).innerText(),/已確認/);
   }
-  // Per-photo edit is independent: replacing/re-marking an earlier angle
-  // invalidates just that approval, never the other angle.
+  // Clear marks only affects the active photo. Reconfirm, then use the
+  // same thumbnail delete plus add workflow to replace that photo.
   await select.nth(0).click({timeout});
-  await panel.getByTestId("multi-photo-remark").click({timeout});
+  await panel.getByTestId("multi-photo-clear").click({timeout});
+  await panel.getByTestId("multi-photo-clear-confirm").click({timeout});
   assert.equal(await submit.isEnabled(),false);
   assert.match(await select.nth(1).innerText(),/已確認/);
-  await pickFile(p,panel.getByRole("button",{name:"替換照片",exact:true}),photos[2]);
-  assert.match(await select.nth(1).innerText(),/已確認/);
+  await panel.getByTestId("multi-photo-annotate").press("Enter",{timeout});
+  const remarkSegment=post(p,"image/segment");
+  await panel.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
+  await read(remarkSegment,"re-marked photo segmentation");
+  await panel.getByTestId("multi-confirm-mask").click({timeout});
+  await panel.getByTestId("multi-photo-delete").nth(0).click({timeout});
+  await panel.getByTestId("multi-photo-delete-confirm").click({timeout});
+  await p.waitForFunction(()=>document.querySelectorAll('[data-testid="multi-photo-select"]').length===1,undefined,{timeout});
+  assert.match(await select.nth(0).innerText(),/已確認/);
+  await pickFile(p,panel.locator(".multi-photo-add-card button"),photos[2]);
+  await select.nth(1).waitFor({timeout});
+  assert.match(await select.nth(0).innerText(),/已確認/);
+  await select.nth(1).click({timeout});
   await panel.getByTestId("multi-photo-annotate").press("Enter",{timeout});
   const replacementSegment=post(p,"image/segment");
   await panel.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
@@ -291,23 +385,32 @@ try{
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Multi",page:1,pageSize:9})).total,1);
   assert.equal(calls.filter(c=>c.path.endsWith("/job/create")).length,beforeMultiCalls+1);
   const multiId=await jobSaveAndOpen(member,multiJob,"Multi-image");
+  await call(member,"asset/download",{assetId:multiId,source:"workspace",expectedRevision:0},403);
   const viewToggle=p.getByTestId("view-picker-toggle");
   await viewToggle.click({timeout});
-  for(const view of ["front","left"]){
-    const response=p.waitForResponse(r=>r.url().endsWith("/editor/frame")&&r.request().method()==="POST"&&r.request().postDataJSON().view===view,{timeout});
-    await p.locator('.stage-view-options [data-view="'+view+'"]').click({timeout});
-    const frameResponse=await response;
-    const frame=await read(frameResponse,"real "+view+" frame");
-    const requested=frameResponse.request().postDataJSON().viewport;
-    const image=Buffer.from(frame.imageBase64,"base64");
-    assert.deepEqual([image.readUInt32BE(16),image.readUInt32BE(20)],requested);
+  for(const view of ["front","back","left","right","top","bottom","iso"]){
+    await frameAfter(p,()=>p.locator('.stage-view-options [data-view="'+view+'"]').click({timeout}),rq=>rq.view===(view==="iso"?"orbit":view)&&rq.points.length===0);
     assert.equal(await viewToggle.getAttribute("aria-expanded"),"true");
     assert.equal(await p.locator('.stage-view-options [data-view="'+view+'"]').getAttribute("aria-pressed"),"true");
   }
   await shot(p,"persistent-camera-picker");
   await viewToggle.click({timeout});
   assert.equal(await viewToggle.getAttribute("aria-expanded"),"false");
-  record("Persistent camera menu switches twice using actual Render, closes only on toggle");
+  record("Persistent seven-view picker uses actual Render, closes only on toggle");
+  // Single-model drag orbits/pans camera, never writes model pose.
+  const initialImage=await hashFromDOM(p);
+  const orbit=await frameAfter(p,()=>dragFromImage(p,45,17),rq=>rq.points.length===0);
+  assert.equal(orbit.request.view,"orbit");
+  assert.notEqual(orbit.hash,initialImage);
+  const pan=await frameAfter(p,()=>dragFromImage(p,26,15,{button:"right"}),rq=>rq.points.length===0);
+  assert.notDeepEqual(pan.request.centerMm,orbit.request.centerMm);
+  assert.notEqual(pan.hash,orbit.hash);
+  const zoom=await frameAfter(p,()=>p.getByRole("button",{name:"放大",exact:true}).click({timeout}),rq=>rq.points.length===0);
+  assert(zoom.request.spanMm<pan.request.spanMm);
+  const unzoom=await frameAfter(p,()=>p.getByRole("button",{name:"縮小",exact:true}).click({timeout}),rq=>rq.points.length===0);
+  assert(unzoom.request.spanMm>zoom.request.spanMm);
+  await frameAfter(p,()=>p.getByRole("button",{name:"還原 100%",exact:true}).click({timeout}),rq=>rq.points.length===0);
+  record("Single-model orbit, pan, zoom in/out and reset trigger real raster changes without instance pose changes");
 
   await go(p,"/generate/image");
   await p.getByTestId("media-mode-video").click({timeout});
@@ -342,6 +445,7 @@ try{
     return {time:v.currentTime,width:v.videoWidth,height:v.videoHeight};
   });
   assert(played.time>0&&played.width>0&&played.height>0);
+  await player.scrollIntoViewIfNeeded();
   await shot(p,"video-actual-masked-playback");
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Video",page:1,pageSize:9})).total,0);
   const videoResponse=post(p,"job/create");
@@ -354,7 +458,13 @@ try{
 
   const ext=await importBox(member,true,prefix+"-Extended");
   const dimension=p.locator(".stage-assembly-editor .axes input").first();
-  await dimension.fill("220",{timeout});await dimension.press("Tab");
+  const originalDimension=Number(await dimension.inputValue());
+  const scaled=await frameAfter(p,async()=>{await dimension.fill("220",{timeout});await dimension.press("Tab");},rq=>rq.scene.instances.some(x=>x.dimensionsMm?.[0]===220));
+  const undo=p.getByRole("button",{name:"復原",exact:true}),redo=p.getByRole("button",{name:"重做",exact:true});
+  await frameAfter(p,()=>undo.click({timeout}),rq=>rq.points.length===0&&rq.scene.instances.every(x=>x.dimensionsMm?.[0]!==220));
+  assert.equal(Number(await dimension.inputValue()),originalDimension);
+  const repeated=await frameAfter(p,()=>redo.click({timeout}),rq=>rq.scene.instances.some(x=>x.dimensionsMm?.[0]===220));
+  assert.equal(repeated.hash,scaled.hash);
   const resized=post(p,"editor/save");
   await p.locator(".stage-editor-footer button").last().click({timeout});
   const resizedData=await read(resized,"FB_ngon logical scale save");
@@ -387,7 +497,88 @@ try{
   await shot(p,"extended-glb-assembly-reopen");
   record("Actual imported FB_ngon GLB assembly save and reopen, explicit missing-name validation",{assetId:ext.id,assemblyId,multiId});
 
+  // Select from actual scene list, then move and rotate during a real
+  // render-backed edit. The layer moves locally during pointer drag and
+  // the API is only called on release, not every mouse movement.
+  const firstInstance=p.locator(".stage-scene-instance button").first();
+  if(await firstInstance.getAttribute("aria-pressed")!=="true")
+    await frameAfter(p,()=>firstInstance.click({timeout}),rq=>rq.selected===rq.scene.instances[0].id);
+  await readyEditor(p);
+  const outline=p.locator('[data-frame-layer="current"] [data-frame-bitmap="outline"]');
+  await outline.waitFor({timeout});
+  await p.getByRole("button",{name:"移動",exact:true}).click({timeout});
+  const framesBeforeDrag=calls.filter(c=>c.path.endsWith("/editor/frame")).length;
+  const moved=await frameAfter(p,()=>dragFromImage(p,40,20,{during:async()=>{
+    const layer=p.locator('[data-frame-layer="current"] [data-frame-bitmap="object"]');
+    await layer.waitFor({timeout});
+    assert.match(await layer.getAttribute("style"),/translate/);
+    assert.equal(calls.filter(c=>c.path.endsWith("/editor/frame")).length,framesBeforeDrag);
+    await shot(p,"selection-layer-during-drag");
+  }}),rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
+  assert(moved.request.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
+  await shot(p,"selection-layer-after-release");
+  await frameAfter(p,()=>p.getByRole("button",{name:"復原",exact:true}).click({timeout}),
+    rq=>rq.points.length===0&&rq.scene.instances.every(x=>x.positionMm.every(n=>n===0)));
+  const movedAgain=await frameAfter(p,()=>p.getByRole("button",{name:"重做",exact:true}).click({timeout}),
+    rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
+  assert.equal(movedAgain.hash,moved.hash);
+  await p.getByRole("button",{name:"旋轉",exact:true}).click({timeout});
+  const rotated=await frameAfter(p,()=>dragFromImage(p,32,18),
+    rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.rotationDeg.some(n=>n!==0)));
+  assert.notEqual(rotated.hash,moved.hash);
+  await shot(p,"assembly-rotation");
+  const saveAssembly=p.locator(".stage-editor-footer button").last();
+  const countSaveBefore=calls.filter(c=>c.path.endsWith("/editor/save")).length;
+  const changedSave=post(p,"editor/save");
+  await saveAssembly.click({timeout});
+  // Actual asynchronous save interlock, not a simulated busy response.
+  assert.equal(await saveAssembly.isEnabled(),false);
+  await shot(p,"actual-saving-interlock");
+  const changed=await read(changedSave,"assembly edited save");
+  assert.equal(changed.id,assemblyId);
+  assert.equal(calls.filter(c=>c.path.endsWith("/editor/save")).length,countSaveBefore+1);
+  record("Actual assembly selection-layer drag/release, move/rotate, undo/redo, and saving interlock",{assemblyId});
+  // Duplicate name policy: create a new assembly, use the existing exact name,
+  // and verify the real backend rejects the click rather than overwriting.
+  await go(p,"/editor/new");
+  await p.locator(".stage-assembly-editor aside button").filter({hasText:"SINGLE-"+prefix+"-Extended"}).first().click({timeout});
+  await p.getByRole("button",{name:"加入到場景",exact:true}).click({timeout});
+  await readyEditor(p);
+  await p.locator(".stage-editor-footer input").fill(prefix+"-Assembly");
+  const duplicate=post(p,"editor/save");
+  await p.locator(".stage-editor-footer button").last().click({timeout});
+  const duplicateJson=await (await duplicate).json();
+  assert.equal(duplicateJson.code,409);
+  await p.locator("#stage-editor-name-issue").waitFor({timeout});
+  assert.equal(await p.locator(".stage-editor-footer input").getAttribute("aria-invalid"),"true");
+  await shot(p,"duplicate-assembly-name-denied");
+  record("Real duplicate-name save request rejected without overwrite");
+  // Accept discard prompt on navigating away from this deliberate failed draft.
+  p.once("dialog",dialog=>dialog.accept());
+
   const cube=await importBox(member,false,prefix+"-Cut");
+  const picker=p.getByTestId("view-picker-toggle");
+  await picker.click({timeout});
+  await frameAfter(p,()=>p.locator('.stage-view-options [data-view="front"]').click({timeout}),rq=>rq.view==="front"&&rq.points.length===0);
+  await picker.click();
+  const ruler=p.getByRole("button",{name:"量測",exact:true}).first();
+  await ruler.click({timeout});
+  await p.locator(".stage-assembly-hit").hover({timeout});
+  assert(await currentFrame(p).isVisible());
+  assert.equal(await p.locator(".stage-assembly-hit").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+  const b=await currentFrame(p).boundingBox();
+  assert(b);
+  const result=post(p,"editor/frame");
+  await p.mouse.click(b.x+b.width*.47,b.y+b.height*.5);
+  await p.mouse.click(b.x+b.width*.53,b.y+b.height*.5);
+  const measurement=await read(result,"two-hit actual native measurement");
+  assert(Number.isFinite(measurement.distanceMm)&&measurement.distanceMm>0);
+  await p.locator(".stage-assembly-canvas output").waitFor({timeout});
+  assert.match(await p.locator(".stage-assembly-canvas output").innerText(),/mm/);
+  assert(await currentFrame(p).isVisible());
+  await shot(p,"real-measure-and-hover-visible");
+  await ruler.click({timeout});
+  record("Two-hit native measure displays distance and keeps rendered model visible on hover");
   await p.getByRole("button",{name:"移除表面",exact:true}).click({timeout});
   const dialog=p.getByRole("dialog",{name:"移除表面"});
   await dialog.getByTestId("surface-cut-source-image").waitFor({timeout});
@@ -395,12 +586,53 @@ try{
     const q=el.createSVGPoint();q.x=x*el.viewBox.baseVal.width;q.y=y*el.viewBox.baseVal.height;
     const r=q.matrixTransform(el.getScreenCTM());return [r.x,r.y];
   },[u,v]);
-  await p.mouse.move(...await point(.43,.43));await p.mouse.down();await p.mouse.move(...await point(.57,.57),{steps:8});await p.mouse.up();
+  const mark=async()=>{
+    await p.mouse.move(...await point(.43,.43));await p.mouse.down();
+    await p.mouse.move(...await point(.57,.57),{steps:8});await p.mouse.up();
+  };
   const through=dialog.getByTestId("cut-through");
-  if(await through.getAttribute("aria-pressed")!=="true")await through.click();
-  const cutPreview=post(p,"editor/surface-cut-preview");
+  await dialog.getByTestId("cut-tool-ellipse").click({timeout});
+  await mark();
+  if(await through.getAttribute("aria-pressed")==="true")await through.click();
+  let cutPreviewPending=post(p,"editor/surface-cut-preview");
   await dialog.getByTestId("cut-preview").click({timeout});
-  const cutData=await read(cutPreview,"native cut preview");
+  let cutPreviewResponse=await cutPreviewPending;
+  assert.equal(cutPreviewResponse.request().postDataJSON().selection.shape,"ellipse");
+  assert.equal(cutPreviewResponse.request().postDataJSON().through,false);
+  const previewData=await read(cutPreviewResponse,"actual shallow ellipse cut preview");
+  assert.notEqual(previewData.previewPng,previewData.sourcePreviewPng);
+  await dialog.getByTestId("cut-apply").click({trial:true,timeout});
+  await dialog.getByTestId("cut-before").click({timeout});
+  assert.equal(await dialog.getByTestId("cut-apply").isEnabled(),false);
+  await dialog.getByTestId("cut-after").click({timeout});
+  await shot(p,"real-ellipse-cut-preview");
+  await dialog.getByTestId("cut-tool-polygon").click({timeout});
+  for(const vertex of [[.40,.40],[.60,.40],[.60,.48],[.50,.48],[.50,.60],[.40,.60]])
+    await p.mouse.click(...await point(...vertex));
+  await dialog.getByTestId("cut-poly-finish").click({timeout});
+  if(await through.getAttribute("aria-pressed")!=="true")await through.click();
+  cutPreviewPending=post(p,"editor/surface-cut-preview");
+  await dialog.getByTestId("cut-preview").click({timeout});
+  cutPreviewResponse=await cutPreviewPending;
+  assert.equal(cutPreviewResponse.request().postDataJSON().selection.shape,"polygon");
+  const polygon=await read(cutPreviewResponse,"actual irregular polygon cut preview");
+  assert.notEqual(polygon.previewPng,polygon.sourcePreviewPng);
+  await dialog.getByTestId("cut-apply").click({trial:true,timeout});
+  await shot(p,"real-irregular-polygon-cut-preview");
+  await dialog.getByRole("button",{name:"取消",exact:true}).click({timeout});
+  await dialog.waitFor({state:"detached",timeout});
+  assert.equal((await call(member,"asset/detail",{assetId:cube.id})).revision,cube.data.revision);
+  // Reopen and commit rectangle, preserving the old revision until Apply.
+  await p.getByRole("button",{name:"移除表面",exact:true}).click({timeout});
+  await dialog.getByTestId("surface-cut-source-image").waitFor({timeout});
+  await dialog.getByTestId("cut-tool-rectangle").click({timeout});
+  await mark();
+  if(await through.getAttribute("aria-pressed")!=="true")await through.click();
+  cutPreviewPending=post(p,"editor/surface-cut-preview");
+  await dialog.getByTestId("cut-preview").click({timeout});
+  cutPreviewResponse=await cutPreviewPending;
+  assert.equal(cutPreviewResponse.request().postDataJSON().selection.shape,"rectangle");
+  const cutData=await read(cutPreviewResponse,"native rectangle cut preview");
   assert(cutData.previewId);
   assert.notEqual(cutData.previewPng,cutData.sourcePreviewPng);
   await dialog.getByTestId("cut-apply").click({trial:true,timeout});
@@ -411,7 +643,22 @@ try{
   assert.equal(updated.revision,cube.data.revision+1);
   await go(p,"/editor/models/"+cube.id);
   await p.locator('[data-frame-bitmap="composite"]').first().waitFor({timeout});
-  record("Native imported GLB surface-cut preview, apply, persisted revision and reopen",{assetId:cube.id,revision:updated.revision});
+  record("Native imported GLB shallow ellipse and irregular polygon preview/cancel, rectangle apply, persisted revision and reopen",{assetId:cube.id,revision:updated.revision});
+  const articulated=await importNative(member,articulatedZIP(),"robot.zip","application/zip",prefix+"-Joint");
+  const slider=p.getByRole("slider",{name:"hinge"});
+  await slider.waitFor({timeout});
+  const beforeJoint=await hashFromDOM(p);
+  const joint=await frameAfter(p,()=>slider.press("End",{timeout}),rq=>rq.scene.instances.some(x=>Math.abs(x.joints?.hinge||0)>.1));
+  assert.notEqual(joint.hash,beforeJoint);
+  await shot(p,"real-urdf-forward-kinematics");
+  const persistJoint=post(p,"editor/save");
+  await p.locator(".stage-editor-footer button").last().click({timeout});
+  const jointSaved=await read(persistJoint,"URDF joint save");
+  assert.equal(jointSaved.id,articulated.id);
+  await go(p,"/editor/models/"+articulated.id);
+  await slider.waitFor({timeout});
+  assert(Math.abs(Number(await slider.inputValue()))>.1);
+  record("Actual articulated URDF with GLB/STL joint slider, FK raster change, save and reopen",{assetId:articulated.id});
 
   // Genuine role boundary, without editing public production configuration.
   const admin=await login(adminEmail);
@@ -488,7 +735,10 @@ try{
   const removed=await read(deletion,"administrator library soft delete");
   assert.equal(removed.deleted,true);
   record("Actual signed admin/member library controls, case-insensitive NT search, DB link read and ISO-first gallery");
+  await Promise.all(bodyAudit);
   assert.deepEqual(evidence.errors,[]);
+  assert.deepEqual(evidence.rawModelLeaks,[]);
+  record("Ordinary browser receives only PNG render data/metadata (no raw GLB/URDF, signed object URLs or internal keys); explicit admin ZIP only");
   assert(calls.every(c=>!c.auth&&!c.internal));
   assert(calls.filter(c=>c.path.startsWith("/api/image2cad/v1/")).every(c=>c.public));
   assert(calls.filter(c=>c.path.startsWith("/api/workbench/v1/")).every(c=>!c.public));
