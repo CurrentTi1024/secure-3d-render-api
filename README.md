@@ -13,7 +13,7 @@ Do not treat successful local synthetic tests as production qualification.
 | Text CAD and Prompt Check | [API](docs/v2.4/Text2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Text2CAD_API_v2.4.openapi.json) |
 | Render and Editor | [API](docs/v2.4/Render_Service_API_v2.4.md) | [OpenAPI](docs/v2.4/Render_Service_API_v2.4.openapi.json) |
 | Workbench platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
-| GLB surface cut (disabled by default) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
+| GLB surface cut (resource-gated) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
 
 - [Eight AP architecture](docs/v2.4/Workbench_8AP_Architecture.md), [Complete PG dictionary](docs/v2.4/Workbench_PG_Schema.md), [ERD](docs/v2.4/Workbench_PG_ERD.png), [0014 migration](docs/v2.4/Workbench_PG_0014_Migration.md).
 - [Execution and acceptance](docs/v2.4/Workshop_V2.4_Execution_Plan.md); [final independent review](docs/v2.4/Workshop_V2.4_Independent_Review.md); [machine evidence](docs/v2.4/Workshop_V2.4_Final_Integrated_Verification_20261224.json).
@@ -40,6 +40,11 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 Synthetic data and credentials only. Do not expose the fixture or use real company
 data; the default is loopback. Base `scripts/init-local-compose.py` + `docker compose up`
 is for isolated **backend regression** services, not browser-authenticated operation.
+When the local profile is enabled, immediately run `docker compose wait local-prepare`
+and require exit code zero before testing. If it fails, inspect
+`docker compose logs local-prepare`; do not use the partially started stack.
+The official OAuth2 fixture makes that dependency mandatory and fails startup
+instead. Company mode has neither local storage nor local-prepare.
 
 For approved company PG/MinIO and official identity/providers, use `.env.company.example`
 and the reviewed [Compose guide](deploy/v2.4/compose.md); existing company OAuth2 Proxy

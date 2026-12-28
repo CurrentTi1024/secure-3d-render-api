@@ -123,6 +123,7 @@ jobs:
           cleanup() {
             if [ -f .local/dec29-browser.env ]; then
               "${compose[@]}" ps -a || true
+              "${compose[@]}" logs --no-color --tail=60 local-prepare || true
               "${compose[@]}" down --volumes --remove-orphans || true
             fi
           }

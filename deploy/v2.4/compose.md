@@ -54,7 +54,10 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 
 ### 核心服務／後端回歸（非瀏覽器登入入口）
 
-`scripts/init-local-compose.py` 與 base `docker compose up -d --build` 保留給隔離的 backend regression；不提供手動 token 登入或替代 OAuth2 Proxy。不得把 base Web 直接當工作台入口。
+`scripts/init-local-compose.py` 與 base `docker compose up -d --build` 保留給隔離的 backend regression；不提供手動 token 登入或替代 OAuth2 Proxy。不得把 base Web 直接當工作台入口。啟動本機 profile 後立即執行
+`docker compose wait local-prepare`，須確認結束碼 0 才能開始驗證。
+若失敗，讀取 `docker compose logs local-prepare` 並停止使用未完成初始化的服務。
+正式 OAuth2 測試 overlay 將 local-prepare 設為硬性依賴；公司 profile 不啟動該服務。
 
 本機 storage 只允許連到 Docker postgres:5432/robotic-3d-workbench 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration 0015、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算；裁切預設啟用，必須有實際有限 cgroup memory ≥2GiB 及 WORKER_MAX_INFLIGHT=1 才允許執行；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
 
