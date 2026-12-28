@@ -183,3 +183,36 @@ The updated browser scripts expect verified Admin to bypass both site and team f
 - `readonly.mjs`: implicitly selected foreign Admin is inspect-only; explicitly selected Admin remains writable in team/global freeze and can update shared config, without delegated registration. Ordinary frozen tools retain normal homepage layout and report accessible blocked reasons via aria-description (no native title); history and seven-view images remain readable, mutating routes/deep links blocked.
 - `library-admin.mjs`: real native URDF seven-view generation, upload/taxonomy drag/drop, edit under team freeze, exact pagination/facet counts, immutable assembly pins, optional complete category dropdown, multi-select vendor popup with searchable 13-choice vertical scroll and desktop/mobile no overflow, category change clears vendor selection. Verified actual shared config/update while globally frozen and soft-delete with both freezes set, no raw model browser downloads. Temporary count-matrix models soft deleted.
 - Screenshots remain local/ignored under `.local/oauth2-evidence/`: 08–12 read-only, 14 filters, 22/23 counts and reset, 25–27 responsive filters, 16 global Admin, 17/18 deletion, 19 historical pinned assembly. This is synthetic fixture evidence, not company OAuth/PROD validation.
+
+## Dated release gate: actual browser acceptance (Dec 29)
+
+The API workflow now starts a separate freshly created **loopback-only** Compose
+project after its real PostgreSQL / MinIO / Render integration suite. It uses
+official OAuth2 Proxy and Dex, the pinned frontend and Render image, actual
+PostgreSQL, MinIO, API and image/text workers. Only CAD generation and
+segmentation providers are synthetic; browser requests are never intercepted.
+For this fixture only the multi-image capability is explicitly enabled.
+
+`tests/compose/dec29-browser.mjs` checks multi-image independent mask
+confirmation and one callback job; video segment/propagate and playable H.264
+mask preview before job submission; ISO-first seven-view review and save;
+persistent camera picker and exact raster dimensions; explicit missing
+assembly name; FB_ngon GLB resize and mixed assembly reopen; native surface-cut
+preview/apply; administrator-only download/delete and unpublished filter;
+case-insensitive NT query and DB-maintained resource links. The workflow fails
+on any missing assertion and uploads synthetic screenshots and report; it
+removes the disposable project and volumes on exit. The seeded provider's
+preview PNGs are synthetic; live editor frames and imported asset rendering
+use the actual Render service. This is not a test of the company's live AI
+providers or identity system. The preceding API release gate separately
+exercises all actual storage and renderer contracts and permission boundaries.
+
+Local prerequisites: Docker Compose, Node 24, Google Chrome/Chromium, FFmpeg,
+a built disposable MinIO image tagged `workshop-v2-minio:2025-10-15`, and the
+pinned sibling checkouts. Set `WORKSHOP_MULTI_IMAGE_ENABLED=1` for this
+isolated fixture, start a fresh project using `start.py`, and run the script
+with `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (HTTP 127.0.0.1),
+`WORKSHOP_OAUTH2_PROJECT` (the disposable Compose name),
+`WORKSHOP_E2E_FRONTEND`, `WORKSHOP_E2E_VIDEO` (small H.264 MP4 with >=16
+frames), `WORKSHOP_CHROMIUM`, and `WORKSHOP_E2E_EVIDENCE` (output directory).
+Do not use official identities, credentials, storage, or company infrastructure.
