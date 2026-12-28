@@ -21,7 +21,7 @@ from PIL import Image, ImageOps
 from python_multipart import MultipartParser
 from python_multipart.multipart import parse_options_header
 
-MAX_IMAGE = 20 * 1024**2
+MAX_IMAGE = 20_000_000
 MAX_VIDEO = 200_000_000
 MAX_MULTIPART = 250_000_000
 MAX_SELECTION = 48 * 1024**2
@@ -173,7 +173,7 @@ class MultiImageLimits:
     def __post_init__(self):
         if not (
             _number(self.max_images, 2, MAX_MULTI_IMAGES)
-            and _number(self.max_bytes, MAX_IMAGE, MAX_MULTI_BYTES)
+            and _number(self.max_bytes, 1, MAX_MULTI_BYTES)
             and _number(self.max_pixels, MAX_PIXELS, MAX_MULTI_PIXELS)
         ):
             raise ValueError("Invalid multi-image limits.")
@@ -185,14 +185,9 @@ def configured_multi_image_limits():
         raise RuntimeError("Invalid WORKSHOP_MULTI_IMAGE_ENABLED.")
     if enabled == "0":
         return None
-    try:
-        return MultiImageLimits(
-            int(os.getenv("WORKSHOP_MULTI_IMAGE_MAX_IMAGES", str(MAX_MULTI_IMAGES))),
-            int(os.getenv("WORKSHOP_MULTI_IMAGE_MAX_BYTES", str(MAX_MULTI_BYTES))),
-            int(os.getenv("WORKSHOP_MULTI_IMAGE_MAX_PIXELS", str(4 * MAX_PIXELS))),
-        )
-    except ValueError:
-        raise RuntimeError("Invalid multi-image limits.") from None
+    # Only provider capability is a deployment flag. Business upload/count
+    # limits come from the live PG policy, never duplicated in environment.
+    return MultiImageLimits()
 
 
 def validate_metadata(fields, multi_image_limits=None):
@@ -480,7 +475,7 @@ class FFprobeDecoder:
             if outpath:
                 Path(outpath).unlink(missing_ok=True)
 
-    def __call__(self, file, sel):
+    def __call__(self, file, sel, *, max_duration_us=MAX_DURATION_US, return_duration=False):
         import time
 
         if not self.command:
@@ -524,9 +519,10 @@ class FFprobeDecoder:
                 raise ValueError("Unsupported orientation.")
             if track["width"] * track["height"] > MAX_PIXELS:
                 raise ValueError()
-            duration = int(Decimal(doc["format"]["duration"]) * 1_000_000)
-            if not 0 < duration <= MAX_DURATION_US:
-                raise ValueError()
+            exact_duration = Decimal(doc["format"]["duration"]) * 1_000_000
+            if not 0 < exact_duration <= min(MAX_DURATION_US, max_duration_us):
+                raise bad("Video exceeds the current duration limit.")
+            duration = int(exact_duration)
             selected = {m["frameIndex"]: m["ptsUs"] for m in sel["masks"]}
             partial = bytearray()
             count = 0
@@ -599,7 +595,7 @@ class FFprobeDecoder:
                 raise ValueError()
             for m in sel["masks"]:
                 mask_png(m["maskBase64"], sel["width"], sel["height"])
-            return ext, mime
+            return (ext, mime, duration) if return_duration else (ext, mime)
         except (OSError, KeyError, TypeError, ValueError, InvalidOperation):
             raise bad("Video timestamp, track or mask does not match.") from None
         finally:
@@ -611,7 +607,8 @@ class FFprobeDecoder:
 class MultipartInput:
     """Metadata first; caller reserves PG immediately when metadata/file boundary is parsed."""
 
-    def __init__(self, content_type, *, spool_dir=None, multi_image_limits=None):
+    def __init__(self, content_type, *, spool_dir=None, multi_image_limits=None,
+                 image_max_bytes=None, video_max_bytes=None):
         kind, params = parse_options_header(content_type)
         boundary = params.get(b"boundary")
         if kind != b"multipart/form-data" or not boundary or not 1 <= len(boundary) <= 70:
@@ -623,6 +620,8 @@ class MultipartInput:
         self.current_file = self.file
         self.spool_dir = spool_dir
         self.multi_image_limits = multi_image_limits
+        self.image_max_bytes = min(image_max_bytes if image_max_bytes is not None else MAX_IMAGE, MAX_IMAGE)
+        self.video_max_bytes = min(video_max_bytes if video_max_bytes is not None else MAX_VIDEO, MAX_VIDEO)
         self.fields = {}
         self.meta = None
         self.has_file = False
@@ -726,7 +725,7 @@ class MultipartInput:
         if self.field_name == "file":
             self.size += len(chunk)
             self.part_size += len(chunk)
-            if self.part_size > (MAX_IMAGE if self.meta.source_type == "image" else MAX_VIDEO):
+            if self.part_size > (self.image_max_bytes if self.meta.source_type == "image" else self.video_max_bytes):
                 raise HTTPException(413, "Media exceeds upload limit.")
             if self.meta.multi_image and self.size > self.multi_image_limits.max_bytes:
                 raise HTTPException(413, "Multi-image media exceeds upload limit.")

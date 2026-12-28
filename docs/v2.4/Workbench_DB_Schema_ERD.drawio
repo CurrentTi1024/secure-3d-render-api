@@ -337,7 +337,7 @@
         <mxCell id="f_common_configs_config_value_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="445" y="244" width="65" height="51" as="geometry" />
         </mxCell>
-        <mxCell id="f_common_configs_config_value_3" value="按 group/key 驗證；字典／政策／廠商連結 {label,url}，不存 secrets" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+        <mxCell id="f_common_configs_config_value_3" value="按 group/key 驗證；字典／政策／廠商連結 {label,url}；媒體業務上限整數（0016），不存 secrets" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="510" y="244" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_common_configs_sort_order_0" value="sort_order" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">

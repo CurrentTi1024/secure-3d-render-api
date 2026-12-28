@@ -22,6 +22,17 @@ const evidenceDir = process.env.WORKSHOP_E2E_EVIDENCE;
 assert(evidenceDir);
 mkdirSync(evidenceDir, {recursive:true});
 const crypto = buffer => createHash("sha256").update(buffer).digest("hex");
+const dbContainer=project+"-postgres-1";
+const docker=args=>execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+function sql(query){
+  assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
+  return docker(["exec",dbContainer,"psql","-U","workshop","-d","robotic-3d-workbench","-Atq","-v","ON_ERROR_STOP=1","-c",query]);
+}
+async function pickFile(page,button,files){
+  const chooser=page.waitForEvent("filechooser",{timeout});
+  await button.click({timeout});
+  await (await chooser).setFiles(files);
+}
 const timeout=120_000;
 const prefix="Dec29-"+randomUUID().slice(0,8);
 const viewOrder=["iso","front","back","left","right","top","bottom"];
@@ -171,6 +182,8 @@ try{
   assert(who.activeTeamId&&who.permissions.canEdit);
   assert.equal(who.features.multiImageGeneration,true);
   assert.equal(who.features.surfaceCut,true);
+  assert.deepEqual(who.mediaLimits,{imageMaxBytes:10000000,videoMaxBytes:200000000,videoMaxSeconds:180});
+  assert.equal(who.features.multiImageMaxBytes,80000000);
   record("Signed OAuth session and real roster/capability lookup");
 
   const calls=[];
@@ -182,22 +195,59 @@ try{
     evidence.requests++;
   });
   p.on("pageerror",e=>evidence.errors.push(e.message));
+  // Live DBA changes: no browser A request for invalid size or duration,
+  // no service restart or mocked route. Restore isolated defaults before jobs.
+  sql("UPDATE workbench.common_configs SET config_value='1'::jsonb,updated_at=clock_timestamp() WHERE config_group='workbench_policy' AND config_key IN ('image_max_mb','video_max_seconds')");
+  try{
+    await go(p,"/generate/image");
+    const constrained=await call(member,"access/context");
+    assert.equal(constrained.mediaLimits.imageMaxBytes,1000000);
+    assert.equal(constrained.mediaLimits.videoMaxSeconds,1);
+    const before=calls.filter(c=>c.path.startsWith("/api/image2cad/v1/")).length;
+    await p.getByTestId("media-mode-single").click({timeout});
+    await pickFile(p,p.getByTestId("media-upload"),{name:"oversized.png",mimeType:"image/png",buffer:Buffer.alloc(1000001)});
+    await p.getByRole("alert").filter({hasText:/1 MB/}).first().waitFor({timeout});
+    assert.equal(calls.filter(c=>c.path.startsWith("/api/image2cad/v1/")).length,before);
+    await p.getByTestId("media-mode-video").click({timeout});
+    await pickFile(p,p.getByTestId("media-upload"),{name:"too-long.mp4",mimeType:"video/mp4",buffer:actualVideo});
+    await p.getByText("影片超過 1 秒，請先裁短再上傳。",{exact:true}).waitFor({timeout});
+    assert.equal(await p.getByRole("button",{name:"準備影片",exact:true}).isEnabled(),false);
+    assert.equal(calls.filter(c=>c.path.startsWith("/api/image2cad/v1/")).length,before);
+    await shot(p,"duration-preflight-db-policy");
+    record("Live DB photo size and actual local video duration rejected before any provider API");
+  } finally{
+    sql("UPDATE workbench.common_configs SET config_value=CASE config_key WHEN 'image_max_mb' THEN '10'::jsonb ELSE '180'::jsonb END,updated_at=clock_timestamp() WHERE config_group='workbench_policy' AND config_key IN ('image_max_mb','video_max_seconds')");
+  }
   await go(p,"/generate/image");
   const files=await p.evaluate(()=>{
     const c=document.createElement("canvas");c.width=64;c.height=64;
     const g=c.getContext("2d");
-    return ["#385fac","#aa6231"].map(color=>{
+    return ["#385fac","#aa6231","#407e53"].map(color=>{
       g.fillStyle="#f3f5f8";g.fillRect(0,0,64,64);g.fillStyle=color;g.fillRect(8,8,48,48);
       return c.toDataURL("image/png").split(",")[1];
     });
   });
   const photos=files.map((s,i)=>({name:"angle-"+(i+1)+".png",mimeType:"image/png",buffer:Buffer.from(s,"base64")}));
-  const initial=p.locator(".generation-page input[type=file]").first();
-  await initial.waitFor({timeout});
-  await p.waitForFunction(()=>document.querySelector(".generation-page input[type=file]")?.multiple===true,undefined,{timeout});
-  await initial.setInputFiles(photos);
+  // Exercise the actual single-photo entry and its callback/review path too.
+  await p.getByTestId("media-mode-single").click({timeout});
+  await pickFile(p,p.getByTestId("media-upload"),photos[0]);
+  await p.locator(".generation-photo").click({timeout});
+  const singleSegment=post(p,"image/segment");
+  await p.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
+  await read(singleSegment,"single photo segmentation");
+  await p.locator("canvas[role=img]").waitFor({timeout});
+  await p.locator(".model-name-control input").fill(prefix+"-Single");
+  const singleResponse=post(p,"job/create");
+  await p.locator(".generation-submit").click({timeout});
+  const singleReceipt=await read(singleResponse,"single photo job");
+  await jobSaveAndOpen(member,await jobReady(member,singleReceipt.jobId),"Single image");
+
+  await go(p,"/generate/image");
+  const beforeMultiCalls=calls.filter(c=>c.path.endsWith("/job/create")).length;
+  await p.getByTestId("media-mode-multi").click({timeout});
   const panel=p.locator(".multi-image-page");
   await panel.waitFor({timeout});
+  await pickFile(p,panel.locator(".multi-image-toolbar .generation-controls button").first(),photos.slice(0,2));
   const select=panel.getByTestId("multi-photo-select");
   await select.nth(1).waitFor({timeout});
   await panel.locator(".model-name-control input").fill(prefix+"-Multi");
@@ -217,6 +267,19 @@ try{
     await confirm.click({timeout});
     assert.match(await select.nth(i).innerText(),/已確認/);
   }
+  // Per-photo edit is independent: replacing/re-marking an earlier angle
+  // invalidates just that approval, never the other angle.
+  await select.nth(0).click({timeout});
+  await panel.getByTestId("multi-photo-remark").click({timeout});
+  assert.equal(await submit.isEnabled(),false);
+  assert.match(await select.nth(1).innerText(),/已確認/);
+  await pickFile(p,panel.getByRole("button",{name:"替換照片",exact:true}),photos[2]);
+  assert.match(await select.nth(1).innerText(),/已確認/);
+  await panel.getByTestId("multi-photo-annotate").press("Enter",{timeout});
+  const replacementSegment=post(p,"image/segment");
+  await panel.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
+  await read(replacementSegment,"replacement angle segmentation");
+  await panel.getByTestId("multi-confirm-mask").click({timeout});
   await shot(p,"multi-confirmed-masks");
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Multi",page:1,pageSize:9})).total,0);
   const multiResponse=post(p,"job/create");
@@ -226,7 +289,7 @@ try{
   await p.waitForURL(/\/tasks(?:\?|$)/u,{timeout});
   const multiJob=await jobReady(member,multiReceipt.jobId);
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Multi",page:1,pageSize:9})).total,1);
-  assert.equal(calls.filter(c=>c.path.endsWith("/job/create")).length,1);
+  assert.equal(calls.filter(c=>c.path.endsWith("/job/create")).length,beforeMultiCalls+1);
   const multiId=await jobSaveAndOpen(member,multiJob,"Multi-image");
   const viewToggle=p.getByTestId("view-picker-toggle");
   await viewToggle.click({timeout});
@@ -247,7 +310,8 @@ try{
   record("Persistent camera menu switches twice using actual Render, closes only on toggle");
 
   await go(p,"/generate/image");
-  await p.locator(".generation-page input[type=file]").first().setInputFiles({name:"fixture.mp4",mimeType:"video/mp4",buffer:actualVideo});
+  await p.getByTestId("media-mode-video").click({timeout});
+  await pickFile(p,p.getByTestId("media-upload"),{name:"fixture.mp4",mimeType:"video/mp4",buffer:actualVideo});
   await p.locator(".model-name-control input").fill(prefix+"-Video");
   const upload=post(p,"video/upload");
   await p.getByRole("button",{name:"準備影片",exact:true}).click({timeout});
@@ -379,11 +443,7 @@ try{
   await adminCard.getByTestId("library-delete").waitFor({timeout});
   await call(admin,"library/visibility",{assetId:libraryId,expectedRevision:lib.revision,requestId:randomUUID(),visible:true});
   // DB-only external link edit, isolated container verified by Compose labels.
-  const dbContainer=project+"-postgres-1";
-  const docker=args=>execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
-  assert.equal(docker(["inspect",dbContainer,"--format",'{{index .Config.Labels "com.docker.compose.project"}}']),project);
-  const sql="UPDATE workbench.common_configs SET config_value=jsonb_build_object('label','Fixture Resource Link','url','https://example.test/robot'),updated_at=clock_timestamp() WHERE config_group='robot_library_link' AND config_key='fanuc' RETURNING config_key";
-  assert.match(docker(["exec",dbContainer,"psql","-U","workshop","-d","robotic-3d-workbench","-Atq","-v","ON_ERROR_STOP=1","-c",sql]),/fanuc/);
+  assert.match(sql("UPDATE workbench.common_configs SET config_value=jsonb_build_object('label','Fixture Resource Link','url','https://example.test/robot'),updated_at=clock_timestamp() WHERE config_group='robot_library_link' AND config_key='fanuc' RETURNING config_key"),/fanuc/);
   await go(p,"/library");
   const card=p.locator(".library-result-list li").filter({hasText:prefix+"-Library"});
   await card.waitFor({timeout});

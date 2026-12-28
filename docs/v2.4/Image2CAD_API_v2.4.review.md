@@ -52,6 +52,6 @@
 |---|---|
 | 1 業務／模型 | 每張不同視角圖片獨立分割核對，屬同一物體非批量多模型；SAM3D Objects 官方單影像並不保證融合。復用 image/segment，僅全部有效且 user 確認後同一次 job/create；不新增 API／sourceType／Job。真正多視角融合須模型團隊實作並驗證，預設關閉，不能把合成 fixture 證明當成真實模型能力。 |
 | 2 一致性／安全 | 重複 file parts 順序與每張 SHA/尺寸/mask 一一綁定；頂層 scalar SHA 只保留原單圖／影片；禁止 client ZIP，服務端安全固定文件名/ZIP_STORED。使用既有 upload owner/fence/atomic queue，SHA 綁定實際 ZIP 和每張原件；同 id 異內容/順序拒絕，不能寫半件、不能讀任意路徑。模型端重新核對 bundle、不得選第一張偷偷成功。 |
-| 3 資源／部署 | 2–8 張，每張20MiB、合計100MiB、解碼像素總預算；多張必須順序處理、各圖片分割仍用 BUSY 三次退避，避免大量並行、Multipart 及 ZIP 暫存有界。`access/context` 明示能力。配合同版本 provider，預設關閉；回退時阻止新接入/派送並按舊機制排空已授權執行，避免舊服務把 ZIP 當單圖。無資料庫遷移。 |
+| 3 資源／部署 | 2–8 張、DB `image_max_mb=10`／`video_max_mb=200`／`video_max_seconds=180`／`multi_image_max_count=8`，十進位 MB；硬上限 photo20MB、video200MB、aggregate100MiB、解碼像素總預算；多張必須順序處理、各圖片分割仍用 BUSY 三次退避，避免大量並行、Multipart 及 ZIP 暫存有界。`access/context` 明示能力。配合同版本 provider，預設關閉；回退時阻止新接入/派送並按舊機制排空已授權執行，避免舊服務把 ZIP 當單圖；追加 0016 共用配置 migration（只 seed 四個 business 配置、不新增表）。 |
 
 實作驗證：新版 schema 的單／多混合、過少/過多、非法欄位、傳錯型別、重複 view 等拒絕；合成 Provider 真實 JPEG+PNG 壓縮包、各圖 SHA／尺寸／binary mask、錯順序、缺檔、重複 SHA、壓縮變體、錯名、錯 SHA 或 mask、同 execution replay 及既有 callback 路徑；不證明真實模型融合。正式 provider、K8s 與真實多張圖片物件重建屬發布阻擋門檻。

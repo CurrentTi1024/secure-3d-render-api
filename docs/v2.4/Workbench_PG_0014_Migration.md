@@ -1,6 +1,6 @@
 # Workbench 0014 migration and cutover gate
 
-Authoritative Workbench schema: 10 tables, 123 columns. Baseline 0014_workbench_schema_v24 follows unchanged historical 0013. Current migration head 0015_links_nt_lookup adds DBA-managed public Robot Library links to existing common_configs and seeds existing directory (no new columns); ordinary NT canonical constraints and indexes are unchanged.
+Authoritative Workbench schema: 10 tables, 123 columns. Baseline 0014_workbench_schema_v24 follows unchanged historical 0013. Migration head 0016_media_limits adds four DBA-managed numeric media policies to common_configs; 0015_links_nt_lookup adds DBA-managed public Robot Library links and seeds existing directory. Neither adds columns; ordinary NT canonical constraints and indexes are unchanged.
 
 ## Before cutover
 
@@ -17,3 +17,5 @@ Historical baseline before priority separation: PostgreSQL 16.2 single-user back
 ## 2026-12-28 role/priority and staging cleanup acceptance
 
 Disposable PostgreSQL 16.2 loopback databases: fresh concurrent Alembic head, exact 10 tables/123 columns, readiness, populated 0013 backfill with both admin priorities and case-normalized NT, no retained staging schema, constraint rejection of invalid role/priority, and external-dependency RESTRICT rollback all passed. Real PG-backed HTTP role CRUD tested super administrator creation/deletion of ordinary administrator, forbidden ordinary administrator role management and super administrator removal, plus immediate revoked identity context; metadata regression also passed (4 tests). Synthetic SSO/storage only. No company DB/MinIO or external provider touched.
+
+Migration 0016 adds/validates decimal MB policy keys `image_max_mb=10` (1..20), `video_max_mb=200` (1..200), `video_max_seconds=180` (1..180), and `multi_image_max_count=8` (2..8). No new table/column. Keys are active integer JSONB and are DBA-owned; missing/inactive/malformed configuration fails closed. No restart or UI CRUD required.

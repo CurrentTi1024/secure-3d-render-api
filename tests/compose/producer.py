@@ -37,7 +37,12 @@ from starlette.datastructures import UploadFile
 
 VIEWS = {"front", "back", "left", "right", "top", "bottom", "iso"}
 MAX_FIXTURE_BYTES = 2 * 1024**2
-MAX_MULTI_FIXTURE_BYTES = 32 * 1024**2
+MAX_PHOTO_BYTES = 20_000_000  # Provider absolute safety; Workbench DB business limit is independent.
+MAX_MULTI_PHOTO_BYTES = 100 * 1024**2
+# Bounded ZIP envelope overhead differs from aggregate original media bytes.
+MAX_MULTI_FIXTURE_BYTES = MAX_MULTI_PHOTO_BYTES + 64 * 1024
+MAX_MULTI_SELECTION_FIXTURE_BYTES = 32 * 1024**2
+MAX_IMAGE_SELECTION_FIXTURE_BYTES = 4 * 1024**2
 MAX_EXECUTIONS = 512
 SOURCE_TTL = timedelta(minutes=60)
 MAX_PREVIEW_BYTES = 32 * 1024**2
@@ -195,12 +200,12 @@ def validate_multi_image_fixture(archive, selection):
                 raise ValueError("Invalid fixture view")
             if (entry.filename != view["fileName"] or entry.filename not in (f"{index:03}.jpg", f"{index:03}.png")
                     or entry.compress_type != ZIP_STORED or entry.flag_bits & 1
-                    or not 0 < entry.file_size <= MAX_FIXTURE_BYTES or entry.compress_size != entry.file_size):
+                    or not 0 < entry.file_size <= MAX_PHOTO_BYTES or entry.compress_size != entry.file_size):
                 raise ValueError("Invalid fixture entry")
             total += entry.file_size
             raw = z.read(entry)
             sha = digest(raw)
-            if total > 8 * MAX_FIXTURE_BYTES or sha != view["mediaSha256"] or sha in seen:
+            if total > MAX_MULTI_PHOTO_BYTES or sha != view["mediaSha256"] or sha in seen:
                 raise ValueError("Invalid fixture image digest")
             seen.add(sha)
             with Image.open(io.BytesIO(raw)) as im:
@@ -346,8 +351,14 @@ def make_app(scope):
                 inp = body["input"]
                 multi = body["sourceType"] == "image" and inp["mediaKey"].endswith(".zip")
                 fetched = {}
-                limit = MAX_MULTI_FIXTURE_BYTES if multi else MAX_FIXTURE_BYTES
                 for role in ("media", "selection"):
+                    if multi:
+                        limit = MAX_MULTI_FIXTURE_BYTES if role == "media" else MAX_MULTI_SELECTION_FIXTURE_BYTES
+                    elif body["sourceType"] == "image":
+                        limit = MAX_PHOTO_BYTES if role == "media" else MAX_IMAGE_SELECTION_FIXTURE_BYTES
+                    else:
+                        # Keep the deliberately small isolated video fixture's existing bounds.
+                        limit = MAX_FIXTURE_BYTES
                     response = s3.get_object(Bucket=bucket, Key=inp[role + "Key"])
                     with response["Body"] as stream:
                         raw = stream.read(limit + 1)
@@ -586,6 +597,7 @@ def make_app(scope):
 
     async def form_input(request, fields):
         # Image2CAD expects points as a JSON-encoded multipart text field.
+        limit = MAX_PHOTO_BYTES if "points" in fields else MAX_FIXTURE_BYTES
         async with request.form(max_files=2, max_fields=3, max_part_size=65536) as form:
             if set(form) != set(fields) or len(form.multi_items()) != len(fields):
                 raise ValueError("Invalid multipart fields")
@@ -595,7 +607,7 @@ def make_app(scope):
             if (
                 not isinstance(file, UploadFile)
                 or not file.size
-                or file.size > MAX_FIXTURE_BYTES
+                or file.size > limit
             ):
                 raise ValueError("Fixture upload too large")
             points = None
@@ -606,7 +618,9 @@ def make_app(scope):
                 points = json.loads(part)
                 if not valid_points(points):
                     raise ValueError("Invalid points")
-            raw = await file.read(MAX_FIXTURE_BYTES + 1)
+            raw = await file.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError("Fixture upload too large")
             return form["requestId"], points, raw
 
     def image_mask(raw):

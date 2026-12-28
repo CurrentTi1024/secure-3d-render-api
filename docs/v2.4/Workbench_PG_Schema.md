@@ -378,7 +378,7 @@ erDiagram
 | `id` | uuid PK | 是 | 配置項識別 | `00000000-0000-4000-8000-000000000005` | 穩定 FK 字典身份，key 不用重複到引用表 |
 | `config_group` | text | 是 | vendor / category / workbench_policy / maintenance / job_policy / robot_library_link | `vendor` | 區分廠商、分類及業務政策 |
 | `config_key` | text | 是 | 組內唯一穩定 key/slug；不因顯示名稱變更而改 | `example-vendor` | 組內唯一 key，可新增配置列而非欄 |
-| `config_value` | jsonb | 是 | 按 group/key 嚴格型別驗證；字典名稱、數值、廠商連結 {label,url} 等，不存 secrets | `Example Vendor` | 依 key 的型別化值，如字串/數值/布林 |
+| `config_value` | jsonb | 是 | 按 group/key 嚴格型別驗證；字典名稱、數值、廠商連結 {label,url}、媒體上限整數等，不存 secrets | `Example Vendor` | 依 key 的型別化值，如字串/數值/布林 |
 | `sort_order` | integer DEFAULT 0 | 是 | 字典/UI 顯示排序 | `10` | UI 有序呈現（非名稱字母排序） |
 | `is_active` | boolean DEFAULT true | 是 | 停用後不能新引用，既有引用有效 | `true` | 停用不再新引用，原 FK 仍有效 |
 | `created_at` | timestamptz DEFAULT now() | 是 | 建立時間，UTC instant | `2026-12-28T00:00:00+00:00` | 建立時間；不與狀態變更時間混用 |
@@ -829,3 +829,16 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 ```
 
 0014 已有 `user_roles.nt` 小寫 CHECK 與唯一 PK、team_workspaces.members 小寫正規化 CHECK，因此不新增冗餘 index；SQL 對查詢 NT 參數執行 lower()，角色 PK 及 roster GIN 仍可使用。既有欄位與關聯維持不變。身份／隊伍授權用 SQL lower() 查詢並於後續交易重檢；個人帳號仍在服務端正規化。
+
+### 0016 — 媒體業務上限（無新增欄位）
+
+`workbench.common_configs` / `workbench_policy`：
+
+| config_key | 預設 | 範圍 | 說明 |
+|---|---:|---:|---|
+| image_max_mb | 10 | 1..20 | 單照與多照每張原件，十進 MB ×1,000,000 bytes |
+| video_max_mb | 200 | 1..200 | 影片原件大小，同上 |
+| video_max_seconds | 180 | 1..180 | 真實 FFprobe 影片長度，秒 |
+| multi_image_max_count | 8 | 2..8 | 多角度照片數量 |
+
+有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。接入時刷新 context、分割前客戶端檢查，提交時 Workbench 重新讀取配置、驗證真實檔案及影片時長，最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。

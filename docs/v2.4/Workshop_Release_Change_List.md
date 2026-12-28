@@ -118,7 +118,7 @@
 - HTTP 實測：NT 大小寫、角色與 workspace 重驗、未發布／刪除／下載的 Admin-only 權限、七視角 ISO 第一，以及多照片 gate 與 Worker rollback，54/54 focused tests 通過。DB 既有 canonical lower CHECK、PK/GIN 維持。
 - 真實 Render CPU HTTP + strict API GLB 驗證：實際 Assimp 生成 FB_ngon_encoding GLB，以及帶內嵌 PBR 貼圖的 FB_ngon_encoding GLB 均成功預覽／組裝輸出；單一模型縮放若 exact derivative 會遺失原始材質或 polygon metadata，保留原完整檔及邏輯 scale。不得將未知／損壞／不安全檔案誤當成容量問題。
 - 本機完整 native archive／GLB 組裝 save／reload／原始 pin／Library 上傳路徑使用真實 PG + CPU Render，S3 protocol emulator；8/8 focused cases。原 MinIO 固定 release 已從公開原始碼成功編譯，但雲端 netlink 限制使其無法啟動，不能視為真 MinIO 驗收。實際 MinIO、Render 2GiB cgroup、完整裁切 apply 與原檔保留為 GitHub Docker 強制 gate。
-- 多照片新增原始照片及對應 mask（2–8、單檔20MiB、合計100MiB，預設64Mi decoded pixels）到現有 job/create；不改單照/影片。實際 PG+ASGI 及 multipart 35/35；既有 Image2CAD provider fixture 12/12，完整新契約及 FFmpeg VFR 播放驗證。合成 SSO/Provider，不代替同事的真實生成服務聯調。
+- 多照片新增原始照片及對應 mask（DB count 2–8、單檔預設10MB、合計預設80MB、硬上限20MB／100MiB，預設64Mi decoded pixels）到現有 job/create；單照 wire 不變但共用 DB `image_max_mb`；影片 `video_max_mb` 預設200／`video_max_seconds` 預設180，以上皆十進位 MB，正式 API 每次重讀政策。實際 PG+ASGI 及 multipart 35/35；既有 Image2CAD provider fixture 12/12，完整新契約及 FFmpeg VFR 播放驗證。合成 SSO/Provider，不代替同事的真實生成服務聯調。
 - 上線前多照片預設關閉；切換 gate 透過共同 ConfigMap，API/Worker 使用相同配置，先確認所有 Image2CAD Pod 支援 ZIP 再開啟，rollback 先停送並 drain 已授權生成。
 
 - 最終本機 API 全套：533 passed、4 subtests、1 optional legacy demo smoke skipped，116.32s。真實隔離 PG + strict Render HTTP + S3 emulator；未假稱實際 MinIO 或有限 cgroup 裁切 apply 驗證。CI 仍必須實跑實際 MinIO、有限 cgroup Render 與七視角裁切。

@@ -115,6 +115,22 @@ def semantic_schema(value):
     return value
 for schema_name in ("MultiImageView", "MultiImageSelection", "MultiImageGenerateRequest", "GenerateRequest"):
     assert semantic_schema(platform["components"]["schemas"]["Job_"+schema_name]) == semantic_schema(schemas[schema_name]), schema_name
+assert schemas["ImageSegmentRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
+assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
+assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-defaultPolicyMaxBytes"] == 10000000
+multi_file = schemas["MultiImageGenerateRequest"]["properties"]["file"]
+assert multi_file["items"]["x-maxBytes"] == 20000000 and multi_file["x-maxTotalBytes"] == 104857600
+assert multi_file["x-defaultPolicyMaxTotalBytes"] == 80000000
+context = platform["components"]["schemas"]["AccessContext"]
+limits = context["properties"]["features"]["properties"]["multiImageMaxBytes"]
+assert (limits["minimum"],limits["maximum"]) == (2000000,104857600)
+media = context["properties"]["mediaLimits"]
+assert "mediaLimits" in context["required"]
+assert (media["properties"]["imageMaxBytes"]["minimum"],media["properties"]["imageMaxBytes"]["maximum"]) == (1000000,20000000)
+assert (media["properties"]["videoMaxBytes"]["minimum"],media["properties"]["videoMaxBytes"]["maximum"]) == (1000000,200000000)
+assert "videoMaxSeconds" in media["required"] and (media["properties"]["videoMaxSeconds"]["minimum"],media["properties"]["videoMaxSeconds"]["maximum"]) == (1,180)
+assert schemas["VideoUploadRequest"]["properties"]["file"]["x-maxSeconds"] == 180
+assert schemas["VideoGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 200000000
 # Interactive BUSY is a strict, unique, opt-in business response. Ordinary errors remain ordinary.
 interactive_busy={"code":429,"message":"Image2CAD busy.","data":None}
 interactive_routes={"/api/image2cad/v1/"+r for r in ("image/segment","video/segment","video/propagate","video/preview")}

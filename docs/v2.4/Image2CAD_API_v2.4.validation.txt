@@ -28,3 +28,7 @@ No actual external provider code available; Docker/MinIO not available here (off
 2026-12-29 multi-image feature-gated contract revision
 - PASS: 13 POST paths, 42 schemas, 47 request/response examples, 31 negative cases; unchanged generation claim digest and output keys.
 - Synthetic provider full suite: 12 passed (17.30s, one existing Starlette deprecation warning); true PNG/JPEG ZIP_STORED, per-image SHA/size/mask, mismatch/wrong-order/missing/duplicate/extra/unsafe name/compression/count negatives, accepted callback + failure receipt. Real provider fusion not verified.
+
+2026-12-29 dynamic media policy revision
+- PASS: Image/OpenAPI 13 endpoints, 42 schemas, 47 examples, 31 negative cases; byte/duration annotations and platform capability bounds checked. Platform verifier: 37 public POST, private callback, two private GET, runtime schema parity.
+- Synthetic Provider photo boundary: valid PNG exactly 20,000,000 bytes accepted, +1 byte rejected; multi-image ZIP validation remains green (2 targeted tests). Provider hard safety is independent of Workbench DB business default 10,000,000 bytes/photo; masks/actual video limits remain unchanged. Company Provider not available; SAM3 real GPU capacity/throughput remain separate gates.

@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: c11fa84783cc59ded064b7a33343fbcf43ecd83f
+          ref: 08501b9928419fcfeafe56a210ad5fc8f3e0e5f8
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4

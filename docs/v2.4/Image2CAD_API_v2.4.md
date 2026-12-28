@@ -110,8 +110,8 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 | 对象 | 初始上限/行为 |
 |---|---|
-| 图片 | JPEG/PNG，20 MiB/張；校正后宽、高各≤8192，总像素≤16,777,216/張；多圖片同一目標預設 2–8 張、合計≤100 MiB、解碼面積≤67,108,864 pixels；可下調，由能力配置宣告 |
-| 视频 | MP4/WebM，200,000,000 bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
+| 图片 | JPEG/PNG；Workbench 目前 DB 業務上限預設每張 10 MB（10,000,000 bytes，單圖與多圖），Image2CAD A 直連及後端固定安全上限20 MB（20,000,000 bytes）；校正後寬高各≤8192、每張≤16,777,216 pixels；多圖預設 2–8 張、合計80,000,000 bytes，絕對 aggregate 原件100 MiB（104,857,600 bytes）；metadata、mask 及 ZIP 包裝開銷獨立 |
+| 视频 | MP4/WebM，Workbench DB 預設200 MB（200,000,000 bytes），可下調；Provider A/後端固定安全上限200,000,000 bytes；DB `video_max_seconds` 預設180，可下調；Provider A/後端實際解碼及最後 PTS 的安全上限180s，不能依賴前端 metadata；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
 | 单 Mask | 原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars |
 | 视频传播 | 16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分 |
 | 影片預覽 | H.264/yuv420p MP4，≤1280×720 且保持寬高比，≤180s、≤32 MiB；降解析度僅影響預覽 |
@@ -193,7 +193,17 @@ sequenceDiagram
 使用者可選 2–8 張同一物體不同角度的 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有 `image/segment`，傳該圖片、完整正負點及自己的 requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask 結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除／重排重新確定順序；不存 provider GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式 `job/create`、一筆 `sourceType=image` 的 Job。不能用少數已完成結果靜默提交。
 
 - 單圖模式完全沿用 `file`、scalar `mediaSha256`、`selection={width,height,maskBase64}`；影片亦保持不變。多圖模式改為 `selection={views:[{mediaSha256,width,height,maskBase64},...]}` 及重複 `file` multipart part，metadata 在所有 file 前，**無頂層 mediaSha256**；其順序必須相符，2–8 張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際 SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。
-- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。按順序逐張驗證；每張≤20MiB，合計初始≤100MiB，解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；部署配置 `WORKSHOP_MULTI_IMAGE_MAX_IMAGES=8`、`WORKSHOP_MULTI_IMAGE_MAX_BYTES=104857600`、`WORKSHOP_MULTI_IMAGE_MAX_PIXELS=67108864`（硬上限8張／100MiB／134,217,728 pixels）。`access/context` 的 `features.multiImageGeneration` 一律為布林值，只有啟用才回 `multiImageMaxImages`、`multiImageMaxBytes`。前端依宣告實際限額；聚合 decoded pixel 由後端驗證。上游未證明支持多張影像融合，不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，不得讓舊 Provider 把 ZIP 當單圖，已授權工作按原 callback 排空/對帳；公開 SAM3D Objects 原生為單張影像加 Mask，此功能須由模型團隊提供真正多視角融合或經審核的模型封裝，絕不將單圖結果假裝為多圖生成。
+- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=8`（2–8）；MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖8張/合計80,000,000 bytes；前端在呼叫 A 之前讀最新 context 政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 則在 Workbench 重新讀取目前 DB，真實 FFprobe 解碼、實際 duration 與最後 PTS 必須符合目前政策，不能信任瀏覽器舊快照。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
+- DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式 job/create 依現行 DB 值。`0016` 種子和 DB 約束保護範圍；政策缺列、停用或異常型別時 fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB 整數（非字串），不要改 group/key 或停用。
+
+```sql
+UPDATE workbench.common_configs
+SET config_value = '10'::jsonb,
+    updated_at = clock_timestamp(), updated_by = '<operator_nt>'
+WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
+-- 同樣方式設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=8。
+```
+
 - Workbench 於同一 upload owner/fence 操作內建立**服務端生成、固定順序、固定時間戳、ZIP_STORED** 的乾淨 `source.zip`，成員按零基索引命名 `000.jpg` / `001.png` 等（由實際 JPEG/PNG 格式決定，不依賴客戶端文件名）且只包含原始圖片 bytes，不轉碼或漏掉原件；禁止額外檔案、路徑、重名、壓縮 bomb。保存 `selection.json` 中每個 views 元素新增 `fileName`，單項示意 `{"fileName":"000.jpg","mediaSha256":"…","width":1024,"height":768,"maskBase64":"…"}`。每張實測 SHA 與檔名、mask 綁定，順序固定。`input.mediaKey` 指向完整私有 ZIP，`input.mediaSha256` 為實際 ZIP bytes SHA-256；`selectionSha256` 仍是實際持久 JSON bytes SHA-256。既有 execute/callback outer wire、attempt、output keys、七視角及 job 狀態不變。不加 PG 表、不建立子任務或 per-photo attempt。
 - 重送同 requestId 相同 ordered file hashes/selection 返回同 Job；不同順序/內容回409，不能用同一 requestId 偷換素材。確認全部檔案、ZIP、selection 完整持久化且 owner/fence 仍有效才原子入隊；失敗/到期仍按舊未引用候選清理、已完成對象保留與重試機制，不發布部分輸入。模型端只有拿到原先 claim 的正式執行權才能讀完整 ZIP，先驗 archive SHA，再逐一驗證固定檔名、成員數、總大小、實際檔案 SHA/尺寸與 mask，逐張解碼／融合；不能用選第一張或無聲忽略其他張的方式交付成功。
 
@@ -918,7 +928,7 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 
 **通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token**
 
-同一 requestId＋actor/workspace/规范化元数据及 mediaSha256（多圖片使用 ordered views SHA）绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
+同一 requestId＋actor/workspace/规范化元数据及 mediaSha256（多圖片使用 ordered views SHA）绑定一个 Job。正式接入 Workbench 每次重新讀取 `workbench_policy` 目前 DB 媒體限額；成功/在途原 requestId 仍依既有冪等語義，不能以舊前端快照或 UI 控制取代後端驗證。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
 
 
 **请求字段**
@@ -943,7 +953,7 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 | `selection` | MultiImageSelection | 是 | `views` 有序，2–8 個，每項對應一個 file |
 | `file` | binary[] | 是 | 有序重複同名 multipart file 分段，不是 JSON 或 ZIP |
 
-頂層禁止 `mediaSha256`；每張 SHA 在 views 元素中。單圖及影片仍必須頂層 scalar SHA。部署未開啟多圖功能時回業務不可用，舊單圖／影片不受影響。
+頂層禁止 `mediaSha256`；每張 SHA 在 views 元素中。單圖及影片仍必須頂層 scalar SHA；單圖與多圖共用 DB 動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單 mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，舊單圖／影片 wire 不變。
 
 **VideoGenerateRequest**
 

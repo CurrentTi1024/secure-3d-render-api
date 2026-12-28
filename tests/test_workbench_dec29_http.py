@@ -120,7 +120,7 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
                     member = await data("MEMBER", "access/context", {})
                     assert member["activeTeamId"] == "TEAM" and not member["isAdmin"]
                     assert member["features"] == {"surfaceCut":False, "multiImageGeneration":True,
-                        "multiImageMaxImages":8, "multiImageMaxBytes":104857600}
+                        "multiImageMaxImages":8, "multiImageMaxBytes":80000000}
                     operator = await data("OpErAtOr", "access/context", {})
                     assert operator["isAdmin"] and operator["isSuperAdmin"]
                     assert operator["features"] == {"surfaceCut":False, "multiImageGeneration":False}

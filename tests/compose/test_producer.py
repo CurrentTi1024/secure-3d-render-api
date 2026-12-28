@@ -8,9 +8,11 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -267,6 +269,30 @@ class ProducerTests(unittest.TestCase):
         replay = client.post("/api/image2cad/v1/reconstruction/execute", json=body)
         self.assertEqual(response.json(), replay.json())
         self.assertEqual(events, len(self.callbacks.events))
+
+    def test_photo_segment_exact_provider_twenty_decimal_mb_boundary(self):
+        client = self.setup_app("image")
+        # Valid small image with one private ancillary PNG chunk. Test exact wire
+        # byte limits independent of decoded dimensions or mask metadata size.
+        source = producer.png(32, 32)
+        self.assertEqual(source[-8:-4], b"IEND")
+        def photo(length):
+            payload = b"x" * (length - len(source) - 12)
+            kind = b"prIv"
+            chunk = struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+            raw = source[:-12] + chunk + source[-12:]
+            self.assertEqual(len(raw), length)
+            return raw
+        def segment(raw):
+            return client.post("/api/image2cad/v1/image/segment", data={
+                "requestId": str(uuid4()), "points": json.dumps([{"x": .5, "y": .5, "positive": True}])},
+                files={"file": ("part.png", raw, "image/png")})
+        self.assertEqual(producer.MAX_PHOTO_BYTES, 20000000)
+        self.assertEqual(producer.MAX_MULTI_PHOTO_BYTES, 104857600)
+        accepted = segment(photo(producer.MAX_PHOTO_BYTES))
+        self.assertEqual(accepted.json()["code"], 0, accepted.text)
+        rejected = segment(photo(producer.MAX_PHOTO_BYTES + 1))
+        self.assertEqual(rejected.json()["code"], 422)
 
     def test_multi_image_archive_validation_and_existing_callback_contract(self):
         client = self.setup_app("image")

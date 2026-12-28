@@ -2581,8 +2581,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "JPEG/PNG 原件；Provider A／Workbench 絕對安全上限20 MB（20,000,000 bytes）；Workbench DB 預設10 MB，單圖與多圖的目前業務上限以 access/context.mediaLimits 為準；metadata/mask 獨立。",
+            "format": "binary",
+            "x-maxBytes": 20000000,
+            "x-defaultPolicyMaxBytes": 10000000
           }
         },
         "required": [
@@ -2603,8 +2605,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
+            "format": "binary",
+            "x-maxBytes": 200000000,
+            "x-maxSeconds": 180
           }
         },
         "required": [
@@ -3153,8 +3157,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "JPEG/PNG 原件；Provider A／Workbench 絕對安全上限20 MB（20,000,000 bytes）；Workbench DB 預設10 MB，單圖與多圖的目前業務上限以 access/context.mediaLimits 為準；metadata/mask 獨立。",
+            "format": "binary",
+            "x-maxBytes": 20000000,
+            "x-defaultPolicyMaxBytes": 10000000
           }
         },
         "required": [
@@ -3206,8 +3212,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
+            "format": "binary",
+            "x-maxBytes": 200000000,
+            "x-maxSeconds": 180
           }
         },
         "required": [
@@ -5228,11 +5236,15 @@
             "type": "array",
             "items": {
               "type": "string",
-              "format": "binary"
+              "format": "binary",
+              "x-maxBytes": 20000000,
+              "x-defaultPolicyMaxBytes": 10000000
             },
             "minItems": 2,
             "maxItems": 8,
-            "description": "multipart/form-data ordered repeated file parts；不接受 ZIP。每張 ≤20MiB，總計 ≤100MiB。"
+            "description": "Ordered repeated multipart field file; 2..8 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 80 MB total (decimal MB). No client ZIP.",
+            "x-maxTotalBytes": 104857600,
+            "x-defaultPolicyMaxTotalBytes": 80000000
           }
         },
         "required": [

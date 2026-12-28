@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
+from .media_policy import read_media_policy
 from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
 from .preview_views import PREVIEW_VIEWS, available_views
@@ -301,6 +302,10 @@ class GenerationService:
             return
         raise err(403, "Workspace access is not permitted.")
 
+    async def media_policy(self):
+        async with self.db.transaction() as c:
+            return await read_media_policy(c)
+
     async def reserve_upload(self, scope, meta):
         if meta.multi_image and self.multi_image_limits is None:
             raise err(422, "Multi-image generation is not enabled.")
@@ -381,27 +386,37 @@ class GenerationService:
     async def finish_upload(self, scope, reservation, meta, file, size, reauthorize=None, *, multi_files=None):
         if reservation.owner is None:
             return reservation.snapshot
+        media = await self.media_policy()
+        sizes = [size]
         if meta.multi_image:
-            if self.multi_image_limits is None:
-                raise err(422, "Multi-image generation is not enabled.")
+            sizes = [part.seek(0, io.SEEK_END) for part in multi_files or ()]
+            for part in multi_files or ():
+                part.seek(0)
+        enabled = self.multi_image_limits is not None
+        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled)
+        if meta.multi_image:
             packed, size, meta = await asyncio.to_thread(
-                pack_multi_image, meta, multi_files or (), self.multi_image_limits, self.spool_dir,
+                pack_multi_image, meta, multi_files or (), media.multi_limits(enabled), self.spool_dir,
             )
             try:
                 return await self._store_upload(
-                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize,
+                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, None,
                 )
             finally:
                 packed.close()
+        duration_us = None
         if meta.source_type == "image":
             ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
         elif self.video_decoder is not None:
-            ext, mime = await asyncio.to_thread(self.video_decoder, file, meta.selection)
+            ext, mime, duration_us = await asyncio.to_thread(
+                self.video_decoder, file, meta.selection,
+                max_duration_us=media.video_max_seconds*1_000_000, return_duration=True,
+            )
         else:
             raise err(503, "Video decoding is temporarily unavailable.")
-        return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize)
+        return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us)
 
-    async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize):
+    async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us):
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
@@ -463,6 +478,11 @@ class GenerationService:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            # Recheck current DBA policy under shared row locks at the point
+            # of job acceptance; a reduced limit during upload cannot enqueue.
+            current_media = await read_media_policy(c, lock=True)
+            current_media.check_upload(meta.source_type, sizes, multi=meta.multi_image,
+                                       enabled=self.multi_image_limits is not None, duration_us=duration_us)
             await lock_names(c, scope.team_id)
             await assert_name_available(
                 c, scope.team_id, "SINGLE-" + meta.name, skip_job=reservation.job_id

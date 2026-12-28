@@ -36,6 +36,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..access_policy import POLICY_GROUP
+from ..media_policy import read_media_policy
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
@@ -823,6 +824,9 @@ def create_metadata_router(
     @router.post("/access/context")
     async def context(_: Body, p: Principal = Depends(reader)):
         multi_enabled = bool(multi_image_limits is not None and p.can_edit)
+        async with db.transaction() as tx:
+            media = await read_media_policy(tx)
+        effective_multi = media.multi_limits(multi_enabled)
         return success(
             {
                 "actorNt": p.nt,
@@ -843,12 +847,13 @@ def create_metadata_router(
                     "canSubmitRegistration": p.can_submit_registration,
                 },
                 "libraryAdmin": bool(p.is_admin and p.can_read),
+                "mediaLimits": media.describe(),
                 "features": {
                     "surfaceCut": bool(surface_cut_enabled and p.can_edit),
                     "multiImageGeneration": multi_enabled,
                     **({
-                        "multiImageMaxImages": multi_image_limits.max_images,
-                        "multiImageMaxBytes": multi_image_limits.max_bytes,
+                        "multiImageMaxImages": effective_multi.max_images,
+                        "multiImageMaxBytes": effective_multi.max_bytes,
                     } if multi_enabled else {}),
                 },
             }
