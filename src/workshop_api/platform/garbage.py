@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from .file_ops import manifest_keys
+from .file_ops import manifest_keys, source_material_keys
 
 LOG = logging.getLogger(__name__)
 ZONE = ZoneInfo("Asia/Taipei")
@@ -147,7 +147,7 @@ async def _eligible(db, op, key):
                 (
                     await s.execute(
                         text(f"""
-                SELECT bucket,file_manifest FROM workbench.{table} WHERE id=:id FOR UPDATE
+                SELECT bucket,file_manifest,{"source_material" if typ == "asset" else "NULL AS source_material"} FROM workbench.{table} WHERE id=:id FOR UPDATE
             """),
                         {"id": target},
                     )
@@ -161,7 +161,7 @@ async def _eligible(db, op, key):
                 or not _owned_asset_key(key, target)
             ):
                 return False
-            if key in manifest_keys(owner["file_manifest"]):
+            if key in (manifest_keys(owner["file_manifest"]) | source_material_keys(owner["source_material"])):
                 return False
         elif typ == "job_input":
             job = (

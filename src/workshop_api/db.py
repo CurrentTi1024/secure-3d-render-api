@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from .workbench_schema import WORKBENCH_COLUMNS
 
 PHASE1_REVISION = "0002_workshop_expand"
-WORKBENCH_REVISION = "0014_workbench_schema_v24"
+WORKBENCH_REVISION = "0017_asset_source_material"
 WORKBENCH_SCHEMA_TABLES = frozenset(WORKBENCH_COLUMNS)
 
 
@@ -304,7 +304,7 @@ class WorkbenchDatabase(AsyncDatabase):
             ).all():
                 actual.setdefault(table_name, set()).add(column_name)
             if actual != {name: set(fields) for name, fields in WORKBENCH_COLUMNS.items()}:
-                raise RuntimeError("Workbench 10-table / 123-column schema is incompatible.")
+                raise RuntimeError("Workbench 10-table / 124-column schema is incompatible.")
             scopes = set(
                 (
                     await session.scalars(

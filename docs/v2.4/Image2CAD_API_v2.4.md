@@ -1,7 +1,7 @@
 # Image2CAD 开发接口规范 · V2.4
-2026-12-28 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
+2026-12-29 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
-**结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉 receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
+**结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1 个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
 
 ## 0. V2.3 → V2.4 变更总览
 
@@ -17,19 +17,19 @@
 | 恢复 | receipt 轮询、可选精确重放 | PG claim 与 fence 消除未授权迟到任务；已授权等待回调；异常才读指定 MinIO 终态标记 |
 | 存储 | 指定 GLB+6 PNG | GLB+7 PNG（六正交＋iso），追加一个私有 receipt.json（不展示给用户） |
 | 部署 | Workshop 三独立容器，历史默认 4 replicas | 三容器不新增；各 Deployment replicas、类别及全域并发由配置决定，4 只是举例 |
-| 其余 | 分割、视频会话、权限、模型审核、Render | 延续原接口与安全边界；任务中心预览枚举新增 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调 |
+| 其余 | 分割、视频来源、权限、模型审核、Render | 延续原接口与安全边界；任务中心预览枚举新增 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调 |
 
-**升级性质：** B、D 内部交互是 breaking change；不得让 V2.3 Worker 轮询已移除的 receipt。圖片 A 不變；視頻 A 五個路徑不變但內容於 2026-12-28 調整為無狀態，C 正式視頻 selection 改 propagationId；C 調用路徑不變，job/preview 的 view 新增 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。
+**升级性质：** B、D 内部交互是 breaking change；不得让 V2.3 Worker 轮询已移除的 receipt。圖片 A 不變；視頻 A 於 2026-12-29 精簡為四個無狀態路徑：upload / segment / propagate / preview，C 正式視頻 selection 改 propagationId；C 調用路徑不變，job/preview 的 view 新增 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。
 
 ## 1. 模块职责与公共规范
 
 ### 1.1 模块定位
 
-Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交 PNG＋一张等角 PNG 检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，关闭分割会话后仍能提交已确认的完整输入。Text2CAD 的**生成入口**独立定义，但任务查询、重试、审核为工作台的公共任务模块。本文七视角交付改动先明确适用于 V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约确认。
+Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交 PNG＋一张等角 PNG 检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，互動暫存到期後仍能提交已确认的完整输入。Text2CAD 的**生成入口**独立定义，但任务查询、重试、审核为工作台的公共任务模块。本文七视角交付改动先明确适用于 V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约确认。
 
 | 模块 | 负责方 | 关键交付 |
 |---|---|---|
-| 交互分割 | Image2CAD Service（模型团队） | 图片 mask；视频会话、追踪、16 帧自动选择 |
+| 交互分割 | Image2CAD Service（模型团队） | 图片 mask；视频來源、追踪、Mask 疊加 MP4、16 帧自动选择 |
 | 确认生成 | Workshop Backend | 队伍权限、完整输入验收、MinIO 暂存、PG Job/Attempt |
 | 执行重建 | Image Worker ＋ Image2CAD | 平台授予执行权、异步回调、八个指定对象和一个私有回执 |
 | 结果审核 | Workshop Backend | 七视角 PNG、保存或废弃、团队资产可见性 |
@@ -38,18 +38,18 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 
 ### 1.2 HTTP、路径与调用通道
 
-**业务接口全部 POST，禁止 GET。** 路径沿用此份 V2.1 已约定的 `/api/workbench/v1/{module}/{function}`，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ `/api/workbench/v1`，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C 路径不变；C 增加 iso 预览枚举与可用视角元数据，2026-12-28 視頻 job/create 的 selection 改用 propagationId。不得混用 V2.3 provider receipt 与 V2.4 callback。
+**业务接口全部 POST，禁止 GET。** 路径沿用此份 V2.1 已约定的 `/api/workbench/v1/{module}/{function}`，不在本次改接口前缀；URL 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+ `/api/workbench/v1`，不可重复拼接。文档 V2.4 是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 影片預覽路徑更換，C 路径不变；多圖片同一目標模式使用既有 image/segment 與 job/create，不新增 API；C 增加 iso 预览枚举与可用视角元数据，2026-12-28 視頻 job/create 的 selection 改用 propagationId。不得混用 V2.3 provider receipt 与 V2.4 callback。
 
 | 通道 | 调用关系 | 认证与网络边界 |
 |---|---|---|
-| A（6 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | OAuth2 Proxy 登入＋前端公開 A-only X-API-Key；video/* 另核驗代理注入簽署 ID token 及 owner |
+| A（5 个） | 浏览器 → 官网同源网关 → Image2CAD 交互接口 | OAuth2 Proxy 登入＋前端公開 A-only X-API-Key；video/* 另核驗代理注入簽署 ID token 及 owner |
 | B（1 个） | Image Worker → Image2CAD execute | 固定私網路由，X-API-Key（WORKSHOP_INTERNAL_API_KEY）；不轉發瀏覽器 Bearer |
 | C（6 个） | 浏览器 → 官网同源网关 → Workshop Backend | 必填 Authorization: Bearer <token>；由可信身份解析真实操作者及队伍 |
 | D（1 个） | Image2CAD → Workshop 内部 job/callback | 固定私網 Origin；X-API-Key（WORKSHOP_INTERNAL_API_KEY）+ X-Provider-Source: image_video |
 
 開發、測試、正式環境分別配置固定 HTTPS Origin、MinIO bucket 與部署設定。內部業務 API 一律使用 HTTP header `X-API-Key`，不使用 WORKER_TOKEN／服務 Bearer，也不以來源 IP/CIDR 作為應用認證。環境變數 `WORKSHOP_ENV=production`（預設）時，密鑰須符合 ASCII `[A-Za-z0-9_-]{32,512}`，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。只有明確 WORKSHOP_ENV=development 才各自允許專屬測試值 test-internal、test-browser 或強密鑰；禁止互換或使用其他弱值。正式密鑰由 Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP TLS、固定 Origin、精確路由、NetworkPolicy 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。
 
-通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在六個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 WORKSHOP_INTERNAL_API_KEY 重用。正式環境由部署端以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback。正式未配置不採 fallback；明確 development 可用 test-browser。Image2CAD 僅允許此 key 訪問六個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；C 路由僅使用同源 Cookie，由 OAuth2 Proxy 注入正式 Bearer，Workshop API 仍驗證。前端不取得或輸入 Bearer。部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie；Image2CAD 圖片 A 路由忽略 Authorization/Cookie；視頻 A 路由必須驗證代理注入的簽署 ID token（issuer、audience、signature、exp、sub），不使用原 Cookie；不記錄／轉發兩者，私網路由仍拒絕瀏覽器授權標頭。正式 Web 僅提供靜態資源；OAuth2 Proxy 直接路由 A，本機隔離合成環境亦使用 OAuth2 Proxy + Dex 驗證。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 來源標識，必須與已驗證 owner 綁定，不能只憑 ID 授權，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入共用 WORKSHOP_INTERNAL_API_KEY。
+通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，五個公開 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only `IMAGE_CAD_BROWSER_API_KEY`，在五個 A 請求附 `X-API-Key`；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部 WORKSHOP_INTERNAL_API_KEY 重用。正式環境由部署端以 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY 僅限 development fallback。正式未配置不採 fallback；明確 development 可用 test-browser。Image2CAD 僅允許此 key 訪問五個 A 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；C 路由僅使用同源 Cookie，由 OAuth2 Proxy 注入正式 Bearer，Workshop API 仍驗證。前端不取得或輸入 Bearer。部署端須避免記錄 Authorization、各服務 X-API-Key 與 videoId，公司 OAuth2 Proxy 可能轉發 Authorization 與 Cookie；Image2CAD 圖片 A 路由忽略 Authorization/Cookie；視頻 A 路由必須驗證代理注入的簽署 ID token（issuer、audience、signature、exp、sub），不使用原 Cookie；不記錄／轉發兩者，私網路由仍拒絕瀏覽器授權標頭。正式 Web 僅提供靜態資源；OAuth2 Proxy 直接路由 A，本機隔離合成環境亦使用 OAuth2 Proxy + Dex 驗證。A 維持精確白名單、受控訪問者與 IP/會話限速、大小/併發/計算預算；同源/Origin 不是身份。videoId 為 128-bit 以上 CSPRNG 來源標識，必須與已驗證 owner 綁定，不能只憑 ID 授權，僅由 body 傳遞，不猜測、快取或日誌洩漏。通道 B：Worker 使用 IMAGE_CAD_URL 固定私網 HTTPS origin，向私網 provider 業務操作注入共用 WORKSHOP_INTERNAL_API_KEY。
 
 共享 D 回呼必須同時提供 `X-Provider-Source: image_video` 或 `text` 及共同私網密鑰 X-API-Key（WORKSHOP_INTERNAL_API_KEY）。以常數時間核驗共同密鑰，另核驗來源列舉；共同密鑰不識別個別服務，缺失、重複、無效的密鑰或來源回統一 HTTP 403，不解析或執行業務；之後依已驗證來源 wire schema 與 PG 鎖 global→source→job 核對實際 attempt.source_type。不可用 requestId/dispatchId/executionId、Origin、自報來源或源 IP 代替認證。回呼拒絕瀏覽器 Bearer、Cookie、Origin、使用者身份標頭；不信任來源 IP／轉發標頭作為認證，公共 gateway 精確拒絕 D、execute、PromptCheck 與 Render；不使用 /api/workbench/v1/job/* public wildcard。
 
@@ -58,28 +58,28 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 ### 1.3 序列化／幂等／传输
 
 - JSON UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON key、超长值和 NaN/Infinity。JSON 语法损坏属于 HTTP 400（现行实现应返回 HTTP 400），格式正确但业务字段不合法属于 HTTP 200 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间 UTC RFC3339（Z）。
-- multipart/form-data 的 file 传真实二进制，不是路径字符串；selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
-- 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。視頻 upload 按 owner+requestId 及實際媒體 SHA 去重；propagate 按 owner+videoId+requestId 及規範 prompts 去重；segment 純計算無去重表；close 單向冪等。相同 UUID 不同資料回409。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
+- multipart/form-data 的 file 传真实二进制，不是路径字符串；只有多圖片變體可重複 file part，順序與 selection.views 一一對應；selection 为 `application/json` 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成 boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。
+- 同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。視頻 upload 按 owner+requestId 及實際媒體 SHA 去重；propagate 按 owner+videoId+requestId 及規範 prompts 去重；segment 純計算無去重表；preview 為不可變結果唯讀。相同 UUID 不同資料回409。B 按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified workspace + actor + operation + requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。
 - 文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。
 
 ### 1.4 统一响应、HTTP 和前端 Axios
 
-除 job/preview 的成功 PNG 外，业务处理成功或失败一律 HTTP 200 application/json，只有 code、message、data 三个顶层字段。成功 code=0、message="Success"、data=规定对象；非零失败 code、英文 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将 HTTP 200 理解为生成成功。
+除 job/preview 的成功 PNG 與 video/preview 的成功 MP4 外，业务处理成功或失败一律 HTTP 200 application/json，只有 code、message、data 三个顶层字段。成功 code=0、message="Success"、data=规定对象；非零失败 code、英文 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将 HTTP 200 理解为生成成功。
 
 | 层级 | 值 | 含义/前端动作 |
 |---|---|---|
 | HTTP 非 200 | 400/401/403/404/405/413/415/429/500/502/503/504 | Axios error 原始 message 统一 error toast；401 走登录流程；HTTP429 為原 HTTP error，互動不自動重試 |
 | 业务 403/404 | 权限或不可见 | warning 后停止读取；敏感对象可统一 not found |
 | 业务 409 | 版本/状态/幂等冲突 | warning，刷新详情，不用新 requestId 自动重试 |
-| 业务 410 | 会话或原输入已过期 | 退出不可恢复阶段或重新选择素材 |
+| 业务 410 | 来源或原输入已过期 | 退出不可恢复阶段或重新选择素材 |
 | 业务 422 | 参数、输入、模型、Mask 无效 | 修正后发起合适的新操作 |
 | 业务 429/503 | 暂不可用 | 只有 §1.4.1 所定義的互動 BUSY envelope 可由前端自動重試；其他顯示原英文 warning，不自動重送 |
 
-Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP response.message，否则 Axios error.message；HTTP 200 JSON code != 0 → warning，展示后端英文 message，不二次翻译（§1.4.1 的精確互動 BUSY 退避耗盡時例外，顯示一次本地語言提示）；code=0 → 解包 data。业务 403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview 请求 responseType=blob，若 Content-Type=application/json 先解 Blob 再走同一规则，不能把错误 JSON 当 PNG。成功 PNG 加 Cache-Control: private, no-store、nosniff；创建/替换 Blob URL 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出 requestId、jobId、状态、时延/大小及错误码，不输出 Token、模型、点集或原片。
+Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP response.message，否则 Axios error.message；HTTP 200 JSON code != 0 → warning，展示后端英文 message，不二次翻译（§1.4.1 的精確互動 BUSY 退避耗盡時例外，顯示一次本地語言提示）；code=0 → 解包 data。业务 403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview 请求 responseType=blob，若 Content-Type=application/json 先解 Blob 再走同一规则，不能把错误 JSON 当 PNG 或 MP4。成功 PNG 或 MP4 加 Cache-Control: private, no-store、nosniff；创建/替换 Blob URL 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出 requestId、jobId、状态、时延/大小及错误码，不输出 Token、模型、点集或原片。
 
 #### 1.4.1 互動提取 Mask BUSY 與前端退避
 
-適用四個 POST：`/api/image2cad/v1/image/segment`、`/api/image2cad/v1/video/segment`、`/api/image2cad/v1/video/propagate`、`/api/image2cad/v1/video/masks`（已發布結果的批次讀取）。單 Pod 的分割、追蹤、Mask 讀取資源或共享計算預算暫滿時，模型服務須**先確認本次未受理、未啟動推理或任何寫入**，不無界排隊，快速回 HTTP 200 application/json：
+適用四個 POST：`/api/image2cad/v1/image/segment`、`/api/image2cad/v1/video/segment`、`/api/image2cad/v1/video/propagate`、`/api/image2cad/v1/video/preview`（已發布預覽 MP4 的唯讀串流）。單 Pod 的分割、追蹤、MP4 讀取資源或共享計算預算暫滿時，模型服務須**先確認本次未受理、未啟動推理或任何寫入**，不無界排隊，快速回 HTTP 200 application/json：
 
 ```json
 {
@@ -100,9 +100,9 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 | 任一次成功 | 立即停止退避，按原流程顯示結果；無 BUSY warning |
 | 任一次其他錯誤 | 立即停止；HTTP 非200 / timeout / 斷線使用原 error，其他業務 code 或非精確 BUSY 訊號使用原 warning，不自行重試 |
 
-最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立 jitter，共等待約 7–7.75 秒，另計實際請求耗時。不得在 Axios 通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及 AbortSignal 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變 file/points/prompts/propagationId/分頁範圍及 requestId；重送不修改 payload 或產生新 requestId。Segment 無 requestId 的純計算依既有契約重送相同快照。
+最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立 jitter，共等待約 7–7.75 秒，另計實際請求耗時。不得在 Axios 通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及 AbortSignal 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變 file/points/prompts/videoId/propagationId 及 requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment 無 requestId 的純計算依既有契約重送相同快照。
 
-`video/upload`、`video/close`、`job/create`、其他 Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY 流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY 不建立任務、無 PG 寫入、不加入自動 Job 重試。模型端應將互動與生成的容量限制分開並在共享 GPU 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。
+`video/upload`、`job/create`、其他 Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY 流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY 不建立任務、無 PG 寫入、不加入自動 Job 重試。模型端應將互動與生成的容量限制分開並在共享 GPU 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。
 
 ### 1.5 初始资源与超时预算
 
@@ -110,15 +110,15 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 | 对象 | 初始上限/行为 |
 |---|---|
-| 图片 | JPEG/PNG，20 MiB；校正后宽、高各≤8192，总像素≤16,777,216 |
-| 视频 | MP4/WebM，200,000,000 bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
+| 图片 | JPEG/PNG；Workbench 目前 DB 業務上限預設每張 10 MB（10,000,000 bytes，單圖與多圖），Image2CAD A 直連及後端固定安全上限20 MB（20,000,000 bytes）；校正後寬高各≤8192、每張≤16,777,216 pixels；多圖預設 2–8 張、合計80,000,000 bytes，絕對 aggregate 原件100 MiB（104,857,600 bytes）；metadata、mask 及 ZIP 包裝開銷獨立 |
+| 视频 | MP4/WebM，Workbench DB 預設200 MB（200,000,000 bytes），可下調；Provider A/後端固定安全上限200,000,000 bytes；DB `video_max_seconds` 預設180，可下調；Provider A/後端實際解碼及最後 PTS 的安全上限180s，不能依賴前端 metadata；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
 | 单 Mask | 原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars |
 | 视频传播 | 16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分 |
-| 批量 Mask | 最多30帧且响应 JSON≤8 MiB；可提前截止，由 nextStart 推进 |
+| 影片預覽 | H.264/yuv420p MP4，≤1280×720 且保持寬高比，≤180s、≤32 MiB；降解析度僅影響預覽 |
 | job/create multipart | 整体≤250,000,000 bytes；先验元数据、后流式接收 file，禁止堆积到 Python heap。初始 API 每 Pod 同时最多2个上传处理，拒绝排满时 HTTP429/503；实际容量测试后调参 |
 | 输出 GLB | 生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制 |
 | 七视角 PNG | 每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型 |
-| 视频 Session | 固定 60 min 可配置有效期（以 expiresAt 爲準）；不續期；close 提前撤銷，另設安全期及孤兒回收；活躍來源／操作量嚴格有界 |
+| 视频來源 | 固定 60 min 可配置有效期（以 expiresAt 爲準）；不續期、不設公開 close；到期後安全延遲清理；活躍來源／操作量嚴格有界 |
 | 分割/传播 | 初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确 connect/read/overall timeout、按真实体验调整 |
 | Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认 15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
 | 用户轮询 | 任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI |
@@ -131,9 +131,9 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 图片方向经 EXIF 校正；归一化 x/y 基于校正后有效像素矩形，原点左上，0≤x,y≤1，至少一个正点，完整点集。二值 mask 背景 0、目标 255，不含原图内容。实际 PNG 完整解码并验证像素值及尺寸，生成 mask 必须非空，预览追踪丢失允许全黑。
 
-视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按最新 prompt 快照及 propagationId 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频 Session。后台可验证文件对应性与数据结构，但在会话已经关闭且未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。
+视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按最新 prompt 快照及 propagationId 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频來源有效期。后台可验证文件对应性与数据结构，但在未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。
 
-**視頻互動跨 Pod（2026-12-28，現行設計；正式模型端尚未聯調）：** K8s Service 普通分流可能讓任何 Pod 處理每次 API。直接把完整 prompt 快照交給當次執行者，Provider 只保留不可變原片及不可變傳播結果，不維護最新 revision、可變選取狀態、GPU session 或跨 Pod 鎖。五個現有 POST 路徑不變，欄位簡化。
+**視頻互動跨 Pod（2026-12-29，現行設計；正式模型端尚未聯調）：** K8s Service 普通分流可能讓任何 Pod 處理每次 API。直接把完整 prompt 快照交給當次執行者，Provider 只保留不可變原片及不可變傳播結果，不維護最新 revision、可變選取狀態、跨請求 GPU session 或跨 Pod 鎖。影片只需四個 POST；內部推理 session 在每個請求的 finally 關閉。
 
 #### 1.7.1 Pipeline
 
@@ -141,9 +141,8 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 |---|---|---|
 | upload | Pod A 驗證登入、串流解碼 | 不可變來源、PTS／尺寸／模型配置，返回 videoId 與固定 expiresAt |
 | segment | Pod B 讀 videoId＋完整 prompts＋焦點 | 純計算、返回單幀 mask，無狀態寫入 |
-| propagate | Pod C 讀同一來源及完整 prompts | 重建追蹤器、雙向傳播、分段不可變 masks；完整結果後發布 propagationId 和 selected |
-| masks | Pod D 讀 videoId＋propagationId＋範圍 | 精確按索引讀已發布批次，不再次推理 |
-| close | 任意 Pod，使用者結束 | 單向 close marker；不影響 Workbench 已凍結的正式生成輸入 |
+| propagate | Pod C 讀同一來源及完整 prompts | 重建追蹤器、雙向傳播、編碼疊加 MP4；完整結果後發布 propagationId 和 selected |
+| preview | Pod D 讀 videoId＋propagationId | 唯讀已發布 MP4，不再次推理；使用者直接播放確認 |
 
 ```mermaid
 sequenceDiagram
@@ -160,32 +159,54 @@ sequenceDiagram
     B->>M: 取原片
     B-->>F: 焦點幀 mask
     F->>C: propagate (videoId, prompts, requestId)
-    C->>M: 取原片、寫批次、條件發布結果
+    C->>M: 取原片、寫 MP4、條件發布結果
     C-->>F: propagationId + 16 selected / reason
-    F->>D: masks (videoId, propagationId, range)
-    D->>M: 精確讀取已發布批次
-    D-->>F: masks
+    F->>D: preview (videoId, propagationId)
+    D->>M: 精確讀取已發布 MP4
+    D-->>F: video/mp4
+    Note over F: 觀看確認後才可正式生成
 ```
 
 #### 1.7.2 共用資料、登入與不可變發布
 
-- 模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如 `video-sessions/{videoId}/source`，不可變 source manifest 含 owner（已驗證 issuer + sub）、原片 key、真實 PTS、尺寸、固定到期 UTC、解碼／模型配置版本及必要的媒體摘要。來源 ID 不含使用者資料；不向瀏覽器暴露 bucket/key、連線憑證和 presigned URL。原片不經 Workbench，只有正式生成時由前端傳送原片與 16 張 mask。
-- 所有 video 路徑須驗證代理注入的簽署 ID token（issuer、audience、signature、exp、sub），在每次讀寫核對 source owner；OAuth2 Proxy 必須剝除瀏覽器自帶身份標頭、覆寫代理 token，私網 provider 不對外開放。公開 A-only key 不是身分。跨 owner 不揭露資源存在；close 形式有效但非 owner 時無操作、統一 ACK。圖片分割無持久來源，保持原 A 規則。缺失／不合法身分回 HTTP403；token 不記錄、不轉發。
-- upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes 重播，異內容 409，已過期／關閉410。segment 直接使用來源與完整快照，無 requestId／objectId／revision，計算失敗重做即可。propagate 以 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest 才是唯一公開結果。先寫唯一候選目錄（例如隨機 runId），完整核驗輸出後用條件 create (`If-None-Match: *`) 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16 selected/失敗 reason、mask 範圍索引。競爭者讀唯一已提交 manifest：同內容回原結果、不同內容409；ACK 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱 exactly-once inference。
-- 實際部署 MinIO 須驗證 `If-None-Match: *` 條件建立、同 key 競爭只有一方成功、跨 Pod read-after-create、ACK 遺失及暫時斷線。不得以 HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 create 機制再上線，不使用 sticky routing 或 Pod local authority。源影片、結果、receipt、關閉 marker 一概不可覆寫。metadata 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與 manifest 讀取須按 videoId+owner+propagationId 綁定。
+- 模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如 `video-sources/{videoId}/source`，不可變 source manifest 含 owner（已驗證 issuer + sub）、原片 key、真實 PTS、尺寸、固定到期 UTC、解碼／模型配置版本及必要的媒體摘要。來源 ID 不含使用者資料；不向瀏覽器暴露 bucket/key、連線憑證和 presigned URL。原片不經 Workbench，只有正式生成時由前端傳送原片與 16 張 mask。
+- 所有 video 路徑須驗證代理注入的簽署 ID token（issuer、audience、signature、exp、sub），在每次讀寫核對 source owner；OAuth2 Proxy 必須剝除瀏覽器自帶身份標頭、覆寫代理 token，私網 provider 不對外開放。公開 A-only key 不是身分。跨 owner 不揭露資源存在。圖片分割無持久來源，保持原 A 規則。缺失／不合法身分回 HTTP403；token 不記錄、不轉發。
+- upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes 重播，異內容 409，已過期410。segment 直接使用來源與完整快照，無 requestId／objectId／revision，計算失敗重做即可。propagate 以 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest 才是唯一公開結果。先寫唯一候選目錄（例如隨機 runId），完整核驗輸出後用條件 create (`If-None-Match: *`) 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16 selected/失敗 reason、MP4 key/大小/完整性摘要。競爭者讀唯一已提交 manifest：同內容回原結果、不同內容409；ACK 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱 exactly-once inference。
+- 實際部署 MinIO 須驗證 `If-None-Match: *` 條件建立、同 key 競爭只有一方成功、跨 Pod read-after-create、ACK 遺失及暫時斷線。不得以 HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 create 機制再上線，不使用 sticky routing 或 Pod local authority。源影片、結果、receipt 一概不可覆寫。metadata 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與 manifest 讀取須按 videoId+owner+propagationId 綁定。
 - 前端保存完整 `prompts`：最多 64 個幀，依 frameIndex 升序且唯一，每幀 1–64 點且含正點；同幀修改完整取代，清除某幀便從下一快照移除；segment 焦點必在快照。按本地編輯序號及 AbortSignal 丟棄遲到結果。修改點集、來源或關閉頁面使舊 selection 不可提交；模型端無需刪改其他不可變結果。現在的各幀點選均要求至少一正點，與 UI 一致。
-- 任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM 推理狀態，不再依賴上一次 segment 的 Python GPU predictor。禁止 pickle／CUDA context 或 GPU tensor 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY 訊號自動退避；逾時只提示使用者，手動重試沿用同一 requestId，已發布結果直接返回；不新增 polling API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner 操作配額。
-- masks 按 manifest 只讀指定範圍，連續幀，30 幀或 8 MiB UTF-8 JSON；單 mask ≤2 MiB。源片／所有 mask／每次傳播總暫存 bytes 設明確部署硬上限，暫時容量未受理回互動 BUSY，其他儲存故障 503、超過明確硬上限 422。禁止整包掃描、無界 append、所有 PNG 塞入單一 JSON。成功 canGenerate=true 必須精確 16 個不同幀的非空 mask、真實 PTS；否則 selected=[]、reasonCode。
-- 固定有效期初始 60 min（部署可調，返回 expiresAt），不以任意 keepalive 延長。close 寫不可變 marker，即時拒絕新互動；長作業發布及返回前重新檢查 owner、close、expiry，已封閉來源的候選不可被讀出。關閉／到期後等待大於最大操作期限的安全期才逐 prefix 回收；短期去重及 tombstone 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle 保底。絕不可刪除 Workbench 正式生成資料。
+- 任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM3 推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉 SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止 pickle／CUDA context 或 GPU tensor 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY 訊號自動退避；逾時只提示使用者，手動重試沿用同一 requestId，已發布結果直接返回；不新增 polling API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner 操作配額。
+- 追蹤按真實 PTS 逐幀產生疊加 MP4（顯示可降解析度，原尺寸選定 Mask 不變），不保留所有逐幀 PNG。只發布有界、可播放 MP4 ＋正式選定 16 張原尺寸 PNG 或失敗 reason。`canGenerate=false` 仍必須有預覽 MP4；真正推理／編碼／存儲失敗回非零且不可發布結果。單 mask ≤2 MiB，MP4 ≤32 MiB，禁止整包掃描、無界 append 或所有 PNG 塞入 JSON；容量未受理回 BUSY，其他儲存故障 503，超硬上限 422。
+- 固定有效期初始 60 min（部署可調，返回 expiresAt），不以任意 keepalive 延長、不設公開 close。到期邏輯上立即不可讀；剩餘期限不足當次操作的硬上限時拒絕新計算，長作業發布及返回前重新檢查 owner、expiry。到期後等待大於最大操作期限的安全期才回收（MinIO lifecycle 日級物理解刪可接受）；不可再次發布過期來源；短期去重 receipts 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle 保底。絕不可刪除 Workbench 正式生成資料。
 - 正式 job/create 的 VideoSelection 改用 propagationId + width,height,frameCount,masks；仍傳原片與全部 16 mask。Workbench 後端只核對真實原片、PTS、尺寸、二值非空 PNG 與順序；propagationId 是結果標識而非簽署來源證明。B execute、D callback 外層不變；模型正式生成讀 Workbench 自有 input.selectionKey 中新版 JSON。不查 provider 暫存；不新增 PG 表／欄位。上線前協調排空舊視頻任務並完成 provider、API、Web 同版切換；新 job 拒絕舊 objectId/revision selection，不改寫在途／歷史物件。
 
 #### 1.7.3 真實部署必驗
 
-1. upload A、segment B、propagate C、masks D、close 任意 Pod；關閉 A 或 B 不影響其他 Pod；切換 model/decode 版本須支援 source 所記版本或在升級前排空／過期。
+1. upload A、segment B、propagate C、preview D；停止或重啟 A 或 B 不影響其他 Pod；切換 model/decode 版本須支援 source 所記版本或在升級前排空／過期。
 2. 在 upload／propagate 物件寫入前後、manifest 提交前後故障；同 requestId 同內容返回同一結果，異內容 409；同 key 並發只有一份可讀結果；未提交候選不可讀；存儲暫時不可用 503。
-3. 多組不同 prompts 同時傳播，各 propagationId 不可變、互不覆蓋；前端快速修改／清除／切換素材後丟棄遲到回應；cross-owner、偽造身份、缺 token 與錯 ID 都不得讀取／關閉他人來源。
-4. 固定 expire、close 與在途推理競爭、回收失敗／重啟：不可讓已關閉來源復活；正式 job/Create 關閉後仍成功，16 張 mask 及原片校驗照常。
-5. 真實 VFR、非零起始 PTS、edit list、方向、長片、不同解析度、追蹤丟失、批次界限、selected 不足及資源壓力。實測各 Pod CPU/GPU/Memory/MinIO 容量、延遲；此文件與合成測試不代表真實模型服務已驗證。
+3. 多組不同 prompts 同時傳播，各 propagationId 不可變、互不覆蓋；前端快速修改／清除／切換素材後丟棄遲到回應；cross-owner、偽造身份、缺 token 與錯 ID 都不得讀取他人來源。
+4. 固定 expire 與在途推理競爭、回收失敗／重啟：不可讓已過期來源復活；已確認的正式 job/Create 不依賴互動暫存，16 張 mask 及原片校驗照常。
+5. 真實 VFR、非零起始 PTS、edit list、方向、長片、不同解析度、追蹤丟失、MP4 解碼／大小／時間軸／編碼失敗、selected 不足及資源壓力。實測各 Pod CPU/GPU/Memory/MinIO 容量、延遲；此文件與合成測試不代表真實模型服務已驗證。
+
+
+#### 1.7.4 同一物體、多張圖片（2026-12-29；上游模型驗證前預設關閉）
+
+使用者可選 2–8 張同一物體不同角度的 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有 `image/segment`，傳該圖片、完整正負點及自己的 requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask 結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除／重排重新確定順序；不存 provider GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式 `job/create`、一筆 `sourceType=image` 的 Job。不能用少數已完成結果靜默提交。
+
+- 單圖模式完全沿用 `file`、scalar `mediaSha256`、`selection={width,height,maskBase64}`；影片亦保持不變。多圖模式改為 `selection={views:[{mediaSha256,width,height,maskBase64},...]}` 及重複 `file` multipart part，metadata 在所有 file 前，**無頂層 mediaSha256**；其順序必須相符，2–8 張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際 SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。
+- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=8`（2–8）；MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖8張/合計80,000,000 bytes；前端在呼叫 A 之前讀最新 context 政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 則在 Workbench 重新讀取目前 DB，真實 FFprobe 解碼、實際 duration 與最後 PTS 必須符合目前政策，不能信任瀏覽器舊快照。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
+- DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式 job/create 依現行 DB 值。`0016` 種子和 DB 約束保護範圍；政策缺列、停用或異常型別時 fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB 整數（非字串），不要改 group/key 或停用。
+
+```sql
+UPDATE workbench.common_configs
+SET config_value = '10'::jsonb,
+    updated_at = clock_timestamp(), updated_by = '<operator_nt>'
+WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
+-- 同樣方式設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=8。
+```
+
+- Workbench 於同一 upload owner/fence 操作內建立**服務端生成、固定順序、固定時間戳、ZIP_STORED** 的乾淨 `source.zip`，成員按零基索引命名 `000.jpg` / `001.png` 等（由實際 JPEG/PNG 格式決定，不依賴客戶端文件名）且只包含原始圖片 bytes，不轉碼或漏掉原件；禁止額外檔案、路徑、重名、壓縮 bomb。保存 `selection.json` 中每個 views 元素新增 `fileName`，單項示意 `{"fileName":"000.jpg","mediaSha256":"…","width":1024,"height":768,"maskBase64":"…"}`。每張實測 SHA 與檔名、mask 綁定，順序固定。`input.mediaKey` 指向完整私有 ZIP，`input.mediaSha256` 為實際 ZIP bytes SHA-256；`selectionSha256` 仍是實際持久 JSON bytes SHA-256。既有 execute/callback outer wire、attempt、output keys、七視角及 job 狀態不變。不加 PG 表、不建立子任務或 per-photo attempt。
+- 重送同 requestId 相同 ordered file hashes/selection 返回同 Job；不同順序/內容回409，不能用同一 requestId 偷換素材。確認全部檔案、ZIP、selection 完整持久化且 owner/fence 仍有效才原子入隊；失敗/到期仍按舊未引用候選清理、已完成對象保留與重試機制，不發布部分輸入。模型端只有拿到原先 claim 的正式執行權才能讀完整 ZIP，先驗 archive SHA，再逐一驗證固定檔名、成員數、總大小、實際檔案 SHA/尺寸與 mask，逐張解碼／融合；不能用選第一張或無聲忽略其他張的方式交付成功。
+
 
 ## 2. 完整状态与时序
 
@@ -207,8 +228,9 @@ sequenceDiagram
         F->>S: POST video/segment
         F->>S: POST video/propagate
         S-->>F: propagationId selected 16 or reason
-        F->>S: POST video/masks on demand
-        F->>S: POST video/close
+        F->>S: POST video/preview
+        S-->>F: video/mp4 binary
+        Note over F: 播放核對並由使用者確認；不足16幀不可送出
     end
     F->>P: POST job/create (file + selection)
     P->>M: verified source and selection
@@ -338,7 +360,7 @@ stateDiagram-v2
 
 上传阶段临时私有数据用 requestId+digest+upload_fence 控制，未完整不得入队。Workshop 对 normalized name/sourceType/selection SHA 与媒体 SHA 计算服务端指纹；selectionSha256 是最终持久 UTF-8 JSON 的真实字节 SHA-256，不要求浏览器计算跨语言 canonical JSON；模型读取后验证字节值。浏览器声明媒体 SHA 不能替代服务器真实流式 SHA 计算。以随机 owner 和到期时间 + 单调 fence 认领上传，临时键按 jobs/{jobId}/input/{uploadFence}-{uploadOwner}/source.ext 和 selection.json 隔离；上传完成通过 PG compare-and-set 检查 owner/fence/指纹且事务提交 input、attempt=1 和 queued，失败清理仅删除该 owner 拥有且 PG 未引用的临时键。相同内容重传可复用已验证文件，但旧 owner 的提交永远无效。失败原输入默认保留权威终止后24小时，执行/unknown/收集中不得清理；核验成功后可回收原生成输入，不删除保存的模型或既有组装引用。不得通过挂起对象创建永久可见的模型版本。资产保存后的编辑覆盖与 AI 初次生成是不同操作：对同一逻辑 assetId 以及同一资产目录的 candidate/{opId}/ 中的候选整套文件（GLB 或 URDF/model、所有依赖、尺寸/关节预设、assembly 数据及七视图）先完整校验，再通过 PG 一次 compare-and-set 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。
 
-## 3. Image2CAD Service：7 个接口
+## 3. Image2CAD Service：6 个接口
 
 
 | 编号 | POST Endpoint | 通道 | 用途 |
@@ -347,9 +369,8 @@ stateDiagram-v2
 | 3.2.2 | `/api/image2cad/v1/video/upload` | A | 视频上传与初始化 |
 | 3.2.3 | `/api/image2cad/v1/video/segment` | A | 视频关键帧点选及修正 |
 | 3.2.4 | `/api/image2cad/v1/video/propagate` | A | 双向传播及自动选择16帧 |
-| 3.2.5 | `/api/image2cad/v1/video/masks` | A | 按需读取预览 Mask 批次 |
-| 3.2.6 | `/api/image2cad/v1/video/close` | A | 主动释放视频会话 |
-| 3.2.7 | `/api/image2cad/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
+| 3.2.5 | `/api/image2cad/v1/video/preview` | A | 播放 Mask 疊加 MP4 |
+| 3.2.6 | `/api/image2cad/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
 
 
 ### 3.2.1 · POST `/api/image2cad/v1/image/segment` · 图片点选及修正
@@ -418,7 +439,7 @@ stateDiagram-v2
 
 **通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
 
-串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs 從首個實際顯示樣本歸一化為 0、嚴格遞增，含全部幀，末項小於 durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requestId 同媒體重播，同 ID 不同媒體回409，已過期／已關閉410。任一 Pod 處理。
+串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs 從首個實際顯示樣本歸一化為 0、嚴格遞增，含全部幀，末項小於 durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requestId 同媒體重播，同 ID 不同媒體回409，已過期410。任一 Pod 處理。
 
 
 **请求字段**
@@ -437,7 +458,7 @@ stateDiagram-v2
 }
 ```
 
-**成功 data：`VideoSession`**
+**成功 data：`VideoSource`**
 
 | 字段 | 类型 | 必填 | 约束与说明 |
 |---|---|---|---|
@@ -596,7 +617,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證 ID token ＋公開 A-only X-API-Key**
 
-提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 mask 分段、索引及回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填。結果不因新 prompt 被修改。
+提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整疊加 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍可預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。
 
 **互動 BUSY：** 尚未受理時可回 §1.4.1 固定 HTTP 200 envelope；本接口由前端自動退避最多三次，不送入 Job。
 
@@ -746,127 +767,41 @@ stateDiagram-v2
 ```
 
 
-### 3.2.5 · POST `/api/image2cad/v1/video/masks` · 按需读取预览 Mask 批次
+### 3.2.5 · POST `/api/image2cad/v1/video/preview` · 播放已發布的 Mask 疊加影片
 
 **通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證 ID token ＋公開 A-only X-API-Key**
 
-以 videoId、propagationId 精確讀同 owner 的已發布結果。每批 1–30、JSON ≤8 MiB，有進度的連續幀，目標丟失用全黑 mask；超出幀數422；同 owner 的未知 propagationId 回404；未知、跨 owner、關閉／到期的來源統一410。不可讀未發布候選、不可用批次替代 selected。
-
-**互動 BUSY：** 尚未受理時可回 §1.4.1 固定 HTTP 200 envelope；本接口由前端自動退避最多三次，不送入 Job。
+按 `videoId`、`propagationId` 精確查詢 owner 綁定且已完整發布的不可變 MP4，任意 Pod 可讀，無推理、不重新編碼。不提供 GET、外部 URL 或 presigned URL。`canGenerate=false` 但傳播成功仍須有可播放預覽，方便確認追蹤失敗。真正推理／編碼／寫入錯誤不能回傳成功結果。成功只回 HTTP 200 `video/mp4` 原始二進位（非 JSON、非 Base64），H.264/yuv420p、原始顯示相對時間軸、≤1280×720（建議 480p 或 720p，保證寬高比）、≤180s、≤32 MiB；顯示透明色 Mask 疊加，追蹤丟失幀無疊加。模型端從私有 MinIO 有界串流，失敗在送出首個位元組前返回 HTTP 200 JSON 業務 envelope；傳輸途中故障必須中止連線，前端不得把不完整 Blob 當作成功。`Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`。客戶端驗證 MIME、大小及播放器可解碼，再播放 Blob URL；切換素材或提示、離頁時取消舊請求並 revoke URL。正式生成必須經使用者確認同一不可變預覽、`canGenerate=true`、16 張原始二值 Mask，不以低解析度影片截圖替代。
 
 **請求欄位**
 
-| 欄位 | 類型 | 必填 | 約束與說明 |
+| 欄位 | 類型 | 必填 | 說明 |
 |---|---|---|---|
-| `propagationId` | string (uuid) | 是 | 模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。 |
-| `videoId` | string | 是 | 由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。 |
-| `start` | integer | 是 | ≥0；≤18000 |
-| `count` | integer | 是 | ≥1；≤30 |
-
-**請求示例**
+| `videoId` | string | 是 | 已驗證 owner 的原片來源 ID |
+| `propagationId` | string (UUIDv4) | 是 | 已發布傳播結果 ID |
 
 ```json
 {
   "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
-  "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
-  "start": 0,
-  "count": 2
+  "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad"
 }
 ```
 
-**成功 data：MaskBatch**
+**成功（HTTP 200）** `Content-Type: video/mp4`，二進位檔案；沒有 code/message/data。
 
-| 欄位 | 類型 | 必填 | 約束與說明 |
-|---|---|---|---|
-| `propagationId` | string (uuid) | 是 | 模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。 |
-| `items` | FrameMask[] | 是 | 項數≥0；項數≤30 |
-| `nextStart` | integer | 條件／可選 | 从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999 |
-
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
-    "items": [
-      {
-        "frameIndex": 0,
-        "ptsUs": 0,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
-      },
-      {
-        "frameIndex": 1,
-        "ptsUs": 40000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
-      }
-    ],
-    "nextStart": 2
-  }
-}
-```
-
-**失敗示例（HTTP 200）**
+**失敗（HTTP 200 application/json）** 未知／跨 owner／過期來源統一 410；同 owner 未發布結果 404；無效欄位 422；已發布結果暫時取不到 503。
 
 ```json
 {
   "code": 410,
-  "message": "Video session expired.",
+  "message": "Video source expired.",
   "data": null
 }
 ```
 
+**互動 BUSY**：未受理且尚未讀寫時回 HTTP 200 `{"code":429,"message":"Image2CAD busy.","data":null}`；依 §1.4.1 最多三次自動退避。身份不合法 HTTP 403。
 
-### 3.2.6 · POST `/api/image2cad/v1/video/close` · 主动释放视频会话
-
-
-**通道 A | application/json | OAuth2 Proxy 登入＋前端 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）**
-
-同 owner 的來源建立單向不可變 close marker，idempotent；格式有效但不存在／已關閉／過期／非本人統一成功，避免洩漏。阻止新互動及可見發布；暫存按固定期限安全回收，不影響已凍結的正式提交。
-
-
-**请求字段**
-
-| 字段 | 类型 | 必填 | 约束与说明 |
-|---|---|---|---|
-| `videoId` | string | 是 | 模型服务签发的 128-bit 以上随机视频能力标识；不得泄露；长度≥22；长度≤128 |
-
-**请求示例**
-
-```json
-{
-  "videoId": "uM3Jr3Q_t9VbWm7dYfP94A"
-}
-```
-
-**成功 data：`Ack`**
-
-| 字段 | 类型 | 必填 | 约束与说明 |
-|---|---|---|---|
-| `done` | true | 是 | 见业务规则 |
-
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "done": true
-  }
-}
-```
-
-**失败示例（HTTP 200）**
-
-```json
-{
-  "code": 422,
-  "message": "Invalid video ID.",
-  "data": null
-}
-```
-
-
-
-### 3.2.7 · POST `/api/image2cad/v1/reconstruction/execute` · 快速分发一次生成
+### 3.2.6 · POST `/api/image2cad/v1/reconstruction/execute` · 快速分发一次生成
 
 **通道 B | application/json | 僅 Workshop Worker 私網呼叫；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不轉發瀏覽器 Authorization。**
 
@@ -993,7 +928,7 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 
 **通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token**
 
-同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
+同一 requestId＋actor/workspace/规范化元数据及 mediaSha256（多圖片使用 ordered views SHA）绑定一个 Job。正式接入 Workbench 每次重新讀取 `workbench_policy` 目前 DB 媒體限額；成功/在途原 requestId 仍依既有冪等語義，不能以舊前端快照或 UI 控制取代後端驗證。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
 
 
 **请求字段**
@@ -1008,6 +943,18 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 | `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
 | `selection` | ImageSelection | 是 | 见业务规则 |
 | `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+**MultiImageGenerateRequest（同一物體，多圖片）**
+
+| 字段 | 类型 | 必填 | 约束与说明 |
+|---|---|---|---|
+| `requestId` | string (uuid) | 是 | 與單圖相同冪等語義 |
+| `name` | string | 是 | 同 ImageGenerateRequest |
+| `sourceType` | image | 是 | 不新增 sourceType 或子任務 |
+| `selection` | MultiImageSelection | 是 | `views` 有序，2–8 個，每項對應一個 file |
+| `file` | binary[] | 是 | 有序重複同名 multipart file 分段，不是 JSON 或 ZIP |
+
+頂層禁止 `mediaSha256`；每張 SHA 在 views 元素中。單圖及影片仍必須頂層 scalar SHA；單圖與多圖共用 DB 動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單 mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，舊單圖／影片 wire 不變。
+
 **VideoGenerateRequest**
 
 | 字段 | 类型 | 必填 | 约束与说明 |
@@ -1034,6 +981,43 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
   },
   "file": "@part.png"
 }
+```
+
+**多圖片提交示例（JSON 表示 multipart 概念）**
+
+```json
+{
+  "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+  "name": "LoadPort Multi",
+  "sourceType": "image",
+  "selection": {
+    "views": [
+      {
+        "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "width": 2,
+        "height": 2,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      },
+      {
+        "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "width": 2,
+        "height": 2,
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+      }
+    ]
+  },
+  "file": [
+    "@front.png",
+    "@side.jpg"
+  ]
+}
+```
+
+```bash
+curl -X POST "$ORIGIN/api/workbench/v1/job/create" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F requestId=3f837f9a-de59-460d-a899-f66be787b366 -F "name=LoadPort Multi" -F sourceType=image \
+  -F 'selection=<multi-selection.json;type=application/json' -F file=@front.png -F file=@side.jpg
 ```
 
 **视频提交完整例（16 帧）**
@@ -1737,6 +1721,16 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 | `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
 | `maskBase64` | string | 是 | 标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204 |
 
+### MultiImageSelection
+
+| 欄位 | 類型 | 必填 | 約束與說明 |
+|---|---|---|---|
+| `views` | MultiImageView[] | 是 | 2–8 張有效同一目標的分割結果；與同名 file parts 順序一致；不同內容 SHA |
+| `views[].mediaSha256` | string | 是 | 該圖片實際 bytes SHA-256（64 位小寫十六進制） |
+| `views[].width,height,maskBase64` | ImageSelection | 是 | 該張圖片校正尺寸與完整原尺寸二值 mask |
+
+服務端持久格式每個 view 唯一新增 `fileName`（ZIP 內實際 `000.jpg`/`001.png` 等）；不可由 Web 傳入。
+
 ### VideoSelection
 
 | 欄位 | 類型 | 必填 | 約束與說明 |
@@ -1837,7 +1831,7 @@ flowchart LR
     API --> M
 ```
 
-K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.7.1–1.7.3 的跨 Pod 共用 MinIO 驗收，禁止 sticky routing。
+K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Worker 不维护 Pod IP、不与模型副本一对一绑定。以 Deployment/Helm 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop 控制逻辑名额，模型 Pod 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频来源还需§1.7.1–1.7.3 的跨 Pod 共用 MinIO 驗收，禁止 sticky routing。
 
 | runtime 配置 | 范围／语义 | 推荐初始值（仅示例，非固定） |
 |---|---|---|
@@ -1920,7 +1914,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | platform/metadata.py RuntimeChanges runtime/query、runtime/update | 配置/边界/事务锁顺序扩充，window timestamp 持久与安全热调 |
 | verify_manifest、finish、cleanup_input / failed delivery GC | 从七个对象扩为八个，历史六图保留、单独 receipt 保留期/清理，不回收活动或引用。检查原 SHA/格式、iso 方向及实际可见性 |
 | Frontend | 公共 6 个任务路径、Axios 规则、phase 轮询不变；详情 availableViews/iso，统一预览组件支持6或7张，生成→保存/废弃流程不变；我的模型与 Robot Library 逐步提供 iso，旧图不伪造 |
-| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/render/v1/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本14接口。 |
+| Render | AI 生成不调用 Render；现有用户预览与上传/保存新增私有 `POST /api/render/v1/preview-views`：复用 preview-six 的 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8 MiB）、固定512×360 与输入完整性校验，只在视图 map 增加 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造 iso。此 Render 私有 API 不计入 Image2CAD 本13接口。 |
 
 V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更改其他编辑服务或独立实验分支。既有 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同 Text2CAD。
 
@@ -1937,10 +1931,10 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 | # | 验收场景 | 期望 |
 |---|---|---|
-| 01 | 14 POST、A6/B1/C6/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
+| 01 | 13 POST、A5/B1/C6/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
 | 02 | 跨队伪造、Admin、旧 attempt、伪造 callback | 业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务 |
 | 03 | 图片点选/纠正、正点、尺寸、Mask/MIME/SHA | 保留 V2.3 校验 |
-| 04 | 視頻跨 Pod、完整 prompts、propagationId、16幀、PTS/VFR、batch、close/expire | 不可變共享資料、條件 create、故障／重試／owner 驗證，詳見 §1.7.3 |
+| 04 | 視頻跨 Pod、完整 prompts、propagationId、16幀、PTS/VFR、MP4 preview、expiry | 不可變共享資料、條件 create、故障／重試／owner 驗證，詳見 §1.7.3 |
 | 05 | 上传不完整/owner fence/重复任务/输入过期 | 0 attempt、真实解码、原有幂等/权限保持 |
 | 06 | 1/4/8 Worker、不同 AI replicas、global/source/worker cap | 同一 PG 锁控制许可，不依赖固定 Pod；0暂停，缩容/调低 drain |
 | 07 | 同 requestId 被不同 Pod claim | 只有一个 executionId Granted；相同活跃 claim 重放、实际 GPU 只启动一次 |

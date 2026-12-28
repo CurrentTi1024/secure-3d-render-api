@@ -38,7 +38,7 @@ sha=hashlib.sha256(json.dumps(canon,sort_keys=True,separators=(",",":"),ensure_a
 assert sha==callback["claim"]["value"]["requestSha256"]
 keys=[execute["output"]["modelKey"],*execute["output"]["views"].values(),execute["output"]["receiptKey"]]
 assert len(set(keys))==9
-assert len(doc["paths"])==14
+assert len(doc["paths"])==13
 def negative(schema_name, val):
     v=validator({"$ref":"#/components/schemas/"+schema_name})
     assert not v.is_valid(val), schema_name
@@ -53,6 +53,15 @@ bad=copy.deepcopy(success); bad["files"][2]=copy.deepcopy(bad["files"][1]); nega
 bad=copy.deepcopy(success); bad["files"]=bad["files"][:-1]; negative("CallbackEvent",bad)
 bad=copy.deepcopy(callback["claim"]["value"]); bad.pop("dispatchId"); negative("CallbackEvent",bad)
 bad=copy.deepcopy(callback["claim"]["value"]); bad["executionId"]="invalid"; negative("CallbackEvent",bad)
+multi=doc["paths"]["/api/workbench/v1/job/create"]["post"]["requestBody"]["content"]["multipart/form-data"]["examples"]["multi"]["value"]
+assert validator({"$ref":"#/components/schemas/GenerateRequest"}).is_valid(multi)
+negative("GenerateRequest",{**multi,"mediaSha256":"a"*64})
+negative("GenerateRequest",{**multi,"file":multi["file"][:1]})
+negative("GenerateRequest",{**multi,"file":multi["file"][0]})
+negative("GenerateRequest",{**multi,"selection":{"views":multi["selection"]["views"][:1]}})
+negative("GenerateRequest",{**multi,"selection":{"views":[{**multi["selection"]["views"][0],"fileName":"000.jpg"},multi["selection"]["views"][1]]}})
+negative("GenerateRequest",{**multi,"selection":{"views":[multi["selection"]["views"][0],multi["selection"]["views"][0]]}})
+negative("GenerateRequest",{**multi,"file":multi["file"]*5})
 summary=doc["paths"]["/api/workbench/v1/job/list"]["post"]["responses"]["200"]["content"]["application/json"]["examples"]["success"]["value"]["data"]["items"][0]
 bad=copy.deepcopy(summary); bad["availableViews"]=["iso"]; negative("JobSummary",bad)
 bad=copy.deepcopy(summary); bad["availableViews"]=["front","back","left","right","top","bottom"]; negative("JobSummary",bad)
@@ -74,16 +83,19 @@ assert "403" in cb["responses"]
 video_prefix="/api/image2cad/v1/video/"
 vsegment=doc["paths"][video_prefix+"segment"]["post"]["requestBody"]["content"]["application/json"]["example"]
 vprop=doc["paths"][video_prefix+"propagate"]["post"]["requestBody"]["content"]["application/json"]["example"]
-vmasks=doc["paths"][video_prefix+"masks"]["post"]["requestBody"]["content"]["application/json"]["example"]
+vpreview=doc["paths"][video_prefix+"preview"]["post"]["requestBody"]["content"]["application/json"]["example"]
 assert set(vsegment)=={"videoId","frameIndex","prompts"}
 assert set(vprop)=={"videoId","requestId","prompts"}
-assert set(vmasks)=={"videoId","propagationId","start","count"}
+assert set(vpreview)=={"videoId","propagationId"}
 negative("VideoSegmentRequest",{**vsegment,"requestId":vprop["requestId"]})
 negative("VideoSegmentRequest",{**vsegment,"objectId":"O1","expectedRevision":0})
 negative("VideoSegmentRequest",{**vsegment,"prompts":[]})
 negative("VideoSegmentRequest",{**vsegment,"prompts":[{"frameIndex":0,"points":[{"x":.5,"y":.5,"positive":False}]}]})
 negative("PropagateRequest",{**vprop,"revision":1})
-negative("MasksRequest",{**vmasks,"propagationId":"not-a-v4-uuid"})
+negative("VideoPreviewRequest",{**vpreview,"propagationId":"not-a-v4-uuid"})
+negative("VideoPreviewRequest",{**vpreview,"count":1})
+assert video_prefix+"masks" not in doc["paths"] and video_prefix+"close" not in doc["paths"]
+assert doc["paths"][video_prefix+"preview"]["post"]["responses"]["200"]["content"]["video/mp4"]["schema"]["format"]=="binary"
 selection=doc["paths"][video_prefix+"propagate"]["post"]["responses"]["200"]["content"]["application/json"]["examples"]["success"]["value"]["data"]
 frozen={"propagationId":selection["propagationId"],"width":2,"height":2,"frameCount":selection["frameCount"],"masks":selection["selected"]}
 assert validator({"$ref":"#/components/schemas/VideoSelection"}).is_valid(frozen)
@@ -93,9 +105,35 @@ platform=json.loads(doc_path.with_name("Workshop_Platform_API_v2.4.openapi.json"
 platform_selection=copy.deepcopy(platform["components"]["schemas"]["Job_VideoSelection"])
 platform_selection["properties"]["masks"]["items"]["$ref"]="#/components/schemas/FrameMask"
 assert platform_selection==schemas["VideoSelection"]
+def semantic_schema(value):
+    if isinstance(value, dict):
+        return {k: semantic_schema(v) for k, v in value.items() if k != "description"}
+    if isinstance(value, list):
+        return [semantic_schema(v) for v in value]
+    if isinstance(value, str):
+        return value.replace("#/components/schemas/Job_", "#/components/schemas/")
+    return value
+for schema_name in ("MultiImageView", "MultiImageSelection", "MultiImageGenerateRequest", "GenerateRequest"):
+    assert semantic_schema(platform["components"]["schemas"]["Job_"+schema_name]) == semantic_schema(schemas[schema_name]), schema_name
+assert schemas["ImageSegmentRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
+assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
+assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-defaultPolicyMaxBytes"] == 10000000
+multi_file = schemas["MultiImageGenerateRequest"]["properties"]["file"]
+assert multi_file["items"]["x-maxBytes"] == 20000000 and multi_file["x-maxTotalBytes"] == 104857600
+assert multi_file["x-defaultPolicyMaxTotalBytes"] == 80000000
+context = platform["components"]["schemas"]["AccessContext"]
+limits = context["properties"]["features"]["properties"]["multiImageMaxBytes"]
+assert (limits["minimum"],limits["maximum"]) == (2000000,104857600)
+media = context["properties"]["mediaLimits"]
+assert "mediaLimits" in context["required"]
+assert (media["properties"]["imageMaxBytes"]["minimum"],media["properties"]["imageMaxBytes"]["maximum"]) == (1000000,20000000)
+assert (media["properties"]["videoMaxBytes"]["minimum"],media["properties"]["videoMaxBytes"]["maximum"]) == (1000000,200000000)
+assert "videoMaxSeconds" in media["required"] and (media["properties"]["videoMaxSeconds"]["minimum"],media["properties"]["videoMaxSeconds"]["maximum"]) == (1,180)
+assert schemas["VideoUploadRequest"]["properties"]["file"]["x-maxSeconds"] == 180
+assert schemas["VideoGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 200000000
 # Interactive BUSY is a strict, unique, opt-in business response. Ordinary errors remain ordinary.
 interactive_busy={"code":429,"message":"Image2CAD busy.","data":None}
-interactive_routes={"/api/image2cad/v1/"+r for r in ("image/segment","video/segment","video/propagate","video/masks")}
+interactive_routes={"/api/image2cad/v1/"+r for r in ("image/segment","video/segment","video/propagate","video/preview")}
 assert validator({"$ref":"#/components/schemas/InteractiveMaskBusy"}).is_valid(interactive_busy)
 negative("InteractiveMaskBusy",{**interactive_busy,"code":503})
 negative("InteractiveMaskBusy",{**interactive_busy,"message":"Other warning"})
@@ -109,4 +147,4 @@ for route,methods in doc["paths"].items():
         assert validator(response["schema"]).is_valid({"code":429,"message":"Quota exceeded.","data":None}),route
     else:
         assert "busy" not in response.get("examples",{}) or route.endswith("/reconstruction/execute"),route
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 23 negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 31 negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")

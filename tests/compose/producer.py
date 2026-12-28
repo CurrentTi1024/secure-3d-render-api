@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 import boto3
 import httpx
@@ -30,22 +30,29 @@ import uvicorn
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import BackgroundTasks, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageDraw, ImageOps
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 VIEWS = {"front", "back", "left", "right", "top", "bottom", "iso"}
 MAX_FIXTURE_BYTES = 2 * 1024**2
+MAX_PHOTO_BYTES = 20_000_000  # Provider absolute safety; Workbench DB business limit is independent.
+MAX_MULTI_PHOTO_BYTES = 100 * 1024**2
+# Bounded ZIP envelope overhead differs from aggregate original media bytes.
+MAX_MULTI_FIXTURE_BYTES = MAX_MULTI_PHOTO_BYTES + 64 * 1024
+MAX_MULTI_SELECTION_FIXTURE_BYTES = 32 * 1024**2
+MAX_IMAGE_SELECTION_FIXTURE_BYTES = 4 * 1024**2
 MAX_EXECUTIONS = 512
-SESSION_TTL = timedelta(minutes=10)
+SOURCE_TTL = timedelta(minutes=60)
+MAX_PREVIEW_BYTES = 32 * 1024**2
 # The disposable provider fixture uses a distinct temporary prefix in the local bucket.
-VIDEO_PREFIX = "image2cad-fixture/video-sessions/"
+VIDEO_PREFIX = "image2cad-fixture/video-sources/"
 MAX_VIDEO_JSON = 512 * 1024
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{32}")
 PUBLIC_A_ROUTES = frozenset({
     "/api/image2cad/v1/image/segment", "/api/image2cad/v1/video/upload", "/api/image2cad/v1/video/segment",
-    "/api/image2cad/v1/video/propagate", "/api/image2cad/v1/video/masks", "/api/image2cad/v1/video/close",
+    "/api/image2cad/v1/video/propagate", "/api/image2cad/v1/video/preview",
 })
 BUCKET = "workshop-local"
 KEY = re.compile(
@@ -172,6 +179,66 @@ def robot_zip():
     return out.getvalue()
 
 
+def validate_multi_image_fixture(archive, selection):
+    """Validate Workbench-owned bundle; a synthetic fixture, never SAM3D fusion."""
+    from workshop_api.generation_input import strict_json
+
+    meta = strict_json(selection)
+    if not isinstance(meta, dict) or set(meta) != {"views"} or not isinstance(meta["views"], list):
+        raise ValueError("Invalid fixture multi-image metadata")
+    views = meta["views"]
+    if not 2 <= len(views) <= 8:
+        raise ValueError("Invalid fixture view count")
+    seen = set()
+    total = pixels = 0
+    with ZipFile(io.BytesIO(archive)) as z:
+        entries = z.infolist()
+        if len(entries) != len(views) or z.comment:
+            raise ValueError("Invalid fixture archive members")
+        for index, (entry, view) in enumerate(zip(entries, views)):
+            if not isinstance(view, dict) or set(view) != {"fileName", "mediaSha256", "width", "height", "maskBase64"}:
+                raise ValueError("Invalid fixture view")
+            if (entry.filename != view["fileName"] or entry.filename not in (f"{index:03}.jpg", f"{index:03}.png")
+                    or entry.compress_type != ZIP_STORED or entry.flag_bits & 1
+                    or not 0 < entry.file_size <= MAX_PHOTO_BYTES or entry.compress_size != entry.file_size):
+                raise ValueError("Invalid fixture entry")
+            total += entry.file_size
+            raw = z.read(entry)
+            sha = digest(raw)
+            if total > MAX_MULTI_PHOTO_BYTES or sha != view["mediaSha256"] or sha in seen:
+                raise ValueError("Invalid fixture image digest")
+            seen.add(sha)
+            with Image.open(io.BytesIO(raw)) as im:
+                expected_format = "JPEG" if entry.filename.endswith(".jpg") else "PNG"
+                if im.format != expected_format or getattr(im, "is_animated", False):
+                    raise ValueError("Invalid fixture image format")
+                if not 1 <= im.width <= 512 or not 1 <= im.height <= 512:
+                    raise ValueError("Fixture image dimensions exceed bounds")
+                im.verify()
+            with Image.open(io.BytesIO(raw)) as im:
+                corrected = ImageOps.exif_transpose(im)
+                corrected.load()
+                if (type(view["width"]) is not int or type(view["height"]) is not int
+                        or corrected.size != (view["width"], view["height"])):
+                    raise ValueError("Invalid fixture dimensions")
+                pixels += corrected.width * corrected.height
+                if pixels > 8 * 512**2:
+                    raise ValueError("Fixture image pixel budget exceeded")
+            if not isinstance(view["maskBase64"], str) or len(view["maskBase64"]) > 2796204:
+                raise ValueError("Invalid fixture mask size")
+            mask_raw = base64.b64decode(view["maskBase64"], validate=True)
+            if not 0 < len(mask_raw) <= MAX_FIXTURE_BYTES:
+                raise ValueError("Invalid fixture mask bytes")
+            with Image.open(io.BytesIO(mask_raw)) as im:
+                if im.format != "PNG" or im.mode != "L" or im.size != (view["width"], view["height"]) or getattr(im, "is_animated", False):
+                    raise ValueError("Invalid fixture mask format")
+                im.verify()
+            with Image.open(io.BytesIO(mask_raw)) as im:
+                counts = im.histogram()
+                if not counts[255] or sum(counts[1:255]):
+                    raise ValueError("Invalid fixture binary mask")
+
+
 def valid_points(points):
     return (
         isinstance(points, list)
@@ -281,13 +348,25 @@ def make_app(scope):
             if reply["code"] != 0:
                 raise RuntimeError("Callback running rejected")
             if scope == "image":
+                inp = body["input"]
+                multi = body["sourceType"] == "image" and inp["mediaKey"].endswith(".zip")
+                fetched = {}
                 for role in ("media", "selection"):
-                    inp = body["input"]
+                    if multi:
+                        limit = MAX_MULTI_FIXTURE_BYTES if role == "media" else MAX_MULTI_SELECTION_FIXTURE_BYTES
+                    elif body["sourceType"] == "image":
+                        limit = MAX_PHOTO_BYTES if role == "media" else MAX_IMAGE_SELECTION_FIXTURE_BYTES
+                    else:
+                        # Keep the deliberately small isolated video fixture's existing bounds.
+                        limit = MAX_FIXTURE_BYTES
                     response = s3.get_object(Bucket=bucket, Key=inp[role + "Key"])
                     with response["Body"] as stream:
-                        raw = stream.read(MAX_FIXTURE_BYTES + 1)
-                    if len(raw) > MAX_FIXTURE_BYTES or digest(raw) != inp[role + "Sha256"]:
+                        raw = stream.read(limit + 1)
+                    if len(raw) > limit or digest(raw) != inp[role + "Sha256"]:
                         raise RuntimeError("Fixture input digest mismatch")
+                    fetched[role] = raw
+                if multi:
+                    validate_multi_image_fixture(fetched["media"], fetched["selection"])
             if scope == "text" and re.fullmatch(
                 r"Synthetic fail once(?::[a-zA-Z0-9-]{1,64})?", body["input"]["prompt"]
             ):
@@ -518,6 +597,7 @@ def make_app(scope):
 
     async def form_input(request, fields):
         # Image2CAD expects points as a JSON-encoded multipart text field.
+        limit = MAX_PHOTO_BYTES if "points" in fields else MAX_FIXTURE_BYTES
         async with request.form(max_files=2, max_fields=3, max_part_size=65536) as form:
             if set(form) != set(fields) or len(form.multi_items()) != len(fields):
                 raise ValueError("Invalid multipart fields")
@@ -527,7 +607,7 @@ def make_app(scope):
             if (
                 not isinstance(file, UploadFile)
                 or not file.size
-                or file.size > MAX_FIXTURE_BYTES
+                or file.size > limit
             ):
                 raise ValueError("Fixture upload too large")
             points = None
@@ -538,7 +618,9 @@ def make_app(scope):
                 points = json.loads(part)
                 if not valid_points(points):
                     raise ValueError("Invalid points")
-            raw = await file.read(MAX_FIXTURE_BYTES + 1)
+            raw = await file.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError("Fixture upload too large")
             return form["requestId"], points, raw
 
     def image_mask(raw):
@@ -690,7 +772,7 @@ def make_app(scope):
         if os.getenv("WORKSHOP_OAUTH2_FIXTURE") == "1"
         else None
     )
-    # Upload and close retain their own ordinary transport/control errors;
+    # Upload retains their own ordinary transport/control errors;
     # they never emit the automatic interactive BUSY retry signal.
     video_control_slots = threading.BoundedSemaphore(2)
 
@@ -702,7 +784,7 @@ def make_app(scope):
         return VideoError(422, "Invalid synthetic video request.")
 
     def gone():
-        return VideoError(410, "Synthetic video session expired.")
+        return VideoError(410, "Synthetic video source expired.")
 
     async def video_owner(request):
         if not no_browser_credentials(request):
@@ -772,7 +854,7 @@ def make_app(scope):
     def prefix(video_id):
         return VIDEO_PREFIX + digest(video_id.encode("ascii")) + "/"
 
-    def video_session(owner, video_id):
+    def video_source(owner, video_id, *, minimum_remaining=timedelta()):
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
             raise invalid()
         base = prefix(video_id)
@@ -780,8 +862,7 @@ def make_app(scope):
         if (
             state is None
             or state["owner"] != owner
-            or datetime.fromisoformat(state["data"]["expiresAt"]) <= datetime.now(timezone.utc)
-            or get_json(base + "closed.json") is not None
+            or datetime.fromisoformat(state["data"]["expiresAt"]) <= datetime.now(timezone.utc) + minimum_remaining
         ):
             raise gone()
         return state
@@ -831,7 +912,7 @@ def make_app(scope):
         def replay(receipt):
             if receipt["mediaSha256"] != fingerprint:
                 raise VideoError(409, "Synthetic video request changed.")
-            return video_session(owner, receipt["videoId"])["data"]
+            return video_source(owner, receipt["videoId"])["data"]
 
         previous = get_json(receipt_key)
         if previous is not None:
@@ -843,7 +924,7 @@ def make_app(scope):
             # mislabeled as invalid media.
             raise VideoError(422, "Synthetic fixture supports small MP4 up to 300 frames.") from None
         video_id = secrets.token_urlsafe(24)
-        expiry = datetime.now(timezone.utc) + SESSION_TTL
+        expiry = datetime.now(timezone.utc) + SOURCE_TTL
         data.update(videoId=video_id, expiresAt=expiry.isoformat().replace("+00:00", "Z"))
         state = {"owner": owner, "mediaSha256": fingerprint, "data": data}
         base = prefix(video_id)
@@ -862,26 +943,27 @@ def make_app(scope):
     def segment(owner, body):
         if set(body) != {"videoId", "frameIndex", "prompts"}:
             raise invalid()
-        state = video_session(owner, body["videoId"])
+        state = video_source(owner, body["videoId"])
         data = state["data"]
         index = body["frameIndex"]
         if type(index) is not int or not 0 <= index < data["frameCount"]:
             raise invalid()
         validate_prompts(body["prompts"], data["frameCount"], focus=index)
+        video_source(owner, body["videoId"], minimum_remaining=timedelta(seconds=10))
         read_source(state)
         result = {
             "width": data["width"],
             "height": data["height"],
             "mask": frame(data, index, mask(data["width"], data["height"])),
         }
-        video_session(owner, body["videoId"])
+        video_source(owner, body["videoId"])
         return result
 
     def propagate(owner, body):
         if set(body) != {"requestId", "videoId", "prompts"} or not uuid_ok(body["requestId"]):
             raise invalid()
         video_id, rid = body["videoId"], body["requestId"]
-        state = video_session(owner, video_id)
+        state = video_source(owner, video_id)
         data = state["data"]
         validate_prompts(body["prompts"], data["frameCount"])
         base = prefix(video_id)
@@ -895,16 +977,16 @@ def make_app(scope):
                                  limit=8 * 1024**2)
             if published is None or published["requestId"] != rid:
                 raise VideoError(503, "Synthetic propagation result unavailable.")
-            video_session(owner, video_id)
+            video_source(owner, video_id)
             return published["result"]
 
         previous = get_json(receipt_key)
         if previous is not None:
             return replay(previous)
-        read_source(state)
-        # A new request is pure compute over complete prompts and immutable media.
-        # The mock generates one deterministic PNG for all frames; the real
-        # provider reconstructs tracking state and writes bounded frame chunks.
+        video_source(owner, video_id, minimum_remaining=timedelta(seconds=120))
+        raw = read_source(state)
+        # Synthetic fixed mask; real provider reconstructs request-local tracking
+        # state and streams the matching video overlay through an encoder.
         count = data["frameCount"]
         propagation_id = str(uuid4())
         mask_base64 = mask(data["width"], data["height"])
@@ -919,18 +1001,39 @@ def make_app(scope):
         }
         if count < 16:
             result["reasonCode"] = "INSUFFICIENT_VALID_FRAMES"
-        for start in range(0, count, 30):
-            chunk = [
-                frame(data, i, mask_base64) for i in range(start, min(start + 30, count))
-            ]
-            if not create(
-                base + "chunks/" + propagation_id + "/" + str(start) + ".json", json_bytes(chunk)
-            ):
-                raise VideoError(503, "Synthetic mask chunk allocation conflict.")
-        published = {"requestId": rid, "result": result}
+        # The fixture encodes a visibly tinted synthetic target, not SAM output.
+        # A real provider must encode the actual per-frame overlays with true PTS.
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            movie = Path(directory) / "preview.mp4"
+            source.write_bytes(raw)
+            pad = max(0, min(data["width"], data["height"]) // 8)
+            try:
+                subprocess.run([
+                    "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                    "-f", "mov", "-enable_drefs", "0", "-i", str(source),
+                    "-map", "0:v:0", "-an", "-vf",
+                    f"drawbox=x={pad}:y={pad}:w=iw-{2 * pad}:h=ih-{2 * pad}:color=green@0.45:t=fill,"
+                    "scale=trunc(iw*min(1\\,min(1280/iw\\,720/ih))/2)*2:trunc(ih*min(1\\,min(1280/iw\\,720/ih))/2)*2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", "-bf", "0",
+                    "-fps_mode", "passthrough", "-movflags", "+faststart", "-fs", str(MAX_PREVIEW_BYTES), str(movie),
+                ], check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                encoded = movie.read_bytes()
+                if not 0 < len(encoded) < MAX_PREVIEW_BYTES or encoded[4:8] != b"ftyp":
+                    raise ValueError("invalid preview")
+                timeline = probe_video(encoded)
+                if timeline["frameCount"] != count or any(
+                    abs(a - b) > 1000 for a, b in zip(timeline["framePtsUs"], data["framePtsUs"])
+                ) or abs(timeline["durationUs"] - data["durationUs"]) > 1000:
+                    raise ValueError("preview timeline changed")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                raise VideoError(503, "Synthetic preview encoding failed.") from None
+        if not create(base + "previews/" + propagation_id + ".mp4", encoded, "video/mp4"):
+            raise VideoError(503, "Synthetic preview allocation conflict.")
+        published = {"requestId": rid, "result": result, "previewBytes": len(encoded), "previewSha256": digest(encoded)}
         if not create(base + "results/" + propagation_id + ".json", json_bytes(published)):
             raise VideoError(503, "Synthetic result allocation conflict.")
-        video_session(owner, video_id)
+        video_source(owner, video_id)
         receipt = {"propagationId": propagation_id, "promptSha256": fingerprint}
         if not create(receipt_key, json_bytes(receipt)):
             receipt = get_json(receipt_key)
@@ -938,13 +1041,11 @@ def make_app(scope):
                 raise VideoError(503, "Synthetic propagation receipt unavailable.")
         return replay(receipt)
 
-    def masks(owner, body):
-        if set(body) != {"videoId", "propagationId", "start", "count"} or not uuid_ok(
-            body["propagationId"]
-        ):
+    def preview(owner, body):
+        if set(body) != {"videoId", "propagationId"} or not uuid_ok(body["propagationId"]):
             raise invalid()
         video_id, propagation_id = body["videoId"], body["propagationId"]
-        state = video_session(owner, video_id)
+        video_source(owner, video_id)
         base = prefix(video_id)
         published = get_json(base + "results/" + propagation_id + ".json", limit=8 * 1024**2)
         if published is None:
@@ -952,41 +1053,14 @@ def make_app(scope):
         receipt = get_json(base + "requests/" + published["requestId"] + ".json")
         if receipt is None or receipt["propagationId"] != propagation_id:
             raise VideoError(404, "Synthetic propagation result not found.")
-        start, count = body["start"], body["count"]
-        frames = state["data"]["frameCount"]
-        if (
-            type(start) is not int or type(count) is not int
-            or not 0 <= start <= frames or not 1 <= count <= 30
-        ):
-            raise invalid()
-        end = min(start + count, frames)
-        items = []
-        for offset in range(start // 30 * 30, end, 30) if end > start else ():
-            chunk = get_json(base + "chunks/" + propagation_id + "/" + str(offset) + ".json",
-                             limit=8 * 1024**2)
-            if chunk is None:
-                raise VideoError(503, "Synthetic mask chunk unavailable.")
-            items.extend(f for f in chunk if start <= f["frameIndex"] < end)
-        if len(items) != end - start:
-            raise VideoError(503, "Synthetic mask chunk incomplete.")
-        result = {"propagationId": propagation_id, "items": items}
-        if end < frames:
-            result["nextStart"] = end
-        video_session(owner, video_id)
-        return result
-
-    def close(owner, body):
-        if set(body) != {"videoId"}:
-            raise invalid()
-        try:
-            video_session(owner, body["videoId"])
-        except VideoError as exc:
-            if exc.code != 410:
-                raise
-            # No existence/owner oracle; cannot close another actor's session.
-            return {"done": True}
-        create(prefix(body["videoId"]) + "closed.json", b"{}")
-        return {"done": True}
+        raw = load_bytes(base + "previews/" + propagation_id + ".mp4", MAX_PREVIEW_BYTES)
+        if (raw is None or raw[4:8] != b"ftyp" or len(raw) != published["previewBytes"]
+                or digest(raw) != published["previewSha256"]):
+            raise VideoError(503, "Synthetic propagation preview unavailable.")
+        video_source(owner, video_id)
+        return Response(raw, media_type="video/mp4", headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        })
 
     async def video_operation(request, operation, *, interactive=False, multipart=False):
         try:
@@ -1010,7 +1084,7 @@ def make_app(scope):
                     result = await run_in_threadpool(operation, owner, body)
             finally:
                 admission.release()
-            return success(result)
+            return result if isinstance(result, Response) else success(result)
         except VideoError as exc:
             if exc.code == 403:
                 return JSONResponse(failure(exc.code, exc.message), status_code=403)
@@ -1030,13 +1104,9 @@ def make_app(scope):
     async def video_propagate(request: Request):
         return await video_operation(request, propagate, interactive=True)
 
-    @app.post("/api/image2cad/v1/video/masks")
-    async def video_masks(request: Request):
-        return await video_operation(request, masks, interactive=True)
-
-    @app.post("/api/image2cad/v1/video/close")
-    async def video_close(request: Request):
-        return await video_operation(request, close)
+    @app.post("/api/image2cad/v1/video/preview")
+    async def video_preview(request: Request):
+        return await video_operation(request, preview, interactive=True)
 
     return app
 

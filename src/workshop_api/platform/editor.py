@@ -74,6 +74,34 @@ MIME = {
 HEX = re.compile(r"^[a-f0-9]{64}$")
 ASSET_NS = uuid5(NAMESPACE_URL, "robotic_workshop:asset:create:v23")
 
+EXACT_EXPORT_LIMITS = {
+    "Scene triangle budget exceeded",
+    "Triangle budget exceeded",
+    "Scene texture pixel budget exceeded",
+    "Scene vertex or visual budget exceeded",
+    "GLB texture budget exceeded",
+    "Derived GLB exceeds 32 MiB limit",
+    "GLB decoded preview exceeds the safe rendering resource budget.",
+}
+
+
+def exact_capacity(exc):
+    return (
+        exc.status_code == 422
+        and isinstance(exc.detail, str)
+        and exc.detail in EXACT_EXPORT_LIMITS
+    )
+
+
+def exact_resize_fallback(exc):
+    # Valid preview + original bytes + logical transform remain authoritative.
+    # A material-preserving resize can be impossible in the core GLB output
+    # format; never reject valid source or silently discard its material data.
+    return exact_capacity(exc) or (
+        exc.status_code == 422
+        and exc.detail == "GLB exact resize would discard original material data."
+    )
+
 
 def detect_upload(data):
     try:
@@ -534,7 +562,7 @@ def create_editor_router(
         p: Principal = Depends(reader),
     ):
         workspace = require_workspace(p, write=True)
-        label = kind.upper() + "-" + normalized_name(name)
+        label = kind.upper() + "-" + normalized_name(name, suffix=True)
         data = await _read_upload(file, mediaSha256)
         if storage is None:
             failure(503, "Object storage is not configured.")
@@ -1196,22 +1224,6 @@ def create_editor_router(
         validate_render_data(preview_action, result, interaction_proxy=True, strict=strict_wire)
         return result
 
-    exact_export_limits = {
-        "Scene triangle budget exceeded",
-        "Triangle budget exceeded",
-        "Scene texture pixel budget exceeded",
-        "Scene vertex or visual budget exceeded",
-        "GLB texture budget exceeded",
-        "Derived GLB exceeds 32 MiB limit",
-    }
-
-    def exact_capacity(exc):
-        return (
-            exc.status_code == 422
-            and isinstance(exc.detail, str)
-            and exc.detail in exact_export_limits
-        )
-
     async def optional_derived(files, opts):
         """Only an optional private acceleration artifact, not assembly authority."""
         try:
@@ -1263,7 +1275,7 @@ def create_editor_router(
                         # below 1M faces (textures, vertices, derived file bytes).
                         # Keep source bytes and use the same authoritative logical
                         # scaling as dense files, only for explicit budget errors.
-                        if not exact_capacity(exc):
+                        if not exact_resize_fallback(exc):
                             raise
                         dense = True
                 if n.dimensionsMm and not dense:
@@ -1361,7 +1373,7 @@ def create_editor_router(
         if not existing:
             if body.requestId.version != 4:
                 failure(422, "A new save requires a UUIDv4 request ID.")
-            name = "ASSEMBLY-" + normalized_name(body.name)
+            name = "ASSEMBLY-" + normalized_name(body.name, suffix=True)
             claim, replay = await claim_creation(
                 db,
                 p,
@@ -1426,7 +1438,7 @@ def create_editor_router(
                 name = (
                     row["name"]
                     if body.name is None
-                    else body.kind.upper() + "-" + normalized_name(body.name)
+                    else body.kind.upper() + "-" + normalized_name(body.name, suffix=True)
                 )
                 await assert_name_available(s, workspace, name, skip=ident)
                 try:

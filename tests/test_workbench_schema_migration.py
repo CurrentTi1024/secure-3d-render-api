@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import runpy
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -16,13 +18,13 @@ from workshop_api.db import (
 )
 
 
-def test_fresh_migrate_exact_123_and_readiness(dsn):
+def test_fresh_migrate_exact_124_and_readiness(dsn):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for future in [pool.submit(alembic, dsn, "upgrade", "head") for _ in range(2)]:
             future.result()
     with psycopg.connect(dsn) as conn:
         assert conn.execute("""SELECT count(DISTINCT table_name),count(*) FROM information_schema.columns
-            WHERE table_schema='workbench'""").fetchone() == (10, 123)
+            WHERE table_schema='workbench'""").fetchone() == (10, 124)
         assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             WORKBENCH_REVISION,
@@ -40,6 +42,56 @@ def test_fresh_migrate_exact_123_and_readiness(dsn):
 
     asyncio.run(exercise())
     assert alembic(dsn, "downgrade", "0013_workbench_team_members", ok=False).returncode != 0
+
+
+def test_current_disposable_compose_bootstrap_seeds_roster_and_admin(dsn, monkeypatch):
+    """Prevent the fresh one-click fixture from drifting behind a PG migration."""
+    alembic(dsn, "upgrade", "head")
+    prepare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests/compose/prepare.py"))
+    monkeypatch.setenv("IMAGE_CAD_PROTOCOL", "callback_v24")
+    monkeypatch.setenv("TEXT_CAD_PROTOCOL", "callback_v24")
+
+    async def scenario():
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+        try:
+            await prepare["seed_database"](db, fixture=False)
+            with psycopg.connect(dsn) as conn:
+                assert conn.execute("SELECT count(*) FROM workbench.team_workspaces").fetchone() == (0,)
+                assert conn.execute("SELECT count(*) FROM workbench.user_roles").fetchone() == (0,)
+                conn.execute("UPDATE workbench.job_runtime_config SET max_active=19 WHERE scope='global'")
+            await prepare["seed_database"](db, fixture=True)
+            await prepare["seed_database"](db, fixture=True)  # startup replay is safe
+            with psycopg.connect(dsn) as conn:
+                assert conn.execute("""SELECT count(*) FROM workbench.team_workspaces
+                    WHERE team_id='local-fixture-team' AND members @> '[{"nt":"local-fixture-member"}]'::jsonb
+                    """).fetchone() == (1,)
+                assert conn.execute("""SELECT role,priority FROM workbench.user_roles
+                    WHERE nt='local-fixture-admin'""").fetchone() == ("admin", 1)
+                assert conn.execute("""SELECT max_active FROM workbench.job_runtime_config
+                    WHERE scope='global'""").fetchone() == (19,)
+            # Once business data exists, replay cannot reset runtime limits or
+            # recreate a deliberately removed synthetic administrator.
+            with psycopg.connect(dsn) as conn:
+                job_id = uuid.uuid4()
+                conn.execute("""INSERT INTO workbench.generation_jobs
+                  (id,team_id,request_id,request_fingerprint,source_type,name,input_payload,
+                   input_state,created_by,updated_by)
+                  VALUES(%s,'local-fixture-team',%s,%s,'text','SINGLE-retained',
+                   '{"prompt":"retained"}'::jsonb,'ready','local-fixture-member','local-fixture-member')
+                """, (job_id, uuid.uuid4(), "f"*64))
+                conn.execute("DELETE FROM workbench.user_roles WHERE nt='local-fixture-admin'")
+            await prepare["seed_database"](db, fixture=True)
+            with psycopg.connect(dsn) as conn:
+                assert conn.execute("SELECT name FROM workbench.generation_jobs WHERE id=%s", (job_id,)).fetchone() == ("SINGLE-retained",)
+                assert conn.execute("SELECT count(*) FROM workbench.user_roles").fetchone() == (0,)
+                assert conn.execute("SELECT max_active FROM workbench.job_runtime_config WHERE scope='global'").fetchone() == (19,)
+            monkeypatch.setenv("IMAGE_CAD_PROTOCOL", "receipt_v23")
+            with pytest.raises(RuntimeError, match="protocol"):
+                await prepare["seed_database"](db, fixture=True)
+        finally:
+            await db.dispose()
+
+    asyncio.run(scenario())
 
 
 def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatch):

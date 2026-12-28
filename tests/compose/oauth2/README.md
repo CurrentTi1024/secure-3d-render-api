@@ -183,3 +183,63 @@ The updated browser scripts expect verified Admin to bypass both site and team f
 - `readonly.mjs`: implicitly selected foreign Admin is inspect-only; explicitly selected Admin remains writable in team/global freeze and can update shared config, without delegated registration. Ordinary frozen tools retain normal homepage layout and report accessible blocked reasons via aria-description (no native title); history and seven-view images remain readable, mutating routes/deep links blocked.
 - `library-admin.mjs`: real native URDF seven-view generation, upload/taxonomy drag/drop, edit under team freeze, exact pagination/facet counts, immutable assembly pins, optional complete category dropdown, multi-select vendor popup with searchable 13-choice vertical scroll and desktop/mobile no overflow, category change clears vendor selection. Verified actual shared config/update while globally frozen and soft-delete with both freezes set, no raw model browser downloads. Temporary count-matrix models soft deleted.
 - Screenshots remain local/ignored under `.local/oauth2-evidence/`: 08–12 read-only, 14 filters, 22/23 counts and reset, 25–27 responsive filters, 16 global Admin, 17/18 deletion, 19 historical pinned assembly. This is synthetic fixture evidence, not company OAuth/PROD validation.
+
+## Dated release gate: actual browser acceptance (Dec 29)
+
+The API workflow now starts a separate freshly created **loopback-only** Compose
+project after its real PostgreSQL / MinIO / Render integration suite. It uses
+official OAuth2 Proxy and Dex, the pinned frontend and Render image, actual
+PostgreSQL, MinIO, API and image/text workers. Only CAD generation and
+segmentation providers are synthetic; browser requests are never intercepted.
+For this fixture only the multi-image capability is explicitly enabled.
+
+`tests/compose/dec29-browser.mjs` checks multi-image independent mask
+confirmation and one callback job; video segment/propagate and playable H.264
+mask preview before job submission; ISO-first seven-view review and save;
+persistent camera picker and exact raster dimensions; explicit missing
+assembly name; FB_ngon GLB resize and mixed assembly reopen; native surface-cut
+preview/apply; administrator-only download/delete and unpublished filter;
+case-insensitive NT query and DB-maintained resource links. The workflow fails
+on any missing assertion and uploads synthetic screenshots and report; it
+removes the disposable project and volumes on exit. The seeded provider's
+preview PNGs are synthetic; live editor frames and imported asset rendering
+use the actual Render service. This is not a test of the company's live AI
+providers or identity system. The preceding API release gate separately
+exercises all actual storage and renderer contracts and permission boundaries.
+
+Local prerequisites: Docker Compose, Node 24, Google Chrome/Chromium, FFmpeg,
+a built disposable MinIO image tagged `workshop-v2-minio:2025-10-15`, and the
+pinned sibling checkouts. Set `WORKSHOP_MULTI_IMAGE_ENABLED=1` for this
+isolated fixture, start a fresh project using `start.py`, and run the script
+with `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (HTTP 127.0.0.1),
+`WORKSHOP_OAUTH2_PROJECT` (the disposable Compose name),
+`WORKSHOP_E2E_FRONTEND`, `WORKSHOP_E2E_VIDEO` (small H.264 MP4 with >=16
+frames), `WORKSHOP_CHROMIUM`, and `WORKSHOP_E2E_EVIDENCE` (output directory).
+Do not use official identities, credentials, storage, or company infrastructure.
+
+### Actual Dec 29 browser baseline result
+
+GitHub Actions [run 52350169317](https://github.com/CurrentTi1024/secure-3d-render-api/actions/runs/52350169317)
+(API `a0d50c8`, frontend `08501b9`, Render `e04e2b1`) passed all
+232 actual PG/MinIO/Render release cases without skips, and all 11 browser
+phases with 176 same-origin browser requests and zero JavaScript errors.
+The [genuine screenshot/report archive](https://github.com/CurrentTi1024/secure-3d-render-api/actions/runs/52350169317/artifacts/18072399398)
+covers all three media modes, actual callback/PNG/save/reopen, playable
+masked video, live DBA business-limit validation, GLB extension
+resize/assembly, native imported cube cut preview/apply, articulated URDF
+seven Native Render PNGs and signed administrator/member library boundaries.
+It also uncovered and drove a fix to obsolete local-prepare SQL from before
+0014. The runner's original screenshots lacked CJK fonts; the subsequent
+gate installs Noto CJK and takes full-page screenshots.
+
+The expanded gate additionally tests every camera view, pan/orbit, zoom,
+selection raster drag/release, instance move/rotate/scale with history,
+two-hit measurement and hover visibility, native shallow ellipse and concave
+polygon preview/cancel and rectangle apply, duplicate save rejection and
+saving interlock, actual articulated URDF joint preview/save and reopen,
+multi-photo carousel/add/drop/card deletion and an ordinary-browser response
+audit for raw model MIME, signed MinIO URLs, and internal storage descriptors.
+These expanded assertions qualify only when the latest pinned CI actually
+passes. A separate mocked-UI test exercises transient 503 save presentation;
+the full-stack test checks the actual save-in-progress interlock and real
+duplicate-name 409 without intentionally forcing a synthetic 503.

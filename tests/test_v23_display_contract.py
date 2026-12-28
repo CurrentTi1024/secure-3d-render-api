@@ -85,3 +85,20 @@ def test_allowlisted_capacity_errors_are_not_generic_or_raw_internal_strings():
         error_payload(422, "internal file D:\\secret\\foo.glb").detail
         == "Unsupported model or scene."
     )
+
+
+def test_exact_save_capacity_fallback_is_specific_to_known_budget_limits():
+    from workshop_api.platform.editor import exact_capacity, exact_resize_fallback
+
+    for known in ("Scene triangle budget exceeded", "GLB decoded preview exceeds the safe rendering resource budget."):
+        assert exact_capacity(error_payload(422, known))
+    for rejected in ("GLB extension data or its fallback geometry is invalid.",
+                     "GLB requires an extension without a supported preview decoder.",
+                     "GLB is not a complete binary glTF 2.0 model.",
+                     "Unsupported model or scene."):
+        assert not exact_capacity(error_payload(422, rejected))
+    assert not exact_capacity(HTTPException(502, "GLB decoded preview exceeds the safe rendering resource budget."))
+
+    material = error_payload(422, "GLB exact resize would discard original material data.")
+    assert exact_resize_fallback(material) and not exact_capacity(material)
+    assert not exact_resize_fallback(error_payload(422, "GLB extension data or its fallback geometry is invalid."))

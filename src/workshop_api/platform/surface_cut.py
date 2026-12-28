@@ -176,14 +176,14 @@ def editable_asset(row, p):
         or row["format"] != "glb"
         or not row["editable"]
         or row["is_competition_registered"]
-        or row["source"] != "ai"
-        or row["attempt_id"] is None
+        or row["source"] not in ("ai", "upload")
+        or (row["source"] == "ai") != (row["attempt_id"] is not None)
         or row["assembly_dependencies"]
         or row["extra_files"]
         or row["joint_preset"]
         or row["scale_xyz"] != [1, 1, 1]
     ):
-        failure(422, "Only a saved, editable, unscaled Image/Video-to-CAD GLB is supported.")
+        failure(422, "Only a saved, editable, unscaled workspace GLB is supported.")
     try:
         root = base_root(row["model_key"], row["id"])
         desc = row["file_manifest"]["model"]
@@ -206,21 +206,23 @@ def delegated_role_time(p):
     )
 
 
-async def require_image_video_source(session, row, p):
-    # Fail closed for uploads, text-derived GLBs and unknown legacy provenance.
-    # The relational generation job, not a UI-supplied type or asset name, is authoritative.
+async def require_valid_source(session, row, p):
+    # Uploaded models are already verified by the protected import route.
+    # AI outputs must belong to a succeeded job in the active team.
+    if row["source"] == "upload" and row["attempt_id"] is None:
+        return
     eligible = await session.scalar(
         text("""
         SELECT EXISTS(
           SELECT 1 FROM workbench.job_execute_log e
           JOIN workbench.generation_jobs j ON j.id=e.job_id
           WHERE e.id=:attempt AND j.team_id=:w AND e.state='succeeded'
-            AND j.source_type IN ('image','video'))
+            AND j.source_type IN ('image','video','text'))
     """),
         {"attempt": row["attempt_id"], "w": p.team_id},
     )
     if eligible is not True:
-        failure(422, "Only Image/Video-to-CAD GLBs support surface editing.")
+        failure(422, "The generated model source is not verified for surface editing.")
 
 
 async def load_target(session, p, target, *, lock=False):
@@ -228,7 +230,7 @@ async def load_target(session, p, target, *, lock=False):
     if row["revision"] != target.expectedRevision:
         failure(409, "The model has changed. Refresh before editing.")
     editable_asset(row, p)
-    await require_image_video_source(session, row, p)
+    await require_valid_source(session, row, p)
     return row
 
 
@@ -292,7 +294,12 @@ async def native_call(fn, limiter):
 def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False):
     router = APIRouter(prefix="/api/workbench/v1/editor")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
+    # Production uses only the Vault-backed internal secret. A dedicated
+    # local signing key is allowed in explicit development mode to avoid
+    # elevating the intentionally short test-internal transport key.
     secret = os.environ.get("WORKSHOP_INTERNAL_API_KEY", "").encode()
+    if os.getenv("WORKSHOP_ENV") == "development" and len(secret) < 32:
+        secret = os.environ.get("WORKSHOP_SURFACE_SIGNING_KEY", "").encode()
     if enabled and len(secret) < 32:
         raise RuntimeError("Surface editing requires a configured internal signing key.")
     slots = asyncio.Semaphore(2)
@@ -508,7 +515,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 if current["revision"] != body.expectedRevision:
                     failure(409, "The model has changed. Refresh before editing.")
                 root, desc = editable_asset(current, p)
-                await require_image_video_source(s, current, p)
+                await require_valid_source(s, current, p)
                 intent = _decode_preview(secret, body.previewId, p, body)
                 recipe = intent["recipe"]
                 if not valid_stored_recipe(recipe, desc["sha256"]):

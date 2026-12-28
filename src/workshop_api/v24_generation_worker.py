@@ -190,12 +190,11 @@ class GenerationV24Worker(CallbackWorkerBase):
                     if terminal is None:
                         raise InvalidDelivery("Missing terminal manifest.")
                     manifest = await self.verify_manifest(claim, terminal)
+                    await self.finish(claim, manifest)
                 except InvalidDelivery:
                     await self.fail_delivery(
                         claim, "Generated files failed integrity validation."
                     )
-                else:
-                    await self.finish(claim, manifest)
             elif claim.values["execution_id"] is not None:
                 try:
                     stored = await self.storage.get(
@@ -219,6 +218,10 @@ class GenerationV24Worker(CallbackWorkerBase):
                 except (FileNotFoundError, ValueError, HTTPException, OSError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
+            elif self.multi_image_paused(claim):
+                # A deployment rollback must not send a new unsupported ZIP.
+                # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.
+                await self.defer_or_revoke(claim)
             elif claim.values["callback_receipt"].get("sentDispatchId") != str(
                 claim.values["dispatch_id"]
             ):

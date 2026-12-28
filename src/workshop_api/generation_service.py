@@ -12,7 +12,9 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from .access_policy import global_read_only
-from .generation_input import canonical, digest, name_suffix, validate_image
+from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
+from .media_policy import read_media_policy
+from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
 from .preview_views import PREVIEW_VIEWS, available_views
@@ -54,6 +56,8 @@ class GenerationStorage(Protocol):
         self, bucket: str, key: str, sha256: str, size: int, content_type: str
     ) -> str: ...
     async def get(self, bucket: str, key: str, max_bytes: int) -> ObjectData: ...
+    async def open_verified_file(self, bucket: str, key: str, sha256: str, size: int,
+                                 content_type: str) -> BinaryIO: ...
     async def delete(self, bucket: str, key: str) -> None: ...
 
 
@@ -165,7 +169,7 @@ def manifest_views(manifest):
     )
 
 
-def make_summary(r, detail=False):
+def make_summary(r, detail=False, *, multi_image_enabled=True):
     phase = r["phase"]
     data = snapshot(r["id"], r["attempt_no"], phase, r["error_code"])
     data.update(
@@ -184,6 +188,10 @@ def make_summary(r, detail=False):
         if phase in {"pending_review", "saved"} and not r.get("is_deleted")
         else []
     )
+    if r.get("multi_image") and not multi_image_enabled:
+        data["canRetry"] = False
+        if phase == "queued":
+            data["paused"] = True
     if detail:
         if phase in {"failed", "upload_failed"}:
             data["errorMessage"] = r["error_message"]
@@ -191,6 +199,7 @@ def make_summary(r, detail=False):
 
 
 _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.created_by,j.created_at,j.input_state,
+ (j.source_type='image' AND coalesce(j.input_payload->>'mediaContentType','')='application/zip') multi_image,
  coalesce(e.attempt_no,0) attempt_no,greatest(j.updated_at,coalesce(e.updated_at,j.updated_at),coalesce(a.updated_at,j.updated_at),coalesce(op.updated_at,j.updated_at)) last_update,
  CASE WHEN e.id IS NULL THEN CASE WHEN op.state='failed' THEN 'upload_failed' ELSE 'uploading' END
  WHEN e.state='queued' THEN 'queued' WHEN e.state='failed' THEN 'failed'
@@ -199,7 +208,7 @@ _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.cr
  CASE WHEN e.id IS NULL THEN op.error_message ELSE e.error_message END error_message,
  e.state execution_state,
  (e.state='queued' AND (EXISTS(SELECT 1 FROM workbench.job_runtime_config cfg WHERE cfg.scope IN ('global',CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END) AND (NOT cfg.admission_open OR cfg.max_active=0 OR cfg.cooldown_until>clock_timestamp()))
- OR (NOT EXISTS(SELECT 1 FROM workbench.user_roles r WHERE r.nt=e.created_by AND r.role='admin' AND r.priority IN (0,1))
+ OR (NOT EXISTS(SELECT 1 FROM workbench.user_roles r WHERE r.nt=lower(e.created_by) AND r.role='admin' AND r.priority IN (0,1))
  AND (EXISTS(SELECT 1 FROM workbench.team_workspaces w WHERE w.team_id=j.team_id AND w.read_only)
  OR coalesce((SELECT (config_value#>>'{}')::boolean FROM workbench.common_configs WHERE config_group='workbench_policy' AND config_key='global_read_only' AND is_active),true))))) paused,
  CASE WHEN coalesce(a.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(e.updated_at,j.created_at),coalesce(op.updated_at,j.created_at)) THEN coalesce(a.updated_by,j.updated_by) WHEN coalesce(e.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(op.updated_at,j.created_at)) THEN coalesce(e.updated_by,j.updated_by) WHEN coalesce(op.updated_at,j.created_at)>=j.updated_at THEN coalesce(op.updated_by,j.updated_by) ELSE j.updated_by END updated_by,
@@ -225,6 +234,7 @@ class GenerationService:
         callback_enabled=False,
         text_callback_enabled=False,
         prompt_checker=None,
+        multi_image_limits=None,
     ):
         self.db, self.storage, self.video_decoder, self.spool_dir = (
             db,
@@ -237,6 +247,7 @@ class GenerationService:
         self.callback_enabled = callback_enabled
         self.text_callback_enabled = text_callback_enabled
         self.prompt_checker = prompt_checker
+        self.multi_image_limits = multi_image_limits
         self.prompt_check_slots = asyncio.Semaphore(4)
 
     async def lock_source_protocol(self, c, source_scope="image_video"):
@@ -287,14 +298,20 @@ class GenerationService:
         if write and (not scope.can_edit or (r["read_only"] and not admin_current)):
             raise err(403, "Workspace access is not permitted.")
         if scope.member_verified and any(
-            member["nt"] == scope.actor for member in r["members"]
+            member["nt"].lower() == scope.actor.lower() for member in r["members"]
         ):
             return
         if delegated:
             return
         raise err(403, "Workspace access is not permitted.")
 
+    async def media_policy(self):
+        async with self.db.transaction() as c:
+            return await read_media_policy(c)
+
     async def reserve_upload(self, scope, meta):
+        if meta.multi_image and self.multi_image_limits is None:
+            raise err(422, "Multi-image generation is not enabled.")
         owner = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
@@ -315,7 +332,7 @@ class GenerationService:
             )
             job = await row(
                 c,
-                """SELECT * FROM workbench.generation_jobs WHERE team_id=:team AND created_by=:actor AND request_id=:rid FOR UPDATE""",
+                """SELECT * FROM workbench.generation_jobs WHERE team_id=:team AND created_by=lower(:actor) AND request_id=:rid FOR UPDATE""",
                 team=scope.team_id,
                 actor=scope.actor,
                 rid=meta.request_id,
@@ -369,15 +386,40 @@ class GenerationService:
                 message=message,
             )
 
-    async def finish_upload(self, scope, reservation, meta, file, size, reauthorize=None):
+    async def finish_upload(self, scope, reservation, meta, file, size, reauthorize=None, *, multi_files=None):
         if reservation.owner is None:
             return reservation.snapshot
+        media = await self.media_policy()
+        sizes = [size]
+        if meta.multi_image:
+            sizes = [part.seek(0, io.SEEK_END) for part in multi_files or ()]
+            for part in multi_files or ():
+                part.seek(0)
+        enabled = self.multi_image_limits is not None
+        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled)
+        if meta.multi_image:
+            packed, size, meta = await asyncio.to_thread(
+                pack_multi_image, meta, multi_files or (), media.multi_limits(enabled), self.spool_dir,
+            )
+            try:
+                return await self._store_upload(
+                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, None,
+                )
+            finally:
+                packed.close()
+        duration_us = None
         if meta.source_type == "image":
             ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
         elif self.video_decoder is not None:
-            ext, mime = await asyncio.to_thread(self.video_decoder, file, meta.selection)
+            ext, mime, duration_us = await asyncio.to_thread(
+                self.video_decoder, file, meta.selection,
+                max_duration_us=media.video_max_seconds*1_000_000, return_duration=True,
+            )
         else:
             raise err(503, "Video decoding is temporarily unavailable.")
+        return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us)
+
+    async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us):
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
@@ -439,6 +481,11 @@ class GenerationService:
             scope = await verified_same(scope, reauthorize, write=True)
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            # Recheck current DBA policy under shared row locks at the point
+            # of job acceptance; a reduced limit during upload cannot enqueue.
+            current_media = await read_media_policy(c, lock=True)
+            current_media.check_upload(meta.source_type, sizes, multi=meta.multi_image,
+                                       enabled=self.multi_image_limits is not None, duration_us=duration_us)
             await lock_names(c, scope.team_id)
             await assert_name_available(
                 c, scope.team_id, "SINGLE-" + meta.name, skip_job=reservation.job_id
@@ -650,7 +697,7 @@ class GenerationService:
             """SELECT j.source_type,j.request_fingerprint,e.attempt_no,j.id job_id
             FROM workbench.generation_jobs j LEFT JOIN workbench.job_execute_log e
               ON e.job_id=j.id AND e.attempt_no=1
-            WHERE j.team_id=:w AND j.created_by=:actor AND j.request_id=:rid""",
+            WHERE j.team_id=:w AND j.created_by=lower(:actor) AND j.request_id=:rid""",
             w=scope.team_id,
             actor=scope.actor,
             rid=request_id,
@@ -706,7 +753,7 @@ class GenerationService:
                 lim=page_size,
                 off=(page - 1) * page_size,
             )
-        items = [make_summary(x) for x in records]
+        items = [make_summary(x, multi_image_enabled=self.multi_image_limits is not None) for x in records]
         for item in items:
             if not scope.can_edit or (item["sourceType"] == "text" and not self.text_enabled):
                 item["canRetry"] = False
@@ -720,7 +767,7 @@ class GenerationService:
         async with self.db.transaction() as c:
             await self.check_scope(c, scope)
             v = await self.get_view(c, scope, jid)
-        result = make_summary(v, True)
+        result = make_summary(v, True, multi_image_enabled=self.multi_image_limits is not None)
         if not scope.can_edit or (result["sourceType"] == "text" and not self.text_enabled):
             result["canRetry"] = False
         return result
@@ -753,6 +800,11 @@ class GenerationService:
                 raise err(404, "Job not found.")
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
+            if (
+                job["source_type"] == "image" and self.multi_image_limits is None
+                and job["input_payload"].get("mediaContentType") == "application/zip"
+            ):
+                raise err(503, "Multi-image generation is temporarily unavailable.")
             if ("text" if job["source_type"] == "text" else "image_video") != source_scope:
                 raise err(409, "Generation source changed.")
             self.check_source_protocol(protocol, source_scope)
@@ -817,7 +869,7 @@ class GenerationService:
                 raise err(410, "Generation input expired.")
             if await row(
                 c,
-                "SELECT id FROM workbench.job_execute_log WHERE job_id=:jid AND created_by=:actor AND id=:rid",
+                "SELECT id FROM workbench.job_execute_log WHERE job_id=:jid AND created_by=lower(:actor) AND id=:rid",
                 jid=jid,
                 actor=scope.actor,
                 rid=rid,
@@ -860,7 +912,7 @@ class GenerationService:
         if existing:
             if (
                 existing["team_id"] != scope.team_id
-                or existing["created_by"] != scope.actor
+                or existing["created_by"].lower() != scope.actor.lower()
                 or existing["job_id"] != jid
                 or existing["attempt_no"] <= 1
                 or digest({"jobId": str(jid), "expectedAttemptNo": existing["attempt_no"] - 1})
@@ -1120,9 +1172,11 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
                 keys = [out["modelKey"], *out["views"].values()]
                 await schedule(c, "job_output", e["id"], "discarded", out["bucket"], keys)
                 if a is not None:
+                    await schedule(c, "asset", a["id"], "discarded-source", a["bucket"],
+                                   source_material_keys(a["source_material"]))
                     await run(
                         c,
-                        "UPDATE workbench.assets SET file_manifest=NULL WHERE id=:id",
+                        "UPDATE workbench.assets SET file_manifest=NULL,source_material=NULL WHERE id=:id",
                         id=a["id"],
                     )
                 ledger["outputRetired"] = True

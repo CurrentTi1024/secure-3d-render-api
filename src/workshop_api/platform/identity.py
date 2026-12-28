@@ -1,7 +1,6 @@
 """Fail-closed official identity adapter. No browser role headers and no implicit demo identity."""
 
 import asyncio
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -205,7 +204,7 @@ class OfficialIdentityAdapter:
             or not 1 <= len(claims.user_id) <= 128
             or claims.user_id != claims.user_id.strip()
             or not claims.user_id.isprintable()
-            or not isinstance(claims.nt.lower(), str)
+            or not isinstance(claims.nt, str)
             or not 1 <= len(claims.nt) <= 128
             or claims.nt != claims.nt.strip()
             or any(not c.isprintable() for c in claims.nt)
@@ -225,7 +224,7 @@ class OfficialIdentityAdapter:
         async with self.db.transaction() as session:
             site_frozen = await global_read_only(session)
             role_row = (await session.execute(text(
-                "SELECT role,priority,created_at FROM workbench.user_roles WHERE nt=:nt"
+                "SELECT role,priority,created_at FROM workbench.user_roles WHERE nt=lower(:nt)"
             ), {"nt": claims.nt.lower()})).mappings().one_or_none()
             effective_admin = bool(role_row and role_row["role"] == "admin" and role_row["priority"] in (0, 1))
             role = role_row["role"] if effective_admin else None
@@ -236,14 +235,14 @@ class OfficialIdentityAdapter:
                     await session.execute(
                         text("""
                 SELECT team_id, team_name, members, read_only,
-                       (members @> CAST(:member AS jsonb)) AS owns
+                       (members @> jsonb_build_array(jsonb_build_object('nt',lower(:nt)))) AS owns
                 FROM workbench.team_workspaces
-                WHERE (:admin OR members @> CAST(:member AS jsonb))
+                WHERE (:admin OR members @> jsonb_build_array(jsonb_build_object('nt',lower(:nt))))
                 ORDER BY team_id COLLATE "C"
             """),
                         {
-                            "member": json.dumps([{"nt": claims.nt.lower()}], ensure_ascii=False),
                             "admin": effective_admin,
+                            "nt": claims.nt.lower(),
                         },
                     )
                 )
@@ -304,7 +303,7 @@ async def has_current_admin_role(
     if create_time is None:
         return False
     sql = """SELECT nt FROM workbench.user_roles
-        WHERE nt=:nt AND role='admin' AND priority IN (0,1) AND created_at=:created"""
+        WHERE nt=lower(:nt) AND role='admin' AND priority IN (0,1) AND created_at=:created"""
     return await session.scalar(text(sql + (" FOR SHARE" if lock else "")),
                                 {"nt": nt, "created": create_time}) is not None
 
@@ -353,7 +352,7 @@ async def recheck_workspace(session, p: Principal, *, write=True):
         raise HTTPException(403, "Workspace membership has changed.")
     if write and current["read_only"] and not admin_current:
         raise HTTPException(403, "This workspace is read-only.")
-    if p.owns_active_team and any(member["nt"] == p.nt for member in current["members"]):
+    if p.owns_active_team and any(member["nt"].lower() == p.nt.lower() for member in current["members"]):
         return workspace
     if delegated:
         return workspace

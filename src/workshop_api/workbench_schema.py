@@ -1,4 +1,4 @@
-"""Authoritative runtime column inventory of migration 0014."""
+"""Authoritative runtime column inventory through migration 0017."""
 
 WORKBENCH_COLUMNS = {
     "team_workspaces": (
@@ -73,6 +73,7 @@ WORKBENCH_COLUMNS = {
         "bucket",
         "file_manifest",
         "model_properties",
+        "source_material",
         "state",
         "is_deleted",
         "is_competition_registered",

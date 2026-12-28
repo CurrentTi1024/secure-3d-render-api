@@ -20,7 +20,9 @@ from .generated_delivery import InvalidDelivery, _glb, _urdf_package
 from .generation_input import strict_json
 from .generation_service import MIME, job_policy, jsonstr, row, run
 from .internal_auth import configured_key, validate_key
+from .platform.file_ops import commit_keys, fail, source_material_keys
 from .protected_png import validate_provider_preview
+from .source_material import prepare_source
 
 
 class Provider(Protocol):
@@ -208,6 +210,7 @@ class CallbackWorkerBase:
         self.worker_id = worker_id or uuid4()
         self.scope = scope
         self.maintenance = maintenance
+        self.multi_image_enabled = getattr(service, "multi_image_limits", None) is not None
 
     async def claim(self):
         token = uuid4()
@@ -286,11 +289,14 @@ class CallbackWorkerBase:
                     """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                    JOIN workbench.team_workspaces w ON w.team_id=j.team_id
                    WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                   AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=e.created_by AND g.role='admin' AND g.priority IN (0,1) FOR SHARE SKIP LOCKED))
+                   AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=lower(e.created_by) AND g.role='admin' AND g.priority IN (0,1) FOR SHARE SKIP LOCKED))
                    AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
+                   AND (:multi_enabled OR NOT (j.source_type='image'
+                        AND coalesce(j.input_payload->>'mediaContentType','')='application/zip'))
                    ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
                     site_frozen=site_frozen,
+                    multi_enabled=self.multi_image_enabled,
                 )
                 if not selected:
                     return None
@@ -316,6 +322,13 @@ class CallbackWorkerBase:
                 id=selected["id"],
             )
             return Claim(r, 240, 30, 60, cfg)
+
+    def multi_image_paused(self, claim):
+        return (
+            not self.multi_image_enabled
+            and claim.values["source_type"] == "image"
+            and claim.values["input_payload"].get("mediaContentType") == "application/zip"
+        )
 
     def payload(self, claim):
         c = claim.values
@@ -472,44 +485,38 @@ class CallbackWorkerBase:
         return manifest
 
     async def finish(self, claim, manifest):
-        async with self.db.transaction() as c:
-            await row(
-                c,
-                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
-                id=claim.values["job_id"],
-            )
-            current = await row(
-                c,
-                """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
-                AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""",
-                id=claim.id,
-                token=claim.fence,
-            )
-            if not current:
-                return False
-            nested = {
-                "model": manifest["model"],
-                "views": {k: v for k, v in manifest.items() if k != "model"},
-                "extras": [],
-                "dependencies": [],
-            }
-            a = await run(
-                c,
-                """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
-                state='pending_review',updated_at=clock_timestamp(),updated_by='worker'
-                WHERE attempt_id=:id AND state='staging'""",
-                id=claim.id,
-                manifest=jsonstr(nested),
-            )
-            if a.rowcount != 1:
-                raise RuntimeError("Missing staging asset.")
-            await run(
-                c,
-                """UPDATE workbench.job_execute_log SET state='succeeded',error_code=NULL,error_message=NULL,
-                lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
-                id=claim.id,
-            )
+        material, op = await prepare_source(self.db, self.storage, claim)
+        if claim.values["source_type"] == "image" and op is None:
+            return False
+        committed = False
+        try:
+            async with self.db.transaction() as c:
+                await row(c, "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE", id=claim.values["job_id"])
+                current = await row(c, """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
+                    AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""", id=claim.id, token=claim.fence)
+                if not current:
+                    return False
+                nested = {"model": manifest["model"], "views": {k: v for k, v in manifest.items() if k != "model"},
+                          "extras": [], "dependencies": []}
+                a = await run(c, """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
+                    source_material=CAST(:material AS jsonb),state='pending_review',updated_at=clock_timestamp(),updated_by='worker'
+                    WHERE attempt_id=:id AND state='staging'""", id=claim.id, manifest=jsonstr(nested),
+                    material=jsonstr(material) if material is not None else None)
+                if a.rowcount != 1:
+                    raise RuntimeError("Missing staging asset.")
+                if op is not None:
+                    await commit_keys(c, op, current_keys=source_material_keys(material))
+                await run(c, """UPDATE workbench.job_execute_log SET state='succeeded',error_code=NULL,error_message=NULL,
+                    lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""", id=claim.id)
+            committed = True
             return True
+        finally:
+            if op is not None and not committed:
+                # If COMMIT was uncertain, fail only a still-writing op.
+                try:
+                    await fail(self.db, op, code="SOURCE_PUBLICATION_FAILED", message="Original source publication did not complete.")
+                except Exception:
+                    pass
 
     async def tick(self):
         raise RuntimeError("Use the V2.4 callback worker.")

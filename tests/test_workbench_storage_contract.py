@@ -78,6 +78,24 @@ async def exercise_store(store):
     await store.delete(bucket, key)
     with pytest.raises(FileNotFoundError):
         await store.get(bucket, key, 1024)
+    # Multi-photo archives can exceed get()'s 32MiB memory ceiling. The
+    # actual production reader must spool and verify these bytes instead.
+    large_key = "robotic_workshop/3d_workbench/T001/assets/a/candidate/source.zip"
+    large = b"0123456789abcdef" * (33 * 1024**2 // 16)
+    large_sha = hashlib.sha256(large).hexdigest()
+    await store.put_file(bucket, large_key, io.BytesIO(large), "application/zip", large_sha, len(large))
+    try:
+        with pytest.raises(ValueError):
+            await store.get(bucket, large_key, len(large))
+        with await store.open_verified_file(bucket, large_key, large_sha, len(large), "application/zip") as spool:
+            h = hashlib.sha256()
+            for chunk in iter(lambda: spool.read(65536), b""):
+                h.update(chunk)
+            assert h.hexdigest() == large_sha
+        with pytest.raises(ValueError):
+            await store.open_verified_file(bucket, large_key, "0" * 64, len(large), "application/zip")
+    finally:
+        await store.delete(bucket, large_key)
     assert await store.aclose()
 
 
@@ -114,6 +132,7 @@ def test_actual_disposable_store():
         client.delete_object(
             Bucket=bucket, Key="robotic_workshop/3d_workbench/T001/assets/a/candidate/model.glb"
         )
+        client.delete_object(Bucket=bucket, Key="robotic_workshop/3d_workbench/T001/assets/a/candidate/source.zip")
         client.delete_bucket(Bucket=bucket)
         client.close()
 

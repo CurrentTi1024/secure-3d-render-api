@@ -9,7 +9,7 @@ permissions:
 jobs:
   local-release-gates:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,14 +18,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: cee5978b33b3bc0e487ff57638d1a73fa3ad375e
+          ref: 21a04de37eeb0417bad1884d5374f48ec0c7e327
           path: .ci/render
           persist-credentials: false
       - name: Checkout coordinated Workbench frontend
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: ea9348ae4cd7fc9f27532b7e84653dc99a2b49de
+          ref: 511329d347a99317ece3f5c1972bbf0d2131d91c
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -43,7 +43,7 @@ jobs:
       - name: Install test runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
           python -m pip install '.[test]'
       - run: python -m ruff check src tests
       - name: Validate documented POST schema and business examples
@@ -105,3 +105,48 @@ jobs:
           for id in "$render" "$minio" "$pg"; do
             test "$(docker inspect --format '{{.State.OOMKilled}}' "$id")" = false
           done
+      - name: Real OAuth2 browser acceptance (PG, MinIO, workers, Render; synthetic CAD only)
+        shell: bash
+        env:
+          WORKSHOP_COMPOSE_FIXTURE: "1"
+          WORKSHOP_MULTI_IMAGE_ENABLED: "1"
+          WORKSHOP_E2E_ORIGIN: http://127.0.0.1:52980
+          WORKSHOP_OAUTH2_PROJECT: workshop-dec29-browser
+          IMAGE_CAD_BROWSER_API_KEY: test-browser
+        run: |
+          set -euo pipefail
+          export WORKSHOP_E2E_FRONTEND="$PWD/.ci/frontend"
+          export WORKSHOP_E2E_EVIDENCE="$RUNNER_TEMP/workshop-browser-evidence"
+          export WORKSHOP_E2E_VIDEO="$RUNNER_TEMP/workshop-browser-video.mp4"
+          mkdir -p "$WORKSHOP_E2E_EVIDENCE"
+          compose=(docker compose -f compose.yaml -f tests/compose/oauth2/compose.oauth2.yaml --env-file .local/dec29-browser.env -p "$WORKSHOP_OAUTH2_PROJECT")
+          cleanup() {
+            if [ -f .local/dec29-browser.env ]; then
+              "${compose[@]}" ps -a || true
+              "${compose[@]}" logs --no-color --tail=60 local-prepare || true
+              "${compose[@]}" down --volumes --remove-orphans || true
+            fi
+          }
+          trap cleanup EXIT
+          # Reuse the exact, locally built release-gate images; no external storage.
+          docker tag workshop-minio-ci workshop-v2-minio:2025-10-15
+          docker tag workshop-render-ci workshop-render:v2.4-compose
+          npm ci --prefix "$WORKSHOP_E2E_FRONTEND"
+          export WORKSHOP_CHROMIUM="$(command -v google-chrome || command -v chromium || true)"
+          test -n "$WORKSHOP_CHROMIUM"
+          "$WORKSHOP_CHROMIUM" --version
+          ffmpeg -v error -f lavfi -i testsrc2=size=64x64:rate=12 -t 2 -c:v libx264 -pix_fmt yuv420p -threads 1 -bf 0 "$WORKSHOP_E2E_VIDEO"
+          python tests/compose/oauth2/start.py --name dec29-browser --project-name "$WORKSHOP_OAUTH2_PROJECT" --frontend-context ./.ci/frontend --render-context ./.ci/render
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 "$WORKSHOP_E2E_ORIGIN/ping" >/dev/null
+          if ! node tests/compose/dec29-browser.mjs; then
+            "${compose[@]}" logs --no-color --tail=120 api image-worker image-fixture render oauth2-proxy || true
+            exit 1
+          fi
+      - name: Upload disposable browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-dec29-browser-evidence
+          path: ${{ runner.temp }}/workshop-browser-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

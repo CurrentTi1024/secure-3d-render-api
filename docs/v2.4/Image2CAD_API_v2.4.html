@@ -1,10 +1,10 @@
 <!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Image2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
 *{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main><h1 id="image2cad-开发接口规范-v2.4">Image2CAD 开发接口规范 · V2.4</h1>
-<p>2026-12-28 ｜ HTTP API v1 ｜
+<p>2026-12-29 ｜ HTTP API v1 ｜
 平台设计确认／联合开发契约（未切换正式服务）</p>
 <p><strong>结论：沿用 V2.3 完整规范，生成链路改为非同步
-Callback。</strong> 仍为 14 个 POST：Image2CAD 7 个（原 8 个去掉
-receipt），Workshop 7 个（原 6 个加一个内部 callback）。Image2CAD 不连接
+Callback。</strong> 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1
+个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接
 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG
 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod
 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4
@@ -75,23 +75,23 @@ receipt.json（不展示给用户）</td>
 </tr>
 <tr class="odd">
 <td>其余</td>
-<td>分割、视频会话、权限、模型审核、Render</td>
+<td>分割、视频来源、权限、模型审核、Render</td>
 <td>延续原接口与安全边界；任务中心预览枚举新增
 iso，历史六视角资产兼容；Render 仅按需提供保护预览，不参与 AI 回调</td>
 </tr>
 </tbody>
 </table>
 <p><strong>升级性质：</strong> B、D 内部交互是 breaking change；不得让
-V2.3 Worker 轮询已移除的 receipt。圖片 A 不變；視頻 A
-五個路徑不變但內容於 2026-12-28 調整為無狀態，C 正式視頻 selection 改
-propagationId；C 調用路徑不變，job/preview 的 view 新增
+V2.3 Worker 轮询已移除的 receipt。圖片 A 不變；視頻 A 於 2026-12-29
+精簡為四個無狀態路徑：upload / segment / propagate / preview，C 正式視頻
+selection 改 propagationId；C 調用路徑不變，job/preview 的 view 新增
 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7
 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。</p>
 <h2 id="模块职责与公共规范">1. 模块职责与公共规范</h2>
 <h3 id="模块定位">1.1 模块定位</h3>
 <p>Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交
 PNG＋一张等角 PNG
-检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，关闭分割会话后仍能提交已确认的完整输入。Text2CAD
+检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，互動暫存到期後仍能提交已确认的完整输入。Text2CAD
 的<strong>生成入口</strong>独立定义，但任务查询、重试、审核为工作台的公共任务模块。本文七视角交付改动先明确适用于
 V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约确认。</p>
 <table>
@@ -111,7 +111,7 @@ V2.4 Image2CAD；Text2CAD 新交付若切换七视角须在其独立生成契约
 <tr class="odd">
 <td>交互分割</td>
 <td>Image2CAD Service（模型团队）</td>
-<td>图片 mask；视频会话、追踪、16 帧自动选择</td>
+<td>图片 mask；视频來源、追踪、Mask 疊加 MP4、16 帧自动选择</td>
 </tr>
 <tr class="even">
 <td>确认生成</td>
@@ -149,10 +149,11 @@ async + asyncpg、Alembic migration。Image2CAD、Text2CAD 和 Render
 <code>/api/workbench/v1/{module}/{function}</code>，不在本次改接口前缀；URL
 不拼业务 ID 或查询参数。Origin 不含路径，Base URL=Origin+
 <code>/api/workbench/v1</code>，不可重复拼接。文档 V2.4
-是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A 与 C
-路径不变；C 增加 iso 预览枚举与可用视角元数据，2026-12-28 視頻
-job/create 的 selection 改用 propagationId。不得混用 V2.3 provider
-receipt 与 V2.4 callback。</p>
+是契约修订号，URL v1 不变；内部 B、D 执行协议须双方同步切换；A
+影片預覽路徑更換，C 路径不变；多圖片同一目標模式使用既有 image/segment
+與 job/create，不新增 API；C 增加 iso
+预览枚举与可用视角元数据，2026-12-28 視頻 job/create 的 selection 改用
+propagationId。不得混用 V2.3 provider receipt 与 V2.4 callback。</p>
 <table>
 <colgroup>
 <col style="width: 33%" />
@@ -168,7 +169,7 @@ receipt 与 V2.4 callback。</p>
 </thead>
 <tbody>
 <tr class="odd">
-<td>A（6 个）</td>
+<td>A（5 个）</td>
 <td>浏览器 → 官网同源网关 → Image2CAD 交互接口</td>
 <td>OAuth2 Proxy 登入＋前端公開 A-only X-API-Key；video/*
 另核驗代理注入簽署 ID token 及 owner</td>
@@ -206,16 +207,16 @@ Vault 同步的 Kubernetes Secret 或核准的秘密注入機制提供，僅以
 secretKeyRef 等引用；不寫入 YAML、公開環境配置、瀏覽器、URL 或日誌。HTTP
 TLS、固定 Origin、精確路由、NetworkPolicy
 與官網身份驗證保持不變。密鑰輪換須在受控維護窗口暫停新任務、排空與協調雙端同時更新後恢復，不聲稱支援雙密鑰重疊。健康探針維持私網、不要求業務密鑰。</p>
-<p>通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，六個公開
+<p>通道 A：公司官網使用既有 OAuth2 Proxy 登入與路由 ACL，五個公開
 Image2CAD 互動路徑經核准的 prefix 直接代理至 Image2CAD（不經 Workshop
 Backend，也不新增 relay）。前端從公開部署設定取得專用 A-only
-<code>IMAGE_CAD_BROWSER_API_KEY</code>，在六個 A 請求附
+<code>IMAGE_CAD_BROWSER_API_KEY</code>，在五個 A 請求附
 <code>X-API-Key</code>；這是瀏覽器可見的公開應用識別值，不是秘密或獨立使用者認證，不得與內部
 WORKSHOP_INTERNAL_API_KEY 重用。正式環境由部署端以
 IMAGE_CAD_BROWSER_API_KEY 注入公開 runtime
 window.workshopDeployment.imageCadBrowserApiKey；VITE_IMAGE_CAD_BROWSER_API_KEY
 僅限 development fallback。正式未配置不採 fallback；明確 development
-可用 test-browser。Image2CAD 僅允許此 key 訪問六個 A
+可用 test-browser。Image2CAD 僅允許此 key 訪問五個 A
 互動路由，不得憑其執行 reconstruct/execute、legacy receipt 或 Workshop
 callback。OAuth2 Proxy 真實登入/ACL 才是身份邊界；C 路由僅使用同源
 Cookie，由 OAuth2 Proxy 注入正式 Bearer，Workshop API
@@ -259,9 +260,10 @@ HTTP 400），格式正确但业务字段不合法属于 HTTP 200
 code=422；同权限域幂等冲突和状态冲突均为 HTTP 200
 code=409。可选字段无值省略，只有失败 envelope 的 data 固定 null。时间
 UTC RFC3339（Z）。</li>
-<li>multipart/form-data 的 file 传真实二进制，不是路径字符串；selection
-为 <code>application/json</code> 分段，元数据先于 file
-以便发现错误时停止写。浏览器 FormData 自动生成
+<li>multipart/form-data 的 file
+传真实二进制，不是路径字符串；只有多圖片變體可重複 file part，順序與
+selection.views 一一對應；selection 为 <code>application/json</code>
+分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成
 boundary，不手工设置。示例 <span class="citation"
 data-cites="filename">@filename</span> 仅表示文件分段。本地模型例使用
 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。</li>
@@ -270,8 +272,8 @@ HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先
 trim/NFC，再检查非空、长度与系统前缀；存储键从不采用名称。視頻 upload 按
 owner+requestId 及實際媒體 SHA 去重；propagate 按
 owner+videoId+requestId 及規範 prompts 去重；segment
-純計算無去重表；close 單向冪等。相同 UUID 不同資料回409。B 按稳定执行
-requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按
+純計算無去重表；preview 為不可變結果唯讀。相同 UUID 不同資料回409。B
+按稳定执行 requestId、每次分发 dispatchId 和不可变业务摘要识别；D 按
 requestId/dispatchId/executionId/事件种类及规范内容幂等；C 按 verified
 workspace + actor + operation +
 requestId。重试判断须先查原幂等结果再检查最新状态，避免合法重放被错误拒绝。</li>
@@ -279,8 +281,9 @@ requestId。重试判断须先查原幂等结果再检查最新状态，避免�
 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。</li>
 </ul>
 <h3 id="统一响应http-和前端-axios">1.4 统一响应、HTTP 和前端 Axios</h3>
-<p>除 job/preview 的成功 PNG 外，业务处理成功或失败一律 HTTP 200
-application/json，只有 code、message、data 三个顶层字段。成功
+<p>除 job/preview 的成功 PNG 與 video/preview 的成功 MP4
+外，业务处理成功或失败一律 HTTP 200 application/json，只有
+code、message、data 三个顶层字段。成功
 code=0、message=“Success”、data=规定对象；非零失败 code、英文
 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将
 HTTP 200 理解为生成成功。</p>
@@ -316,7 +319,7 @@ HTTP 200 理解为生成成功。</p>
 </tr>
 <tr class="even">
 <td>业务 410</td>
-<td>会话或原输入已过期</td>
+<td>来源或原输入已过期</td>
 <td>退出不可恢复阶段或重新选择素材</td>
 </tr>
 <tr class="odd">
@@ -339,24 +342,24 @@ warning，展示后端英文 message，不二次翻译（§1.4.1 的精確互動
 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应
 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview
 请求 responseType=blob，若 Content-Type=application/json 先解 Blob
-再走同一规则，不能把错误 JSON 当 PNG。成功 PNG 加 Cache-Control:
-private, no-store、nosniff；创建/替换 Blob URL
+再走同一规则，不能把错误 JSON 当 PNG 或 MP4。成功 PNG 或 MP4 加
+Cache-Control: private, no-store、nosniff；创建/替换 Blob URL
 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出
 requestId、jobId、状态、时延/大小及错误码，不输出
 Token、模型、点集或原片。</p>
 <h4 id="互動提取-mask-busy-與前端退避">1.4.1 互動提取 Mask BUSY
 與前端退避</h4>
 <p>適用四個
-POST：<code>/api/image2cad/v1/image/segment</code>、<code>/api/image2cad/v1/video/segment</code>、<code>/api/image2cad/v1/video/propagate</code>、<code>/api/image2cad/v1/video/masks</code>（已發布結果的批次讀取）。單
-Pod 的分割、追蹤、Mask
+POST：<code>/api/image2cad/v1/image/segment</code>、<code>/api/image2cad/v1/video/segment</code>、<code>/api/image2cad/v1/video/propagate</code>、<code>/api/image2cad/v1/video/preview</code>（已發布預覽
+MP4 的唯讀串流）。單 Pod 的分割、追蹤、MP4
 讀取資源或共享計算預算暫滿時，模型服務須<strong>先確認本次未受理、未啟動推理或任何寫入</strong>，不無界排隊，快速回
 HTTP 200 application/json：</p>
-<div class="sourceCode" id="interactive-busy-example"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="interactive-busy-example-1"><a href="#interactive-busy-example-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="interactive-busy-example-2"><a href="#interactive-busy-example-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">429</span><span class="fu">,</span></span>
-<span id="interactive-busy-example-3"><a href="#interactive-busy-example-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Image2CAD busy.&quot;</span><span class="fu">,</span></span>
-<span id="interactive-busy-example-4"><a href="#interactive-busy-example-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="interactive-busy-example-5"><a href="#interactive-busy-example-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">429</span><span class="fu">,</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Image2CAD busy.&quot;</span><span class="fu">,</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>此 envelope 為唯一可自動重試的互動 BUSY 訊號，<code>message</code>
 為固定英文契約值，不能改成動態文案或額外 data 欄位。不是
 HTTP429，也不是正式生成的 execute
@@ -409,10 +412,10 @@ jitter，共等待約 7–7.75 秒，另計實際請求耗時。不得在 Axios
 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及
 AbortSignal
 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變
-file/points/prompts/propagationId/分頁範圍及 requestId；重送不修改
-payload 或產生新 requestId。Segment 無 requestId
-的純計算依既有契約重送相同快照。</p>
-<p><code>video/upload</code>、<code>video/close</code>、<code>job/create</code>、其他
+file/points/prompts/videoId/propagationId 及
+requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment
+無 requestId 的純計算依既有契約重送相同快照。</p>
+<p><code>video/upload</code>、<code>job/create</code>、其他
 Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY
 流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY
 不建立任務、無 PG 寫入、不加入自動 Job
@@ -437,12 +440,19 @@ gzip 绕过。</p>
 <tbody>
 <tr class="odd">
 <td>图片</td>
-<td>JPEG/PNG，20 MiB；校正后宽、高各≤8192，总像素≤16,777,216</td>
+<td>JPEG/PNG；Workbench 目前 DB 業務上限預設每張 10 MB（10,000,000
+bytes，單圖與多圖），Image2CAD A 直連及後端固定安全上限20 MB（20,000,000
+bytes）；校正後寬高各≤8192、每張≤16,777,216 pixels；多圖預設 2–8
+張、合計80,000,000 bytes，絕對 aggregate 原件100 MiB（104,857,600
+bytes）；metadata、mask 及 ZIP 包裝開銷獨立</td>
 </tr>
 <tr class="even">
 <td>视频</td>
-<td>MP4/WebM，200,000,000
-bytes；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000
+<td>MP4/WebM，Workbench DB 預設200 MB（200,000,000
+bytes），可下調；Provider A/後端固定安全上限200,000,000 bytes；DB
+<code>video_max_seconds</code> 預設180，可下調；Provider
+A/後端實際解碼及最後 PTS 的安全上限180s，不能依賴前端
+metadata；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000
 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸
 width×height×实际帧数）；upload 元数据 JSON 总量≤1
 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到
@@ -459,8 +469,9 @@ heap</td>
 422，不能默默只返回部分</td>
 </tr>
 <tr class="odd">
-<td>批量 Mask</td>
-<td>最多30帧且响应 JSON≤8 MiB；可提前截止，由 nextStart 推进</td>
+<td>影片預覽</td>
+<td>H.264/yuv420p MP4，≤1280×720 且保持寬高比，≤180s、≤32
+MiB；降解析度僅影響預覽</td>
 </tr>
 <tr class="even">
 <td>job/create multipart</td>
@@ -482,9 +493,9 @@ HTTP429/503；实际容量测试后调参</td>
 PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型</td>
 </tr>
 <tr class="odd">
-<td>视频 Session</td>
-<td>固定 60 min 可配置有效期（以 expiresAt 爲準）；不續期；close
-提前撤銷，另設安全期及孤兒回收；活躍來源／操作量嚴格有界</td>
+<td>视频來源</td>
+<td>固定 60 min 可配置有效期（以 expiresAt 爲準）；不續期、不設公開
+close；到期後安全延遲清理；活躍來源／操作量嚴格有界</td>
 </tr>
 <tr class="even">
 <td>分割/传播</td>
@@ -537,17 +548,18 @@ seek 后需等待实际帧展示并以时间轴映射，不能用 seek
 list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际
 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空
 mask，并禁止重复帧号。选定 mask 和原文件在前端按最新 prompt 快照及
-propagationId 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频
-Session。后台可验证文件对应性与数据结构，但在会话已经关闭且未要求签名证明的契约下，不宣称可以从
+propagationId
+原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频來源有效期。后台可验证文件对应性与数据结构，但在未要求签名证明的契约下，不宣称可以从
 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask
 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的
 provenance，则为新增安全契约，本版不假装已有此能力。</p>
 <p><strong>視頻互動跨
-Pod（2026-12-28，現行設計；正式模型端尚未聯調）：</strong> K8s Service
+Pod（2026-12-29，現行設計；正式模型端尚未聯調）：</strong> K8s Service
 普通分流可能讓任何 Pod 處理每次 API。直接把完整 prompt
 快照交給當次執行者，Provider
-只保留不可變原片及不可變傳播結果，不維護最新 revision、可變選取狀態、GPU
-session 或跨 Pod 鎖。五個現有 POST 路徑不變，欄位簡化。</p>
+只保留不可變原片及不可變傳播結果，不維護最新
+revision、可變選取狀態、跨請求 GPU session 或跨 Pod 鎖。影片只需四個
+POST；內部推理 session 在每個請求的 finally 關閉。</p>
 <h4 id="pipeline">1.7.1 Pipeline</h4>
 <table>
 <colgroup>
@@ -576,18 +588,13 @@ session 或跨 Pod 鎖。五個現有 POST 路徑不變，欄位簡化。</p>
 <tr class="odd">
 <td>propagate</td>
 <td>Pod C 讀同一來源及完整 prompts</td>
-<td>重建追蹤器、雙向傳播、分段不可變 masks；完整結果後發布 propagationId
-和 selected</td>
+<td>重建追蹤器、雙向傳播、編碼疊加 MP4；完整結果後發布 propagationId 和
+selected</td>
 </tr>
 <tr class="even">
-<td>masks</td>
-<td>Pod D 讀 videoId＋propagationId＋範圍</td>
-<td>精確按索引讀已發布批次，不再次推理</td>
-</tr>
-<tr class="odd">
-<td>close</td>
-<td>任意 Pod，使用者結束</td>
-<td>單向 close marker；不影響 Workbench 已凍結的正式生成輸入</td>
+<td>preview</td>
+<td>Pod D 讀 videoId＋propagationId</td>
+<td>唯讀已發布 MP4，不再次推理；使用者直接播放確認</td>
 </tr>
 </tbody>
 </table>
@@ -605,15 +612,16 @@ session 或跨 Pod 鎖。五個現有 POST 路徑不變，欄位簡化。</p>
     B-&gt;&gt;M: 取原片
     B--&gt;&gt;F: 焦點幀 mask
     F-&gt;&gt;C: propagate (videoId, prompts, requestId)
-    C-&gt;&gt;M: 取原片、寫批次、條件發布結果
+    C-&gt;&gt;M: 取原片、寫 MP4、條件發布結果
     C--&gt;&gt;F: propagationId + 16 selected / reason
-    F-&gt;&gt;D: masks (videoId, propagationId, range)
-    D-&gt;&gt;M: 精確讀取已發布批次
-    D--&gt;&gt;F: masks</code></pre>
+    F-&gt;&gt;D: preview (videoId, propagationId)
+    D-&gt;&gt;M: 精確讀取已發布 MP4
+    D--&gt;&gt;F: video/mp4
+    Note over F: 觀看確認後才可正式生成</code></pre>
 <h4 id="共用資料登入與不可變發布">1.7.2 共用資料、登入與不可變發布</h4>
 <ul>
 <li>模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如
-<code>video-sessions/{videoId}/source</code>，不可變 source manifest 含
+<code>video-sources/{videoId}/source</code>，不可變 source manifest 含
 owner（已驗證 issuer + sub）、原片 key、真實 PTS、尺寸、固定到期
 UTC、解碼／模型配置版本及必要的媒體摘要。來源 ID
 不含使用者資料；不向瀏覽器暴露 bucket/key、連線憑證和 presigned
@@ -623,17 +631,16 @@ mask。</li>
 token（issuer、audience、signature、exp、sub），在每次讀寫核對 source
 owner；OAuth2 Proxy 必須剝除瀏覽器自帶身份標頭、覆寫代理 token，私網
 provider 不對外開放。公開 A-only key 不是身分。跨 owner
-不揭露資源存在；close 形式有效但非 owner 時無操作、統一
-ACK。圖片分割無持久來源，保持原 A 規則。缺失／不合法身分回
+不揭露資源存在。圖片分割無持久來源，保持原 A 規則。缺失／不合法身分回
 HTTP403；token 不記錄、不轉發。</li>
 <li>upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes
-重播，異內容 409，已過期／關閉410。segment 直接使用來源與完整快照，無
+重播，異內容 409，已過期410。segment 直接使用來源與完整快照，無
 requestId／objectId／revision，計算失敗重做即可。propagate 以
 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest
 才是唯一公開結果。先寫唯一候選目錄（例如隨機
 runId），完整核驗輸出後用條件 create (<code>If-None-Match: *</code>)
 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16
-selected/失敗 reason、mask 範圍索引。競爭者讀唯一已提交
+selected/失敗 reason、MP4 key/大小/完整性摘要。競爭者讀唯一已提交
 manifest：同內容回原結果、不同內容409；ACK
 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest
 revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱
@@ -642,7 +649,7 @@ exactly-once inference。</li>
 競爭只有一方成功、跨 Pod read-after-create、ACK 遺失及暫時斷線。不得以
 HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 create
 機制再上線，不使用 sticky routing 或 Pod local
-authority。源影片、結果、receipt、關閉 marker 一概不可覆寫。metadata
+authority。源影片、結果、receipt 一概不可覆寫。metadata
 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與
 manifest 讀取須按 videoId+owner+propagationId 綁定。</li>
 <li>前端保存完整 <code>prompts</code>：最多 64 個幀，依 frameIndex
@@ -652,8 +659,9 @@ manifest 讀取須按 videoId+owner+propagationId 綁定。</li>
 丟棄遲到結果。修改點集、來源或關閉頁面使舊 selection
 不可提交；模型端無需刪改其他不可變結果。現在的各幀點選均要求至少一正點，與
 UI 一致。</li>
-<li>任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM
-推理狀態，不再依賴上一次 segment 的 Python GPU predictor。禁止
+<li>任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM3
+推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉
+SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止
 pickle／CUDA context 或 GPU tensor
 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s
 gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY
@@ -661,17 +669,17 @@ gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY
 requestId，已發布結果直接返回；不新增 polling
 API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner
 操作配額。</li>
-<li>masks 按 manifest 只讀指定範圍，連續幀，30 幀或 8 MiB UTF-8 JSON；單
-mask ≤2 MiB。源片／所有 mask／每次傳播總暫存 bytes
-設明確部署硬上限，暫時容量未受理回互動 BUSY，其他儲存故障
-503、超過明確硬上限 422。禁止整包掃描、無界 append、所有 PNG 塞入單一
-JSON。成功 canGenerate=true 必須精確 16 個不同幀的非空 mask、真實
-PTS；否則 selected=[]、reasonCode。</li>
+<li>追蹤按真實 PTS 逐幀產生疊加 MP4（顯示可降解析度，原尺寸選定 Mask
+不變），不保留所有逐幀 PNG。只發布有界、可播放 MP4 ＋正式選定 16
+張原尺寸 PNG 或失敗 reason。<code>canGenerate=false</code> 仍必須有預覽
+MP4；真正推理／編碼／存儲失敗回非零且不可發布結果。單 mask ≤2 MiB，MP4
+≤32 MiB，禁止整包掃描、無界 append 或所有 PNG 塞入 JSON；容量未受理回
+BUSY，其他儲存故障 503，超硬上限 422。</li>
 <li>固定有效期初始 60 min（部署可調，返回 expiresAt），不以任意
-keepalive 延長。close 寫不可變
-marker，即時拒絕新互動；長作業發布及返回前重新檢查
-owner、close、expiry，已封閉來源的候選不可被讀出。關閉／到期後等待大於最大操作期限的安全期才逐
-prefix 回收；短期去重及 tombstone
+keepalive 延長、不設公開
+close。到期邏輯上立即不可讀；剩餘期限不足當次操作的硬上限時拒絕新計算，長作業發布及返回前重新檢查
+owner、expiry。到期後等待大於最大操作期限的安全期才回收（MinIO lifecycle
+日級物理解刪可接受）；不可再次發布過期來源；短期去重 receipts
 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle
 保底。絕不可刪除 Workbench 正式生成資料。</li>
 <li>正式 job/create 的 VideoSelection 改用 propagationId +
@@ -685,23 +693,107 @@ job 拒絕舊 objectId/revision selection，不改寫在途／歷史物件。</l
 </ul>
 <h4 id="真實部署必驗">1.7.3 真實部署必驗</h4>
 <ol type="1">
-<li>upload A、segment B、propagate C、masks D、close 任意 Pod；關閉 A 或
-B 不影響其他 Pod；切換 model/decode 版本須支援 source
+<li>upload A、segment B、propagate C、preview D；停止或重啟 A 或 B
+不影響其他 Pod；切換 model/decode 版本須支援 source
 所記版本或在升級前排空／過期。</li>
 <li>在 upload／propagate 物件寫入前後、manifest 提交前後故障；同
 requestId 同內容返回同一結果，異內容 409；同 key
 並發只有一份可讀結果；未提交候選不可讀；存儲暫時不可用 503。</li>
 <li>多組不同 prompts 同時傳播，各 propagationId
 不可變、互不覆蓋；前端快速修改／清除／切換素材後丟棄遲到回應；cross-owner、偽造身份、缺
-token 與錯 ID 都不得讀取／關閉他人來源。</li>
-<li>固定 expire、close
-與在途推理競爭、回收失敗／重啟：不可讓已關閉來源復活；正式 job/Create
-關閉後仍成功，16 張 mask 及原片校驗照常。</li>
+token 與錯 ID 都不得讀取他人來源。</li>
+<li>固定 expire
+與在途推理競爭、回收失敗／重啟：不可讓已過期來源復活；已確認的正式
+job/Create 不依賴互動暫存，16 張 mask 及原片校驗照常。</li>
 <li>真實 VFR、非零起始 PTS、edit
-list、方向、長片、不同解析度、追蹤丟失、批次界限、selected
-不足及資源壓力。實測各 Pod CPU/GPU/Memory/MinIO
+list、方向、長片、不同解析度、追蹤丟失、MP4
+解碼／大小／時間軸／編碼失敗、selected 不足及資源壓力。實測各 Pod
+CPU/GPU/Memory/MinIO
 容量、延遲；此文件與合成測試不代表真實模型服務已驗證。</li>
 </ol>
+<h4 id="同一物體多張圖片2026-12-29上游模型驗證前預設關閉">1.7.4
+同一物體、多張圖片（2026-12-29；上游模型驗證前預設關閉）</h4>
+<p>使用者可選 2–8 張同一物體不同角度的
+JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有
+<code>image/segment</code>，傳該圖片、完整正負點及自己的
+requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask
+結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除／重排重新確定順序；不存
+provider
+GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式
+<code>job/create</code>、一筆 <code>sourceType=image</code> 的
+Job。不能用少數已完成結果靜默提交。</p>
+<ul>
+<li>單圖模式完全沿用 <code>file</code>、scalar
+<code>mediaSha256</code>、<code>selection={width,height,maskBase64}</code>；影片亦保持不變。多圖模式改為
+<code>selection={views:[{mediaSha256,width,height,maskBase64},...]}</code>
+及重複 <code>file</code> multipart part，metadata 在所有 file
+前，<strong>無頂層 mediaSha256</strong>；其順序必須相符，2–8
+張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際
+SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。</li>
+<li>每張原件真實流式 SHA-256、EXIF
+方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度
+PNG。業務上限由 Workbench <code>common_configs</code> 的
+<code>workbench_policy</code> 四個整數 key
+管理：<code>image_max_mb=10</code>（1–20）、<code>video_max_mb=200</code>（1–200）、<code>video_max_seconds=180</code>（1–180）、<code>multi_image_max_count=8</code>（2–8）；MB
+為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider
+API，資料庫管理員直接調整，不增加
+CRUD。<code>access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}</code>
+一律提供；<code>features.multiImageGeneration</code> 一律 bool，啟用才回
+<code>multiImageMaxImages</code>（DB
+count）、<code>multiImageMaxBytes=min(imageMaxBytes×count,104857600)</code>。預設每張10,000,000
+bytes、影片200,000,000 bytes／180s、多圖8張/合計80,000,000
+bytes；前端在呼叫 A 之前讀最新 context
+政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值
+duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式
+job/create 則在 Workbench 重新讀取目前 DB，真實 FFprobe 解碼、實際
+duration 與最後 PTS 必須符合目前政策，不能信任瀏覽器舊快照。Provider
+不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式
+bundle 原件總量固定硬上限100MiB，禁止靠 Provider
+作業務上限。解碼面積初始≤67,108,864
+pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask
+解碼≤2MiB、multipart/metadata/ZIP
+開銷獨立。<code>WORKSHOP_MULTI_IMAGE_ENABLED</code>
+預設0；保留內部安全像素配置，不使用重複的尺寸／數量
+env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間
+Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback
+排空/對帳。SAM3D Objects
+原生單張圖+Mask，多視角融合須模型團隊實作驗證。</li>
+<li>DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式
+job/create 依現行 DB 值。<code>0016</code> 種子和 DB
+約束保護範圍；政策缺列、停用或異常型別時
+fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB
+整數（非字串），不要改 group/key 或停用。</li>
+</ul>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode sql"><code class="sourceCode sql"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">UPDATE</span> workbench.common_configs</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">SET</span> config_value <span class="op">=</span> <span class="st">&#39;10&#39;</span>:<span class="ch">:jsonb</span>,</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    updated_at <span class="op">=</span> clock_timestamp(), updated_by <span class="op">=</span> <span class="st">&#39;&lt;operator_nt&gt;&#39;</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">WHERE</span> config_group <span class="op">=</span> <span class="st">&#39;workbench_policy&#39;</span> <span class="kw">AND</span> config_key <span class="op">=</span> <span class="st">&#39;image_max_mb&#39;</span>;</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">-- 同樣方式設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=8。</span></span></code></pre></div>
+<ul>
+<li>Workbench 於同一 upload owner/fence
+操作內建立<strong>服務端生成、固定順序、固定時間戳、ZIP_STORED</strong>
+的乾淨 <code>source.zip</code>，成員按零基索引命名 <code>000.jpg</code>
+/ <code>001.png</code> 等（由實際 JPEG/PNG
+格式決定，不依賴客戶端文件名）且只包含原始圖片
+bytes，不轉碼或漏掉原件；禁止額外檔案、路徑、重名、壓縮 bomb。保存
+<code>selection.json</code> 中每個 views 元素新增
+<code>fileName</code>，單項示意
+<code>{"fileName":"000.jpg","mediaSha256":"…","width":1024,"height":768,"maskBase64":"…"}</code>。每張實測
+SHA 與檔名、mask 綁定，順序固定。<code>input.mediaKey</code>
+指向完整私有 ZIP，<code>input.mediaSha256</code> 為實際 ZIP bytes
+SHA-256；<code>selectionSha256</code> 仍是實際持久 JSON bytes
+SHA-256。既有 execute/callback outer wire、attempt、output
+keys、七視角及 job 狀態不變。不加 PG 表、不建立子任務或 per-photo
+attempt。</li>
+<li>重送同 requestId 相同 ordered file hashes/selection 返回同
+Job；不同順序/內容回409，不能用同一 requestId
+偷換素材。確認全部檔案、ZIP、selection 完整持久化且 owner/fence
+仍有效才原子入隊；失敗/到期仍按舊未引用候選清理、已完成對象保留與重試機制，不發布部分輸入。模型端只有拿到原先
+claim 的正式執行權才能讀完整 ZIP，先驗 archive
+SHA，再逐一驗證固定檔名、成員數、總大小、實際檔案 SHA/尺寸與
+mask，逐張解碼／融合；不能用選第一張或無聲忽略其他張的方式交付成功。</li>
+</ul>
 <h2 id="完整状态与时序">2. 完整状态与时序</h2>
 <h3 id="浏览器到生成非同步-callback">2.1 浏览器到生成：非同步
 Callback</h3>
@@ -720,8 +812,9 @@ Callback</h3>
         F-&gt;&gt;S: POST video/segment
         F-&gt;&gt;S: POST video/propagate
         S--&gt;&gt;F: propagationId selected 16 or reason
-        F-&gt;&gt;S: POST video/masks on demand
-        F-&gt;&gt;S: POST video/close
+        F-&gt;&gt;S: POST video/preview
+        S--&gt;&gt;F: video/mp4 binary
+        Note over F: 播放核對並由使用者確認；不足16幀不可送出
     end
     F-&gt;&gt;P: POST job/create (file + selection)
     P-&gt;&gt;M: verified source and selection
@@ -1053,7 +1146,7 @@ URDF/model、所有依赖、尺寸/关节预设、assembly
 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整
 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增
 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。</p>
-<h2 id="image2cad-service7-个接口">3. Image2CAD Service：7 个接口</h2>
+<h2 id="image2cad-service6-个接口">3. Image2CAD Service：6 个接口</h2>
 <table>
 <colgroup>
 <col style="width: 25%" />
@@ -1096,18 +1189,12 @@ Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契�
 </tr>
 <tr class="odd">
 <td>3.2.5</td>
-<td><code>/api/image2cad/v1/video/masks</code></td>
+<td><code>/api/image2cad/v1/video/preview</code></td>
 <td>A</td>
-<td>按需读取预览 Mask 批次</td>
+<td>播放 Mask 疊加 MP4</td>
 </tr>
 <tr class="even">
 <td>3.2.6</td>
-<td><code>/api/image2cad/v1/video/close</code></td>
-<td>A</td>
-<td>主动释放视频会话</td>
-</tr>
-<tr class="odd">
-<td>3.2.7</td>
 <td><code>/api/image2cad/v1/reconstruction/execute</code></td>
 <td>B</td>
 <td>快速受理；原 receipt 移除</td>
@@ -1161,12 +1248,12 @@ envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 </tbody>
 </table>
 <p><strong>请求示例</strong></p>
-<div class="sourceCode" id="cb5"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="st">&quot;[{</span><span class="ch">\&quot;</span><span class="st">x</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">y</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">positive</span><span class="ch">\&quot;</span><span class="st">:true}]&quot;</span><span class="fu">,</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@part.png&quot;</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="st">&quot;[{</span><span class="ch">\&quot;</span><span class="st">x</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">y</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">positive</span><span class="ch">\&quot;</span><span class="st">:true}]&quot;</span><span class="fu">,</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@part.png&quot;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>发送方式：form.append(“points”, JSON.stringify(points))，不可用 Blob
 或带 filename 的文件 part。视频 JSON 接口不变。</p>
 <p><strong>成功 data：<code>ImageMask</code></strong></p>
@@ -1207,23 +1294,23 @@ MiB；长度≥12；长度≤2796204</td>
 </tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb6"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb7"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;At least one positive point is required.&quot;</span><span class="fu">,</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;At least one positive point is required.&quot;</span><span class="fu">,</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3 id="post-apiimage2cadv1videoupload-视频上传与初始化">3.2.2 · POST
 <code>/api/image2cad/v1/video/upload</code> · 视频上传与初始化</h3>
 <p><strong>通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端
@@ -1231,7 +1318,7 @@ X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）</strong></p>
 <p>串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs
 從首個實際顯示樣本歸一化為 0、嚴格遞增，含全部幀，末項小於
 durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requestId
-同媒體重播，同 ID 不同媒體回409，已過期／已關閉410。任一 Pod 處理。</p>
+同媒體重播，同 ID 不同媒體回409，已過期410。任一 Pod 處理。</p>
 <p><strong>请求字段</strong></p>
 <table>
 <colgroup>
@@ -1265,12 +1352,12 @@ durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requ
 </tbody>
 </table>
 <p><strong>请求示例</strong></p>
-<div class="sourceCode" id="cb8"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@clip.mp4&quot;</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>成功 data：<code>VideoSession</code></strong></p>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@clip.mp4&quot;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><strong>成功 data：<code>VideoSource</code></strong></p>
 <table>
 <colgroup>
 <col style="width: 25%" />
@@ -1344,46 +1431,46 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb8-1"><a href="
 </tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb9"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
-<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;framePtsUs&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>      <span class="dv">0</span><span class="ot">,</span></span>
-<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>      <span class="dv">40000</span><span class="ot">,</span></span>
-<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>      <span class="dv">80000</span><span class="ot">,</span></span>
-<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>      <span class="dv">120000</span><span class="ot">,</span></span>
-<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>      <span class="dv">160000</span><span class="ot">,</span></span>
-<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>      <span class="dv">200000</span><span class="ot">,</span></span>
-<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>      <span class="dv">240000</span><span class="ot">,</span></span>
-<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>      <span class="dv">280000</span><span class="ot">,</span></span>
-<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>      <span class="dv">320000</span><span class="ot">,</span></span>
-<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>      <span class="dv">360000</span><span class="ot">,</span></span>
-<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>      <span class="dv">400000</span><span class="ot">,</span></span>
-<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>      <span class="dv">440000</span><span class="ot">,</span></span>
-<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>      <span class="dv">480000</span><span class="ot">,</span></span>
-<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>      <span class="dv">520000</span><span class="ot">,</span></span>
-<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>      <span class="dv">560000</span><span class="ot">,</span></span>
-<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>      <span class="dv">600000</span></span>
-<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;durationUs&quot;</span><span class="fu">:</span> <span class="dv">640000</span><span class="fu">,</span></span>
-<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;expiresAt&quot;</span><span class="fu">:</span> <span class="st">&quot;2026-12-23T01:30:00Z&quot;</span><span class="fu">,</span></span>
-<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameRateMode&quot;</span><span class="fu">:</span> <span class="st">&quot;constant&quot;</span><span class="fu">,</span></span>
-<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;averageFps&quot;</span><span class="fu">:</span> <span class="dv">25</span></span>
-<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;framePtsUs&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>      <span class="dv">0</span><span class="ot">,</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>      <span class="dv">40000</span><span class="ot">,</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>      <span class="dv">80000</span><span class="ot">,</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>      <span class="dv">120000</span><span class="ot">,</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>      <span class="dv">160000</span><span class="ot">,</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>      <span class="dv">200000</span><span class="ot">,</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>      <span class="dv">240000</span><span class="ot">,</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>      <span class="dv">280000</span><span class="ot">,</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>      <span class="dv">320000</span><span class="ot">,</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>      <span class="dv">360000</span><span class="ot">,</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>      <span class="dv">400000</span><span class="ot">,</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>      <span class="dv">440000</span><span class="ot">,</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>      <span class="dv">480000</span><span class="ot">,</span></span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>      <span class="dv">520000</span><span class="ot">,</span></span>
+<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>      <span class="dv">560000</span><span class="ot">,</span></span>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>      <span class="dv">600000</span></span>
+<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb11-27"><a href="#cb11-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;durationUs&quot;</span><span class="fu">:</span> <span class="dv">640000</span><span class="fu">,</span></span>
+<span id="cb11-28"><a href="#cb11-28" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;expiresAt&quot;</span><span class="fu">:</span> <span class="st">&quot;2026-12-23T01:30:00Z&quot;</span><span class="fu">,</span></span>
+<span id="cb11-29"><a href="#cb11-29" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameRateMode&quot;</span><span class="fu">:</span> <span class="st">&quot;constant&quot;</span><span class="fu">,</span></span>
+<span id="cb11-30"><a href="#cb11-30" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;averageFps&quot;</span><span class="fu">:</span> <span class="dv">25</span></span>
+<span id="cb11-31"><a href="#cb11-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb11-32"><a href="#cb11-32" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>失败示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb10"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported video format.&quot;</span><span class="fu">,</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported video format.&quot;</span><span class="fu">,</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3 id="post-apiimage2cadv1videosegment-视频关键帧点选及修正">3.2.3 ·
 POST <code>/api/image2cad/v1/video/segment</code> ·
 视频关键帧点选及修正</h3>
@@ -1466,37 +1553,37 @@ envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 </tbody>
 </table>
 <p><strong>請求示例</strong></p>
-<div class="sourceCode" id="cb11"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span></span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        <span class="fu">{</span></span>
-<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span></span>
-<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>        <span class="fu">}</span></span>
-<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>      <span class="ot">]</span></span>
-<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
-<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>        <span class="fu">{</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>        <span class="fu">}</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>      <span class="ot">]</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>修正示例（保留先前幀點，新增第 8 幀正／負點；同幀更新取代而非
 append）</strong></p>
-<div class="sourceCode" id="cb12"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span><span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span> <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">}</span><span class="ot">]</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span><span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span> <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">35</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">45</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">75</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">6</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">}</span></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span><span class="fu">}</span></span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
-<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span><span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span> <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">}</span><span class="ot">]</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span><span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span> <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">35</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">45</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span><span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">75</span><span class="fu">,</span> <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">6</span><span class="fu">,</span> <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">}</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span><span class="fu">}</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：VideoHit</strong></p>
 <table>
 <colgroup>
@@ -1534,38 +1621,40 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href=
 </tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb13"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mask&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mask&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>失敗示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb14"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
-<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Invalid video prompt snapshot.&quot;</span><span class="fu">,</span></span>
-<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Invalid video prompt snapshot.&quot;</span><span class="fu">,</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3 id="post-apiimage2cadv1videopropagate-双向传播及自动选择16帧">3.2.4
 · POST <code>/api/image2cad/v1/video/propagate</code> ·
 双向传播及自动选择16帧</h3>
 <p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
 ID token ＋公開 A-only X-API-Key</strong></p>
 <p>提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同
-owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 mask
-分段、索引及回應以不可變 propagationId 原子發布。同步預算內完成；精確
-BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空
-selected 才 canGenerate=true，反之 selected=[]、reasonCode
-必填。結果不因新 prompt 被修改。</p>
+owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整疊加
+MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId
+原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同
+requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之
+selected=[]、reasonCode
+必填且仍可預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt
+被修改。</p>
 <p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
 envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
@@ -1608,23 +1697,23 @@ envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 </tbody>
 </table>
 <p><strong>請求示例</strong></p>
-<div class="sourceCode" id="cb15"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
-<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span></span>
-<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>        <span class="fu">{</span></span>
-<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span></span>
-<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>        <span class="fu">}</span></span>
-<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>      <span class="ot">]</span></span>
-<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
-<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;prompts&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>        <span class="fu">{</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;x&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;y&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="er">.</span><span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>          <span class="dt">&quot;positive&quot;</span><span class="fu">:</span> <span class="kw">true</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>        <span class="fu">}</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>      <span class="ot">]</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：Propagation</strong></p>
 <table>
 <colgroup>
@@ -1682,257 +1771,135 @@ ID，不作身分驗證或 MinIO key。</td>
 </tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb16"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;propagationId&quot;</span><span class="fu">:</span> <span class="st">&quot;b765fb98-c929-4a22-8adb-c03ddfb304ad&quot;</span><span class="fu">,</span></span>
-<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
-<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;validFrameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
-<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;canGenerate&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
-<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selected&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
-<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">40000</span><span class="fu">,</span></span>
-<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-21"><a href="#cb16-21" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb16-22"><a href="#cb16-22" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">80000</span><span class="fu">,</span></span>
-<span id="cb16-23"><a href="#cb16-23" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-24"><a href="#cb16-24" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-25"><a href="#cb16-25" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-26"><a href="#cb16-26" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">3</span><span class="fu">,</span></span>
-<span id="cb16-27"><a href="#cb16-27" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">120000</span><span class="fu">,</span></span>
-<span id="cb16-28"><a href="#cb16-28" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-29"><a href="#cb16-29" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-30"><a href="#cb16-30" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-31"><a href="#cb16-31" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">4</span><span class="fu">,</span></span>
-<span id="cb16-32"><a href="#cb16-32" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">160000</span><span class="fu">,</span></span>
-<span id="cb16-33"><a href="#cb16-33" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-34"><a href="#cb16-34" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-35"><a href="#cb16-35" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-36"><a href="#cb16-36" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">5</span><span class="fu">,</span></span>
-<span id="cb16-37"><a href="#cb16-37" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">200000</span><span class="fu">,</span></span>
-<span id="cb16-38"><a href="#cb16-38" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-39"><a href="#cb16-39" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-40"><a href="#cb16-40" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-41"><a href="#cb16-41" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">6</span><span class="fu">,</span></span>
-<span id="cb16-42"><a href="#cb16-42" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">240000</span><span class="fu">,</span></span>
-<span id="cb16-43"><a href="#cb16-43" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-44"><a href="#cb16-44" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-45"><a href="#cb16-45" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-46"><a href="#cb16-46" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">7</span><span class="fu">,</span></span>
-<span id="cb16-47"><a href="#cb16-47" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">280000</span><span class="fu">,</span></span>
-<span id="cb16-48"><a href="#cb16-48" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-49"><a href="#cb16-49" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-50"><a href="#cb16-50" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-51"><a href="#cb16-51" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span></span>
-<span id="cb16-52"><a href="#cb16-52" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">320000</span><span class="fu">,</span></span>
-<span id="cb16-53"><a href="#cb16-53" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-54"><a href="#cb16-54" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-55"><a href="#cb16-55" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-56"><a href="#cb16-56" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">9</span><span class="fu">,</span></span>
-<span id="cb16-57"><a href="#cb16-57" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">360000</span><span class="fu">,</span></span>
-<span id="cb16-58"><a href="#cb16-58" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-59"><a href="#cb16-59" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-60"><a href="#cb16-60" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-61"><a href="#cb16-61" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">10</span><span class="fu">,</span></span>
-<span id="cb16-62"><a href="#cb16-62" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">400000</span><span class="fu">,</span></span>
-<span id="cb16-63"><a href="#cb16-63" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-64"><a href="#cb16-64" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-65"><a href="#cb16-65" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-66"><a href="#cb16-66" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">11</span><span class="fu">,</span></span>
-<span id="cb16-67"><a href="#cb16-67" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">440000</span><span class="fu">,</span></span>
-<span id="cb16-68"><a href="#cb16-68" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-69"><a href="#cb16-69" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-70"><a href="#cb16-70" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-71"><a href="#cb16-71" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">12</span><span class="fu">,</span></span>
-<span id="cb16-72"><a href="#cb16-72" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">480000</span><span class="fu">,</span></span>
-<span id="cb16-73"><a href="#cb16-73" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-74"><a href="#cb16-74" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-75"><a href="#cb16-75" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-76"><a href="#cb16-76" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">13</span><span class="fu">,</span></span>
-<span id="cb16-77"><a href="#cb16-77" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">520000</span><span class="fu">,</span></span>
-<span id="cb16-78"><a href="#cb16-78" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-79"><a href="#cb16-79" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-80"><a href="#cb16-80" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-81"><a href="#cb16-81" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">14</span><span class="fu">,</span></span>
-<span id="cb16-82"><a href="#cb16-82" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">560000</span><span class="fu">,</span></span>
-<span id="cb16-83"><a href="#cb16-83" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-84"><a href="#cb16-84" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb16-85"><a href="#cb16-85" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb16-86"><a href="#cb16-86" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">15</span><span class="fu">,</span></span>
-<span id="cb16-87"><a href="#cb16-87" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">600000</span><span class="fu">,</span></span>
-<span id="cb16-88"><a href="#cb16-88" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb16-89"><a href="#cb16-89" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span></span>
-<span id="cb16-90"><a href="#cb16-90" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span></span>
-<span id="cb16-91"><a href="#cb16-91" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb16-92"><a href="#cb16-92" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>失敗示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb17"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">409</span><span class="fu">,</span></span>
-<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Propagation already in progress.&quot;</span><span class="fu">,</span></span>
-<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="post-apiimage2cadv1videomasks-按需读取预览-mask-批次">3.2.5 ·
-POST <code>/api/image2cad/v1/video/masks</code> · 按需读取预览 Mask
-批次</h3>
-<p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
-ID token ＋公開 A-only X-API-Key</strong></p>
-<p>以 videoId、propagationId 精確讀同 owner 的已發布結果。每批
-1–30、JSON ≤8 MiB，有進度的連續幀，目標丟失用全黑 mask；超出幀數422；同
-owner 的未知 propagationId 回404；未知、跨
-owner、關閉／到期的來源統一410。不可讀未發布候選、不可用批次替代
-selected。</p>
-<p><strong>互動 BUSY：</strong> 尚未受理時可回 §1.4.1 固定 HTTP 200
-envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
-<p><strong>請求欄位</strong></p>
-<table>
-<colgroup>
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>欄位</th>
-<th>類型</th>
-<th>必填</th>
-<th>約束與說明</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>propagationId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一
-ID，不作身分驗證或 MinIO key。</td>
-</tr>
-<tr class="even">
-<td><code>videoId</code></td>
-<td>string</td>
-<td>是</td>
-<td>由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2
-本人身分，不能僅憑 ID 存取。</td>
-</tr>
-<tr class="odd">
-<td><code>start</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥0；≤18000</td>
-</tr>
-<tr class="even">
-<td><code>count</code></td>
-<td>integer</td>
-<td>是</td>
-<td>≥1；≤30</td>
-</tr>
-</tbody>
-</table>
-<p><strong>請求示例</strong></p>
 <div class="sourceCode" id="cb18"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;propagationId&quot;</span><span class="fu">:</span> <span class="st">&quot;b765fb98-c929-4a22-8adb-c03ddfb304ad&quot;</span><span class="fu">,</span></span>
-<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;start&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;count&quot;</span><span class="fu">:</span> <span class="dv">2</span></span>
-<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>成功 data：MaskBatch</strong></p>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;propagationId&quot;</span><span class="fu">:</span> <span class="st">&quot;b765fb98-c929-4a22-8adb-c03ddfb304ad&quot;</span><span class="fu">,</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;frameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;validFrameCount&quot;</span><span class="fu">:</span> <span class="dv">16</span><span class="fu">,</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;canGenerate&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selected&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">40000</span><span class="fu">,</span></span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">80000</span><span class="fu">,</span></span>
+<span id="cb18-23"><a href="#cb18-23" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-24"><a href="#cb18-24" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-25"><a href="#cb18-25" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-26"><a href="#cb18-26" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">3</span><span class="fu">,</span></span>
+<span id="cb18-27"><a href="#cb18-27" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">120000</span><span class="fu">,</span></span>
+<span id="cb18-28"><a href="#cb18-28" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-29"><a href="#cb18-29" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-30"><a href="#cb18-30" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-31"><a href="#cb18-31" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">4</span><span class="fu">,</span></span>
+<span id="cb18-32"><a href="#cb18-32" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">160000</span><span class="fu">,</span></span>
+<span id="cb18-33"><a href="#cb18-33" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-34"><a href="#cb18-34" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-35"><a href="#cb18-35" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-36"><a href="#cb18-36" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">5</span><span class="fu">,</span></span>
+<span id="cb18-37"><a href="#cb18-37" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">200000</span><span class="fu">,</span></span>
+<span id="cb18-38"><a href="#cb18-38" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-39"><a href="#cb18-39" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-40"><a href="#cb18-40" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-41"><a href="#cb18-41" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">6</span><span class="fu">,</span></span>
+<span id="cb18-42"><a href="#cb18-42" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">240000</span><span class="fu">,</span></span>
+<span id="cb18-43"><a href="#cb18-43" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-44"><a href="#cb18-44" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-45"><a href="#cb18-45" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-46"><a href="#cb18-46" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">7</span><span class="fu">,</span></span>
+<span id="cb18-47"><a href="#cb18-47" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">280000</span><span class="fu">,</span></span>
+<span id="cb18-48"><a href="#cb18-48" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-49"><a href="#cb18-49" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-50"><a href="#cb18-50" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-51"><a href="#cb18-51" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">8</span><span class="fu">,</span></span>
+<span id="cb18-52"><a href="#cb18-52" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">320000</span><span class="fu">,</span></span>
+<span id="cb18-53"><a href="#cb18-53" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-54"><a href="#cb18-54" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-55"><a href="#cb18-55" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-56"><a href="#cb18-56" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">9</span><span class="fu">,</span></span>
+<span id="cb18-57"><a href="#cb18-57" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">360000</span><span class="fu">,</span></span>
+<span id="cb18-58"><a href="#cb18-58" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-59"><a href="#cb18-59" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-60"><a href="#cb18-60" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-61"><a href="#cb18-61" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">10</span><span class="fu">,</span></span>
+<span id="cb18-62"><a href="#cb18-62" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">400000</span><span class="fu">,</span></span>
+<span id="cb18-63"><a href="#cb18-63" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-64"><a href="#cb18-64" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-65"><a href="#cb18-65" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-66"><a href="#cb18-66" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">11</span><span class="fu">,</span></span>
+<span id="cb18-67"><a href="#cb18-67" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">440000</span><span class="fu">,</span></span>
+<span id="cb18-68"><a href="#cb18-68" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-69"><a href="#cb18-69" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-70"><a href="#cb18-70" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-71"><a href="#cb18-71" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">12</span><span class="fu">,</span></span>
+<span id="cb18-72"><a href="#cb18-72" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">480000</span><span class="fu">,</span></span>
+<span id="cb18-73"><a href="#cb18-73" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-74"><a href="#cb18-74" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-75"><a href="#cb18-75" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-76"><a href="#cb18-76" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">13</span><span class="fu">,</span></span>
+<span id="cb18-77"><a href="#cb18-77" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">520000</span><span class="fu">,</span></span>
+<span id="cb18-78"><a href="#cb18-78" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-79"><a href="#cb18-79" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-80"><a href="#cb18-80" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-81"><a href="#cb18-81" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">14</span><span class="fu">,</span></span>
+<span id="cb18-82"><a href="#cb18-82" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">560000</span><span class="fu">,</span></span>
+<span id="cb18-83"><a href="#cb18-83" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-84"><a href="#cb18-84" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb18-85"><a href="#cb18-85" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb18-86"><a href="#cb18-86" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">15</span><span class="fu">,</span></span>
+<span id="cb18-87"><a href="#cb18-87" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">600000</span><span class="fu">,</span></span>
+<span id="cb18-88"><a href="#cb18-88" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb18-89"><a href="#cb18-89" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span></span>
+<span id="cb18-90"><a href="#cb18-90" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span></span>
+<span id="cb18-91"><a href="#cb18-91" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb18-92"><a href="#cb18-92" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><strong>失敗示例（HTTP 200）</strong></p>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">409</span><span class="fu">,</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Propagation already in progress.&quot;</span><span class="fu">,</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<h3
+id="post-apiimage2cadv1videopreview-播放已發布的-mask-疊加影片">3.2.5 ·
+POST <code>/api/image2cad/v1/video/preview</code> · 播放已發布的 Mask
+疊加影片</h3>
+<p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
+ID token ＋公開 A-only X-API-Key</strong></p>
+<p>按 <code>videoId</code>、<code>propagationId</code> 精確查詢 owner
+綁定且已完整發布的不可變 MP4，任意 Pod 可讀，無推理、不重新編碼。不提供
+GET、外部 URL 或 presigned URL。<code>canGenerate=false</code>
+但傳播成功仍須有可播放預覽，方便確認追蹤失敗。真正推理／編碼／寫入錯誤不能回傳成功結果。成功只回
+HTTP 200 <code>video/mp4</code> 原始二進位（非 JSON、非
+Base64），H.264/yuv420p、原始顯示相對時間軸、≤1280×720（建議 480p 或
+720p，保證寬高比）、≤180s、≤32 MiB；顯示透明色 Mask
+疊加，追蹤丟失幀無疊加。模型端從私有 MinIO
+有界串流，失敗在送出首個位元組前返回 HTTP 200 JSON 業務
+envelope；傳輸途中故障必須中止連線，前端不得把不完整 Blob
+當作成功。<code>Cache-Control: private, no-store</code>、<code>X-Content-Type-Options: nosniff</code>。客戶端驗證
+MIME、大小及播放器可解碼，再播放 Blob
+URL；切換素材或提示、離頁時取消舊請求並 revoke
+URL。正式生成必須經使用者確認同一不可變預覽、<code>canGenerate=true</code>、16
+張原始二值 Mask，不以低解析度影片截圖替代。</p>
+<p><strong>請求欄位</strong></p>
 <table>
-<colgroup>
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
 <th>類型</th>
 <th>必填</th>
-<th>約束與說明</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>propagationId</code></td>
-<td>string (uuid)</td>
-<td>是</td>
-<td>模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一
-ID，不作身分驗證或 MinIO key。</td>
-</tr>
-<tr class="even">
-<td><code>items</code></td>
-<td>FrameMask[]</td>
-<td>是</td>
-<td>項數≥0；項數≤30</td>
-</tr>
-<tr class="odd">
-<td><code>nextStart</code></td>
-<td>integer</td>
-<td>條件／可選</td>
-<td>从 0 开始的实际显示帧序号；不超出实际 frameCount；≥0；≤17999</td>
-</tr>
-</tbody>
-</table>
-<div class="sourceCode" id="cb19"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;propagationId&quot;</span><span class="fu">:</span> <span class="st">&quot;b765fb98-c929-4a22-8adb-c03ddfb304ad&quot;</span><span class="fu">,</span></span>
-<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;items&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
-<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
-<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
-<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;frameIndex&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
-<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;ptsUs&quot;</span><span class="fu">:</span> <span class="dv">40000</span><span class="fu">,</span></span>
-<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span></span>
-<span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;nextStart&quot;</span><span class="fu">:</span> <span class="dv">2</span></span>
-<span id="cb19-19"><a href="#cb19-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb19-20"><a href="#cb19-20" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>失敗示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb20"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">410</span><span class="fu">,</span></span>
-<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Video session expired.&quot;</span><span class="fu">,</span></span>
-<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="post-apiimage2cadv1videoclose-主动释放视频会话">3.2.6 · POST
-<code>/api/image2cad/v1/video/close</code> · 主动释放视频会话</h3>
-<p><strong>通道 A | application/json | OAuth2 Proxy 登入＋前端
-X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）</strong></p>
-<p>同 owner 的來源建立單向不可變 close
-marker，idempotent；格式有效但不存在／已關閉／過期／非本人統一成功，避免洩漏。阻止新互動及可見發布；暫存按固定期限安全回收，不影響已凍結的正式提交。</p>
-<p><strong>请求字段</strong></p>
-<table>
-<colgroup>
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
+<th>說明</th>
 </tr>
 </thead>
 <tbody>
@@ -1940,51 +1907,37 @@ marker，idempotent；格式有效但不存在／已關閉／過期／非本人�
 <td><code>videoId</code></td>
 <td>string</td>
 <td>是</td>
-<td>模型服务签发的 128-bit
-以上随机视频能力标识；不得泄露；长度≥22；长度≤128</td>
+<td>已驗證 owner 的原片來源 ID</td>
+</tr>
+<tr class="even">
+<td><code>propagationId</code></td>
+<td>string (UUIDv4)</td>
+<td>是</td>
+<td>已發布傳播結果 ID</td>
 </tr>
 </tbody>
 </table>
-<p><strong>请求示例</strong></p>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span><span class="fu">,</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;propagationId&quot;</span><span class="fu">:</span> <span class="st">&quot;b765fb98-c929-4a22-8adb-c03ddfb304ad&quot;</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><strong>成功（HTTP 200）</strong>
+<code>Content-Type: video/mp4</code>，二進位檔案；沒有
+code/message/data。</p>
+<p><strong>失敗（HTTP 200 application/json）</strong> 未知／跨
+owner／過期來源統一 410；同 owner 未發布結果 404；無效欄位
+422；已發布結果暫時取不到 503。</p>
 <div class="sourceCode" id="cb21"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;videoId&quot;</span><span class="fu">:</span> <span class="st">&quot;uM3Jr3Q_t9VbWm7dYfP94A&quot;</span></span>
-<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>成功 data：<code>Ack</code></strong></p>
-<table>
-<thead>
-<tr class="header">
-<th>字段</th>
-<th>类型</th>
-<th>必填</th>
-<th>约束与说明</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>done</code></td>
-<td>true</td>
-<td>是</td>
-<td>见业务规则</td>
-</tr>
-</tbody>
-</table>
-<div class="sourceCode" id="cb22"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;done&quot;</span><span class="fu">:</span> <span class="kw">true</span></span>
-<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p><strong>失败示例（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb23"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">422</span><span class="fu">,</span></span>
-<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Invalid video ID.&quot;</span><span class="fu">,</span></span>
-<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="post-apiimage2cadv1reconstructionexecute-快速分发一次生成">3.2.7
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">410</span><span class="fu">,</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Video source expired.&quot;</span><span class="fu">,</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><strong>互動 BUSY</strong>：未受理且尚未讀寫時回 HTTP 200
+<code>{"code":429,"message":"Image2CAD busy.","data":null}</code>；依
+§1.4.1 最多三次自動退避。身份不合法 HTTP 403。</p>
+<h3 id="post-apiimage2cadv1reconstructionexecute-快速分发一次生成">3.2.6
 · POST <code>/api/image2cad/v1/reconstruction/execute</code> ·
 快速分发一次生成</h3>
 <p><strong>通道 B | application/json | 僅 Workshop Worker
@@ -2065,33 +2018,33 @@ iso）、receiptKey；全为平台分配私有键，互不重复</td>
 </tbody>
 </table>
 <p><strong>请求示例：</strong></p>
-<div class="sourceCode" id="cb24"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;sourceType&quot;</span><span class="fu">:</span> <span class="st">&quot;video&quot;</span><span class="fu">,</span></span>
-<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;input&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;bucket&quot;</span><span class="fu">:</span> <span class="st">&quot;workshop-private&quot;</span><span class="fu">,</span></span>
-<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mediaKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/source.mp4&quot;</span><span class="fu">,</span></span>
-<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selectionKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/selection.json&quot;</span><span class="fu">,</span></span>
-<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;</span><span class="fu">,</span></span>
-<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selectionSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&quot;</span></span>
-<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;output&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;bucket&quot;</span><span class="fu">:</span> <span class="st">&quot;workshop-private&quot;</span><span class="fu">,</span></span>
-<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;modelKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/model.glb&quot;</span><span class="fu">,</span></span>
-<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;views&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;front&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;back&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;left&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;right&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;top&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;bottom&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png&quot;</span><span class="fu">,</span></span>
-<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;iso&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png&quot;</span></span>
-<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a>    <span class="fu">},</span></span>
-<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;receiptKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/attempts/3f837f9a-de59-460d-a899-f66be787b366/receipt.json&quot;</span></span>
-<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span></span>
-<span id="cb24-26"><a href="#cb24-26" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;sourceType&quot;</span><span class="fu">:</span> <span class="st">&quot;video&quot;</span><span class="fu">,</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;input&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;bucket&quot;</span><span class="fu">:</span> <span class="st">&quot;workshop-private&quot;</span><span class="fu">,</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mediaKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/source.mp4&quot;</span><span class="fu">,</span></span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selectionKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/selection.json&quot;</span><span class="fu">,</span></span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;</span><span class="fu">,</span></span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;selectionSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&quot;</span></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;output&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;bucket&quot;</span><span class="fu">:</span> <span class="st">&quot;workshop-private&quot;</span><span class="fu">,</span></span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;modelKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/model.glb&quot;</span><span class="fu">,</span></span>
+<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;views&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;front&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/front.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;back&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/back.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;left&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/left.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;right&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/right.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;top&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/top.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;bottom&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/bottom.png&quot;</span><span class="fu">,</span></span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;iso&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/assets/A001/previews/iso.png&quot;</span></span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a>    <span class="fu">},</span></span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;receiptKey&quot;</span><span class="fu">:</span> <span class="st">&quot;robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/attempts/3f837f9a-de59-460d-a899-f66be787b366/receipt.json&quot;</span></span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span></span>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：ExecuteResult</strong></p>
 <table>
 <colgroup>
@@ -2131,37 +2084,37 @@ claim、未计算、无后续执行</td>
 </tbody>
 </table>
 <p><strong>已受理（HTTP 200）</strong></p>
-<div class="sourceCode" id="cb25"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span><span class="fu">,</span></span>
-<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;executionId&quot;</span><span class="fu">:</span> <span class="st">&quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;</span><span class="fu">,</span></span>
-<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;state&quot;</span><span class="fu">:</span> <span class="st">&quot;accepted&quot;</span></span>
-<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span><span class="fu">,</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;executionId&quot;</span><span class="fu">:</span> <span class="st">&quot;4da7f7fa-a8aa-4efc-9bd5-491b4e96cd30&quot;</span><span class="fu">,</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;state&quot;</span><span class="fu">:</span> <span class="st">&quot;accepted&quot;</span></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>确实忙碌（HTTP
 200；成功获取分发决定，不是生成成功）</strong></p>
-<div class="sourceCode" id="cb26"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
-<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
-<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span><span class="fu">,</span></span>
-<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;state&quot;</span><span class="fu">:</span> <span class="st">&quot;busy&quot;</span><span class="fu">,</span></span>
-<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;retryAfterSeconds&quot;</span><span class="fu">:</span> <span class="dv">5</span></span>
-<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">0</span><span class="fu">,</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Success&quot;</span><span class="fu">,</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;dispatchId&quot;</span><span class="fu">:</span> <span class="st">&quot;b721c2f1-c3aa-45ad-9f03-557f76c1f031&quot;</span><span class="fu">,</span></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;state&quot;</span><span class="fu">:</span> <span class="st">&quot;busy&quot;</span><span class="fu">,</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;retryAfterSeconds&quot;</span><span class="fu">:</span> <span class="dv">5</span></span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>失败示例（HTTP 200；没有授权，不得开始）</strong></p>
-<div class="sourceCode" id="cb27"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">409</span><span class="fu">,</span></span>
-<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Dispatch is not granted.&quot;</span><span class="fu">,</span></span>
-<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
-<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;code&quot;</span><span class="fu">:</span> <span class="dv">409</span><span class="fu">,</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Dispatch is not granted.&quot;</span><span class="fu">,</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前
 dispatchId 是否已有 grant。仅 schema 合法、IDs 匹配的 busy 且 PG 未授予
 CAS 成立才释放。若授权已提交，迟到的 busy 或旧 ACK 不可改变状态。</p>
@@ -2241,14 +2194,18 @@ filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection
 必須在 file 前。</p>
 <p><strong>通道 C | multipart/form-data | 通道 C 要求 Authorization:
 Bearer token</strong></p>
-<p>同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个
-Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask
-校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建
-attempt=1/queued。上传失败为 upload_failed
-attemptNo=0；回原页面且仍持有原 File、selection、原 requestId
-时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原
-requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回
-uploading 当前状态，不抢占有效 owner；后台使用 upload
+<p>同一 requestId＋actor/workspace/规范化元数据及
+mediaSha256（多圖片使用 ordered views SHA）绑定一个 Job。正式接入
+Workbench 每次重新讀取 <code>workbench_policy</code> 目前 DB
+媒體限額；成功/在途原 requestId 仍依既有冪等語義，不能以舊前端快照或 UI
+控制取代後端驗證。先保留 uploading
+attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有
+MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为
+upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原
+requestId 时完整重传同输入，不用
+job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑
+AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading
+当前状态，不抢占有效 owner；后台使用 upload
 fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。</p>
 <p><strong>请求字段</strong></p>
 <p><strong>ImageGenerateRequest</strong></p>
@@ -2307,6 +2264,60 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 </tr>
 </tbody>
 </table>
+<p><strong>MultiImageGenerateRequest（同一物體，多圖片）</strong></p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>字段</th>
+<th>类型</th>
+<th>必填</th>
+<th>约束与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>requestId</code></td>
+<td>string (uuid)</td>
+<td>是</td>
+<td>與單圖相同冪等語義</td>
+</tr>
+<tr class="even">
+<td><code>name</code></td>
+<td>string</td>
+<td>是</td>
+<td>同 ImageGenerateRequest</td>
+</tr>
+<tr class="odd">
+<td><code>sourceType</code></td>
+<td>image</td>
+<td>是</td>
+<td>不新增 sourceType 或子任務</td>
+</tr>
+<tr class="even">
+<td><code>selection</code></td>
+<td>MultiImageSelection</td>
+<td>是</td>
+<td><code>views</code> 有序，2–8 個，每項對應一個 file</td>
+</tr>
+<tr class="odd">
+<td><code>file</code></td>
+<td>binary[]</td>
+<td>是</td>
+<td>有序重複同名 multipart file 分段，不是 JSON 或 ZIP</td>
+</tr>
+</tbody>
+</table>
+<p>頂層禁止 <code>mediaSha256</code>；每張 SHA 在 views
+元素中。單圖及影片仍必須頂層 scalar SHA；單圖與多圖共用 DB
+動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單
+mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，舊單圖／影片 wire
+不變。</p>
 <p><strong>VideoGenerateRequest</strong></p>
 <table>
 <colgroup>
@@ -2364,19 +2375,51 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 </tbody>
 </table>
 <p><strong>请求示例</strong></p>
+<div class="sourceCode" id="cb26"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;name&quot;</span><span class="fu">:</span> <span class="st">&quot;LoadPort&quot;</span><span class="fu">,</span></span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;sourceType&quot;</span><span class="fu">:</span> <span class="st">&quot;image&quot;</span><span class="fu">,</span></span>
+<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;</span><span class="fu">,</span></span>
+<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;selection&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb26-11"><a href="#cb26-11" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@part.png&quot;</span></span>
+<span id="cb26-12"><a href="#cb26-12" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p><strong>多圖片提交示例（JSON 表示 multipart 概念）</strong></p>
+<div class="sourceCode" id="cb27"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;name&quot;</span><span class="fu">:</span> <span class="st">&quot;LoadPort Multi&quot;</span><span class="fu">,</span></span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;sourceType&quot;</span><span class="fu">:</span> <span class="st">&quot;image&quot;</span><span class="fu">,</span></span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;selection&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;views&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;</span><span class="fu">,</span></span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span><span class="ot">,</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>      <span class="fu">{</span></span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&quot;</span><span class="fu">,</span></span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>      <span class="fu">}</span></span>
+<span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a>    <span class="ot">]</span></span>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="ot">[</span></span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>    <span class="st">&quot;@front.png&quot;</span><span class="ot">,</span></span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>    <span class="st">&quot;@side.jpg&quot;</span></span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <div class="sourceCode" id="cb28"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;requestId&quot;</span><span class="fu">:</span> <span class="st">&quot;3f837f9a-de59-460d-a899-f66be787b366&quot;</span><span class="fu">,</span></span>
-<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;name&quot;</span><span class="fu">:</span> <span class="st">&quot;LoadPort&quot;</span><span class="fu">,</span></span>
-<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;sourceType&quot;</span><span class="fu">:</span> <span class="st">&quot;image&quot;</span><span class="fu">,</span></span>
-<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mediaSha256&quot;</span><span class="fu">:</span> <span class="st">&quot;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;</span><span class="fu">,</span></span>
-<span id="cb28-6"><a href="#cb28-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;selection&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb28-7"><a href="#cb28-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;width&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb28-8"><a href="#cb28-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;height&quot;</span><span class="fu">:</span> <span class="dv">2</span><span class="fu">,</span></span>
-<span id="cb28-9"><a href="#cb28-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;maskBase64&quot;</span><span class="fu">:</span> <span class="st">&quot;iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC&quot;</span></span>
-<span id="cb28-10"><a href="#cb28-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">},</span></span>
-<span id="cb28-11"><a href="#cb28-11" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@part.png&quot;</span></span>
-<span id="cb28-12"><a href="#cb28-12" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-X</span> POST <span class="st">&quot;</span><span class="va">$ORIGIN</span><span class="st">/api/workbench/v1/job/create&quot;</span> <span class="dt">\</span></span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Authorization: Bearer </span><span class="va">$TOKEN</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-F</span> requestId=3f837f9a-de59-460d-a899-f66be787b366 <span class="at">-F</span> <span class="st">&quot;name=LoadPort Multi&quot;</span> <span class="at">-F</span> sourceType=image <span class="dt">\</span></span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-F</span> <span class="st">&#39;selection=&lt;multi-selection.json;type=application/json&#39;</span> <span class="at">-F</span> file=@front.png <span class="at">-F</span> file=@side.jpg</span></code></pre></div>
 <p><strong>视频提交完整例（16 帧）</strong></p>
 <div class="sourceCode" id="cb29"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
@@ -3649,6 +3692,46 @@ MiB；长度≥12；长度≤2796204</td>
 </tr>
 </tbody>
 </table>
+<h3 id="multiimageselection">MultiImageSelection</h3>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>欄位</th>
+<th>類型</th>
+<th>必填</th>
+<th>約束與說明</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>views</code></td>
+<td>MultiImageView[]</td>
+<td>是</td>
+<td>2–8 張有效同一目標的分割結果；與同名 file parts 順序一致；不同內容
+SHA</td>
+</tr>
+<tr class="even">
+<td><code>views[].mediaSha256</code></td>
+<td>string</td>
+<td>是</td>
+<td>該圖片實際 bytes SHA-256（64 位小寫十六進制）</td>
+</tr>
+<tr class="odd">
+<td><code>views[].width,height,maskBase64</code></td>
+<td>ImageSelection</td>
+<td>是</td>
+<td>該張圖片校正尺寸與完整原尺寸二值 mask</td>
+</tr>
+</tbody>
+</table>
+<p>服務端持久格式每個 view 唯一新增 <code>fileName</code>（ZIP 內實際
+<code>000.jpg</code>/<code>001.png</code> 等）；不可由 Web 傳入。</p>
 <h3 id="videoselection">VideoSelection</h3>
 <table>
 <colgroup>
@@ -4072,7 +4155,7 @@ failed / saved / discarded</td>
 环境值配置副本数、每 Pod 生成执行限制（本次模型团队约定1，不等于 HTTP
 并发1）、HTTP worker process 数，禁止把示例4写死。Workshop
 控制逻辑名额，模型 Pod
-控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频会话还需§1.7.1–1.7.3
+控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频来源还需§1.7.1–1.7.3
 的跨 Pod 共用 MinIO 驗收，禁止 sticky routing。</p>
 <table>
 <colgroup>
@@ -4495,7 +4578,7 @@ MiB）、固定512×360 与输入完整性校验，只在视图 map 增加
 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z
 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot
 Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造
-iso。此 Render 私有 API 不计入 Image2CAD 本14接口。</td>
+iso。此 Render 私有 API 不计入 Image2CAD 本13接口。</td>
 </tr>
 </tbody>
 </table>
@@ -4565,7 +4648,7 @@ Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。</li
 <tbody>
 <tr class="odd">
 <td>01</td>
-<td>14 POST、A6/B1/C6/D1，无 GET</td>
+<td>13 POST、A5/B1/C6/D1，无 GET</td>
 <td>A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C
 Bearer；D 校驗來源且不公開</td>
 </tr>
@@ -4582,8 +4665,8 @@ Bearer；D 校驗來源且不公開</td>
 </tr>
 <tr class="even">
 <td>04</td>
-<td>視頻跨 Pod、完整
-prompts、propagationId、16幀、PTS/VFR、batch、close/expire</td>
+<td>視頻跨 Pod、完整 prompts、propagationId、16幀、PTS/VFR、MP4
+preview、expiry</td>
 <td>不可變共享資料、條件 create、故障／重試／owner 驗證，詳見
 §1.7.3</td>
 </tr>

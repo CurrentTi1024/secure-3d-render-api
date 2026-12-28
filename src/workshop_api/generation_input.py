@@ -4,12 +4,13 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
-import unicodedata
-from dataclasses import dataclass
+import zipfile
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
@@ -19,7 +20,9 @@ from PIL import Image, ImageOps
 from python_multipart import MultipartParser
 from python_multipart.multipart import parse_options_header
 
-MAX_IMAGE = 20 * 1024**2
+from .model_names import normalize_name
+
+MAX_IMAGE = 20_000_000
 MAX_VIDEO = 200_000_000
 MAX_MULTIPART = 250_000_000
 MAX_SELECTION = 48 * 1024**2
@@ -28,6 +31,12 @@ MAX_DECODE_PIXELS = 12_000_000_000
 MAX_FRAMES = 18_000
 MAX_DURATION_US = 180_000_000
 MAX_MASK = 2 * 1024**2
+MAX_MULTI_IMAGES = 8
+MAX_MULTI_BYTES = 100 * 1024**2
+MAX_MULTI_PIXELS = MAX_MULTI_IMAGES * MAX_PIXELS
+# Base64 expands a 2 MiB PNG to at most 2,796,204 characters. Bound raw
+# metadata as well as the normalized object; whitespace cannot bypass limits.
+MAX_MULTI_VIEW_METADATA = 2_796_204 + 512
 SHA = re.compile(r"^[a-f0-9]{64}$")
 UUID4 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
@@ -53,20 +62,10 @@ def strict_uuid(value):
 
 
 def name_suffix(name):
-    if not isinstance(name, str):
-        raise bad("Invalid model name.")
-    name = unicodedata.normalize("NFC", name).strip()
-    if (
-        not name
-        or len(name) > 128
-        or name.upper().startswith(("SINGLE-", "ASSEMBLY-"))
-        or any(
-            c in "/\\" or ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cs"
-            for c in name
-        )
-    ):
-        raise bad("Invalid model name.")
-    return name
+    try:
+        return normalize_name(name, suffix=True)
+    except ValueError:
+        raise bad("Invalid model name.") from None
 
 
 def _unique(pairs):
@@ -145,26 +144,96 @@ class UploadMeta:
     request_id: UUID
     name: str
     source_type: str
-    media_sha: str
+    media_sha: str | None
     selection: dict
     selection_raw: bytes
     selection_sha: str
     fingerprint: str
 
+    @property
+    def multi_image(self):
+        return self.source_type == "image" and "views" in self.selection
 
-def validate_metadata(fields):
-    if set(fields) != {"requestId", "name", "sourceType", "mediaSha256", "selection"}:
+
+@dataclass(frozen=True)
+class MultiImageLimits:
+    max_images: int = MAX_MULTI_IMAGES
+    max_bytes: int = MAX_MULTI_BYTES
+    max_pixels: int = 4 * MAX_PIXELS
+
+    def __post_init__(self):
+        if not (
+            _number(self.max_images, 2, MAX_MULTI_IMAGES)
+            and _number(self.max_bytes, 1, MAX_MULTI_BYTES)
+            and _number(self.max_pixels, MAX_PIXELS, MAX_MULTI_PIXELS)
+        ):
+            raise ValueError("Invalid multi-image limits.")
+
+
+def configured_multi_image_limits():
+    enabled = os.getenv("WORKSHOP_MULTI_IMAGE_ENABLED", "0")
+    if enabled not in {"0", "1"}:
+        raise RuntimeError("Invalid WORKSHOP_MULTI_IMAGE_ENABLED.")
+    if enabled == "0":
+        return None
+    # Only provider capability is a deployment flag. Business upload/count
+    # limits come from the live PG policy, never duplicated in environment.
+    return MultiImageLimits()
+
+
+def validate_metadata(fields, multi_image_limits=None):
+    required_fields = {"requestId", "name", "sourceType", "selection"}
+    has_media_sha = "mediaSha256" in fields
+    if set(fields) != required_fields | ({"mediaSha256"} if has_media_sha else set()):
         raise bad("Missing or unsupported multipart fields.")
     try:
         request_id = strict_uuid(fields["requestId"].decode("utf-8"))
         name = name_suffix(fields["name"].decode("utf-8"))
         source_type = fields["sourceType"].decode("ascii")
-        media_sha = fields["mediaSha256"].decode("ascii")
+        media_sha = fields["mediaSha256"].decode("ascii") if has_media_sha else None
     except UnicodeError:
         raise bad("Invalid upload metadata.") from None
-    if source_type not in ("image", "video") or not SHA.fullmatch(media_sha):
+    if source_type not in ("image", "video") or (has_media_sha and not SHA.fullmatch(media_sha)):
         raise bad("Invalid media type or SHA-256.")
     sel = strict_json(fields["selection"])
+    if not has_media_sha:
+        if source_type != "image" or not _keys(sel, {"views"}):
+            raise bad("Missing or unsupported multipart fields.")
+        if multi_image_limits is None:
+            raise bad("Multi-image generation is not enabled.")
+        if len(fields["selection"]) > multi_image_limits.max_images * MAX_MULTI_VIEW_METADATA + 1024:
+            raise HTTPException(413, "Multi-image selection exceeds upload limit.")
+        views = sel["views"]
+        if not isinstance(views, list) or not 2 <= len(views) <= multi_image_limits.max_images:
+            raise bad("Invalid multi-image view count.")
+        hashes = set()
+        pixels = 0
+        for view in views:
+            if (
+                not _keys(view, {"mediaSha256", "width", "height", "maskBase64"})
+                or not isinstance(view["mediaSha256"], str)
+                or not SHA.fullmatch(view["mediaSha256"])
+                or view["mediaSha256"] in hashes
+                or not _number(view["width"], 1, 8192)
+                or not _number(view["height"], 1, 8192)
+                or view["width"] * view["height"] > MAX_PIXELS
+                or not isinstance(view["maskBase64"], str)
+                or not 12 <= len(view["maskBase64"]) <= 2_796_204
+            ):
+                raise bad("Invalid multi-image selection.")
+            hashes.add(view["mediaSha256"])
+            pixels += view["width"] * view["height"]
+            if pixels > multi_image_limits.max_pixels:
+                raise bad("Multi-image decoded pixel budget exceeded.")
+        normalized = canonical(sel)
+        if len(normalized) > MAX_SELECTION:
+            raise bad("Selection is too large.")
+        selection_sha = hashlib.sha256(normalized).hexdigest()
+        # Ordered image digests are already in the immutable selection. Do not
+        # reuse mediaSha256 with a different meaning: actual archive SHA is
+        # assigned only once the server has verified and packed every image.
+        fp = digest({"name": name, "sourceType": source_type, "selectionSha256": selection_sha})
+        return UploadMeta(request_id, name, source_type, None, sel, normalized, selection_sha, fp)
     required = (
         {"width", "height", "maskBase64"}
         if source_type == "image"
@@ -245,6 +314,66 @@ def validate_image(file, sel):
         raise bad("Image or mask dimensions do not match.") from None
     finally:
         file.seek(0)
+
+
+def pack_multi_image(meta, files, limits, spool_dir=None):
+    """Build the immutable private media archive. Only server-chosen paths.
+
+    The selection committed to storage includes matching generated names and
+    the independently verified per-file SHA; the upload fingerprint remains
+    tied to the original ordered client metadata for retry/fencing.
+    """
+    if not meta.multi_image or limits is None or not 2 <= len(files) <= limits.max_images:
+        raise bad("Invalid multi-image upload.")
+    views = meta.selection["views"]
+    if len(files) != len(views):
+        raise bad("Multi-image file count does not match selection.")
+    packed = tempfile.TemporaryFile(mode="w+b", dir=spool_dir)
+    try:
+        total = 0
+        final_views = []
+        with zipfile.ZipFile(packed, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as archive:
+            for i, (file, view) in enumerate(zip(files, views, strict=True)):
+                ext, _ = validate_image(file, view)
+                name = f"{i:03d}.{ext}"
+                entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                sha = hashlib.sha256()
+                size = 0
+                with archive.open(entry, "w") as member:
+                    for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                        size += len(chunk)
+                        total += len(chunk)
+                        if size > MAX_IMAGE or total > limits.max_bytes:
+                            raise HTTPException(413, "Multi-image media exceeds upload limit.")
+                        sha.update(chunk)
+                        member.write(chunk)
+                if not size or sha.hexdigest() != view["mediaSha256"]:
+                    raise bad("Multi-image file SHA-256 does not match selection.")
+                final_views.append({**view, "fileName": name})
+                file.seek(0)
+        size = packed.tell()
+        # Local ZIP overhead only; source media are already bounded independently.
+        if not 0 < size <= limits.max_bytes + 1024 * len(files):
+            raise HTTPException(413, "Multi-image archive exceeds upload limit.")
+        packed.seek(0)
+        sha = hashlib.sha256()
+        for chunk in iter(lambda: packed.read(1024 * 1024), b""):
+            sha.update(chunk)
+        packed.seek(0)
+        sel = {"views": final_views}
+        selection_raw = canonical(sel)
+        if len(selection_raw) > MAX_SELECTION:
+            raise bad("Selection is too large.")
+        updated = replace(
+            meta, media_sha=sha.hexdigest(), selection=sel, selection_raw=selection_raw,
+            selection_sha=hashlib.sha256(selection_raw).hexdigest(),
+        )
+        return packed, size, updated
+    except BaseException:
+        packed.close()
+        raise
 
 
 class FFprobeDecoder:
@@ -337,7 +466,7 @@ class FFprobeDecoder:
             if outpath:
                 Path(outpath).unlink(missing_ok=True)
 
-    def __call__(self, file, sel):
+    def __call__(self, file, sel, *, max_duration_us=MAX_DURATION_US, return_duration=False):
         import time
 
         if not self.command:
@@ -381,9 +510,10 @@ class FFprobeDecoder:
                 raise ValueError("Unsupported orientation.")
             if track["width"] * track["height"] > MAX_PIXELS:
                 raise ValueError()
-            duration = int(Decimal(doc["format"]["duration"]) * 1_000_000)
-            if not 0 < duration <= MAX_DURATION_US:
-                raise ValueError()
+            exact_duration = Decimal(doc["format"]["duration"]) * 1_000_000
+            if not 0 < exact_duration <= min(MAX_DURATION_US, max_duration_us):
+                raise bad("Video exceeds the current duration limit.")
+            duration = int(exact_duration)
             selected = {m["frameIndex"]: m["ptsUs"] for m in sel["masks"]}
             partial = bytearray()
             count = 0
@@ -456,7 +586,7 @@ class FFprobeDecoder:
                 raise ValueError()
             for m in sel["masks"]:
                 mask_png(m["maskBase64"], sel["width"], sel["height"])
-            return ext, mime
+            return (ext, mime, duration) if return_duration else (ext, mime)
         except (OSError, KeyError, TypeError, ValueError, InvalidOperation):
             raise bad("Video timestamp, track or mask does not match.") from None
         finally:
@@ -468,7 +598,8 @@ class FFprobeDecoder:
 class MultipartInput:
     """Metadata first; caller reserves PG immediately when metadata/file boundary is parsed."""
 
-    def __init__(self, content_type, *, spool_dir=None):
+    def __init__(self, content_type, *, spool_dir=None, multi_image_limits=None,
+                 image_max_bytes=None, video_max_bytes=None):
         kind, params = parse_options_header(content_type)
         boundary = params.get(b"boundary")
         if kind != b"multipart/form-data" or not boundary or not 1 <= len(boundary) <= 70:
@@ -476,6 +607,12 @@ class MultipartInput:
         self.file = tempfile.SpooledTemporaryFile(
             max_size=1024 * 1024, mode="w+b", dir=spool_dir
         )
+        self.files = []
+        self.current_file = self.file
+        self.spool_dir = spool_dir
+        self.multi_image_limits = multi_image_limits
+        self.image_max_bytes = min(image_max_bytes if image_max_bytes is not None else MAX_IMAGE, MAX_IMAGE)
+        self.video_max_bytes = min(video_max_bytes if video_max_bytes is not None else MAX_VIDEO, MAX_VIDEO)
         self.fields = {}
         self.meta = None
         self.has_file = False
@@ -483,7 +620,11 @@ class MultipartInput:
         self.ended = False
         self.total = 0
         self.size = 0
+        self.part_size = 0
         self.hasher = hashlib.sha256()
+        self.terminal = b"\r\n--" + boundary + b"--"
+        self.terminal_seen = False
+        self.tail = b""
         self.parser = MultipartParser(
             boundary,
             {
@@ -503,7 +644,7 @@ class MultipartInput:
         )
 
     def part_begin(self):
-        if self.has_file:
+        if self.has_file and (not self.meta.multi_image or len(self.files) >= len(self.meta.selection["views"])):
             raise bad("File must be the final multipart field.")
         self.headers = {}
         self.header_name = bytearray()
@@ -540,8 +681,18 @@ class MultipartInput:
         if self.field_name == "file":
             if b"filename" not in params:
                 raise bad("File is required.")
-            self.meta = validate_metadata(self.fields)
+            if self.meta is None:
+                self.meta = validate_metadata(self.fields, self.multi_image_limits)
+            elif not self.meta.multi_image or len(self.files) >= len(self.meta.selection["views"]):
+                raise bad("Multi-image file count does not match selection.")
+            if self.files:
+                self.current_file = tempfile.TemporaryFile(mode="w+b", dir=self.spool_dir)
+            self.files.append(self.current_file)
+            self.part_size = 0
+            self.hasher = hashlib.sha256()
             self.has_file = True
+        elif self.has_file:
+            raise bad("All metadata must precede file parts.")
         elif (
             self.field_name in self.fields
             or self.field_name
@@ -564,10 +715,13 @@ class MultipartInput:
         chunk = data[start:end]
         if self.field_name == "file":
             self.size += len(chunk)
-            if self.size > (MAX_IMAGE if self.meta.source_type == "image" else MAX_VIDEO):
+            self.part_size += len(chunk)
+            if self.part_size > (self.image_max_bytes if self.meta.source_type == "image" else self.video_max_bytes):
                 raise HTTPException(413, "Media exceeds upload limit.")
+            if self.meta.multi_image and self.size > self.multi_image_limits.max_bytes:
+                raise HTTPException(413, "Multi-image media exceeds upload limit.")
             self.hasher.update(chunk)
-            self.file.write(chunk)
+            self.current_file.write(chunk)
         else:
             limit = MAX_SELECTION if self.field_name == "selection" else 1024
             if len(self.field) + len(chunk) > limit:
@@ -576,6 +730,11 @@ class MultipartInput:
 
     def part_end(self):
         if self.field_name == "file":
+            if self.meta.multi_image:
+                view = self.meta.selection["views"][len(self.files) - 1]
+                if not self.part_size or self.hasher.hexdigest() != view["mediaSha256"]:
+                    raise bad("Multi-image file SHA-256 does not match selection.")
+                self.current_file.seek(0)
             self.file_done = True
         else:
             self.fields[self.field_name] = bytes(self.field)
@@ -587,15 +746,40 @@ class MultipartInput:
         self.total += len(data)
         if self.total > MAX_MULTIPART:
             raise HTTPException(413, "Request body exceeds limit.")
+        if self.meta is not None and self.meta.multi_image and self.total > (
+            self.multi_image_limits.max_bytes
+            + self.multi_image_limits.max_images * MAX_MULTI_VIEW_METADATA
+            + 1024 * 1024
+        ):
+            raise HTTPException(413, "Multi-image request body exceeds limit.")
+        # python-multipart may ignore epilogue data after a complete body.
+        # Retain only a tiny delimiter window and reject hidden extra parts.
+        if self.terminal_seen:
+            self.tail += data
+        else:
+            scan = self.tail + data
+            index = scan.find(self.terminal)
+            if index < 0:
+                self.tail = scan[-len(self.terminal) + 1:]
+            else:
+                self.terminal_seen = True
+                self.tail = scan[index + len(self.terminal):]
+        if self.terminal_seen and self.tail not in (b"", b"\r", b"\r\n"):
+            raise bad("Invalid trailing multipart data.")
         self.parser.write(data)
 
     def finish(self):
         self.parser.finalize()
-        if not self.ended or not self.file_done or not self.size or not self.meta:
+        if not self.ended or not self.terminal_seen or not self.file_done or not self.size or not self.meta:
             raise bad("Incomplete multipart upload.")
-        if self.hasher.hexdigest() != self.meta.media_sha:
+        if self.meta.multi_image:
+            if len(self.files) != len(self.meta.selection["views"]):
+                raise bad("Multi-image file count does not match selection.")
+        elif self.hasher.hexdigest() != self.meta.media_sha:
             raise bad("Media SHA-256 does not match.")
         self.file.seek(0)
 
     def close(self):
         self.file.close()
+        for file in self.files[1:]:
+            file.close()

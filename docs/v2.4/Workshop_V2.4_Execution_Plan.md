@@ -60,7 +60,7 @@
 - [x] 真實 built Chromium（Frontend `a1023801e22aa1e3cf194c9c43510fac64f73e32`）：Prompt Check 實際合成私網上游等待 10 秒、機器人動畫及減少動態效果、品質不足原文保留、修改後入列、人為遺失實際成功收據後同 ID 重放同一 Job、隱式隊伍範圍；6 次正式格式 POST。GLB 裁切聯合實際 API／PG／MinIO／VTK：28 次 POST、revision 1→2、12→20 面、七張實際畫面，無原始模型下載與瀏覽器錯誤。
 - [x] 精確整合 Render runtime 另行執行兩次 Linux 原生無網路實測：100 萬面、4M unique／8M expanded 紋理像素、CPU1／2GiB，平面 822,156 面（preview 4.475s／derive 2.422s；cgroup 峰值 1,109.8MiB）、曲柱 948,058 面（4.542s／2.428s；峰值 1,138.2MiB）；來源 SHA 與紋理／材質不變、輸出 digest 驗證、OOM=false。這是合成模型，不代表正式 Fab corpus 或量產 SLA。
 - [x] 五個此次隔離測試容器均 OOM=false、已按擁有者清理；介面合約檢核及 Ruff 通過。測試版本後僅整合文件與測試證據。
-- [ ] 真實公司 SSO／兩套正式生成上游／目標 K8s、GPU、Ingress/RPS 與長測為獨立正式上線門檻。新 Text 必須同時配置 Prompt Checker 與 callback_v24；無法檢查或無新協定不得入列。GLB 表面裁切預設關閉，實體挖空仍是獨立可行性研究，未提供生產路由。不得將本機合成驗收冒充外部正式聯調。
+- [ ] 真實公司 SSO／兩套正式生成上游／目標 K8s、GPU、Ingress/RPS 與長測為獨立正式上線門檻。新 Text 必須同時配置 Prompt Checker 與 callback_v24；無法檢查或無新協定不得入列。GLB 表面裁切預設啟用且需 Render Linux ≥2GiB bounded cgroup、單 native admission、合法資產；實體挖空仍是獨立可行性研究，未提供生產路由。不得將本機合成驗收冒充外部正式聯調。
 
 機器可讀完整整合證據：`Workshop_V2.4_Final_Integrated_Verification_20261224.json`。
 

@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import re
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from time import monotonic
@@ -242,7 +243,7 @@ class WorkbenchObjectStore:
                 if cleanup is not None:
                     cleanup()
 
-    def _read(self, key, max_bytes, expected, retain, deadline):
+    def _read(self, key, max_bytes, expected, retain, deadline, *, sink=None):
         self._deadline(deadline)
         try:
             obj = self._client.get_object(Bucket=self.bucket, Key=key)
@@ -279,6 +280,8 @@ class WorkbenchObjectStore:
                     digest.update(chunk)
                     if collected is not None:
                         collected.extend(chunk)
+                    if sink is not None:
+                        sink.write(chunk)
                     remaining -= len(chunk)
                 self._deadline(deadline)
                 if body.read(1):
@@ -369,6 +372,26 @@ class WorkbenchObjectStore:
         self._budget(size)
         self._metadata(content_type, sha256)
         return await self._call(self._read, key, size, (sha256, size, content_type), False)
+
+    def _read_to_file(self, key, size, expected, sink, deadline):
+        return self._read(key, size, expected, False, deadline, sink=sink)
+
+    async def open_verified_file(self, bucket, key, sha256, size, content_type):
+        """Verified bounded source download to a caller-owned disk spool."""
+        self._key(bucket, key)
+        self._budget(size)
+        self._metadata(content_type, sha256)
+        file = tempfile.TemporaryFile(mode="w+b")
+        try:
+            # Executor owns its own descriptor if caller times out/cancels.
+            owned = os.fdopen(os.dup(file.fileno()), "wb", buffering=0)
+            await self._call(self._read_to_file, key, size, (sha256, size, content_type), owned,
+                             cleanup=owned.close)
+            file.seek(0)
+            return file
+        except BaseException:
+            file.close()
+            raise
 
     async def get(self, bucket: str, key: str, max_bytes: int) -> ObjectData:
         self._key(bucket, key)

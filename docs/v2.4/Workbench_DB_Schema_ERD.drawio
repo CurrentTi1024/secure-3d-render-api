@@ -1,11 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
-<mxfile host="app.diagrams.net" modified="2026-12-27T16:46:01.392961+00:00" agent="Workbench Schema" version="24.7.17" type="device" compressed="false">
+<mxfile host="app.diagrams.net" modified="2026-12-29T00:00:00+08:00" agent="Workbench Schema" version="24.7.17" type="device" compressed="false">
   <diagram id="58390be311fe" name="01 架構總覽">
     <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1120" math="0" shadow="0" background="#F8FAFC">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 123 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
+        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 124 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
           <mxGeometry x="65" y="34" width="1600" height="65" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="實線＝FK　｜　虛線＝file_ops 多型關聯、執行時授權檢查　｜　詳細頁可編輯每個欄位、型別、必填與說明。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -32,7 +32,7 @@
         <mxCell id="o_team_assets" value="&lt;b style=&quot;font-size:17px&quot;&gt;team_assets　·　5 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#92400E&quot;&gt;隊伍資產關聯&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個隊伍—資產歸屬。現況一資產僅一隊，為未來確定的共享需求保留關聯方式，不預建共享權限。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="480" y="490" width="340" height="155" as="geometry" />
         </mxCell>
-        <mxCell id="o_assets" value="&lt;b style=&quot;font-size:17px&quot;&gt;assets　·　17 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#92400E&quot;&gt;隊伍模型及組裝&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個使用者資產或組裝；保存最新完整資料、邏輯刪除標記與官網參賽凍結。未提交的預覽不建立草稿。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
+        <mxCell id="o_assets" value="&lt;b style=&quot;font-size:17px&quot;&gt;assets　·　18 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#92400E&quot;&gt;隊伍模型及組裝&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個使用者資產或組裝；保存最新完整資料、邏輯刪除標記與官網參賽凍結。原始來源獨立保留；未提交預覽無草稿。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="890" y="490" width="340" height="155" as="geometry" />
         </mxCell>
         <mxCell id="o_robot_library_assets" value="&lt;b style=&quot;font-size:17px&quot;&gt;robot_library_assets　·　17 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#92400E&quot;&gt;Robot Library 資產&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一筆管理員維護的共用機器人資產；廠商、分類分別引用通用字典。公開狀態和邏輯刪除分開，保留歷史已保存資產檔。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
@@ -79,7 +79,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 123 欄 · 2026-12-28" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
+        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 124 欄 · 2026-12-28" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
           <mxGeometry x="60" y="25" width="4000" height="68" as="geometry" />
         </mxCell>
         <mxCell id="d_legend" value="PK / FK / UQ 於型別列標示；「是」= NOT NULL（可由 DEFAULT 產生）；「否」= 可空；「生成」= generated；虛線為多型關聯，非實體 FK。每格均為可編輯 Draw.io 元件。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=17;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -313,7 +313,7 @@
         <mxCell id="f_common_configs_config_group_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="445" y="150" width="65" height="51" as="geometry" />
         </mxCell>
-        <mxCell id="f_common_configs_config_group_3" value="vendor / category / workbench_policy / maintenance / job_policy" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+        <mxCell id="f_common_configs_config_group_3" value="vendor / category / workbench_policy / maintenance / job_policy / robot_library_link" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="510" y="150" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_common_configs_config_key_0" value="config_key" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
@@ -337,7 +337,7 @@
         <mxCell id="f_common_configs_config_value_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="445" y="244" width="65" height="51" as="geometry" />
         </mxCell>
-        <mxCell id="f_common_configs_config_value_3" value="按 group/key 嚴格型別驗證；字典名稱或數值等，不存 secrets" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+        <mxCell id="f_common_configs_config_value_3" value="按 group/key 驗證；字典／政策／廠商連結 {label,url}；媒體業務上限整數（0016），不存 secrets" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="510" y="244" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_common_configs_sort_order_0" value="sort_order" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
@@ -1097,12 +1097,12 @@
           <mxGeometry x="510" y="303" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_assets" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="2110" y="586" width="900" height="929" as="geometry" />
+          <mxGeometry x="2110" y="586" width="900" height="999" as="geometry" />
         </mxCell>
-        <mxCell id="head_assets" value="&lt;b&gt;assets  ·  17 欄&lt;/b&gt;　隊伍模型及組裝" style="rounded=0;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#92400E;align=left;spacingLeft=10;" vertex="1" parent="grp_assets">
+        <mxCell id="head_assets" value="&lt;b&gt;assets  ·  18 欄&lt;/b&gt;　隊伍模型及組裝" style="rounded=0;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#92400E;align=left;spacingLeft=10;" vertex="1" parent="grp_assets">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
         </mxCell>
-        <mxCell id="purpose_assets" value="每列是一個使用者資產或組裝；保存最新完整資料、邏輯刪除標記與官網參賽凍結。未提交的預覽不建立草稿。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_assets">
+        <mxCell id="purpose_assets" value="每列是一個使用者資產或組裝；保存最新完整資料、邏輯刪除標記與官網參賽凍結。原始來源獨立保留；未提交預覽無草稿。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_assets">
           <mxGeometry x="0" y="45" width="900" height="30" as="geometry" />
         </mxCell>
         <mxCell id="col_assets_0" value="欄位" style="rounded=0;html=1;fillColor=#E2E8F0;strokeColor=#CBD5E1;fontStyle=1;fontSize=12;align=left;spacingLeft=7;" vertex="1" parent="grp_assets">
@@ -1214,115 +1214,115 @@
           <mxGeometry x="510" y="424" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_model_properties_0" value="model_properties" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="475" width="255" height="70" as="geometry" />
+          <mxGeometry x="0" y="545" width="255" height="70" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_model_properties_1" value="jsonb DEFAULT &amp;#x27;{}&amp;#x27;" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="475" width="190" height="70" as="geometry" />
+          <mxGeometry x="255" y="545" width="190" height="70" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_model_properties_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="475" width="65" height="70" as="geometry" />
+          <mxGeometry x="445" y="545" width="65" height="70" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_model_properties_3" value="同一模型的 dimensionsMm/baseDimensionsMm、scaleXYZ、jointPreset、rig 等既有 typed metadata；同交易保存" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="475" width="390" height="70" as="geometry" />
+          <mxGeometry x="510" y="545" width="390" height="70" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_state_0" value="state" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="545" width="255" height="51" as="geometry" />
+          <mxGeometry x="0" y="615" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_state_1" value="text CHECK" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="545" width="190" height="51" as="geometry" />
+          <mxGeometry x="255" y="615" width="190" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_state_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="545" width="65" height="51" as="geometry" />
+          <mxGeometry x="445" y="615" width="65" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_state_3" value="staging / pending_review / saved / discarded；staging 不是編輯草稿" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="545" width="390" height="51" as="geometry" />
+          <mxGeometry x="510" y="615" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_deleted_0" value="is_deleted" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="596" width="255" height="51" as="geometry" />
+          <mxGeometry x="0" y="666" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_deleted_1" value="boolean NOT NULL DEFAULT false" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="596" width="190" height="51" as="geometry" />
+          <mxGeometry x="255" y="666" width="190" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_deleted_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="596" width="65" height="51" as="geometry" />
+          <mxGeometry x="445" y="666" width="65" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_deleted_3" value="已保存資產的獨立邏輯刪除旗標；保留 state、完整 manifest、關聯與全部檔案，暫無 purge" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="596" width="390" height="51" as="geometry" />
+          <mxGeometry x="510" y="666" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_competition_registered_0" value="is_competition_registered" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="647" width="255" height="51" as="geometry" />
+          <mxGeometry x="0" y="717" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_competition_registered_1" value="boolean DEFAULT false" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="647" width="190" height="51" as="geometry" />
+          <mxGeometry x="255" y="717" width="190" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_competition_registered_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="647" width="65" height="51" as="geometry" />
+          <mxGeometry x="445" y="717" width="65" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_is_competition_registered_3" value="預設 false；僅 saved assembly 在官網確認正式報名成功才設 true；凍結作品；不等於已保存" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F0FDF4;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="647" width="390" height="51" as="geometry" />
+          <mxGeometry x="510" y="717" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_revision_0" value="revision" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="698" width="255" height="43" as="geometry" />
+          <mxGeometry x="0" y="768" width="255" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_revision_1" value="bigint DEFAULT 0" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="698" width="190" height="43" as="geometry" />
+          <mxGeometry x="255" y="768" width="190" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_revision_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="698" width="65" height="43" as="geometry" />
+          <mxGeometry x="445" y="768" width="65" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_revision_3" value="CAS token，非使用者版本歷史" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="698" width="390" height="43" as="geometry" />
+          <mxGeometry x="510" y="768" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_by_0" value="created_by" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="741" width="255" height="43" as="geometry" />
+          <mxGeometry x="0" y="811" width="255" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_by_1" value="text" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="741" width="190" height="43" as="geometry" />
+          <mxGeometry x="255" y="811" width="190" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_by_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="741" width="65" height="43" as="geometry" />
+          <mxGeometry x="445" y="811" width="65" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_by_3" value="模型建立者" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="741" width="390" height="43" as="geometry" />
+          <mxGeometry x="510" y="811" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_at_0" value="created_at" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="784" width="255" height="51" as="geometry" />
+          <mxGeometry x="0" y="854" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_at_1" value="timestamptz DEFAULT now()" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="784" width="190" height="51" as="geometry" />
+          <mxGeometry x="255" y="854" width="190" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_at_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="784" width="65" height="51" as="geometry" />
+          <mxGeometry x="445" y="854" width="65" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_created_at_3" value="建立時間，UTC instant" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="784" width="390" height="51" as="geometry" />
+          <mxGeometry x="510" y="854" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_at_0" value="updated_at" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="835" width="255" height="51" as="geometry" />
+          <mxGeometry x="0" y="905" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_at_1" value="timestamptz DEFAULT now()" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="835" width="190" height="51" as="geometry" />
+          <mxGeometry x="255" y="905" width="190" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_at_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="835" width="65" height="51" as="geometry" />
+          <mxGeometry x="445" y="905" width="65" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_at_3" value="應用業務或執行狀態最近更新；GC 純技術清理不刷新" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="835" width="390" height="51" as="geometry" />
+          <mxGeometry x="510" y="905" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_by_0" value="updated_by" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="0" y="886" width="255" height="43" as="geometry" />
+          <mxGeometry x="0" y="956" width="255" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_by_1" value="text" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="255" y="886" width="190" height="43" as="geometry" />
+          <mxGeometry x="255" y="956" width="190" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_by_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="445" y="886" width="65" height="43" as="geometry" />
+          <mxGeometry x="445" y="956" width="65" height="43" as="geometry" />
         </mxCell>
         <mxCell id="f_assets_updated_by_3" value="實際更新 NT 或 service actor" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
-          <mxGeometry x="510" y="886" width="390" height="43" as="geometry" />
+          <mxGeometry x="510" y="956" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_robot_library_assets" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="2110" y="1585" width="900" height="870" as="geometry" />
+          <mxGeometry x="2110" y="1655" width="900" height="870" as="geometry" />
         </mxCell>
         <mxCell id="head_robot_library_assets" value="&lt;b&gt;robot_library_assets  ·  17 欄&lt;/b&gt;　Robot Library 資產" style="rounded=0;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#92400E;align=left;spacingLeft=10;" vertex="1" parent="grp_robot_library_assets">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
@@ -1792,7 +1792,7 @@
         <mxCell id="de10" value="job_output" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748B;strokeWidth=1.6;fontSize=12;fontColor=#334155;labelBackgroundColor=#F8FAFC;startArrow=none;startFill=0;endArrow=open;endFill=0;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="f_job_execute_log_id_0" target="f_file_ops_target_id_0">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-      <mxCell id="f_user_roles_priority_0" value="priority" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_user_roles">
+        <mxCell id="f_user_roles_priority_0" value="priority" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_user_roles">
           <mxGeometry x="0" y="201" width="255" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_user_roles_priority_1" value="smallint CHECK (0,1)" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_user_roles">
@@ -1804,7 +1804,19 @@
         <mxCell id="f_user_roles_priority_3" value="0 超級管理員；1 普通管理員" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_user_roles">
           <mxGeometry x="510" y="201" width="390" height="51" as="geometry" />
         </mxCell>
-        </root>
+        <mxCell id="f_assets_source_material_0" value="source_material" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
+          <mxGeometry x="0" y="475" width="255" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f_assets_source_material_1" value="jsonb NULL CHECK" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
+          <mxGeometry x="255" y="475" width="190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f_assets_source_material_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
+          <mxGeometry x="445" y="475" width="65" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f_assets_source_material_3" value="AI 最終 prompt 或有序原始圖檔描述；不可隨模型編輯覆寫，影片／匯入／組裝可空" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
+          <mxGeometry x="510" y="475" width="390" height="70" as="geometry" />
+        </mxCell>
+      </root>
     </mxGraphModel>
   </diagram>
   <diagram id="id-lifecycle-20261228" name="03 ID 生命週期與防重">

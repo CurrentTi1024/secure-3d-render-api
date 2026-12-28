@@ -1,7 +1,6 @@
 """Isolated contract checks; the PG/MinIO gate also exercises durable writes."""
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -105,6 +104,11 @@ class RosterDB:
 
     async def execute(self, stmt, values=None):
         sql = str(stmt)
+        if "FROM workbench.common_configs" in sql and "image_max_mb" in sql:
+            return Result([{"config_key":key,"config_value":value} for key,value in (
+                ("image_max_mb",10),("video_max_mb",200),("video_max_seconds",180),
+                ("multi_image_max_count",8),
+            )])
         if "FROM workbench.user_roles" in sql:
             row = self.roles.get(values["nt"])
             if "FOR SHARE" in sql:
@@ -114,7 +118,7 @@ class RosterDB:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = json.loads(values["member"])[0]["nt"] in {m["nt"] for m in team["members"]}
+                    owns = values["nt"].lower() in {m["nt"] for m in team["members"]}
                     if owns or values["admin"]:
                         result.append({**team, "owns": owns})
                 return Result(result)

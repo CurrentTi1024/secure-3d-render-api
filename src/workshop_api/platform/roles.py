@@ -62,7 +62,7 @@ async def _superadmin(db_session, actor):
         raise HTTPException(403, "Super administrator access is required.")
     await global_read_only(db_session, lock=True)
     if not await db_session.scalar(text("""SELECT nt FROM workbench.user_roles
-        WHERE nt=:nt AND role='admin' AND priority=0 AND created_at=:created FOR SHARE"""),
+        WHERE nt=lower(:nt) AND role='admin' AND priority=0 AND created_at=:created FOR SHARE"""),
         {"nt": actor.nt, "created": actor.admin_role_create_time}):
         raise HTTPException(403, "Super administrator authorization has changed.")
 
@@ -86,7 +86,7 @@ def create_role_router(db, identity):
             await _superadmin(session, actor)
             row = (await session.execute(text("""WITH t AS (SELECT clock_timestamp() AS created)
                 INSERT INTO workbench.user_roles(nt,role,priority,updated_by,created_at,updated_at)
-                SELECT :nt,'admin',1,:actor,t.created,t.created FROM t
+                SELECT lower(:nt),'admin',1,lower(:actor),t.created,t.created FROM t
                 ON CONFLICT(nt) DO NOTHING RETURNING nt,role,priority,updated_by,created_at,updated_at"""),
                 {"nt": body.nt, "actor": actor.nt})).mappings().one_or_none()
             if row is None:
@@ -105,13 +105,13 @@ def create_role_router(db, identity):
             if body.nt == actor.nt:
                 raise HTTPException(403, "Super administrator role cannot be removed by API.")
             row = (await session.execute(text("""SELECT role,priority,created_at FROM workbench.user_roles
-                WHERE nt=:nt"""), {"nt": body.nt})).mappings().one_or_none()
+                WHERE nt=lower(:nt)"""), {"nt": body.nt})).mappings().one_or_none()
             if row is None:
                 raise HTTPException(404, "Administrator role not found.")
             if row["role"] != "admin" or row["priority"] != 1:
                 raise HTTPException(403, "Super administrator role cannot be removed by API.")
             removed = await session.scalar(text("""DELETE FROM workbench.user_roles
-                WHERE nt=:nt AND role='admin' AND priority=1 AND created_at=:created RETURNING nt"""),
+                WHERE nt=lower(:nt) AND role='admin' AND priority=1 AND created_at=:created RETURNING nt"""),
                 {"nt": body.nt, "created": expected})
             if removed is None:
                 raise HTTPException(409, "Administrator role has changed. Refresh the list.")

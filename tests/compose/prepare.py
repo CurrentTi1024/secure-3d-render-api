@@ -79,60 +79,38 @@ async def ensure_bucket():
         client.close()
 
 
+async def seed_database(db, *, fixture):
+    """Initialize only the current schema; v2.4 protocol is no longer stored per row."""
+    await db.check_schema()
+    await assert_legacy_cutover(db)
+    await db.probe_ready({
+        "image_video": os.getenv("IMAGE_CAD_PROTOCOL", "callback_v24"),
+        "text": os.getenv("TEXT_CAD_PROTOCOL", "callback_v24"),
+    })
+    if not fixture:
+        return
+    # Synthetic fixture only. Existing runtime limits and policy are never reset.
+    async with db.transaction() as conn:
+        await conn.execute(text(
+            "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
+        ))
+        if not await conn.scalar(text("SELECT count(*) FROM workbench.generation_jobs")):
+            await conn.execute(text(
+                "INSERT INTO workbench.user_roles(nt,role,priority,updated_by) "
+                "VALUES('local-fixture-admin','admin',1,'fixture') ON CONFLICT(nt) DO NOTHING"
+            ))
+    await sync_verified_roster(
+        db,
+        RosterSnapshot(
+            "local-fixture-team", "Synthetic fixture team", (("local-fixture-member",None),)
+        ), operator_nt="fixture",
+    )
+
+
 async def seed():
     db = WorkbenchDatabase(os.environ["DATABASE_URL"], allow_compose_local=True)
     try:
-        await db.check_schema()
-        await assert_legacy_cutover(db)
-        async with db.transaction() as conn:
-            # Only a fresh, isolated DB can select protocol. Existing jobs keep config;
-            # any mismatch fails closed instead of mutating queued/running attempts.
-            await conn.execute(
-                text(
-                    "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
-                )
-            )
-            count = await conn.scalar(text("SELECT count(*) FROM workbench.generation_jobs"))
-            for scope, key in (
-                ("image_video", "IMAGE_CAD_PROTOCOL"),
-                ("text", "TEXT_CAD_PROTOCOL"),
-            ):
-                protocol = os.getenv(key, "callback_v24")
-                if protocol != "callback_v24":
-                    raise RuntimeError("New Compose installs use V2.4 callback protocol.")
-                current = await conn.scalar(
-                    text(
-                        "SELECT provider_protocol FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE"
-                    ),
-                    {"scope": scope},
-                )
-                if current != protocol:
-                    if count:
-                        raise RuntimeError(
-                            "Local protocol mismatch: use reviewed runbook; existing jobs are not rewritten."
-                        )
-                    await conn.execute(
-                        text(
-                            "UPDATE workbench.job_runtime_config SET provider_protocol=:protocol WHERE scope=:scope"
-                        ),
-                        {"protocol": protocol, "scope": scope},
-                    )
-            # Synthetic fixture only: tune isolated empty DB for deterministic smoke tests.
-            # Never perform this shortcut in external storage/company mode.
-            if not count and os.getenv("WORKSHOP_FIXTURE_MODE") == "1":
-                await conn.execute(text("INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES('local-fixture-admin','admin',1,'fixture') ON CONFLICT(nt) DO NOTHING"))
-                await conn.execute(
-                    text(
-                        "UPDATE workbench.job_runtime_config SET poll_seconds=1, rate_paused_until=NULL, window_seconds=1, max_starts=4 WHERE revision=0"
-                    )
-                )
-        if os.getenv("WORKSHOP_FIXTURE_MODE") == "1":
-            await sync_verified_roster(
-                db,
-                RosterSnapshot(
-                    "local-fixture-team", "Synthetic fixture team", (("local-fixture-member",None),)
-                ),operator_nt="fixture",
-            )
+        await seed_database(db, fixture=os.getenv("WORKSHOP_FIXTURE_MODE") == "1")
         await ensure_bucket()
     finally:
         await db.dispose()

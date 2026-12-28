@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Image2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 design candidate based on V2.3 f6fc63e. 14 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Stateless video contract revised 2026-12-28: immutable owner-bound source and propagation results, complete prompt snapshot per call, no revision/objectId or sticky routing. Existing image and async reconstruction execute/callback envelope unchanged; formal VideoSelection uses propagationId. Actual provider rollout and multi-Pod acceptance pending. Interactive mask capacity refusal: exact HTTP200 code429/message Image2CAD busy./data null, maximum three browser backoff retries on four routes; no generation-job retry."
+    "description": "V2.4 design candidate based on V2.3 f6fc63e. 13 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Stateless video contract revised 2026-12-29: immutable owner-bound source and propagation results, complete prompt snapshot per call; four video routes upload/segment/propagate/preview, native MP4 playback instead of mask batches, fixed TTL without close, no revision/objectId or sticky routing. Existing image and async reconstruction execute/callback envelope unchanged; formal VideoSelection uses propagationId. Actual provider rollout and multi-Pod acceptance pending. Interactive mask capacity refusal: exact HTTP200 code429/message Image2CAD busy./data null, maximum three browser backoff retries on four routes; no generation-job retry. Multi-image feature is disabled until real provider validated: same image/segment and job/create, repeated ordered file parts and selection.views; original input ZIP and per-view selection persisted; worker/callback unchanged."
   },
   "servers": [
     {
@@ -30,7 +30,7 @@
           "Segmentation"
         ],
         "summary": "图片点选及修正",
-        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY. 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳與 close 均不適用此自動重試。",
+        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY. 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -187,7 +187,7 @@
           "Segmentation"
         ],
         "summary": "视频上传与初始化",
-        "description": "串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs 從首個實際顯示樣本歸一化為 0、嚴格遞增，含全部幀，末項小於 durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requestId 同媒體重播，同 ID 不同媒體回409，已過期／已關閉410。任一 Pod 處理。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。",
+        "description": "串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs 從首個實際顯示樣本歸一化為 0、嚴格遞增，含全部幀，末項小於 durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requestId 同媒體重播，同 ID 不同媒體回409，已過期410。任一 Pod 處理。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -226,7 +226,7 @@
                           "const": "Success"
                         },
                         "data": {
-                          "$ref": "#/components/schemas/VideoSession"
+                          "$ref": "#/components/schemas/VideoSource"
                         }
                       },
                       "required": [
@@ -348,7 +348,7 @@
           "Segmentation"
         ],
         "summary": "视频关键帧点选及修正",
-        "description": "純計算：送出完整 prompts 和焦點 frameIndex；至少一個正點／每幀，最多64個關鍵幀、每幀64點，幀號唯一、升序且焦點必在其中。讀共享原片，重建快取，返回該幀 mask。無 requestId、revision、objectId 或 provider 側可變選取狀態，前端丟棄過時回應。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳與 close 均不適用此自動重試。",
+        "description": "純計算：送出完整 prompts 和焦點 frameIndex；至少一個正點／每幀，最多64個關鍵幀、每幀64點，幀號唯一、升序且焦點必在其中。讀共享原片，重建 request-local SAM3 session 並於 finally 釋放，返回該幀 mask。無 requestId、revision、objectId 或 provider 側可變選取狀態，前端丟棄過時回應。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -521,7 +521,7 @@
           "Segmentation"
         ],
         "summary": "双向传播及自动选择16帧",
-        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 mask 分段、索引及回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳與 close 均不適用此自動重試。",
+        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍有 MP4 預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -766,14 +766,14 @@
         }
       }
     },
-    "/api/image2cad/v1/video/masks": {
+    "/api/image2cad/v1/video/preview": {
       "post": {
-        "operationId": "video_masks",
+        "operationId": "video_preview",
         "tags": [
           "Segmentation"
         ],
-        "summary": "按需读取预览 Mask 批次",
-        "description": "以 videoId、propagationId 精確讀同 owner 的已發布結果。每批 1–30、JSON ≤8 MiB，有進度的連續幀，目標丟失用全黑 mask；超出幀數422；同 owner 的未知 propagationId 回404；未知、跨 owner、關閉／到期的來源統一410。不可讀未發布候選、不可用批次替代 selected。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳與 close 均不適用此自動重試。",
+        "summary": "播放已發布的 Mask 疊加 MP4",
+        "description": "按 videoId、propagationId 與已驗證 owner 讀不可變 MP4，不推理、不重新編碼。HTTP200 video/mp4 原始二進位，H.264/yuv420p、相對顯示時間軸、保持寬高比、≤1280×720、≤180s、≤32 MiB；失敗為 HTTP200 JSON envelope。canGenerate=false 的已發布傳播仍可預覽。原片、結果已過期／跨 owner 410，未發布404，存儲故障503，非法參數422。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -785,44 +785,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MasksRequest"
+                "$ref": "#/components/schemas/VideoPreviewRequest"
               },
               "example": {
                 "videoId": "uM3Jr3Q_t9VbWm7dYfP94A",
-                "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
-                "start": 0,
-                "count": 2
+                "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
+            "description": "成功為 video/mp4 原始二進位，失敗為 application/json",
             "content": {
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "const": 0
-                        },
-                        "message": {
-                          "const": "Success"
-                        },
-                        "data": {
-                          "$ref": "#/components/schemas/MaskBatch"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message",
-                        "data"
-                      ],
-                      "additionalProperties": false
-                    },
                     {
                       "$ref": "#/components/schemas/InteractiveMaskBusy"
                     },
@@ -841,32 +819,10 @@
                   ]
                 },
                 "examples": {
-                  "success": {
-                    "value": {
-                      "code": 0,
-                      "message": "Success",
-                      "data": {
-                        "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
-                        "items": [
-                          {
-                            "frameIndex": 0,
-                            "ptsUs": 0,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
-                          },
-                          {
-                            "frameIndex": 1,
-                            "ptsUs": 40000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
-                          }
-                        ],
-                        "nextStart": 2
-                      }
-                    }
-                  },
                   "failure": {
                     "value": {
                       "code": 410,
-                      "message": "Video session expired.",
+                      "message": "Video source expired.",
                       "data": null
                     }
                   },
@@ -879,139 +835,12 @@
                     }
                   }
                 }
-              }
-            },
-            "headers": {
-              "Cache-Control": {
-                "description": "私有或敏感响应必须 no-store，禁止共享缓存",
+              },
+              "video/mp4": {
                 "schema": {
                   "type": "string",
-                  "enum": [
-                    "no-store",
-                    "private, no-store"
-                  ]
-                }
-              },
-              "X-Content-Type-Options": {
-                "schema": {
-                  "type": "string",
-                  "const": "nosniff"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed transport request; gateway may return non-JSON"
-          },
-          "403": {
-            "description": "Missing, invalid, duplicated or mismatched internal API key or callback source; authorization rejected before business work."
-          },
-          "404": {
-            "description": "Unknown route; gateway may return non-JSON"
-          },
-          "405": {
-            "description": "Method not allowed; gateway may return non-JSON"
-          },
-          "413": {
-            "description": "Body exceeds limit; gateway may return non-JSON"
-          },
-          "415": {
-            "description": "Unsupported media type; gateway may return non-JSON"
-          },
-          "429": {
-            "description": "Gateway rate limit; gateway may return non-JSON"
-          },
-          "500": {
-            "description": "Unexpected transport/server error; gateway may return non-JSON"
-          },
-          "502": {
-            "description": "Gateway/upstream unavailable; gateway may return non-JSON"
-          },
-          "503": {
-            "description": "Transport temporarily unavailable; gateway may return non-JSON"
-          },
-          "504": {
-            "description": "Gateway timeout; gateway may return non-JSON"
-          }
-        }
-      }
-    },
-    "/api/image2cad/v1/video/close": {
-      "post": {
-        "operationId": "video_close",
-        "tags": [
-          "Segmentation"
-        ],
-        "summary": "主动释放视频会话",
-        "description": "同 owner 的來源建立單向不可變 close marker，idempotent；格式有效但不存在／已關閉／過期／非本人統一成功，避免洩漏。阻止新互動及可見發布；暫存按固定期限安全回收，不影響已凍結的正式提交。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。",
-        "security": [
-          {
-            "ImageBrowserApiKey": [],
-            "VideoOwnerBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VideoCloseRequest"
-              },
-              "example": {
-                "videoId": "uM3Jr3Q_t9VbWm7dYfP94A"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功或業務失敗（先判 Content-Type 再讀 code）",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "const": 0
-                        },
-                        "message": {
-                          "const": "Success"
-                        },
-                        "data": {
-                          "$ref": "#/components/schemas/Ack"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message",
-                        "data"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "$ref": "#/components/schemas/BusinessError"
-                    }
-                  ]
-                },
-                "examples": {
-                  "success": {
-                    "value": {
-                      "code": 0,
-                      "message": "Success",
-                      "data": {
-                        "done": true
-                      }
-                    }
-                  },
-                  "failure": {
-                    "value": {
-                      "code": 422,
-                      "message": "Invalid video ID.",
-                      "data": null
-                    }
-                  }
+                  "format": "binary",
+                  "description": "H.264/yuv420p MP4，≤32 MiB、≤180s、≤1280×720，實際顯示相對時間軸；非 Base64。"
                 }
               }
             },
@@ -1254,7 +1083,7 @@
           "Workshop Jobs"
         ],
         "summary": "确认生成，完整输入后才入队",
-        "description": "同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。 瀏覽器 FormData 可將 selection 以 application/json Blob 傳送（Content-Disposition 可帶 filename=\"blob\"）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶 filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection 重複、錯誤 JSON、非 application/json 的命名 part、超限均拒絕，metadata 必須在 file 前。 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。",
+        "description": "同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。 瀏覽器 FormData 可將 selection 以 application/json Blob 傳送（Content-Disposition 可帶 filename=\"blob\"）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶 filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection 重複、錯誤 JSON、非 application/json 的命名 part、超限均拒絕，metadata 必須在 file 前。 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。 多圖片同一物體模式（預設關閉）使用 ordered repeated file parts、selection.views，禁止頂層 mediaSha256；details see MD §1.7.4。",
         "security": [
           {
             "WorkshopBearer": []
@@ -1267,21 +1096,58 @@
               "schema": {
                 "$ref": "#/components/schemas/GenerateRequest"
               },
-              "example": {
-                "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
-                "name": "LoadPort",
-                "sourceType": "image",
-                "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "selection": {
-                  "width": 2,
-                  "height": 2,
-                  "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
-                },
-                "file": "@part.png"
-              },
               "encoding": {
                 "selection": {
                   "contentType": "application/json"
+                },
+                "file": {
+                  "style": "form",
+                  "explode": true
+                }
+              },
+              "examples": {
+                "single": {
+                  "summary": "Existing single image",
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "name": "LoadPort",
+                    "sourceType": "image",
+                    "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "selection": {
+                      "width": 2,
+                      "height": 2,
+                      "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                    },
+                    "file": "@part.png"
+                  }
+                },
+                "multi": {
+                  "summary": "Feature-gated multi-image",
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "name": "LoadPort Multi",
+                    "sourceType": "image",
+                    "selection": {
+                      "views": [
+                        {
+                          "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "width": 2,
+                          "height": 2,
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                          "width": 2,
+                          "height": 2,
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        }
+                      ]
+                    },
+                    "file": [
+                      "@front.png",
+                      "@side.jpg"
+                    ]
+                  }
                 }
               }
             }
@@ -2678,85 +2544,6 @@
         ],
         "additionalProperties": false
       },
-      "VideoSession": {
-        "type": "object",
-        "properties": {
-          "videoId": {
-            "type": "string",
-            "description": "由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。",
-            "minLength": 22,
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9_-]{22,128}$"
-          },
-          "width": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 8192,
-            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
-          },
-          "height": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 8192,
-            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
-          },
-          "frameCount": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 18000,
-            "description": "实际显示帧数；初始预算"
-          },
-          "framePtsUs": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991,
-              "description": "相对首个显示帧 PTS，微秒（整数）"
-            },
-            "minItems": 1,
-            "maxItems": 18000,
-            "uniqueItems": true
-          },
-          "durationUs": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 180000000,
-            "description": "初始最大显示时间 180 秒"
-          },
-          "expiresAt": {
-            "type": "string",
-            "description": "UTC RFC 3339，Z 结尾",
-            "format": "date-time",
-            "pattern": "Z$"
-          },
-          "frameRateMode": {
-            "type": "string",
-            "description": "真实解码时间轴类型；不得依平均 FPS 推算帧",
-            "enum": [
-              "constant",
-              "variable"
-            ]
-          },
-          "averageFps": {
-            "type": "number",
-            "minimum": 1e-06,
-            "maximum": 240,
-            "description": "仅供显示的平均帧率，可省略"
-          }
-        },
-        "required": [
-          "videoId",
-          "width",
-          "height",
-          "frameCount",
-          "framePtsUs",
-          "durationUs",
-          "expiresAt",
-          "frameRateMode"
-        ],
-        "additionalProperties": false
-      },
       "ImageSegmentRequest": {
         "type": "object",
         "properties": {
@@ -2794,8 +2581,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "JPEG/PNG 原件；Provider A／Workbench 絕對安全上限20 MB（20,000,000 bytes）；Workbench DB 預設10 MB，單圖與多圖的目前業務上限以 access/context.mediaLimits 為準；metadata/mask 獨立。",
+            "format": "binary",
+            "x-maxBytes": 20000000,
+            "x-defaultPolicyMaxBytes": 10000000
           }
         },
         "required": [
@@ -2816,8 +2605,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
+            "format": "binary",
+            "x-maxBytes": 200000000,
+            "x-maxSeconds": 180
           }
         },
         "required": [
@@ -3009,100 +2800,6 @@
             }
           }
         ]
-      },
-      "MasksRequest": {
-        "type": "object",
-        "properties": {
-          "propagationId": {
-            "type": "string",
-            "description": "模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。",
-            "format": "uuid",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-          },
-          "videoId": {
-            "type": "string",
-            "description": "由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。",
-            "minLength": 22,
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9_-]{22,128}$"
-          },
-          "start": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 18000
-          },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30
-          }
-        },
-        "required": [
-          "propagationId",
-          "videoId",
-          "start",
-          "count"
-        ],
-        "additionalProperties": false
-      },
-      "MaskBatch": {
-        "type": "object",
-        "properties": {
-          "propagationId": {
-            "type": "string",
-            "description": "模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。",
-            "format": "uuid",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FrameMask"
-            },
-            "minItems": 0,
-            "maxItems": 30,
-            "uniqueItems": true
-          },
-          "nextStart": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 17999,
-            "description": "从 0 开始的实际显示帧序号；不超出实际 frameCount"
-          }
-        },
-        "required": [
-          "propagationId",
-          "items"
-        ],
-        "additionalProperties": false
-      },
-      "VideoCloseRequest": {
-        "type": "object",
-        "properties": {
-          "videoId": {
-            "type": "string",
-            "description": "由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。",
-            "minLength": 22,
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9_-]{22,128}$"
-          }
-        },
-        "required": [
-          "videoId"
-        ],
-        "additionalProperties": false
-      },
-      "Ack": {
-        "type": "object",
-        "properties": {
-          "done": {
-            "const": true
-          }
-        },
-        "required": [
-          "done"
-        ],
-        "additionalProperties": false
       },
       "Input": {
         "type": "object",
@@ -3460,8 +3157,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "JPEG/PNG 原件；Provider A／Workbench 絕對安全上限20 MB（20,000,000 bytes）；Workbench DB 預設10 MB，單圖與多圖的目前業務上限以 access/context.mediaLimits 為準；metadata/mask 獨立。",
+            "format": "binary",
+            "x-maxBytes": 20000000,
+            "x-defaultPolicyMaxBytes": 10000000
           }
         },
         "required": [
@@ -3513,8 +3212,10 @@
           },
           "file": {
             "type": "string",
-            "description": "文件分段；示例 @xx 是文档表示，不是实际字符串",
-            "format": "binary"
+            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
+            "format": "binary",
+            "x-maxBytes": 200000000,
+            "x-maxSeconds": 180
           }
         },
         "required": [
@@ -3534,6 +3235,9 @@
           },
           {
             "$ref": "#/components/schemas/VideoGenerateRequest"
+          },
+          {
+            "$ref": "#/components/schemas/MultiImageGenerateRequest"
           }
         ]
       },
@@ -5334,6 +5038,221 @@
           "code",
           "message",
           "data"
+        ],
+        "additionalProperties": false
+      },
+      "VideoPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "propagationId": {
+            "type": "string",
+            "description": "模型服務產生的不可變傳播結果 ID（UUIDv4）；同一有效重試返回同一 ID，不作身分驗證或 MinIO key。",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "videoId": {
+            "type": "string",
+            "description": "由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。",
+            "minLength": 22,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{22,128}$"
+          }
+        },
+        "required": [
+          "propagationId",
+          "videoId"
+        ],
+        "additionalProperties": false
+      },
+      "VideoSource": {
+        "type": "object",
+        "properties": {
+          "videoId": {
+            "type": "string",
+            "description": "由模型服務簽發的短期不可猜測來源 ID；需同時驗證 OAuth2 本人身分，不能僅憑 ID 存取。",
+            "minLength": 22,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{22,128}$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "frameCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 18000,
+            "description": "实际显示帧数；初始预算"
+          },
+          "framePtsUs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "相对首个显示帧 PTS，微秒（整数）"
+            },
+            "minItems": 1,
+            "maxItems": 18000,
+            "uniqueItems": true
+          },
+          "durationUs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180000000,
+            "description": "初始最大显示时间 180 秒"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "UTC RFC 3339，Z 结尾",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "frameRateMode": {
+            "type": "string",
+            "description": "真实解码时间轴类型；不得依平均 FPS 推算帧",
+            "enum": [
+              "constant",
+              "variable"
+            ]
+          },
+          "averageFps": {
+            "type": "number",
+            "minimum": 1e-06,
+            "maximum": 240,
+            "description": "仅供显示的平均帧率，可省略"
+          }
+        },
+        "required": [
+          "videoId",
+          "width",
+          "height",
+          "frameCount",
+          "framePtsUs",
+          "durationUs",
+          "expiresAt",
+          "frameRateMode"
+        ],
+        "additionalProperties": false
+      },
+      "MultiImageView": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "maskBase64": {
+            "type": "string",
+            "description": "标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "description": "实际内容 SHA-256 小写十六进制",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "maskBase64",
+          "mediaSha256"
+        ],
+        "additionalProperties": false
+      },
+      "MultiImageSelection": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MultiImageView"
+            },
+            "minItems": 2,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "description": "有序且每個 mediaSha256 必須不同；對應 repeated multipart file parts。實際上限由 access/context 能力宣告。"
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "additionalProperties": false
+      },
+      "MultiImageGenerateRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          },
+          "sourceType": {
+            "const": "image"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/MultiImageSelection"
+          },
+          "file": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "x-maxBytes": 20000000,
+              "x-defaultPolicyMaxBytes": 10000000
+            },
+            "minItems": 2,
+            "maxItems": 8,
+            "description": "Ordered repeated multipart field file; 2..8 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 80 MB total (decimal MB). No client ZIP.",
+            "x-maxTotalBytes": 104857600,
+            "x-defaultPolicyMaxTotalBytes": 80000000
+          }
+        },
+        "required": [
+          "requestId",
+          "name",
+          "sourceType",
+          "selection",
+          "file"
         ],
         "additionalProperties": false
       }

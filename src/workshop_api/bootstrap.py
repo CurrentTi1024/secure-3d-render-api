@@ -20,7 +20,7 @@ import httpx
 
 from .app import create_workbench_app, identity_dependency
 from .db import WorkbenchDatabase, configured_database_profile
-from .generation_input import FFprobeDecoder
+from .generation_input import FFprobeDecoder, configured_multi_image_limits
 from .generation_routes import generation_router
 from .generation_service import GenerationService
 from .internal_auth import configured_key
@@ -159,6 +159,7 @@ def make_generation(db, objects, *, prompt_checker=None):
         text_callback_enabled=True,
         callback_enabled=True,
         prompt_checker=prompt_checker,
+        multi_image_limits=configured_multi_image_limits(),
     )
 
 
@@ -205,10 +206,13 @@ def create_app():
     generation = make_generation(db, objects, prompt_checker=prompt_checker)
     required("TEXT_CAD_URL")
     callback_keys = CallbackKeys(configured_key("WORKSHOP_INTERNAL_API_KEY"), sources=("image_video","text"))
-    surface_cut_enabled = os.getenv("WORKSHOP_SURFACE_EDIT") == "1"
+    surface_cut_enabled = os.getenv("WORKSHOP_SURFACE_EDIT", "1") == "1"
     routers = [
         generation_router(generation, identity_dependency(identity)),
-        create_metadata_router(db, identity, objects, surface_cut_enabled=surface_cut_enabled),
+        create_metadata_router(
+            db, identity, objects, surface_cut_enabled=surface_cut_enabled,
+            multi_image_limits=generation.multi_image_limits,
+        ),
         create_role_router(db, identity),
         create_team_router(db, identity),
         create_surface_cut_router(db, identity, objects, renderer, enabled=surface_cut_enabled),

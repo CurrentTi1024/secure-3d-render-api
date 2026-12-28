@@ -9,7 +9,7 @@
 | 02 預覽 | 深度滑桿（由外往內）；明確「穿透」 | 透過原始正視圖及側面深度示意確認範圍；在等角／六向結果比較前後。拖曳只在 Canvas/SVG 畫選取框，不逐幀 HTTP 渲染 |
 | 03 儲存 | 確認並儲存 | 明確提示覆蓋模型；預覽過期、選取改變、版本變更、失敗或權限不足皆禁止確認 |
 
-進階精確設定使用 mm，而不是強迫輸入六個 XYZ 座標。模型編輯只開放已儲存且符合規則的 Image/Video-to-CAD SINGLE GLB，原生 URDF、Robot Library、已發佈、組裝及不合格資產不開放。保留既有七向查看，瀏覽器永遠只接收 PNG，不傳原始模型。
+進階精確設定使用 mm，而不是強迫輸入六個 XYZ 座標。模型編輯只開放已儲存且符合規則的 workspace SINGLE GLB（上傳或成功生成），原生 URDF、Robot Library、已發佈、組裝及不合格資產不開放。保留既有七向查看，瀏覽器永遠只接收 PNG，不傳原始模型。
 
 ## 2. 關鍵技術鏈路
 ```mermaid
@@ -90,7 +90,7 @@ Windows host 算法＋GLB writer，**不包含 HTTP／PG／MinIO 或 native CPU 
 
 ## 6. V2 feature 本機整合驗收（2026-12-25）
 
-**已通過，功能仍預設關閉，未合併 main。** 固定 runtime：Render `d0718e3`、API `2ef26c9`、Frontend `0e13f26`（後續僅測試和文件追加）。
+**此段為歷史驗收（當時預設關閉，未合併 main）。** 2026-12-29 起現行契約預設啟用、需 Render ≥2GiB bounded cgroup 及單 native admission；詳見 surface-cut-feature-contract.md。 固定 runtime：Render `d0718e3`、API `2ef26c9`、Frontend `0e13f26`（後續僅測試和文件追加）。
 - Render 310/310 本機測試；Linux 1 CPU / 2 GiB 12 個實際 HTTP source→preview→derive +7 邊界拒絕／anchor 檢查。498,436 triangles 的矩形／橢圓／凹套索預覽 2.639/2.817/2.676s；1,000,000 triangles 3.967/4.090/4.096s，derive 2.173/2.569/2.383s、來源 SHA 不變、衍生 bytes 可重現、材質貼圖保留，1,007,333,376 B cgroup peak、無 OOM。不得以此單服務合成壓測推論公司 SLA。
 - API 407/407 完整 PG、MinIO、Linux VTK release gate，164.50s，0 failure/error/skip。額外 V2 真實驗收 35.65s、全部六向精確投影在±3px內；21 負面場景、矩形/橢圓/L 型儲存、7 張 PNG hash、revision 及舊 assembly pins；橢圓面積差約 0.84%（使用適應性弦高 tolerance），屬有界近似。
 - Frontend 61/61、TypeScript/Vite、18 語系真實 Chromium Mock 回歸；真實組員瀏覽器 36 POST，矩形、橢圓、正圓、L 型套索皆通過，實際儲存並重開七張 512×360 PNG、revision1→2、無 JavaScript 錯誤、無原始模型下載、無直接訪問 Render。桌面 footer 修正；觸控為 Chromium 模擬，未使用實體手機。
