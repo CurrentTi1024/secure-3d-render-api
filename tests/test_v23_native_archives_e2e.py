@@ -26,12 +26,12 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from sqlalchemy.engine import make_url
 
-from workshop_api.app import create_v23_app, identity_dependency
+from workshop_api.app import create_workbench_app, identity_dependency
 from workshop_api.bootstrap import SyncClientResource
-from workshop_api.db import V23Database
-from workshop_api.generation_routes import generation_v23_router
-from workshop_api.generation_service import GenerationV23Service
-from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
+from workshop_api.db import WorkbenchDatabase
+from workshop_api.generation_routes import generation_router
+from workshop_api.generation_service import GenerationService
+from workshop_api.object_store import S3Limits, WorkbenchObjectStore, sdk_client
 from workshop_api.platform.editor import create_editor_router
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
 from workshop_api.platform.metadata import create_metadata_router
@@ -149,19 +149,30 @@ def test_native_archive_calibration_and_pins():
                 timeout=60,
             )
             assert result.returncode == 0, result.stdout + result.stderr
-            w1, w2 = uuid4(), uuid4()
+            w1, w2 = "TEAM1", "TEAM2"
             with psycopg.connect(dsn) as conn:
                 conn.execute(
                     "INSERT INTO workbench.team_workspaces"
-                    "(update_nt,id,official_team_id,team_name,members)"
-                    "VALUES('fixture',%s,'TEAM1','one',jsonb_build_array(jsonb_build_object('nt','one','username',NULL))),"
-                    "('fixture',%s,'TEAM2','two',jsonb_build_array(jsonb_build_object('nt','two','username',NULL)))",
+                    "(updated_by,team_id,team_name,members)"
+                    "VALUES('fixture',%s,'one',jsonb_build_array(jsonb_build_object('nt','one','username',NULL))),"
+                    "('fixture',%s,'two',jsonb_build_array(jsonb_build_object('nt','two','username',NULL)))",
                     (w1, w2),
+                )
+            vendor, category = uuid4(), uuid4()
+            with psycopg.connect(dsn) as conn:
+                conn.execute(
+                    "INSERT INTO workbench.user_roles(nt,role,updated_by) VALUES('admin',0,'fixture')"
+                )
+                conn.execute(
+                    """INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)
+                    VALUES(%s,'vendor','fixture-vendor','"Fixture Vendor"','fixture'),
+                    (%s,'category','fixture-arm','"Arm"','fixture')""",
+                    (vendor, category),
                 )
             s3admin.create_bucket(Bucket=bucket)
             created_bucket = True
-            db = V23Database(dsn, allow_local_plaintext=True)
-            store = V23ObjectStore.configure(**s3config, bucket=bucket)
+            db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+            store = WorkbenchObjectStore.configure(**s3config, bucket=bucket)
             render_http = httpx.Client(timeout=45, trust_env=False)
             renderer = PostRenderClient(
                 render_http,
@@ -172,20 +183,22 @@ def test_native_archive_calibration_and_pins():
 
             async def verifier(token):
                 if token == "one-test-token":
-                    return OfficialClaims('one', "fixture:" + 'one')
+                    return OfficialClaims("one", "fixture:" + "one")
                 if token == "two-test-token":
-                    return OfficialClaims('two', "fixture:" + 'two')
+                    return OfficialClaims("two", "fixture:" + "two")
+                if token == "admin-test-token":
+                    return OfficialClaims("admin", "fixture:admin")
                 return None
 
             identity = OfficialIdentityAdapter(db, verifier)
             # No actual text provider: do not accept new work when worker is unavailable.
-            generation = GenerationV23Service(db, store, text_enabled=False)
-            app = create_v23_app(
+            generation = GenerationService(db, store, text_enabled=False)
+            app = create_workbench_app(
                 db,
                 origin="http://127.0.0.1",
                 identity=identity,
                 routers=[
-                    generation_v23_router(generation, identity_dependency(identity)),
+                    generation_router(generation, identity_dependency(identity)),
                     create_metadata_router(db, identity, store),
                     create_editor_router(
                         db, identity, store, renderer, seven_views=seven_views
@@ -208,7 +221,7 @@ def test_native_archive_calibration_and_pins():
                     assert data["code"] == 0, (path, data)
                     return data["data"]
 
-                assert post("access/context", {})["activeWorkspaceId"] == str(w1)
+                assert post("access/context", {})["activeTeamId"] == str(w1)
 
                 def api_failure(path, body, codes=(422,), auth=one):
                     result = client.post("/api/workbench/v1/" + path, json=body, headers=auth)
@@ -249,9 +262,13 @@ def test_native_archive_calibration_and_pins():
                 def stored(ident):
                     with psycopg.connect(dsn, row_factory=dict_row) as conn:
                         row = conn.execute(
-                            """SELECT id,state,format,revision,model_key,file_manifest,
-                               extra_files,assembly_dependencies,dimensions,scale_xyz,joint_preset,
-                               deleted_at FROM workbench.assets WHERE id=%s""",
+                            """SELECT id,state,format,revision,file_manifest,
+                               file_manifest->'model'->>'key' AS model_key,
+                               file_manifest->'extras' AS extra_files,
+                               file_manifest->'dependencies' AS assembly_dependencies,
+                               model_properties AS dimensions, model_properties->'scaleXYZ' AS scale_xyz,
+                               model_properties->'jointPreset' AS joint_preset,
+                               is_deleted FROM workbench.assets WHERE id=%s""",
                             (ident,),
                         ).fetchone()
                     assert row is not None and row["state"] == "saved"
@@ -307,15 +324,20 @@ def test_native_archive_calibration_and_pins():
                     return raw
 
                 primitive = fixture_xml(False)
-                visual = fixture_xml(True).replace(
-                    b"</geometry></visual></link>",
-                    b'</geometry></visual><collision><geometry><mesh filename="package://kit/meshes/arm.stl"/>'
-                    b"</geometry></collision></link>",
-                ).replace(b"arm.glb", b"arm.GLB")
+                visual = (
+                    fixture_xml(True)
+                    .replace(
+                        b"</geometry></visual></link>",
+                        b'</geometry></visual><collision><geometry><mesh filename="package://kit/meshes/arm.stl"/>'
+                        b"</geometry></collision></link>",
+                    )
+                    .replace(b"arm.glb", b"arm.GLB")
+                )
                 glb = fixture_glb(trimesh)
-                stl = trimesh.creation.box(extents=[.2, .05, .08]).export(file_type="stl")
+                stl = trimesh.creation.box(extents=[0.2, 0.05, 0.08]).export(file_type="stl")
                 packaged = {
-                    "kit/robot.urdf": visual, "kit/meshes/arm.GLB": glb,
+                    "kit/robot.urdf": visual,
+                    "kit/meshes/arm.GLB": glb,
                     "kit/meshes/arm.stl": stl,
                 }
                 zipped = archive_bytes(packaged)
@@ -355,19 +377,24 @@ def test_native_archive_calibration_and_pins():
                     upload("bad archive " + str(i), filename, invalid, mime, expect=422)
                 with psycopg.connect(dsn) as conn:
                     failures = conn.execute(
-                        "SELECT state,file_manifest,creation_error_code,creation_owner "
-                        "FROM workbench.assets"
+                        "SELECT a.state,a.file_manifest,f.error_code,f.state "
+                        "FROM workbench.assets a JOIN workbench.file_ops f ON f.target_id=a.id AND f.target_type='asset' "
                     ).fetchall()
                     assert len(failures) == len(invalid_archives)
                     assert all(
-                        state == "discarded" and manifest is None and error and owner is None
+                        state == "discarded"
+                        and manifest is None
+                        and error
+                        and owner == "failed"
                         for state, manifest, error, owner in failures
                     )
                 assert not s3admin.list_objects_v2(Bucket=bucket).get("Contents")
 
                 # The same public import route accepts ordinary GLB bytes irrespective
                 # of a client's extension casing or generic MIME hint.
-                imported_glb = upload("Static GLB", "STATIC.GLB", glb, "application/octet-stream")
+                imported_glb = upload(
+                    "Static GLB", "STATIC.GLB", glb, "application/octet-stream"
+                )
                 static = stored(imported_glb["id"])
                 assert static["format"] == "glb"
                 assert s3_bytes(static["file_manifest"]["model"]) == glb
@@ -538,7 +565,7 @@ def test_native_archive_calibration_and_pins():
                         },
                     )
                     assert deleted["deleted"] is True
-                    assert stored(ident)["deleted_at"] is not None
+                    assert stored(ident)["is_deleted"] is True
                     api_failure(
                         "asset/detail", {"assetId": ident, "source": "workspace"}, (404,)
                     )
@@ -626,6 +653,74 @@ def test_native_archive_calibration_and_pins():
                     == nested_frame
                 )
                 api_failure("editor/open", {"assetId": assembly["id"]}, (403, 404), auth=two)
+
+                # Admin imports the same mixed visual/collision archive through the
+                # actual public Robot Library route, without creating a team asset.
+                catalog_auth = {"Authorization": "Bearer admin-test-token"}
+                fields = {
+                    "name": "Native Robot Library",
+                    "requestId": str(uuid4()),
+                    "vendorId": str(vendor),
+                    "categoryId": str(category),
+                    "mediaSha256": hashlib.sha256(zipped).hexdigest(),
+                }
+                denied = client.post(
+                    "/api/workbench/v1/library/upload",
+                    headers=one,
+                    data=fields,
+                    files={"file": ("UR5.ZIP", zipped, "application/octet-stream")},
+                )
+                assert denied.status_code == 200 and denied.json()["code"] == 403
+                response = client.post(
+                    "/api/workbench/v1/library/upload",
+                    headers=catalog_auth,
+                    data=fields,
+                    files={"file": ("UR5.ZIP", zipped, "application/octet-stream")},
+                )
+                assert response.status_code == 200 and response.json()["code"] == 0, (
+                    response.text
+                )
+                record = response.json()["data"]
+                assert record["ready"] and record["status"] == "unlisted"
+                with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                    catalog = conn.execute(
+                        "SELECT * FROM workbench.robot_library_assets WHERE id=%s",
+                        (record["id"],),
+                    ).fetchone()
+                assert not catalog["is_deleted"] and len(catalog["file_manifest"]["views"]) == 7
+                assert s3_bytes(catalog["file_manifest"]["model"]) == zipped
+                assert any(
+                    e["role"] == "derived_glb" and s3_bytes(e).startswith(b"glTF")
+                    for e in catalog["file_manifest"]["extras"]
+                )
+
+                # Retire exact superseded files; logical deletion retains the latest
+                # underlying model bytes and assembly's independent owned copies.
+                from workshop_api.platform.file_ops import manifest_keys
+                from workshop_api.platform.garbage import collect_asset_garbage
+
+                with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                    assets = conn.execute(
+                        "SELECT file_manifest,is_deleted FROM workbench.assets WHERE file_manifest IS NOT NULL"
+                    ).fetchall()
+                    retained = set().union(*(manifest_keys(a["file_manifest"]) for a in assets))
+                    assert any(a["is_deleted"] for a in assets)
+                    cleanup = conn.execute(
+                        "SELECT cleanup_keys FROM workbench.file_ops WHERE state='committed' AND cleanup_keys<>'[]'"
+                    ).fetchall()
+                    retired = set().union(*(set(a["cleanup_keys"]) for a in cleanup))
+                    assert retired and retired.isdisjoint(retained)
+                    conn.execute("""UPDATE workbench.file_ops SET created_at=clock_timestamp()-interval '30 hours',
+                        updated_at=clock_timestamp()-interval '25 hours'
+                        WHERE state='committed' AND cleanup_keys<>'[]'""")
+                assert client.portal.call(collect_asset_garbage, db, store) >= len(retired)
+                assert client.portal.call(collect_asset_garbage, db, store) == 0
+                objects = {
+                    item["Key"]
+                    for item in s3admin.list_objects_v2(Bucket=bucket).get("Contents", [])
+                }
+                assert retained <= objects
+                assert retired.isdisjoint(objects)
         finally:
             if created_bucket:
                 # Prefix and bucket exclusively generated by this test.

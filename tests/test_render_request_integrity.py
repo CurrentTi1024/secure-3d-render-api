@@ -1,7 +1,6 @@
 """Exercise exact per-part headers at the actual HTTPX wire boundary."""
 
 import hashlib
-import importlib
 from email import policy
 from email.parser import BytesParser
 
@@ -57,22 +56,6 @@ def test_v1_wire_exact_parts(canonical, action, files, payload):
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         render = PostRenderClient(client, origin=ORIGIN, token=TOKEN, canonical=canonical)
         assert render.call(action, files) == payload
-
-
-def test_legacy_wire_exact_parts(monkeypatch):
-    monkeypatch.setenv("WORKSHOP_INTERNAL_API_KEY", TOKEN)
-    legacy = importlib.import_module("workshop_api.render_client")
-    files = {"asset": b"glTF\r\n\x00\xff"}
-
-    def handle(request):
-        assert request.url.path == "/internal/inspect"
-        wire_parts(request, files)
-        return httpx.Response(200, json={"dimensions": [1, 2, 3]})
-
-    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
-        monkeypatch.setattr(legacy, "client", client)
-        monkeypatch.setattr(legacy, "URL", ORIGIN)
-        assert legacy.worker("inspect", files) == {"dimensions": [1, 2, 3]}
 
 
 @pytest.mark.parametrize("canonical", [True, False])

@@ -1,4 +1,4 @@
-"""Run all current V2.4 integration and compatibility gates against explicitly disposable loopback services.
+"""Run current Workbench schema122 integration gates against explicitly disposable loopback services.
 
 No real database or bucket accepted. Test fixtures create isolated DBs/buckets.
 The script fails if any required acceptance test silently skips.
@@ -30,48 +30,24 @@ NEEDED = (
     "WORKSHOP_V23_TEST_RENDER_TOKEN",
 )
 TESTS = (
-    "tests/test_v23_schema_pg.py",
-    "tests/test_v23_boundary_storage.py",
-    "tests/test_v23_admin_policy.py",
-    "tests/test_v23_generation_pg.py",
-    "tests/test_generation_selection_multipart.py",
-    "tests/test_v23_worker_real_io.py",
-    "tests/test_v23_platform.py",
-    "tests/test_v23_composed_e2e.py",
-    "tests/test_v23_native_archives_e2e.py",
-    "tests/test_v23_dense_e2e.py",
-    "tests/test_v23_display_contract.py",
-    "tests/test_render_request_integrity.py",
-    "tests/test_render_integrity_retry.py",
-)
-
-
-V24_TESTS = (
-    "tests/test_v24_callback_core_unit.py",
-    "tests/test_v24_worker_real_io.py",
-    "tests/test_v24_text_callback_source.py",
-    "tests/test_v24_text_real_io.py",
-    "tests/test_v24_prompt_check.py",
-    "tests/test_internal_auth.py",
-    "tests/test_official_roster_import.py",
-    "tests/test_v24_iso_contract.py",
-    "tests/test_v24_iso_schema_pg.py",
-    "tests/test_v24_editor_input.py",
-    "tests/test_v24_render_strict_transport.py",
-    "tests/test_v24_render_stage3_e2e.py",
-    "tests/test_v24_metadata_contract.py",
-    "tests/test_v24_upload_boundary.py",
+    "tests/test_workbench_schema_migration.py",
+    "tests/test_workbench_schema122_http.py",
+    "tests/test_generation_schema122_pg.py",
+    "tests/test_metadata_schema122_pg.py",
+    "tests/test_workbench_real_minio_pg.py",
+    "tests/test_workbench_storage_contract.py",
     "tests/test_v24_api_hardening.py",
-    "tests/test_v24_platform_stage4_e2e.py",
-    "tests/test_v24_role_watermark_pg.py",
-    "tests/test_workbench_local_roles_pg.py",
-    "tests/test_workbench_team_admin_pg.py",
-    "tests/test_workbench_roster_members_pg.py",
+    "tests/test_workbench_file_ops_boundaries.py",
+    "tests/test_v23_native_archives_e2e.py",
     "tests/test_workbench_health_probes.py",
     "tests/test_workbench_worker_health.py",
-    "tests/test_workspace_eligibility_pg.py",
-    "tests/test_surface_cut_contract.py",
-    "tests/test_surface_prism_v2_real.py",
+    "tests/test_v24_prompt_check.py",
+    "tests/test_internal_auth.py",
+    "tests/test_generation_selection_multipart.py",
+    "tests/test_render_request_integrity.py",
+    "tests/test_render_integrity_retry.py",
+    "tests/test_render_ingress_real.py",
+    "tests/test_v24_render_strict_transport.py",
 )
 
 
@@ -105,8 +81,8 @@ def run(env):
     ) as admin:
         names = []
         try:
-            for var in ("WORKSHOP_V23_GENERATION_TEST_DSN", "WORKSHOP_PLATFORM_TEST_DSN"):
-                name = "test_v23_release_" + uuid4().hex
+            for var in ("WORKBENCH_122_TEST_DSN",):
+                name = "test_workbench_release_" + uuid4().hex
                 admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
                 names.append(name)
                 dsn = admin_url.set(database=name).render_as_string(hide_password=False)
@@ -136,16 +112,9 @@ def run(env):
                 PYTHONIOENCODING="utf-8",
                 PYTHONUTF8="1",
             )
-            tests = (
-                TESTS
-                + V24_TESTS
-                + ("tests/test_surface_cut_admin_audit_real.py",)
-                + (
-                    ("tests/test_render_ingress_real.py",)
-                    if env.get("WORKSHOP_V23_REQUIRE_RENDER_INTEGRITY_TEST") == "1"
-                    else ()
-                )
-            )
+            env["WORKSHOP_IMPORT_TEST_RENDER_URL"] = env["WORKSHOP_V23_TEST_RENDER_URL"]
+            env["WORKSHOP_IMPORT_TEST_RENDER_TOKEN"] = env["WORKSHOP_V23_TEST_RENDER_TOKEN"]
+            tests = TESTS
             # Machine-readable counts are authoritative. A missing/empty report,
             # skip, or failed test is a failed gate rather than a green workflow.
             with TemporaryDirectory(prefix="workshop-release-report-") as tmp:

@@ -5,10 +5,10 @@ import json
 
 import pytest
 from sqlalchemy import text
-from test_v23_schema_pg import alembic
-from test_v23_schema_pg import dsn as dsn
+from workbench_fixtures import alembic
+from workbench_fixtures import dsn as dsn
 
-from workshop_api.db import V23Database
+from workshop_api.db import WorkbenchDatabase
 from workshop_api.roster_sync import RosterSnapshot, import_roster_file, load_roster_file
 
 
@@ -66,13 +66,13 @@ def test_atomic_75_roster_file_dry_run_replay_stale_conflict_and_explicit_clear(
     path.write_text(json.dumps(export), encoding="utf-8")
 
     async def scenario():
-        db = V23Database(dsn, allow_local_plaintext=True)
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
 
         async def current():
             async with db.transaction() as session:
                 return (await session.execute(text("""
-                    SELECT id,official_team_id,team_name,members,update_time,update_nt
-                    FROM workbench.team_workspaces ORDER BY official_team_id
+                    SELECT team_id,team_name,members,updated_at,updated_by
+                    FROM workbench.team_workspaces ORDER BY team_id
                 """))).all()
 
         try:
@@ -108,7 +108,7 @@ def test_atomic_75_roster_file_dry_run_replay_stale_conflict_and_explicit_clear(
             assert (await import_roster_file(db,clear_members,apply=True,operator_nt="fixture"))["updated"]==1
             active=await current()
             assert active[0][0]==original[0][0]
-            assert active[0][3]==[] and active[0][-2]>original[0][-2]
+            assert active[0][2]==[] and active[0][-2]>original[0][-2]
             assert active[1:]==original[1:]
         finally:
             await db.dispose()

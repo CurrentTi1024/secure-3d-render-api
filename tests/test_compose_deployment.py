@@ -7,12 +7,14 @@ from pathlib import Path
 import httpx
 import pytest
 
-from workshop_api.app import create_v23_app
+from workshop_api.app import create_workbench_app
 from workshop_api.bootstrap import compose_fixture
 from workshop_api.db import API_PROFILE, connection_options
-from workshop_api.object_store import S3Limits, V23ObjectStore, sdk_client
-from workshop_api.receipt_worker import Image2CADProvider
-from workshop_api.v24_generation_worker import Text2CADCallbackProvider
+from workshop_api.object_store import S3Limits, WorkbenchObjectStore, sdk_client
+from workshop_api.v24_generation_worker import (
+    Image2CADCallbackProvider,
+    Text2CADCallbackProvider,
+)
 from workshop_api.v24_prompt_check import PromptChecker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,7 +56,7 @@ def test_minio_compose_only_exact_endpoint_and_bucket():
                 endpoint=endpoint, limits=S3Limits(), allow_compose_local=True, **options
             )
     with pytest.raises(ValueError):
-        V23ObjectStore.configure(
+        WorkbenchObjectStore.configure(
             endpoint="http://minio:9000",
             bucket="production-private",
             allow_compose_local=True,
@@ -67,14 +69,14 @@ def test_provider_compose_only_exact_scope_and_port():
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(lambda _: httpx.Response(200))
         ) as client:
-            Image2CADProvider(
+            Image2CADCallbackProvider(
                 "http://image-fixture:8080", allow_compose_fixture=True, client=client
             )
             Text2CADCallbackProvider(
                 "http://text-fixture:8080", allow_compose_fixture=True, client=client
             )
             PromptChecker("http://text-fixture:8080", allow_compose_fixture=True, client=client)
-            for factory in (Image2CADProvider, Text2CADCallbackProvider, PromptChecker):
+            for factory in (Image2CADCallbackProvider, Text2CADCallbackProvider, PromptChecker):
                 for host in (
                     "http://image-fixture:8080",
                     "http://text-fixture:8080",
@@ -83,7 +85,7 @@ def test_provider_compose_only_exact_scope_and_port():
                     with pytest.raises(ValueError):
                         factory(host, client=client)
             for factory, origin in (
-                (Image2CADProvider, "http://text-fixture:8080"),
+                (Image2CADCallbackProvider, "http://text-fixture:8080"),
                 (Text2CADCallbackProvider, "http://image-fixture:8080"),
                 (PromptChecker, "http://text-fixture:8081"),
             ):
@@ -117,12 +119,12 @@ def test_fixture_mode_requires_local_storage_and_synthetic_identity(monkeypatch)
 
 def test_lan_http_only_explicit_fixture_private_ipv4():
     kwargs = dict(db=object(), identity=object(), routers=[])
-    assert create_v23_app(origin="https://workbench.example.invalid", **kwargs)
-    assert create_v23_app(
+    assert create_workbench_app(origin="https://workbench.example.invalid", **kwargs)
+    assert create_workbench_app(
         origin="http://192.168.1.10:8080", allow_fixture_lan_http=True, **kwargs
     )
     with pytest.raises(ValueError):
-        create_v23_app(origin="http://192.168.1.10:8080", **kwargs)
+        create_workbench_app(origin="http://192.168.1.10:8080", **kwargs)
     for origin in (
         "http://8.8.8.8:8080",
         "http://public.example.invalid",
@@ -130,7 +132,7 @@ def test_lan_http_only_explicit_fixture_private_ipv4():
         "http://192.168.1.10:8080/path",
     ):
         with pytest.raises(ValueError):
-            create_v23_app(origin=origin, allow_fixture_lan_http=True, **kwargs)
+            create_workbench_app(origin=origin, allow_fixture_lan_http=True, **kwargs)
 
 
 def test_fixture_identity_never_auto_admin_or_guessed_token(monkeypatch):

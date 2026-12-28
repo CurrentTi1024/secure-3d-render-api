@@ -9,7 +9,7 @@ import botocore.exceptions
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
-from workshop_api.db import V23Database
+from workshop_api.db import WorkbenchDatabase
 from workshop_api.object_store import S3Limits, sdk_client
 from workshop_api.preflight import assert_legacy_cutover
 from workshop_api.roster_sync import RosterSnapshot, sync_verified_roster
@@ -80,7 +80,7 @@ async def ensure_bucket():
 
 
 async def seed():
-    db = V23Database(os.environ["DATABASE_URL"], allow_compose_local=True)
+    db = WorkbenchDatabase(os.environ["DATABASE_URL"], allow_compose_local=True)
     try:
         await db.check_schema()
         await assert_legacy_cutover(db)

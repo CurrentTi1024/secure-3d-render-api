@@ -1,13 +1,11 @@
-"""V2.3 provider adapter and fenced, quota-aware generation worker."""
+"""V2.4 callback HTTP transport and fenced generation worker primitives."""
 
 import asyncio
 import hashlib
 import io
-import math
 import re
 import ssl
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -18,39 +16,22 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from .access_policy import global_read_only
-from .generated_delivery import _glb, _urdf_package
-from .generation_input import digest, strict_json
-from .generation_service import MIME, jsonstr, row, run
-from .generation_worker import InvalidDelivery
+from .generated_delivery import InvalidDelivery, _glb, _urdf_package
+from .generation_input import strict_json
+from .generation_service import MIME, job_policy, jsonstr, row, run
 from .internal_auth import configured_key, validate_key
 from .protected_png import validate_provider_preview
 
-TERMINAL = {"succeeded", "failed"}
-RELEASE = {"delivering", *TERMINAL}
-CONFIRMED = {"accepted", "running", "delivering", *TERMINAL}
-ALLOWED = {
-    None: CONFIRMED,
-    "accepted": CONFIRMED,
-    "running": {"running", "delivering", *TERMINAL},
-    "delivering": {"delivering", *TERMINAL},
-    "succeeded": {"succeeded"},
-    "failed": {"failed"},
-}
-
 
 class Provider(Protocol):
-    durable_exact_replay: bool
-    replay_seconds: int
-
     async def execute(self, payload: dict, source_type: str) -> dict: ...
-    async def receipt(self, request_id: str, source_type: str) -> dict: ...
 
 
 class ProviderUnavailable(OSError):
     pass
 
 
-class Image2CADProvider:
+class CallbackHTTPProvider:
     """Private origin, no browser Authorization; Text2CAD is a separate injected provider."""
 
     module = "reconstruction"
@@ -60,8 +41,6 @@ class Image2CADProvider:
         origin,
         *,
         api_key=None,
-        durable_exact_replay=False,
-        replay_seconds=600,
         allow_loopback=False,
         allow_compose_fixture=False,
         ca_file=None,
@@ -85,11 +64,12 @@ class Image2CADProvider:
             or (allow_compose_fixture and p.hostname == expected_host and p.port == 8080)
         ):
             raise ValueError("HTTP is restricted to isolated local providers.")
-        self.api_key = (configured_key("WORKSHOP_INTERNAL_API_KEY")
-                        if api_key is None else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY"))
+        self.api_key = (
+            configured_key("WORKSHOP_INTERNAL_API_KEY")
+            if api_key is None
+            else validate_key(api_key, name="WORKSHOP_INTERNAL_API_KEY")
+        )
         self.origin = origin.rstrip("/")
-        self.durable_exact_replay = bool(durable_exact_replay)
-        self.replay_seconds = min(max(int(replay_seconds), 1), 600)
         self.client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(30, connect=5),
             trust_env=False,
@@ -108,7 +88,15 @@ class Image2CADProvider:
             async with asyncio.timeout(self.deadline_seconds):
                 request = self.client.build_request(
                     "POST",
-                    self.origin + ("/api/image2cad/v1/" if self.module == "reconstruction" else "/api/text2cad/v1/") + self.module + "/" + path,
+                    self.origin
+                    + (
+                        "/api/image2cad/v1/"
+                        if self.module == "reconstruction"
+                        else "/api/text2cad/v1/"
+                    )
+                    + self.module
+                    + "/"
+                    + path,
                     json=payload,
                     headers={"Accept-Encoding": "identity"},
                 )
@@ -182,11 +170,6 @@ class Image2CADProvider:
             raise ProviderUnavailable("Incorrect provider scope.")
         return await self._post("execute", payload)
 
-    async def receipt(self, request_id, source_type):
-        if source_type not in {"image", "video"}:
-            raise ProviderUnavailable("Incorrect provider scope.")
-        return await self._post("receipt", {"requestId": request_id})
-
     async def aclose(self):
         if self._owned:
             await self.client.aclose()
@@ -206,10 +189,10 @@ class Claim:
 
     @property
     def fence(self):
-        return self.values["fence"]
+        return self.values["lease_token"]
 
 
-class GenerationV23Worker:
+class CallbackWorkerBase:
     def __init__(
         self,
         service,
@@ -225,9 +208,9 @@ class GenerationV23Worker:
         self.worker_id = worker_id or uuid4()
         self.scope = scope
         self.maintenance = maintenance
-        self.callback_protocol = False
 
     async def claim(self):
+        token = uuid4()
         async with self.db.transaction() as c:
             site_frozen = await global_read_only(c, lock=True)
             global_cfg = await row(
@@ -240,44 +223,49 @@ class GenerationV23Worker:
             )
             if not global_cfg or not cfg:
                 raise RuntimeError("Generation runtime config missing.")
-            protocol = cfg["provider_protocol"]
-            if (protocol == "callback_v24") != self.callback_protocol:
-                return None
+            cfg.update(
+                lease_seconds=240,
+                heartbeat_seconds=30,
+                poll_seconds=60,
+                dispatch_grant_window_seconds=45,
+                execute_deadline_seconds=40,
+            )
+            cfg.update(await job_policy(c))
             selected = await row(
                 c,
                 """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
-             WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-             AND e.state IN ('submitting','running','reconciling','verifying')
-             AND e.due_at<=clock_timestamp()
-             AND (e.receipt_key IS NOT NULL)=:callback
-             AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp() OR (:callback AND e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
-             ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
+                WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
+                AND e.state IN ('dispatching','running','verifying') AND e.due_at<=clock_timestamp()
+                AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp()
+                    OR (e.execution_id IS NULL AND e.dispatch_deadline<=clock_timestamp()))
+                ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED LIMIT 1""",
                 scope=self.scope,
-                callback=self.callback_protocol,
             )
             if selected:
-                recovered = await run(
+                result = await run(
                     c,
-                    """UPDATE workbench.job_execute_log SET lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),
-                 fence=fence+1,updated_at=clock_timestamp(),
-                 due_at=CASE WHEN :callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()
-                   THEN clock_timestamp()+interval '5 seconds' ELSE due_at END
-                 WHERE id=:id AND finished_at IS NULL AND due_at<=clock_timestamp()
-                 AND ((lease_until IS NULL OR lease_until<=clock_timestamp())
-                  OR (:callback AND execution_id IS NULL AND dispatch_deadline<=clock_timestamp()))""",
-                    worker=self.worker_id,
-                    lease=cfg["lease_seconds"],
-                    callback=self.callback_protocol,
+                    """UPDATE workbench.job_execute_log SET lease_token=:token,
+                   lease_until=clock_timestamp()+interval '240 seconds',updated_at=clock_timestamp(),updated_by='worker'
+                   WHERE id=:id AND state IN ('dispatching','running','verifying') AND due_at<=clock_timestamp()
+                   AND (lease_until IS NULL OR lease_until<=clock_timestamp()
+                   OR (execution_id IS NULL AND dispatch_deadline<=clock_timestamp()))""",
+                    token=token,
                     id=selected["id"],
                 )
-                if recovered.rowcount != 1:
+                if result.rowcount != 1:
                     return None
             else:
-                # Shared active permits and rolling starts across both provider protocols.
+                now = (await row(c, "SELECT clock_timestamp() now"))["now"]
+                if any(
+                    not r["admission_open"]
+                    or (r["cooldown_until"] and r["cooldown_until"] > now)
+                    for r in (global_cfg, cfg)
+                ):
+                    return None
                 counts = await row(
                     c,
                     """SELECT count(*) active,
-                    count(*) FILTER(WHERE admission_worker=:worker) worker_active,
+                    count(*) FILTER(WHERE admission_worker_id=:worker) worker_active,
                     count(*) FILTER(WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope) scoped_active
                     FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                     WHERE admitted_at IS NOT NULL AND released_at IS NULL""",
@@ -288,67 +276,46 @@ class GenerationV23Worker:
                     counts["active"] >= global_cfg["max_active"]
                     or counts["scoped_active"] >= cfg["max_active"]
                     or (
-                        not (self.callback_protocol and self.scope == "text")
-                        and counts["worker_active"]
-                        >= min(global_cfg["worker_max_active"], cfg["worker_max_active"])
+                        self.scope == "image_video"
+                        and counts["worker_active"] >= cfg["worker_max_active"]
                     )
                 ):
-                    return None
-                from .v24_generation_worker import admission_window
-
-                now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
-                windows = [admission_window(v, now) for v in (global_cfg, cfg)]
-                if any(v is None for v in windows):
                     return None
                 selected = await row(
                     c,
                     """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
-                 JOIN workbench.team_workspaces w ON w.id=j.workspace_id
-                 WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                 AND (
-                    (NOT :site_frozen AND NOT w.read_only)
-                    OR EXISTS (SELECT 1 FROM workbench.user_roles g
-                       WHERE g.create_time=e.readonly_bypass_role_create_time AND g.nt=e.requested_by
-                       AND g.role IN (0,1) FOR SHARE SKIP LOCKED)
-                 ) AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
-                 AND (e.receipt_key IS NOT NULL)=:callback
-                 ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
+                   JOIN workbench.team_workspaces w ON w.team_id=j.team_id
+                   WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
+                   AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=e.created_by AND g.role IN (0,1) FOR SHARE SKIP LOCKED))
+                   AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
+                   ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
-                    callback=self.callback_protocol,
                     site_frozen=site_frozen,
                 )
                 if not selected:
                     return None
-                for runtime, window in zip((global_cfg, cfg), windows):
-                    await run(
-                        c,
-                        "UPDATE workbench.job_runtime_config SET admission_timestamps=CAST(:window AS jsonb) WHERE scope=:scope",
-                        window=jsonstr(window),
-                        scope=runtime["scope"],
-                    )
                 await run(
                     c,
-                    """UPDATE workbench.job_execute_log SET state='submitting',admission_worker=:worker,admitted_at=clock_timestamp(),
-                  lease_owner=:worker,lease_until=clock_timestamp()+make_interval(secs=>:lease),fence=fence+1,updated_at=clock_timestamp(),
-                  dispatch_id=:dispatch, dispatch_deadline=CASE WHEN :callback THEN clock_timestamp()+make_interval(secs=>:grant) ELSE NULL END
-                  WHERE id=:id AND state='queued'""",
+                    """UPDATE workbench.job_execute_log SET state='dispatching',admission_worker_id=:worker,
+                admitted_at=clock_timestamp(),lease_token=:token,lease_until=clock_timestamp()+interval '240 seconds',
+                dispatch_id=:dispatch,dispatch_deadline=clock_timestamp()+interval '45 seconds',
+                callback_receipt='{}'::jsonb,updated_at=clock_timestamp(),updated_by='worker'
+                WHERE id=:id AND state='queued'""",
                     worker=self.worker_id,
-                    lease=cfg["lease_seconds"],
-                    callback=self.callback_protocol,
-                    dispatch=uuid4() if self.callback_protocol else None,
-                    grant=cfg["dispatch_grant_window_seconds"],
+                    token=token,
+                    dispatch=uuid4(),
                     id=selected["id"],
                 )
             r = await row(
                 c,
-                """SELECT e.*,j.source_type,j.input_payload,a.id asset_id,a.bucket,a.model_key,a.preview_keys,a.format
+                """SELECT e.*,j.source_type,j.input_payload,a.id asset_id,a.format,
+             e.reserved_output_keys->>'bucket' bucket,e.reserved_output_keys->>'modelKey' model_key,
+             e.reserved_output_keys->'views' preview_keys,e.reserved_output_keys->>'receiptKey' receipt_key
              FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
              JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.id=:id""",
                 id=selected["id"],
             )
-            return Claim(
-                r, cfg["lease_seconds"], cfg["heartbeat_seconds"], cfg["poll_seconds"], cfg
-            )
+            return Claim(r, 240, 30, 60, cfg)
 
     def payload(self, claim):
         c = claim.values
@@ -380,169 +347,20 @@ class GenerationV23Worker:
             "output": output,
         }
 
-    async def mark_sent(self, claim, payload):
-        fingerprint = digest(payload)
-        async with self.db.transaction() as c:
-            r = await row(
-                c,
-                """UPDATE workbench.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),execute_fingerprint=:fp
-              WHERE id=:id AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp()
-              AND (execute_fingerprint IS NULL OR execute_fingerprint=:fp) RETURNING sent_at""",
-                id=claim.id,
-                worker=self.worker_id,
-                fence=claim.fence,
-                fp=fingerprint,
-            )
-            if r:
-                claim.values["sent_at"] = r["sent_at"]
-                claim.values["execute_fingerprint"] = fingerprint
-            return r is not None
-
     async def heartbeat(self, claim):
         while True:
             await asyncio.sleep(claim.heartbeat_seconds)
             async with self.db.transaction() as c:
                 result = await run(
                     c,
-                    """UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()+make_interval(secs=>:lease)
-                WHERE id=:id AND fence=:fence AND lease_owner=:worker AND lease_until>clock_timestamp()
-                AND finished_at IS NULL""",
-                    lease=claim.lease_seconds,
+                    """UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()+interval '240 seconds'
+                    WHERE id=:id AND lease_token=:token AND lease_until>clock_timestamp()
+                    AND state NOT IN ('succeeded','failed')""",
                     id=claim.id,
-                    fence=claim.fence,
-                    worker=self.worker_id,
+                    token=claim.fence,
                 )
                 if not result.rowcount:
                     return
-
-    @staticmethod
-    def inspect_state(claim, receipt, *, execute=False):
-        if (
-            not isinstance(receipt, dict)
-            or receipt.get("requestId") != str(claim.id)
-            or set(receipt)
-            - {"requestId", "state", "progress", "files", "errorCode", "errorMessage"}
-        ):
-            raise ProviderUnavailable("Unconfirmed receipt.")
-        state = receipt.get("state")
-        if (
-            not isinstance(state, str)
-            or state not in CONFIRMED | {"unknown"}
-            or execute
-            and state == "unknown"
-        ):
-            raise ProviderUnavailable("Unconfirmed receipt.")
-        if state == "failed":
-            if (
-                not isinstance(receipt.get("errorCode"), str)
-                or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", receipt["errorCode"])
-                or not isinstance(receipt.get("errorMessage"), str)
-                or not 1 <= len(receipt["errorMessage"]) <= 512
-                or any(not ch.isprintable() for ch in receipt["errorMessage"])
-            ):
-                raise ProviderUnavailable("Unconfirmed failure.")
-        if state != "failed" and ("errorCode" in receipt or "errorMessage" in receipt):
-            raise ProviderUnavailable("Unconfirmed receipt.")
-        if "progress" in receipt:
-            progress = receipt["progress"]
-            if (
-                state != "running"
-                or type(progress) not in (int, float)
-                or not 0 <= progress <= 1
-                or not math.isfinite(progress)
-            ):
-                raise ProviderUnavailable("Invalid progress.")
-        if state != "succeeded" and "files" in receipt:
-            raise ProviderUnavailable("Unconfirmed receipt.")
-        return state
-
-    async def observe(self, claim, state, receipt=None):
-        async with self.db.transaction() as c:
-            await row(
-                c,
-                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
-                id=claim.values["job_id"],
-            )
-            latest = await row(
-                c,
-                """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_owner=:worker
-              AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
-                id=claim.id,
-                worker=self.worker_id,
-                fence=claim.fence,
-            )
-            if not latest:
-                return False
-            prev = latest["provider_state"]
-            # Unknown, transport errors and stale/out-of-order observations never reverse authority.
-            if state not in ALLOWED.get(prev, set()):
-                await run(
-                    c,
-                    """UPDATE workbench.job_execute_log SET observed_state=:obs,observed_at=clock_timestamp(),
-                  state=CASE WHEN state='verifying' THEN state ELSE 'reconciling' END,
-                  due_at=clock_timestamp()+make_interval(secs=>:poll),lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp()
-                  WHERE id=:id""",
-                    obs=state,
-                    poll=claim.poll_seconds,
-                    id=claim.id,
-                )
-                return False
-            progress = receipt.get("progress") if receipt else None
-            if progress is not None and latest["progress"] is not None:
-                progress = max(progress, latest["progress"])
-            next_state = "verifying" if state == "succeeded" else "running"
-            if state == "failed":
-                await self._fail(
-                    c,
-                    claim,
-                    receipt["errorCode"],
-                    receipt["errorMessage"],
-                    provider_failed=True,
-                )
-                return False
-            # Keep lease during success delivery verification.
-            await run(
-                c,
-                """UPDATE workbench.job_execute_log SET provider_state=:state,observed_state=:state,observed_at=clock_timestamp(),
-              state=:next_state,progress=:progress,released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
-              due_at=clock_timestamp()+make_interval(secs=>:poll),
-              lease_owner=CASE WHEN :verify THEN lease_owner ELSE NULL END,lease_until=CASE WHEN :verify THEN lease_until ELSE NULL END,
-              updated_at=clock_timestamp() WHERE id=:id""",
-                state=state,
-                next_state=next_state,
-                progress=progress,
-                release=state in RELEASE,
-                poll=claim.poll_seconds,
-                verify=state == "succeeded",
-                id=claim.id,
-            )
-            return state == "succeeded"
-
-    async def _fail(self, c, claim, code, message, *, provider_failed=False):
-        await run(
-            c,
-            """UPDATE workbench.job_execute_log SET state='failed',error_code=:code,error_message=:msg,progress=NULL,
-          provider_state=CASE WHEN :pf THEN 'failed' ELSE provider_state END,
-          observed_state=CASE WHEN :pf THEN 'failed' ELSE observed_state END,
-          observed_at=CASE WHEN :pf THEN clock_timestamp() ELSE observed_at END,
-          released_at=coalesce(released_at,clock_timestamp()),finished_at=clock_timestamp(),
-          lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=:id""",
-            id=claim.id,
-            code=code,
-            msg=message[:512],
-            pf=provider_failed,
-        )
-        await run(
-            c,
-            "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
-            id=claim.id,
-        )
-        await run(
-            c,
-            """UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,
-          updated_at=clock_timestamp() WHERE id=:id""",
-            id=claim.values["job_id"],
-        )
 
     async def fail_delivery(self, claim, message):
         async with self.db.transaction() as c:
@@ -554,15 +372,37 @@ class GenerationV23Worker:
             current = await row(
                 c,
                 """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
-              AND provider_state='succeeded' AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
+                AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""",
                 id=claim.id,
-                worker=self.worker_id,
-                fence=claim.fence,
+                token=claim.fence,
             )
             if current:
-                await self._fail(c, claim, "DELIVERY_INVALID", message)
+                await run(
+                    c,
+                    """UPDATE workbench.job_execute_log SET state='failed',error_code='DELIVERY_INVALID',error_message=:msg,
+                     lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
+                    id=claim.id,
+                    msg=message,
+                )
+                await run(
+                    c,
+                    "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp(),updated_by='worker' WHERE attempt_id=:id AND state='staging'",
+                    id=claim.id,
+                )
 
     async def verify_manifest(self, claim, receipt):
+        if not claim.values.get("receipt_key") or set(claim.values["preview_keys"]) != {
+            "front",
+            "back",
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "iso",
+        }:
+            raise InvalidDelivery(
+                "Current callback delivery requires a receipt and seven allocated views."
+            )
         expected = {"model": claim.values["model_key"], **claim.values["preview_keys"]}
         files = receipt.get("files")
         if (
@@ -615,20 +455,18 @@ class GenerationV23Worker:
                         _glb, stored.data, max_triangles=1_500_000, max_accessor_count=4_500_000
                     )
                 else:
-                    if claim.values.get("receipt_key") and not is_zipfile(
-                        io.BytesIO(stored.data)
-                    ):
+                    if not is_zipfile(io.BytesIO(stored.data)):
                         raise InvalidDelivery("Generated URDF delivery is not a ZIP archive.")
                     validated = await asyncio.to_thread(
                         _urdf_package, stored.data, 32 * 1024**2
                     )
-                    if claim.values.get("receipt_key") and validated != stored.data:
+                    if validated != stored.data:
                         raise InvalidDelivery("Generated ZIP bytes cannot be rewritten.")
             else:
                 await asyncio.to_thread(
                     check_preview,
                     stored.data,
-                    require_visible=bool(claim.values.get("receipt_key")),
+                    require_visible=True,
                 )
             manifest[role] = {**item, "etag": stored.etag}
         return manifest
@@ -643,91 +481,41 @@ class GenerationV23Worker:
             current = await row(
                 c,
                 """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
-              AND provider_state='succeeded' AND lease_owner=:worker AND fence=:fence AND lease_until>clock_timestamp() FOR UPDATE""",
+                AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""",
                 id=claim.id,
-                worker=self.worker_id,
-                fence=claim.fence,
+                token=claim.fence,
             )
             if not current:
                 return False
+            nested = {
+                "model": manifest["model"],
+                "views": {k: v for k, v in manifest.items() if k != "model"},
+                "extras": [],
+                "dependencies": [],
+            }
             a = await run(
                 c,
-                """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),state='pending_review',updated_at=clock_timestamp()
-             WHERE attempt_id=:id AND state='staging'""",
+                """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
+                state='pending_review',updated_at=clock_timestamp(),updated_by='worker'
+                WHERE attempt_id=:id AND state='staging'""",
                 id=claim.id,
-                manifest=jsonstr(manifest),
+                manifest=jsonstr(nested),
             )
             if a.rowcount != 1:
                 raise RuntimeError("Missing staging asset.")
             await run(
                 c,
-                """UPDATE workbench.job_execute_log SET state='succeeded',finished_at=clock_timestamp(),progress=NULL,
-              error_code=NULL,error_message=NULL,lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=:id""",
+                """UPDATE workbench.job_execute_log SET state='succeeded',error_code=NULL,error_message=NULL,
+                lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
                 id=claim.id,
-            )
-            await run(
-                c,
-                "UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp() END,updated_at=clock_timestamp() WHERE id=:id",
-                id=claim.values["job_id"],
             )
             return True
 
     async def tick(self):
-        claim = await self.claim()
-        if not claim:
-            return False
-        hb = asyncio.create_task(self.heartbeat(claim))
-        try:
-            payload = self.payload(claim)
-            if claim.values["sent_at"] is None:
-                if not await self.mark_sent(claim, payload):
-                    return True
-                receipt = await self.provider.execute(payload, claim.values["source_type"])
-                state = self.inspect_state(claim, receipt, execute=True)
-            else:
-                receipt = await self.provider.receipt(
-                    str(claim.id), claim.values["source_type"]
-                )
-                state = self.inspect_state(claim, receipt)
-                # Replay only when a provider capability has explicitly been verified and enabled.
-                if (
-                    state == "unknown"
-                    and claim.values["provider_state"] is None
-                    and getattr(self.provider, "durable_exact_replay", False)
-                ):
-                    age = (datetime.now(timezone.utc) - claim.values["sent_at"]).total_seconds()
-                    if age <= min(
-                        600, getattr(self.provider, "replay_seconds", 0)
-                    ) and claim.values["execute_fingerprint"] == digest(payload):
-                        receipt = await self.provider.execute(
-                            payload, claim.values["source_type"]
-                        )
-                        state = self.inspect_state(claim, receipt, execute=True)
-            if await self.observe(claim, state, receipt):
-                try:
-                    manifest = await self.verify_manifest(claim, receipt)
-                except InvalidDelivery:
-                    await self.fail_delivery(
-                        claim, "Generated files failed integrity validation."
-                    )
-                except OSError:
-                    await self.observe(claim, "transport_error")
-                else:
-                    await self.finish(claim, manifest)
-        except (OSError, httpx.HTTPError, TimeoutError, ProviderUnavailable):
-            await self.observe(claim, "transport_error")
-        finally:
-            hb.cancel()
-            await asyncio.gather(hb, return_exceptions=True)
-        return True
+        raise RuntimeError("Use the V2.4 callback worker.")
 
     async def maintain(self):
-        await self.service.expire_uploads()
-        await self.service.cleanup_input()
         if self.scope == "image_video":
-            await self.service.collect_orphan_garbage()
-            await self.service.collect_failed_delivery_garbage()
-            await self.service.collect_terminal_receipt_garbage()
             from .v24_metrics import log_queue_snapshot
 
             await log_queue_snapshot(self.db)
@@ -760,7 +548,7 @@ class GenerationV23Worker:
                     # No transient outage can authorize a release or new execution UUID.
                     log.warning("Generation queue temporarily unavailable.")
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=1)
+                    await asyncio.wait_for(stop.wait(), timeout=60)
                 except TimeoutError:
                     pass
         finally:
@@ -769,7 +557,7 @@ class GenerationV23Worker:
                 await asyncio.gather(pending, return_exceptions=True)
 
 
-def check_preview(data, *, require_visible=False):
+def check_preview(data, *, require_visible=True):
     try:
         validate_provider_preview(data, require_visible=require_visible)
     except ValueError:

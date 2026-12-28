@@ -41,11 +41,11 @@ async def resolve(
     async with db.transaction() as c:
         current = await row(
             c,
-            """SELECT e.id,e.dispatch_id,e.execution_id,e.receipt_key,a.bucket
+            """SELECT e.id,e.dispatch_id,e.execution_id,e.reserved_output_keys->>'receiptKey' receipt_key,a.bucket
             FROM workbench.job_execute_log e JOIN workbench.assets a ON a.attempt_id=e.id
             JOIN workbench.generation_jobs j ON j.id=e.job_id
             JOIN workbench.job_runtime_config cfg ON cfg.scope=:source
-            WHERE e.id=:id AND cfg.provider_protocol='callback_v24'
+            WHERE e.id=:id
               AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:source""",
             id=request_id,
             source=source_scope,

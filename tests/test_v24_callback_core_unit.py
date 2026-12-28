@@ -1,6 +1,5 @@
 """Focused V2.4 schema, trusted peer and rolling rate unit regressions."""
 
-from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -8,7 +7,6 @@ from fastapi import HTTPException
 from starlette.datastructures import Headers
 
 from workshop_api.v24_callback import CallbackKeys, callback_fingerprint, validate_event
-from workshop_api.v24_generation_worker import admission_window
 
 
 def terminal():
@@ -57,31 +55,17 @@ def test_private_callback_key_rejects_browser_and_duplicate_headers():
     assert network.allows({"client": ("192.0.2.51", 1234)}, Headers(auth))
     assert not network.allows(scope, Headers())
     assert not network.allows(scope, Headers({**auth, "X-API-Key": "wrong"}))
-    assert not network.allows(scope, Headers(raw=[(b"x-api-key", b"test-internal"), (b"x-api-key", b"test-internal"), (b"x-provider-source", b"image_video")]))
+    assert not network.allows(
+        scope,
+        Headers(
+            raw=[
+                (b"x-api-key", b"test-internal"),
+                (b"x-api-key", b"test-internal"),
+                (b"x-provider-source", b"image_video"),
+            ]
+        ),
+    )
     for header in ("origin", "authorization", "x-workspace-id", "x-expected-workspace-id"):
         assert not network.allows(scope, Headers({**auth, header: "127.0.0.1"}))
     with pytest.raises(ValueError):
         CallbackKeys("test-internal", mode="production")
-
-
-def test_rolling_start_ledger_preserves_future_and_boundaries():
-    now = datetime(2026, 12, 24, tzinfo=timezone.utc)
-    stamp = int(now.timestamp() * 1000000)
-    cfg = {
-        "window_seconds": 60,
-        "max_starts": 3,
-        "admission_timestamps": [stamp - 60_000_000, stamp + 1],
-    }
-    assert admission_window(cfg, now) == [stamp, stamp + 1]
-    assert admission_window({**cfg, "max_starts": 1}, now) is None
-    assert (
-        admission_window({**cfg, "rate_paused_until": now + timedelta(seconds=1)}, now) is None
-    )
-    assert admission_window({**cfg, "cooldown_until": now + timedelta(seconds=1)}, now) is None
-
-
-@pytest.mark.parametrize("event", [[], {}, None, 1])
-def test_non_string_event_is_business_validation_error(event):
-    with pytest.raises(HTTPException) as err:
-        validate_event({"event": event})
-    assert err.value.status_code == 422

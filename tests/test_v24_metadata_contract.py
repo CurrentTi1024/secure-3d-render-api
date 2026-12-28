@@ -1,7 +1,6 @@
 """Stage4 metadata contract guard; real PG/MinIO/Render exercised by QA separately."""
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from uuid import uuid1, uuid4
 
 import pytest
@@ -18,7 +17,6 @@ from workshop_api.platform.metadata import (
     _library_meta,
     _manifest_views,
     _metadata,
-    _replay,
     _rig_meta,
 )
 from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
@@ -35,7 +33,7 @@ def row(names=PREVIEW_VIEWS):
                 updated_at=datetime.now(UTC), model_key='model/model.glb', preview_keys=keys,
                 file_manifest={'model':desc('model/model.glb','model/gltf-binary'),
                                **{v:desc(k,'image/png') for v,k in keys.items()}},
-                dimensions={},joint_preset={})
+                dimensions={},joint_preset={},updated_by="fixture",is_deleted=False)
 
 
 @pytest.mark.parametrize('names',[ORTHOGONAL_VIEWS,PREVIEW_VIEWS])
@@ -61,23 +59,14 @@ def test_invalid_preview_descriptor(change):
 
 
 def test_public_config_projection_and_ids():
-    config={'id':uuid4(),'config_group':'vendor','config_key':'safe','value_json':{'displayName':'A','secret':'do-not-leak'},
-            'deleted_at':None,'revision':0}
-    assert _config_item(config,public=True)['value']=={'displayName':'A'}
-    assert _config_item(config)['value']['secret']=='do-not-leak'
+    config={"id":uuid4(),"config_group":"vendor","config_key":"safe","config_value":"A",
+            "is_active":True,"sort_order":0,"created_at":datetime.now(UTC),"updated_at":datetime.now(UTC),"updated_by":"fixture"}
+    assert _config_item(config,public=True)["value"]=="A"
     ident=uuid4()
-    body=ConfigUpsert(group='vendor',displayName='A',requestId=str(ident))
-    _check_new_request(body)
-    for value in (str(ident).upper(), str(uuid1())):
-        body=ConfigUpsert(group='vendor',displayName='A',requestId=value)
+    _check_new_request(ConfigUpsert(group="vendor",key="safe",value="A",requestId=str(ident)))
+    for value in (str(ident).upper(),str(uuid1())):
         with pytest.raises(HTTPException):
-            _check_new_request(body)
-    old=ConfigUpsert(group='vendor',displayName='A',requestId=str(uuid1()))
-    receipt={'last_mutation_id':old.requestId,'last_mutation_actor':'a','last_mutation_fingerprint':'fp','last_mutation_result':{'id':'old'}}
-    assert _replay(receipt,old,SimpleNamespace(nt='a'),'fp')=={'id':'old'}
-    with pytest.raises(HTTPException):
-        _replay(receipt,old,SimpleNamespace(nt='b'),'fp')
-
+            _check_new_request(ConfigUpsert(group="vendor",key="safe",value="A",requestId=value))
 
 def test_unlisted_flag_does_not_enter_editor_schema():
     raw={'assetId':str(uuid4()),'source':'library','includeUnlisted':True}

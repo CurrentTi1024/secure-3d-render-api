@@ -1,4 +1,4 @@
-"""Private immutable object storage for Workshop V2.3.
+"""Private immutable object storage for Workshop V2.4.
 
 Each operation uses a server-assigned key, conditional creation, and byte readback.
 A timeout means unconfirmed, never permission to replace a conflicting object.
@@ -13,7 +13,6 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
 from time import monotonic
 from typing import BinaryIO
 from urllib.parse import urlsplit
@@ -110,7 +109,7 @@ class ObjectData:
     etag: str
 
 
-class V23ObjectStore:
+class WorkbenchObjectStore:
     """One store per process; bounded network operations and readback."""
 
     def __init__(
@@ -130,7 +129,7 @@ class V23ObjectStore:
         self._client = client
         self._limits = limits
         self._executor = ThreadPoolExecutor(
-            max_workers=limits.slots, thread_name_prefix="v23-s3"
+            max_workers=limits.slots, thread_name_prefix="workbench-s3"
         )
         self._slots = asyncio.Semaphore(limits.slots)
         self._inflight: set[asyncio.Future] = set()
@@ -378,95 +377,6 @@ class V23ObjectStore:
         if max_bytes > 32 * 1024 * 1024:
             raise ValueError("Use streaming object verification for large files.")
         return await self._call(self._read, key, max_bytes, None, True)
-
-    def _list_candidate(self, prefix, with_age, deadline):
-        self._deadline(deadline)
-        try:
-            result = self._client.list_objects_v2(
-                Bucket=self.bucket, Prefix=prefix, MaxKeys=129
-            )
-        except ClientError as error:
-            raise self._handle(error) from None
-        except BotoCoreError:
-            raise OSError("Candidate listing could not be confirmed.") from None
-        entries = result.get("Contents", [])
-        if (
-            not isinstance(entries, list)
-            or len(entries) > 128
-            or result.get("IsTruncated") is True
-        ):
-            raise OSError("Candidate object count exceeded its recovery budget.")
-        keys = []
-        aged = []
-        for entry in entries:
-            key = entry.get("Key") if isinstance(entry, dict) else None
-            if not isinstance(key, str) or not key.startswith(prefix):
-                raise OSError("Object storage returned an unexpected candidate key.")
-            self._key(self.bucket, key)
-            keys.append(key)
-            if with_age:
-                modified = entry.get("LastModified")
-                if (
-                    not isinstance(modified, datetime)
-                    or modified.tzinfo is None
-                    or modified.utcoffset() is None
-                ):
-                    raise OSError(
-                        "Object storage did not provide an authoritative modified time."
-                    )
-                aged.append({"key": key, "lastModified": modified})
-        if len(set(keys)) != len(keys):
-            raise OSError("Object storage returned duplicate candidate keys.")
-        return aged if with_age else keys
-
-    async def list_prefix(self, bucket: str, prefix: str) -> list[str]:
-        """List only one fenced edit operation's immutable candidate folder.
-
-        Deliberately cannot list team or asset roots, library folders, or arbitrary keys.
-        """
-        if not isinstance(prefix, str):
-            raise ValueError("Invalid edit candidate prefix.")
-        clean = prefix.rstrip("/")
-        self._key(bucket, clean)
-        if not re.fullmatch(
-            r"robotic_workshop/3d_workbench/[A-Za-z0-9_-]+/\d{4}/\d{2}/\d{2}/"
-            r"assets/[a-f0-9-]{36}/ops/[a-f0-9-]{36}",
-            clean,
-        ):
-            raise ValueError("Only an individual edit candidate may be listed.")
-        return await self._call(self._list_candidate, clean + "/", False)
-
-    async def list_job_input(self, bucket: str, prefix: str) -> list[dict]:
-        """Bounded recovery listing for one known durable Job's isolated input subtree."""
-        if not isinstance(prefix, str):
-            raise ValueError("Invalid job input prefix.")
-        clean = prefix.rstrip("/")
-        self._key(bucket, clean)
-        if not re.fullmatch(
-            r"robotic_workshop/3d_workbench/[A-Za-z0-9_-]+/\d{4}/\d{2}/\d{2}/"
-            r"jobs/[a-f0-9-]{36}/input",
-            clean,
-        ):
-            raise ValueError("Only an individual job input subtree may be listed.")
-        return await self._call(self._list_candidate, clean + "/", True)
-
-    async def list_creation_prefix(self, bucket: str, prefix: str) -> list[str]:
-        """Bounded listing for exactly one fenced initial model/library candidate."""
-        if not isinstance(prefix, str):
-            raise ValueError("Invalid creation candidate prefix.")
-        clean = prefix.rstrip("/")
-        self._key(bucket, clean)
-        workspace = (
-            r"robotic_workshop/3d_workbench/[A-Za-z0-9_-]+/\d{4}/\d{2}/\d{2}/"
-            r"assets/[a-f0-9-]{36}/create/[1-9][0-9]{0,17}"
-        )
-        library = (
-            r"robotic_workshop/robot_library/[a-z0-9][a-z0-9_-]{0,127}/"
-            r"[a-z0-9][a-z0-9_-]{0,127}/[a-f0-9-]{36}/create/[1-9][0-9]{0,17}"
-        )
-        if not (re.fullmatch(workspace, clean) or re.fullmatch(library, clean)):
-            raise ValueError("Only an individual fenced creation candidate may be listed.")
-        return await self._call(self._list_candidate, clean + "/", False)
 
     def _delete(self, key, deadline):
         self._deadline(deadline)

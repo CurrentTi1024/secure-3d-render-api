@@ -1,4 +1,4 @@
-"""Production V2.3 metadata and protected preview routes; SQL schema is explicit."""
+"""Production V2.4 metadata and protected preview routes; SQL schema is explicit."""
 
 import asyncio
 import base64
@@ -7,15 +7,19 @@ import io
 import json
 import random
 import re
+import tempfile
 import unicodedata
+from datetime import datetime
 from functools import wraps
 from typing import Literal
 from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
+from zipfile import ZIP_STORED, ZipFile
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 from PIL import Image
 from pydantic import (
     BaseModel,
@@ -24,6 +28,7 @@ from pydantic import (
     PrivateAttr,
     StrictBool,
     StrictInt,
+    StrictStr,
     model_validator,
 )
 from sqlalchemy import text
@@ -35,7 +40,7 @@ from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import _png as verify_render_png
 from ..render_response import valid_number, validate_render_data
 from ..robot_library_import import _detect
-from ..robot_library_upload import InvalidRobotUpload
+from ..robot_validation import InvalidRobotUpload
 from .identity import (
     Principal,
     fresh_identity,
@@ -50,8 +55,13 @@ PUBLIC_GROUPS = ("vendor", "category")
 PNG_LIMIT = 8 * 1024**2
 MODEL_LIMIT = 32 * 1024**2
 MAX_PAGE = 100000
-MIME = {"glb": "model/gltf-binary", "urdf": "application/xml", "zip": "application/zip",
-        "7z": "application/x-7z-compressed", "assembly_json": "application/json"}
+MIME = {
+    "glb": "model/gltf-binary",
+    "urdf": "application/xml",
+    "zip": "application/zip",
+    "7z": "application/x-7z-compressed",
+    "assembly_json": "application/json",
+}
 
 
 class Body(BaseModel):
@@ -78,7 +88,9 @@ class RequestIdBody(Body):
     def check_new_id(cls, raw, handler):
         result = handler(raw)
         value = raw.get("requestId") if isinstance(raw, dict) else result.requestId
-        result._new_id_ok = result.requestId.version == 4 and str(result.requestId) == str(value)
+        result._new_id_ok = result.requestId.version == 4 and str(result.requestId) == str(
+            value
+        )
         return result
 
 
@@ -88,41 +100,29 @@ class Mutation(RequestIdBody):
 
 class ConfigUpsert(RequestIdBody):
     id: UUID | None = None
-    group: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
-    key: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")
-    displayName: str = Field(min_length=1, max_length=256)
-    value: dict = Field(default_factory=dict)
+    group: Literal["vendor", "category", "workbench_policy", "maintenance", "job_policy"]
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")
+    value: StrictStr | StrictInt | StrictBool
+    sortOrder: StrictInt = Field(default=0, ge=0, le=100000)
     active: StrictBool = True
-    expectedRevision: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
+    expectedUpdatedAt: datetime | None = None
 
 
-class ConfigDelete(Mutation):
+class ConfigDelete(RequestIdBody):
     id: UUID
+    expectedUpdatedAt: datetime
 
 
 class RuntimeChanges(Body):
     workerMaxActive: StrictInt | None = Field(default=None, ge=0, le=1000)
     maxActive: StrictInt | None = Field(default=None, ge=0, le=10000)
-    maxStarts: StrictInt | None = Field(default=None, ge=0, le=1000)
-    windowSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
-    leaseSeconds: StrictInt | None = Field(default=None, ge=30, le=3600)
-    heartbeatSeconds: StrictInt | None = Field(default=None, ge=1, le=300)
-    pollSeconds: StrictInt | None = Field(default=None, ge=1, le=300)
-    busyBaseSeconds: StrictInt | None = Field(default=None, ge=1, le=60)
-    busyMaxSeconds: StrictInt | None = Field(default=None, ge=1, le=60)
-    busyAlertSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
-    busyCooldownSeconds: StrictInt | None = Field(default=None, ge=1, le=3600)
-    executeDeadlineSeconds: StrictInt | None = Field(default=None, ge=1, le=120)
-    dispatchGrantWindowSeconds: StrictInt | None = Field(default=None, ge=2, le=300)
-    reconcileAfterSeconds: StrictInt | None = Field(default=None, ge=1, le=86400)
-    reconcileIntervalSeconds: StrictInt | None = Field(default=None, ge=1, le=3600)
-    providerProtocol: Literal["receipt_v23", "callback_v24"] | None = None
     admissionOpen: StrictBool | None = None
 
 
-class RuntimeUpdate(Mutation):
+class RuntimeUpdate(RequestIdBody):
     scope: Literal["global", "image_video", "text"]
     changes: RuntimeChanges
+    expectedUpdatedAt: datetime
 
 
 class AssetList(Page):
@@ -132,6 +132,7 @@ class AssetList(Page):
     vendorIds: list[UUID] = Field(default_factory=list, max_length=100)
     excludeAssetId: UUID | None = None
     includeUnlisted: StrictBool = False
+    includeDeleted: StrictBool = False
 
 
 class AssetAddress(Body):
@@ -142,6 +143,11 @@ class AssetAddress(Body):
 
 class AssetDetailAddress(AssetAddress):
     includeUnlisted: StrictBool = False
+    includeDeleted: StrictBool = False
+
+
+class Download(AssetAddress):
+    expectedRevision: StrictInt = Field(ge=0, le=2**53 - 1)
 
 
 class Preview(AssetDetailAddress):
@@ -218,7 +224,7 @@ def _norm(v):
 async def lock_names(session, workspace):
     await session.execute(
         text("""
-        SELECT pg_advisory_xact_lock(hashtextextended('workshop-name:' || CAST(CAST(:id AS uuid) AS text),0))
+        SELECT pg_advisory_xact_lock(hashtextextended('workshop-name:' || CAST(:id AS text),0))
     """),
         {"id": workspace},
     )
@@ -230,42 +236,45 @@ async def assert_name_available(session, workspace, name, skip=None, *, skip_job
             text("""
         SELECT a.id,a.name,e.job_id FROM workbench.assets a
         LEFT JOIN workbench.job_execute_log e ON e.id=a.attempt_id
-        WHERE a.workspace_id=:workspace AND a.state IN ('staging','pending_review','saved')
-          AND a.deleted_at IS NULL
+        JOIN workbench.team_assets ta ON ta.asset_id=a.id
+        WHERE ta.team_id=:workspace AND a.state IN ('staging','pending_review','saved')
+          AND NOT a.is_deleted
         UNION ALL
         SELECT j.id,j.name,j.id AS job_id FROM workbench.generation_jobs j
-        WHERE j.workspace_id=:workspace AND j.input_state='uploading'
-          AND j.upload_lease_until>clock_timestamp()
+        WHERE j.team_id=:workspace AND ((j.input_state='pending' AND EXISTS (SELECT 1 FROM workbench.file_ops f WHERE f.target_type='job_input' AND f.target_id=j.id AND f.state='writing')) OR EXISTS (SELECT 1 FROM workbench.job_execute_log e WHERE e.job_id=j.id AND e.state IN ('queued','dispatching','running','verifying')))
     """),
             {"workspace": workspace},
         )
     ).all()
-    if any(r.id != skip and (skip_job is None or r.job_id != skip_job)
-           and _norm(r.name) == _norm(name) for r in rows):
+    if any(
+        r.id != skip
+        and (skip_job is None or r.job_id != skip_job)
+        and _norm(r.name) == _norm(name)
+        for r in rows
+    ):
         failure(409, "This model name is already in use in the workspace.")
 
 
 async def lock_library_names(session):
     # Shared by uploads, retries, metadata edits and deletes.
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('workshop-library-names',0))"))
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended('workshop-library-names',0))")
+    )
 
 
 async def assert_library_name_available(session, vendor, category, name, *, skip=None):
-    rows = (await session.execute(text("""
+    rows = (
+        await session.execute(
+            text("""
         SELECT id,name FROM workbench.robot_library_assets
-        WHERE vendor_id=:vendor AND category_id=:category AND deleted_at IS NULL
-          AND creation_state IN ('staging','ready')
-    """), {"vendor": vendor, "category": category})).all()
+        WHERE vendor_id=:vendor AND category_id=:category AND NOT is_deleted
+          AND status IN ('staging','unlisted','published')
+    """),
+            {"vendor": vendor, "category": category},
+        )
+    ).all()
     if any(r.id != skip and _norm(r.name) == _norm(name) for r in rows):
         failure(409, "This model name is already in use in this vendor and category.")
-
-
-def _replay(row, body, p, digest):
-    if row["last_mutation_id"] == body.requestId:
-        if row["last_mutation_actor"] != p.nt or row["last_mutation_fingerprint"] != digest:
-            failure(409, "This request ID is already used for another operation.")
-        return row["last_mutation_result"]
-    return None
 
 
 def _check_new_request(body):
@@ -279,55 +288,92 @@ def _check_revision(row, expected):
 
 
 def _config_name(row):
-    value = row["value_json"]
-    if not isinstance(value, dict):
-        failure(502, "Stored configuration metadata is invalid.")
-    name = value.get("displayName", row["config_key"])
-    if not isinstance(name, str) or not 0 < len(name) <= 256 or not name.isprintable():
-        failure(502, "Stored configuration metadata is invalid.")
-    return name
+    value = row["config_value"]
+    if row["config_group"] in PUBLIC_GROUPS:
+        if not isinstance(value, str) or not value.strip():
+            failure(502, "Stored configuration metadata is invalid.")
+        return value
+    return row["config_key"]
 
 
 def _config_item(row, *, public=False):
-    name = _config_name(row)
     return {
         "id": str(row["id"]),
         "group": row["config_group"],
         "key": row["config_key"],
-        "displayName": name,
-        "value": {"displayName": name} if public else row["value_json"],
-        "revision": row["revision"],
-        "active": row["deleted_at"] is None,
+        "displayName": _config_name(row),
+        "value": row["config_value"],
+        "sortOrder": row["sort_order"],
+        "active": row["is_active"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "updatedBy": row["updated_by"],
     }
 
 
 def _runtime_item(row):
     return {
         "scope": row["scope"],
-        "revision": row["revision"],
-        **{public: row[sql] for public, sql in RUNTIME_FIELDS.items()},
+        "maxActive": row["max_active"],
+        "workerMaxActive": row["worker_max_active"],
+        "admissionOpen": row["admission_open"],
+        "cooldownUntil": row["cooldown_until"],
+        "updatedAt": row["updated_at"],
+        "updatedBy": row["updated_by"],
     }
 
 
-RUNTIME_FIELDS = {
-    "workerMaxActive": "worker_max_active",
-    "maxActive": "max_active",
-    "maxStarts": "max_starts",
-    "windowSeconds": "window_seconds",
-    "leaseSeconds": "lease_seconds",
-    "heartbeatSeconds": "heartbeat_seconds",
-    "pollSeconds": "poll_seconds",
-    "busyBaseSeconds": "busy_base_seconds",
-    "busyMaxSeconds": "busy_max_seconds",
-    "busyAlertSeconds": "busy_alert_seconds",
-    "busyCooldownSeconds": "busy_cooldown_seconds",
-    "executeDeadlineSeconds": "execute_deadline_seconds",
-    "dispatchGrantWindowSeconds": "dispatch_grant_window_seconds",
-    "reconcileAfterSeconds": "reconcile_after_seconds",
-    "reconcileIntervalSeconds": "reconcile_interval_seconds",
-    "providerProtocol": "provider_protocol",
-    "admissionOpen": "admission_open",
-}
+def check_stamp(row, stamp):
+    if stamp is None or stamp.tzinfo is None or stamp != row["updated_at"]:
+        failure(409, "The configuration has changed. Refresh before saving.")
+
+
+def validate_config_value(group, key, value):
+    if group in PUBLIC_GROUPS:
+        return (
+            normalized_name(value, limit=256)
+            if type(value) is str
+            else failure(422, "Enter a valid configuration display name.")
+        )
+    if group == "workbench_policy":
+        if key != "global_read_only" or type(value) is not bool:
+            failure(422, "Invalid workbench policy.")
+    elif group == "maintenance":
+        limits = {
+            "orphan_grace_hours": (1, 720),
+            "job_input_retry_hours": (1, 720),
+            "receipt_retention_days": (1, 3650),
+            "discarded_retention_days": (1, 3650),
+        }
+        if key == "gc_run_time":
+            if type(value) is not str or not re.fullmatch(
+                r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value
+            ):
+                failure(422, "Enter a valid GC time.")
+        elif key in limits:
+            low, high = limits[key]
+            if type(value) is not int or not low <= value <= high:
+                failure(422, "Invalid maintenance setting.")
+        else:
+            failure(422, "Unknown or system-managed maintenance setting.")
+    elif group == "job_policy":
+        if (
+            key
+            not in {
+                "busy_base_seconds",
+                "busy_max_seconds",
+                "busy_alert_seconds",
+                "busy_cooldown_seconds",
+                "reconcile_after_seconds",
+                "reconcile_interval_seconds",
+            }
+            or type(value) is not int
+            or not 1 <= value <= 86400
+        ):
+            failure(422, "Invalid job policy.")
+    else:
+        failure(422, "Unknown configuration group.")
+    return value
 
 
 def public_display_stats(meta):
@@ -358,8 +404,14 @@ def _manifest_views(row, *, strict=False):
             for role, key in allocated.items():
                 desc = manifest[role]
                 expected = MIME[fmt] if role == "model" else "image/png"
-                if not _desc_valid(desc, content_type=expected,
-                                   limit=MODEL_LIMIT if role == "model" else PNG_LIMIT) or desc["key"] != key:
+                if (
+                    not _desc_valid(
+                        desc,
+                        content_type=expected,
+                        limit=MODEL_LIMIT if role == "model" else PNG_LIMIT,
+                    )
+                    or desc["key"] != key
+                ):
                     valid = False
                     break
             if valid:
@@ -372,15 +424,22 @@ def _manifest_views(row, *, strict=False):
 
 
 def _dims(value):
-    if (not isinstance(value, list) or len(value) != 3 or
-            not all(valid_number(x) and 1e-6 <= x <= 1e10 for x in value)):
+    if (
+        not isinstance(value, list)
+        or len(value) != 3
+        or not all(valid_number(x) and 1e-6 <= x <= 1e10 for x in value)
+    ):
         failure(502, "Stored model dimensions are invalid.")
     return value
 
 
 def _stats(meta, *, strict):
     result = public_display_stats(meta)
-    if strict and any(k in meta for k in ("approximate", "originalTriangles", "renderedTriangles")) and not result:
+    if (
+        strict
+        and any(k in meta for k in ("approximate", "originalTriangles", "renderedTriangles"))
+        and not result
+    ):
         failure(502, "Stored model display metadata is invalid.")
     return result
 
@@ -394,9 +453,16 @@ def _rig_meta(rig, preset):
         validate_render_data("rig", rig, strict=True)
         links, controls = rig["links"], rig["controls"]
     ranges = {c["name"]: (c["lower"], c["upper"]) for c in controls}
-    if not isinstance(preset, dict) or len(preset) > 256 or any(
-            name not in ranges or not valid_number(v) or not ranges[name][0] <= v <= ranges[name][1]
-            for name, v in preset.items()):
+    if (
+        not isinstance(preset, dict)
+        or len(preset) > 256
+        or any(
+            name not in ranges
+            or not valid_number(v)
+            or not ranges[name][0] <= v <= ranges[name][1]
+            for name, v in preset.items()
+        )
+    ):
         failure(502, "Stored model joint preset is invalid.")
     return {"links": links, "controls": controls, "jointPreset": preset}
 
@@ -419,8 +485,11 @@ def _library_meta(data, fmt):
             raise ValueError
         if fmt == "glb" and meta.get("rig") is not None:
             raise ValueError
-        result = {"dimensionsMm": _dims(meta["dimensions_mm"]),
-                  **_stats(meta, strict=True), **_rig_meta(meta.get("rig"), {})}
+        result = {
+            "dimensionsMm": _dims(meta["dimensions_mm"]),
+            **_stats(meta, strict=True),
+            **_rig_meta(meta.get("rig"), {}),
+        }
     except (ValueError, KeyError, TypeError, RecursionError, UnicodeError):
         failure(502, "Stored model metadata is invalid.")
     return result
@@ -438,7 +507,11 @@ def _library_extras(row, *, required=False):
         role = desc.get("role")
         if role not in ("metadata", "derived_glb") or role in found:
             failure(502, "Stored model extra files are invalid.")
-        expected, limit = ("application/json", 256*1024) if role == "metadata" else (MIME["glb"], MODEL_LIMIT)
+        expected, limit = (
+            ("application/json", 256 * 1024)
+            if role == "metadata"
+            else (MIME["glb"], MODEL_LIMIT)
+        )
         if not _desc_valid(desc, content_type=expected, limit=limit) or desc["key"] in primary:
             failure(502, "Stored model extra files are invalid.")
         primary.add(desc["key"])
@@ -473,6 +546,9 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
         "editable": not library and row["editable"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
+        "updatedBy": row["updated_by"],
+        "isDeleted": row["is_deleted"],
+        "isCompetitionRegistered": row.get("is_competition_registered", False),
     }
     if library:
         out.update(
@@ -487,9 +563,16 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
             }
         )
         if show_visibility:
-            out.update(visible=row["visible"], status="published" if row["visible"] else "unlisted")
+            out.update(
+                visible=row["visible"], status="published" if row["visible"] else "unlisted"
+            )
         metadata_entry = next(
-            (v for v in row["extra_files"] if isinstance(v, dict) and v.get("role") == "metadata"), {}
+            (
+                v
+                for v in row["extra_files"]
+                if isinstance(v, dict) and v.get("role") == "metadata"
+            ),
+            {},
         )
         out.update(_stats(metadata_entry, strict=detail))
     else:
@@ -499,8 +582,10 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
         if not isinstance(d, dict):
             failure(502, "Stored model metadata is invalid.")
         out.update(_stats(d, strict=detail))
-        for field, source_field in (("dimensionsMm", "dimensionsMm" if "dimensionsMm" in d else "dimensions_mm"),
-                                    ("baseDimensionsMm", "baseDimensionsMm")):
+        for field, source_field in (
+            ("dimensionsMm", "dimensionsMm" if "dimensionsMm" in d else "dimensions_mm"),
+            ("baseDimensionsMm", "baseDimensionsMm"),
+        ):
             if source_field in d:
                 try:
                     out[field] = _dims(d[source_field])
@@ -516,7 +601,7 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
 
 LIBRARY_SELECT = """
 SELECT a.*, v.config_key AS vendor_slug, c.config_key AS category_slug,
- v.value_json->>'displayName' AS vendor_name,c.value_json->>'displayName' AS category_name
+ v.config_value#>>'{}' AS vendor_name,c.config_value#>>'{}' AS category_name
 FROM workbench.robot_library_assets a
 JOIN workbench.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
 JOIN workbench.common_configs c ON c.id=a.category_id AND c.config_group='category'
@@ -610,41 +695,62 @@ def _reference(value):
     return value
 
 
-async def asset_row(session, p, ident, source, *, allow_admin_unlisted=False, lock=False):
-    if source == "library":
-        query = (
-            LIBRARY_SELECT
-            + " WHERE a.id=:id AND a.deleted_at IS NULL AND a.creation_state='ready'"
-        )
-        if not (allow_admin_unlisted and p.is_admin):
-            query += " AND a.visible"
-        if lock:
-            query += " FOR UPDATE OF a"
-        row = (await session.execute(text(query), {"id": ident})).mappings().one_or_none()
-    else:
-        workspace = require_workspace(p)
-        query = """SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:workspace
-                   AND state='saved' AND deleted_at IS NULL"""
-        if lock:
-            query += " FOR UPDATE"
-        row = (
-            (await session.execute(text(query), {"id": ident, "workspace": workspace}))
-            .mappings()
-            .one_or_none()
-        )
+def normalized_asset_projection(row, *, library=False):
     if row is None:
-        failure(404, "Model not found.")
+        return None
+    row = dict(row)
+    manifest = row.get("file_manifest") or {}
+    views = manifest.get("views", {})
+    row.update(
+        canonical_manifest=manifest,
+        file_manifest={"model": manifest.get("model"), **views},
+        model_key=(manifest.get("model") or {}).get("key"),
+        preview_keys={k: v.get("key") for k, v in views.items()},
+        extra_files=manifest.get("extras", []),
+        assembly_dependencies=manifest.get("dependencies", []),
+    )
+    props = row.get("model_properties") or {}
+    row.update(
+        dimensions=props,
+        scale_xyz=props.get("scaleXYZ", [1, 1, 1]),
+        joint_preset=props.get("jointPreset", {}),
+        editable=not (library or row.get("is_deleted") or row.get("is_competition_registered")),
+        visible=row.get("status") == "published",
+    )
     return row
 
 
-async def _check_asset_access(session, p, source, include_unlisted):
-    await recheck_workspace(session, p, write=False)
-    if include_unlisted:
+async def asset_row(
+    session, p, ident, source, *, allow_admin_unlisted=False, include_deleted=False, lock=False
+):
+    if include_deleted:
         require_admin(p)
-        if source != "library":
+    params = {"id": ident}
+    if source == "library":
+        query = LIBRARY_SELECT + " WHERE a.id=:id AND a.status IN ('published','unlisted')"
+        if not ((allow_admin_unlisted or include_deleted) and p.is_admin):
+            query += " AND a.status='published'"
+    else:
+        params["workspace"] = require_workspace(p)
+        query = """SELECT a.*, ta.team_id FROM workbench.assets a JOIN workbench.team_assets ta ON ta.asset_id=a.id
+           WHERE a.id=:id AND ta.team_id=:workspace AND a.state='saved'"""
+    if not include_deleted:
+        query += " AND NOT a.is_deleted"
+    if lock:
+        query += " FOR UPDATE OF a"
+    row = (await session.execute(text(query), params)).mappings().one_or_none()
+    if row is None:
+        failure(404, "Model not found.")
+    return normalized_asset_projection(row, library=source == "library")
+
+
+async def _check_asset_access(session, p, source, include_unlisted, include_deleted=False):
+    await recheck_workspace(session, p, write=False)
+    if include_unlisted or include_deleted:
+        require_admin(p)
+        if include_unlisted and source != "library":
             failure(422, "Unlisted models are only available in Robot Library.")
-        if p.owns_active_team:
-            await recheck_admin(session, p)
+        await recheck_admin(session, p)
 
 
 def _retry_read_snapshot(handler):
@@ -658,16 +764,19 @@ def _retry_read_snapshot(handler):
     Up to five jittered retries (maximum 465ms total backoff) accommodate
     consecutive concurrent official identity watermark refreshes.
     """
+
     @wraps(handler)
     async def run(*args, **kwargs):
         for attempt in range(6):
             try:
                 return await handler(*args, **kwargs)
             except DBAPIError as exc:
-                sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+                sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(
+                    exc.orig, "pgcode", None
+                )
                 if sqlstate != "40001" or attempt == 5:
                     raise
-                await asyncio.sleep(0.01 * (2 ** attempt) * random.uniform(0.5, 1.5))
+                await asyncio.sleep(0.01 * (2**attempt) * random.uniform(0.5, 1.5))
 
     return run
 
@@ -703,7 +812,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "actorDepartmentId": p.actor_department_id,
                 "actorDepartmentName": p.actor_department_name,
                 "workspaces": list(p.workspaces),
-                "activeWorkspaceId": str(p.workspace_id) if p.workspace_id else None,
+                "activeTeamId": p.team_id,
                 "permissions": {
                     "canRead": p.can_read,
                     "canEdit": p.can_edit,
@@ -727,8 +836,8 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         filters = [
             "config_group<>:policy_group",
             "(:all_groups OR config_group = ANY(CAST(:groups AS text[])))",
-            "(:inactive OR deleted_at IS NULL)",
-            "(strpos(lower(config_key), lower(:keyword))>0 OR strpos(lower(coalesce(value_json->>'displayName','')),lower(:keyword))>0 OR :keyword='')",
+            "(:inactive OR is_active)",
+            "(strpos(lower(config_key), lower(:keyword))>0 OR strpos(lower(coalesce(config_value#>>'{}','')),lower(:keyword))>0 OR :keyword='')",
         ]
         params = {
             "policy_group": POLICY_GROUP,
@@ -772,192 +881,172 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
     @router.post("/config/upsert")
     async def config_upsert(body: ConfigUpsert, p: Principal = Depends(reader)):
         require_admin(p, write=True)
+        _check_new_request(body)
         if body.group == POLICY_GROUP:
             failure(403, "This configuration is operator-managed.")
-        name = " ".join(unicodedata.normalize("NFKC", body.displayName).split())
-        if not name or len(name) > 256 or any(not c.isprintable() for c in name):
-            failure(422, "Enter a valid configuration display name.")
-        value = {**body.value, "displayName": name}
-        encoded = jsonstr(value)
-        if len(encoded.encode()) > 8192:
-            failure(422, "Configuration value is too large.")
-        digest = fingerprint(body, actor=p.nt, operation="config/upsert")
-        try:
-            async with db.transaction() as s:
-                await recheck_admin(s, p, write=True)
-                await s.execute(
-                    text(
-                        "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
-                    ),
-                    {"g": body.group},
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
+            await tx.execute(
+                text(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:'||:g,0))"
+                ),
+                {"g": body.group},
+            )
+            if body.id:
+                row = (
+                    (
+                        await tx.execute(
+                            text(
+                                "SELECT * FROM workbench.common_configs WHERE id=:id AND config_group=:g FOR UPDATE"
+                            ),
+                            {"id": body.id, "g": body.group},
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
                 )
-                if body.id is None:
-                    if body.expectedRevision is not None:
-                        failure(422, "Do not set a revision for creation.")
-                    key = body.key
-                    if key is None:
-                        stem = re.sub(
-                            r"[^a-z0-9]+",
-                            "-",
-                            unicodedata.normalize("NFKD", name)
-                            .encode("ascii", "ignore")
-                            .decode()
-                            .lower(),
-                        ).strip("-")[:80]
-                        key = stem or hashlib.sha256(name.encode()).hexdigest()[:20]
-                    row = (
-                        (
-                            await s.execute(
-                                text(
-                                    "SELECT * FROM workbench.common_configs WHERE config_group=:g AND config_key=:k FOR UPDATE"
-                                ),
-                                {"g": body.group, "k": key},
+                if not row:
+                    failure(404, "Configuration not found.")
+                check_stamp(row, body.expectedUpdatedAt)
+                key = row["config_key"]
+                if body.key is not None and body.key != key:
+                    failure(422, "Configuration keys cannot be changed.")
+                ident = body.id
+            else:
+                if body.expectedUpdatedAt is not None:
+                    failure(422, "Do not set a timestamp for creation.")
+                key = body.key
+                ident = body.requestId
+            value = validate_config_value(body.group, key, body.value)
+            if body.group == "job_policy":
+                effective = {"busy_base_seconds": 5, "busy_max_seconds": 60}
+                current = (
+                    (
+                        await tx.execute(
+                            text(
+                                "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active"
                             )
                         )
-                        .mappings()
-                        .one_or_none()
                     )
-                    if row:
-                        replay = _replay(row, body, p, digest)
-                        if replay is not None:
-                            return success(replay)
-                        failure(409, "This configuration key already exists.")
-                    _check_new_request(body)
-                    ident = uuid4()
-                    oldrev = None
-                else:
-                    row = (
-                        (
-                            await s.execute(
-                                text(
-                                    "SELECT * FROM workbench.common_configs WHERE id=:id AND config_group=:g FOR UPDATE"
-                                ),
-                                {"id": body.id, "g": body.group},
-                            )
+                    .mappings()
+                    .all()
+                )
+                for item in current:
+                    if item["config_key"] in effective:
+                        effective[item["config_key"]] = item["config_value"]
+                if key in effective:
+                    effective[key] = (
+                        value if body.active else (5 if key == "busy_base_seconds" else 60)
+                    )
+                if (
+                    any(type(v) is not int for v in effective.values())
+                    or effective["busy_base_seconds"] > effective["busy_max_seconds"]
+                ):
+                    failure(422, "Busy base interval cannot exceed the maximum interval.")
+            if body.id is None:
+                existing = (
+                    (
+                        await tx.execute(
+                            text(
+                                "SELECT * FROM workbench.common_configs WHERE id=:id FOR UPDATE"
+                            ),
+                            {"id": ident},
                         )
-                        .mappings()
-                        .one_or_none()
                     )
-                    if row is None:
-                        failure(404, "Configuration not found.")
-                    replay = _replay(row, body, p, digest)
-                    if replay is not None:
-                        return success(replay)
-                    _check_new_request(body)
-                    _check_revision(row, body.expectedRevision)
-                    key = row["config_key"]
-                    if body.key is not None and body.key != key:
-                        failure(422, "Configuration keys cannot be changed.")
-                    ident, oldrev = row["id"], row["revision"]
-                if body.group in PUBLIC_GROUPS:
-                    others = (
-                        (
-                            await s.execute(
-                                text(
-                                    "SELECT id,value_json FROM workbench.common_configs WHERE config_group=:g"
-                                ),
-                                {"g": body.group},
-                            )
-                        )
-                        .mappings()
-                        .all()
-                    )
-                    if any(
-                        r["id"] != ident
-                        and _norm(r["value_json"].get("displayName", "")) == _norm(name)
-                        for r in others
+                    .mappings()
+                    .one_or_none()
+                )
+                if existing:
+                    if (
+                        existing["config_group"] == body.group
+                        and existing["config_key"] == key
+                        and existing["config_value"] == value
+                        and existing["is_active"] == body.active
+                        and existing["sort_order"] == body.sortOrder
+                        and existing["updated_by"] == p.nt
                     ):
-                        failure(409, "This configuration display name already exists.")
-                rev = 0 if oldrev is None else oldrev + 1
-                result = {
-                    "id": str(ident),
-                    "group": body.group,
-                    "key": key,
-                    "displayName": name,
-                    "value": value,
-                    "revision": rev,
-                    "active": body.active,
-                }
-                params = {
-                    "id": ident,
-                    "g": body.group,
-                    "k": key,
-                    "v": encoded,
-                    "a": p.nt,
-                    "rid": body.requestId,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
-                    "active": body.active,
-                }
-                if oldrev is None:
-                    sql = """INSERT INTO workbench.common_configs(id,config_group,config_key,value_json,created_by,updated_by,deleted_by,deleted_at,last_mutation_id,last_mutation_actor,last_mutation_fingerprint,last_mutation_result)
-                    VALUES(:id,:g,:k,CAST(:v AS jsonb),:a,:a,CASE WHEN :active THEN NULL ELSE :a END,CASE WHEN :active THEN NULL ELSE clock_timestamp() END,:rid,:a,:fp,CAST(:receipt AS jsonb))"""
+                        return success(_config_item(existing))
+                    failure(409, "This request ID is already in use.")
+            if body.group in PUBLIC_GROUPS:
+                others = (
+                    (
+                        await tx.execute(
+                            text(
+                                "SELECT id,config_value FROM workbench.common_configs WHERE config_group=:g"
+                            ),
+                            {"g": body.group},
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if any(
+                    x["id"] != ident and _norm(x["config_value"]) == _norm(value)
+                    for x in others
+                ):
+                    failure(409, "This configuration display name already exists.")
+            params = {
+                "id": ident,
+                "g": body.group,
+                "k": key,
+                "v": jsonstr(value),
+                "a": p.nt,
+                "sort": body.sortOrder,
+                "active": body.active,
+            }
+            try:
+                if body.id:
+                    sql = "UPDATE workbench.common_configs SET config_value=CAST(:v AS jsonb),sort_order=:sort,is_active=:active,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id RETURNING *"
                 else:
-                    sql = """UPDATE workbench.common_configs SET value_json=CAST(:v AS jsonb),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),deleted_by=CASE WHEN :active THEN NULL ELSE :a END,deleted_at=CASE WHEN :active THEN NULL ELSE clock_timestamp() END,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
-                await s.execute(text(sql), params)
-        except IntegrityError:
-            failure(409, "This configuration key already exists.")
-        return success(result)
+                    sql = "INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,sort_order,is_active,updated_by) VALUES(:id,:g,:k,CAST(:v AS jsonb),:sort,:active,:a) RETURNING *"
+                row = (await tx.execute(text(sql), params)).mappings().one()
+            except IntegrityError:
+                failure(409, "This configuration key already exists.")
+            return success(_config_item(row))
 
     @router.post("/config/delete")
     async def config_delete(body: ConfigDelete, p: Principal = Depends(reader)):
         require_admin(p, write=True)
-        digest = fingerprint(body, actor=p.nt, operation="config/delete")
-        async with db.transaction() as s:
-            await recheck_admin(s, p, write=True)
-            # Discover group without a row lock; acquire in same order as upsert.
-            group = await s.scalar(
-                text("SELECT config_group FROM workbench.common_configs WHERE id=:id"),
-                {"id": body.id},
-            )
-            if group is None:
-                failure(404, "Configuration not found.")
-            if group == POLICY_GROUP:
-                failure(403, "This configuration is operator-managed.")
-            await s.execute(
-                text(
-                    "SELECT pg_advisory_xact_lock(hashtextextended('workshop-config:' || :g,0))"
-                ),
-                {"g": group},
-            )
+        _check_new_request(body)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
             row = (
                 (
-                    await s.execute(
+                    await tx.execute(
                         text("SELECT * FROM workbench.common_configs WHERE id=:id FOR UPDATE"),
                         {"id": body.id},
                     )
                 )
                 .mappings()
+                .one_or_none()
+            )
+            if not row:
+                failure(404, "Configuration not found.")
+            if row["config_group"] not in PUBLIC_GROUPS:
+                failure(403, "This configuration cannot be disabled.")
+            check_stamp(row, body.expectedUpdatedAt)
+            result = (
+                (
+                    await tx.execute(
+                        text(
+                            "UPDATE workbench.common_configs SET is_active=false,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id RETURNING *"
+                        ),
+                        {"a": p.nt, "id": body.id},
+                    )
+                )
+                .mappings()
                 .one()
             )
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            _check_new_request(body)
-            _check_revision(row, body.expectedRevision)
-            result = {"id": str(body.id), "revision": row["revision"] + 1, "active": False}
-            await s.execute(
-                text(
-                    """UPDATE workbench.common_configs SET deleted_by=:a,deleted_at=coalesce(deleted_at,clock_timestamp()),updated_by=:a,updated_at=clock_timestamp(),revision=revision+1,last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""
-                ),
-                {
-                    "id": body.id,
-                    "a": p.nt,
-                    "rid": body.requestId,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
-                },
-            )
-        return success(result)
+            return success(_config_item(result))
 
     @router.post("/runtime/query")
     async def runtime_query(_: Body, p: Principal = Depends(reader)):
         require_admin(p)
-        async with db.transaction() as s:
-            await recheck_admin(s, p)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p)
             rows = (
                 (
-                    await s.execute(
+                    await tx.execute(
                         text("SELECT * FROM workbench.job_runtime_config ORDER BY scope")
                     )
                 )
@@ -971,111 +1060,63 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
     @router.post("/runtime/update")
     async def runtime_update(body: RuntimeUpdate, p: Principal = Depends(reader)):
         require_admin(p, write=True)
+        _check_new_request(body)
         changes = body.changes.model_dump(exclude_unset=True)
         if not changes or any(v is None for v in changes.values()):
             failure(422, "Provide at least one non-null runtime setting.")
-        digest = fingerprint(body, actor=p.nt, operation="runtime/update")
-        async with db.transaction() as s:
-            await recheck_admin(s, p, write=True)
-            # Worker and editor take global before source; same order prevents deadlocks.
+        if "workerMaxActive" in changes and body.scope != "image_video":
+            failure(422, "Per-worker capacity applies to Image/Video only.")
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
             locked = (
                 (
-                    await s.execute(
-                        text("""SELECT * FROM workbench.job_runtime_config WHERE scope='global' OR scope=:scope
-                ORDER BY CASE WHEN scope='global' THEN 0 ELSE 1 END FOR UPDATE"""),
+                    await tx.execute(
+                        text(
+                            "SELECT * FROM workbench.job_runtime_config WHERE scope='global' OR scope=:scope ORDER BY CASE WHEN scope='global' THEN 0 ELSE 1 END FOR UPDATE"
+                        ),
                         {"scope": body.scope},
                     )
                 )
                 .mappings()
                 .all()
             )
-            row = next((x for x in locked if x["scope"] == body.scope), None)
+            row = next((r for r in locked if r["scope"] == body.scope), None)
             if row is None:
                 failure(503, "Generation runtime configuration is unavailable.")
-            if row["last_request_id"] == body.requestId:
-                if row["last_request_fingerprint"] != digest:
-                    failure(409, "This request ID is already used for another operation.")
-                return success(row["last_request_result"])
-            _check_new_request(body)
-            _check_revision(row, body.expectedRevision)
-            values = {**_runtime_item(row), **changes, "revision": row["revision"] + 1}
-            if 2 * values["heartbeatSeconds"] >= values["leaseSeconds"]:
-                failure(422, "Heartbeat interval must be less than half the lease duration.")
-            if (
-                values["busyBaseSeconds"] > values["busyMaxSeconds"]
-                or values["executeDeadlineSeconds"] >= values["dispatchGrantWindowSeconds"]
-            ):
-                failure(422, "Invalid retry or dispatch deadline settings.")
-            if (
-                body.scope == "global"
-                and {"providerProtocol", "admissionOpen"} & changes.keys()
-            ):
-                failure(
-                    422,
-                    "Provider protocol and admission gate apply only to generation sources.",
-                )
-            switching = values["providerProtocol"] != row["provider_protocol"]
-            if switching:
-                if (
-                    row["max_active"]
-                    or values["maxActive"]
-                    or row["admission_open"]
-                    or values["admissionOpen"]
-                ):
-                    failure(
-                        409,
-                        "Close source admission and drain all jobs before protocol change.",
+            check_stamp(row, body.expectedUpdatedAt)
+            columns = {
+                "maxActive": "max_active",
+                "workerMaxActive": "worker_max_active",
+                "admissionOpen": "admission_open",
+            }
+            pairs = ",".join(f"{columns[k]}=:{k}" for k in changes)
+            result = (
+                (
+                    await tx.execute(
+                        text(
+                            "UPDATE workbench.job_runtime_config SET "
+                            + pairs
+                            + ",updated_at=clock_timestamp(),updated_by=:a WHERE scope=:scope RETURNING *"
+                        ),
+                        {**changes, "a": p.nt, "scope": body.scope},
                     )
-                unfinished = await s.scalar(
-                    text("""SELECT EXISTS (SELECT 1 FROM workbench.generation_jobs j
-                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
-                  AND (j.input_state='uploading' OR EXISTS(
-                  SELECT 1 FROM workbench.job_execute_log e WHERE e.job_id=j.id AND e.finished_at IS NULL)))"""),
-                    {"scope": body.scope},
                 )
-                if unfinished:
-                    failure(409, "Generation source jobs or uploads are still active.")
-                # Shared ledger already counts both protocols. Text cutover preserves
-                # complete history and cannot pause Image; retain historical Image barrier.
-                if body.scope == "image_video":
-                    await s.execute(
-                        text("""UPDATE workbench.job_runtime_config SET rate_paused_until=greatest(
-                    rate_paused_until,clock_timestamp()+make_interval(secs=>window_seconds))""")
-                    )
-            if values["windowSeconds"] > row["window_seconds"]:
-                await s.execute(
-                    text("""UPDATE workbench.job_runtime_config SET rate_paused_until=greatest(
-                  rate_paused_until,clock_timestamp()+make_interval(secs=>:window)) WHERE scope=:scope"""),
-                    {"window": values["windowSeconds"], "scope": body.scope},
-                )
-            pairs = ", ".join(f"{RUNTIME_FIELDS[k]}=:{k}" for k in changes)
-            await s.execute(
-                text(
-                    "UPDATE workbench.job_runtime_config SET "
-                    + pairs
-                    + ",revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),last_request_id=:rid,last_request_fingerprint=:fp,last_request_result=CAST(:receipt AS jsonb) WHERE scope=:scope"
-                ),
-                {
-                    **changes,
-                    "actor": p.nt,
-                    "rid": body.requestId,
-                    "fp": digest,
-                    "receipt": jsonstr(values),
-                    "scope": body.scope,
-                },
+                .mappings()
+                .one()
             )
-        return success(values)
+            return success(_runtime_item(result))
 
     @router.post("/asset/list")
     @_retry_read_snapshot
     async def asset_list(body: AssetList, p: Principal = Depends(reader)):
         needle = body.keyword.strip()
-        if body.includeUnlisted:
+        if body.includeUnlisted or body.includeDeleted:
             require_admin(p)
-            if body.scope != "library":
+            if body.includeUnlisted and body.scope != "library":
                 failure(422, "Unlisted models are only available in Robot Library.")
         params = {
             "include_unlisted": body.includeUnlisted,
+            "include_deleted": body.includeDeleted,
             "key": needle,
             "category": body.categoryId,
             "vendors": body.vendorIds,
@@ -1086,19 +1127,27 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         }
         async with db.transaction() as s:
             await s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-            await _check_asset_access(s, p, "library" if body.scope == "library" else "workspace", body.includeUnlisted)
+            await _check_asset_access(
+                s,
+                p,
+                "library" if body.scope == "library" else "workspace",
+                body.includeUnlisted,
+                body.includeDeleted,
+            )
             if body.scope == "library":
                 # Shared visibility/search scope; each facet ignores only its own selection.
                 common = """ FROM workbench.robot_library_assets a
                     JOIN workbench.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
                     JOIN workbench.common_configs c ON c.id=a.category_id AND c.config_group='category'
-                    WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready' AND
+                    WHERE (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted') AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
-                base = common + " AND (CAST(:category AS uuid) IS NULL OR a.category_id=:category)"
+                base = (
+                    common + " AND (CAST(:category AS uuid) IS NULL OR a.category_id=:category)"
+                )
                 chosen = " AND (:all_vendors OR a.vendor_id=ANY(CAST(:vendors AS uuid[])))"
                 total = await s.scalar(text("SELECT count(*)" + base + chosen), params)
-                fields = "SELECT a.*, v.config_key AS vendor_slug,c.config_key AS category_slug,v.value_json->>'displayName' AS vendor_name,c.value_json->>'displayName' AS category_name"
+                fields = "SELECT a.*, v.config_key AS vendor_slug,c.config_key AS category_slug,v.config_value#>>'{}' AS vendor_name,c.config_value#>>'{}' AS category_name"
                 rows = (
                     (
                         await s.execute(
@@ -1114,21 +1163,33 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     .mappings()
                     .all()
                 )
-                counts = (await s.execute(text(
-                    "SELECT 'vendor' AS config_group,a.vendor_id AS id,count(*) AS count"
-                    + base + " GROUP BY a.vendor_id UNION ALL "
-                    + "SELECT 'category' AS config_group,a.category_id AS id,count(*) AS count"
-                    + common + chosen + " GROUP BY a.category_id"
-                ), params)).mappings().all()
+                counts = (
+                    (
+                        await s.execute(
+                            text(
+                                "SELECT 'vendor' AS config_group,a.vendor_id AS id,count(*) AS count"
+                                + base
+                                + " GROUP BY a.vendor_id UNION ALL "
+                                + "SELECT 'category' AS config_group,a.category_id AS id,count(*) AS count"
+                                + common
+                                + chosen
+                                + " GROUP BY a.category_id"
+                            ),
+                            params,
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
                 facet_counts = {(r["config_group"], r["id"]): r["count"] for r in counts}
                 configs = (
                     (
                         await s.execute(
-                            text("""SELECT id,config_group,config_key,value_json FROM workbench.common_configs cc
-                    WHERE config_group IN ('vendor','category') AND (deleted_at IS NULL OR EXISTS
-                      (SELECT 1 FROM workbench.robot_library_assets a WHERE a.deleted_at IS NULL AND (a.visible OR :include_unlisted) AND a.creation_state='ready'
+                            text("""SELECT id,config_group,config_key,config_value FROM workbench.common_configs cc
+                    WHERE config_group IN ('vendor','category') AND (is_active OR EXISTS
+                      (SELECT 1 FROM workbench.robot_library_assets a WHERE (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted')
                        AND (a.vendor_id=cc.id OR a.category_id=cc.id))) ORDER BY config_key,id"""),
-                            params
+                            params,
                         )
                     )
                     .mappings()
@@ -1149,7 +1210,9 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     ],
                     "vendors": [option(r) for r in configs if r["config_group"] == "vendor"],
                     "vendorFacets": [
-                        option(r) for r in configs if r["config_group"] == "vendor"
+                        option(r)
+                        for r in configs
+                        if r["config_group"] == "vendor"
                         and facet_counts.get(("vendor", r["id"]), 0) > 0
                     ],
                 }
@@ -1157,19 +1220,19 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 if body.categoryId or body.vendorIds:
                     failure(422, "Category and vendor filters apply to Robot Library only.")
                 params.update(workspace=require_workspace(p), scope=body.scope)
-                base = """ FROM workbench.assets WHERE workspace_id=:workspace AND state='saved'
-                   AND deleted_at IS NULL AND (CAST(:exclude AS uuid) IS NULL OR id<>:exclude)
-                   AND ((:scope='published' AND published_ref IS NOT NULL) OR
-                        (:scope<>'published' AND kind=:scope AND published_ref IS NULL))
-                   AND (:key='' OR strpos(lower(name),lower(:key))>0)"""
+                base = """ FROM workbench.assets a JOIN workbench.team_assets ta ON ta.asset_id=a.id WHERE ta.team_id=:workspace AND a.state='saved'
+                   AND (:include_deleted OR NOT a.is_deleted) AND (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude)
+                   AND ((:scope='published' AND a.is_competition_registered) OR
+                        (:scope<>'published' AND a.kind=:scope))
+                   AND (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
                 total = await s.scalar(text("SELECT count(*)" + base), params)
                 rows = (
                     (
                         await s.execute(
                             text(
-                                "SELECT *"
+                                "SELECT a.*"
                                 + base
-                                + " ORDER BY updated_at DESC,id DESC LIMIT :size OFFSET :off"
+                                + " ORDER BY a.updated_at DESC,a.id DESC LIMIT :size OFFSET :off"
                             ),
                             params,
                         )
@@ -1180,7 +1243,14 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 extra = {}
         return success(
             {
-                "items": [_metadata(r, body.scope == "library", show_visibility=body.includeUnlisted) for r in rows],
+                "items": [
+                    _metadata(
+                        normalized_asset_projection(r, library=body.scope == "library"),
+                        body.scope == "library",
+                        show_visibility=body.includeUnlisted or body.includeDeleted,
+                    )
+                    for r in rows
+                ],
                 "total": total,
                 "page": body.page,
                 "pageSize": body.pageSize,
@@ -1193,30 +1263,81 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         body: AssetDetailAddress, request: Request, p: Principal = Depends(reader)
     ):
         async with db.transaction() as s:
-            await _check_asset_access(s, p, body.source, body.includeUnlisted)
-            row = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
-        result = _metadata(row, body.source == "library", detail=True, show_visibility=body.includeUnlisted)
+            await _check_asset_access(
+                s, p, body.source, body.includeUnlisted, body.includeDeleted
+            )
+            row = await asset_row(
+                s,
+                p,
+                body.assetId,
+                body.source,
+                allow_admin_unlisted=body.includeUnlisted,
+                include_deleted=body.includeDeleted,
+            )
+        result = _metadata(
+            row,
+            body.source == "library",
+            detail=True,
+            show_visibility=body.includeUnlisted or body.includeDeleted,
+        )
         if body.source == "library":
             # Ingest metadata is private and only the approved scalar rig/dimensions are projected.
             extra = _library_extras(row).get("metadata")
             if extra:
-                data = await get_verified(storage, row["bucket"], extra,
-                                          content_type="application/json", limit=256*1024)
+                data = await get_verified(
+                    storage,
+                    row["bucket"],
+                    extra,
+                    content_type="application/json",
+                    limit=256 * 1024,
+                )
                 result.update(_library_meta(data, row["format"]))
-        p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)
+        p = await fresh_identity(
+            identity, request, p, admin=body.includeUnlisted or body.includeDeleted
+        )
         async with db.transaction() as s:
-            await _check_asset_access(s, p, body.source, body.includeUnlisted)
-            latest = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
-            if any(latest.get(k) != row.get(k) for k in
-                   ("revision", "file_manifest", "preview_keys", "extra_files", "format", "dimensions", "joint_preset")):
+            await _check_asset_access(
+                s, p, body.source, body.includeUnlisted, body.includeDeleted
+            )
+            latest = await asset_row(
+                s,
+                p,
+                body.assetId,
+                body.source,
+                allow_admin_unlisted=body.includeUnlisted,
+                include_deleted=body.includeDeleted,
+            )
+            if any(
+                latest.get(k) != row.get(k)
+                for k in (
+                    "revision",
+                    "file_manifest",
+                    "preview_keys",
+                    "extra_files",
+                    "format",
+                    "dimensions",
+                    "joint_preset",
+                )
+            ):
                 failure(409, "The model has changed.")
         return success(result)
 
-    @router.post("/asset/preview", response_class=Response, dependencies=[Depends(acquire_protected_io)])
+    @router.post(
+        "/asset/preview", response_class=Response, dependencies=[Depends(acquire_protected_io)]
+    )
     async def preview(body: Preview, request: Request, p: Principal = Depends(reader)):
         async with db.transaction() as s:
-            await _check_asset_access(s, p, body.source, body.includeUnlisted)
-            row = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
+            await _check_asset_access(
+                s, p, body.source, body.includeUnlisted, body.includeDeleted
+            )
+            row = await asset_row(
+                s,
+                p,
+                body.assetId,
+                body.source,
+                allow_admin_unlisted=body.includeUnlisted,
+                include_deleted=body.includeDeleted,
+            )
             _check_revision(row, body.expectedRevision)
         names = _manifest_views(row, strict=True)
         if body.view not in names:
@@ -1227,6 +1348,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
         data = await get_verified(
             storage, row["bucket"], desc, content_type="image/png", limit=PNG_LIMIT
         )
+
         def decode_preview():
             if len(names) == len(PREVIEW_VIEWS):
                 if body.source == "workspace" and row["source"] == "ai":
@@ -1235,16 +1357,32 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     except ValueError:
                         failure(502, "Stored preview is invalid.")
                 else:
-                    verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=body.source == "library")
+                    verify_render_png(
+                        base64.b64encode(data).decode("ascii"),
+                        (512, 360),
+                        catalog_quality=body.source == "library",
+                    )
                 if not body.thumbnail:
                     # The strict path already decoded and verified the original PNG.
                     return data
             return _png(data, body.thumbnail)
+
         image = await to_thread.run_sync(decode_preview, limiter=png_slots)
-        p = await fresh_identity(identity, request, p, admin=body.includeUnlisted)
+        p = await fresh_identity(
+            identity, request, p, admin=body.includeUnlisted or body.includeDeleted
+        )
         async with db.transaction() as s:
-            await _check_asset_access(s, p, body.source, body.includeUnlisted)
-            again = await asset_row(s, p, body.assetId, body.source, allow_admin_unlisted=body.includeUnlisted)
+            await _check_asset_access(
+                s, p, body.source, body.includeUnlisted, body.includeDeleted
+            )
+            again = await asset_row(
+                s,
+                p,
+                body.assetId,
+                body.source,
+                allow_admin_unlisted=body.includeUnlisted,
+                include_deleted=body.includeDeleted,
+            )
             if (
                 again["revision"] != row["revision"]
                 or again["file_manifest"] != row["file_manifest"]
@@ -1257,59 +1395,147 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             headers={"Cache-Control": "private,no-store", "X-Content-Type-Options": "nosniff"},
         )
 
+    @router.post(
+        "/asset/download",
+        response_class=StreamingResponse,
+        dependencies=[Depends(acquire_protected_io)],
+    )
+    async def download(body: Download, request: Request, p: Principal = Depends(reader)):
+        require_admin(p)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p)
+            await recheck_workspace(tx, p, write=False)
+            row = await asset_row(
+                tx,
+                p,
+                body.assetId,
+                body.source,
+                allow_admin_unlisted=True,
+                include_deleted=True,
+            )
+            _check_revision(row, body.expectedRevision)
+        _manifest_views(row, strict=True)
+        manifest = row["canonical_manifest"]
+        model_name = {
+            "glb": "model.glb",
+            "urdf": "model.urdf",
+            "zip": "robot.zip",
+            "7z": "robot.7z",
+            "assembly_json": "assembly.json",
+        }[row["format"]]
+        entries = [(model_name, manifest["model"])]
+        entries.extend(
+            (f"previews/{role}.png", desc) for role, desc in manifest["views"].items()
+        )
+        for group in ("extras", "dependencies"):
+            for index, desc in enumerate(manifest.get(group, [])):
+                if not _desc_valid(desc):
+                    failure(502, "Stored archive metadata is invalid.")
+                basename = desc["key"].rsplit("/", 1)[-1]
+                # Never use untrusted storage paths as ZIP paths.
+                entries.append((f"{group}/{index:04d}-{basename}", desc))
+        if (
+            len(entries) > 1024
+            or any(not _desc_valid(desc) for _, desc in entries)
+            or sum(desc["bytes"] for _, desc in entries) > 128 * 1024**2
+        ):
+            failure(413, "Model archive exceeds the download limit.")
+        spool = tempfile.SpooledTemporaryFile(max_size=1024**2, mode="w+b")
+        try:
+            with ZipFile(spool, "w", compression=ZIP_STORED) as archive:
+                for name, desc in entries:
+                    data = await get_verified(storage, row["bucket"], desc)
+                    await to_thread.run_sync(archive.writestr, name, data)
+            size = spool.tell()
+            if size > 129 * 1024**2:
+                failure(413, "Model archive exceeds the download limit.")
+            p = await fresh_identity(identity, request, p, admin=True)
+            async with db.transaction() as tx:
+                await recheck_admin(tx, p)
+                await recheck_workspace(tx, p, write=False)
+                latest = await asset_row(
+                    tx,
+                    p,
+                    body.assetId,
+                    body.source,
+                    allow_admin_unlisted=True,
+                    include_deleted=True,
+                )
+                if (
+                    latest["revision"] != row["revision"]
+                    or latest["canonical_manifest"] != manifest
+                    or latest["bucket"] != row["bucket"]
+                ):
+                    failure(409, "Model has changed. Refresh before downloading.")
+            spool.seek(0)
+        except BaseException:
+            spool.close()
+            raise
+
+        async def chunks():
+            try:
+                while data := await to_thread.run_sync(spool.read, 1024**2):
+                    yield data
+            finally:
+                spool.close()
+
+        return StreamingResponse(
+            chunks(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="asset-{body.assetId}.zip"',
+                "Content-Length": str(size),
+                "Cache-Control": "private,no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @router.post("/asset/rename")
     async def asset_rename(body: AssetRename, p: Principal = Depends(reader)):
-        workspace = require_workspace(p, write=True)
+        team = require_workspace(p, write=True)
         name = normalized_name(body.name)
-        digest = fingerprint(body, actor=p.nt, operation="asset/rename")
-        async with db.transaction() as s:
-            await recheck_workspace(s, p)
-            await lock_names(s, workspace)
-            row = await asset_row(s, p, body.assetId, "workspace", lock=True)
-            if not row["editable"] or row["published_ref"] is not None:
-                failure(403, "This model cannot be renamed.")
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            _check_new_request(body)
+        _check_new_request(body)
+        async with db.transaction() as tx:
+            await recheck_workspace(tx, p, write=True)
+            await lock_names(tx, team)
+            row = await asset_row(tx, p, body.assetId, "workspace", lock=True)
             _check_revision(row, body.expectedRevision)
-            if await s.scalar(
-                text(
-                    "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
-                ),
-                {"id": body.assetId},
-            ):
-                failure(409, "This model is currently being saved.")
+            if not row["editable"]:
+                failure(403, "This model cannot be renamed.")
+            await reject_active_write(tx, body.assetId, "asset")
             name = row["kind"].upper() + "-" + name
-            await assert_name_available(s, workspace, name, skip=body.assetId)
-            result = {"id": str(body.assetId), "revision": row["revision"] + 1}
-            await s.execute(
-                text("""UPDATE workbench.assets SET name=:name,revision=revision+1,updated_at=clock_timestamp(),
-                last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
-                {
-                    "id": body.assetId,
-                    "name": name,
-                    "rid": body.requestId,
-                    "a": p.nt,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
-                },
+            await assert_name_available(tx, team, name, skip=body.assetId)
+            await tx.execute(
+                text(
+                    "UPDATE workbench.assets SET name=:name,revision=revision+1,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id"
+                ),
+                {"name": name, "id": body.assetId, "a": p.nt},
             )
-        return success(result)
+            return success({"id": str(body.assetId), "revision": row["revision"] + 1})
+
+    async def reject_active_write(tx, ident, kind):
+        if await tx.scalar(
+            text(
+                "SELECT EXISTS(SELECT 1 FROM workbench.file_ops WHERE target_type=:kind AND target_id=:id AND state='writing')"
+            ),
+            {"id": ident, "kind": kind},
+        ):
+            failure(409, "This model is currently being saved.")
 
     @router.post("/asset/delete")
     async def asset_delete(body: AssetDelete, p: Principal = Depends(reader)):
-        workspace = require_workspace(p, write=True)
-        digest = fingerprint(body, actor=p.nt, operation="asset/delete")
-        async with db.transaction() as s:
-            await recheck_workspace(s, p)
+        team = require_workspace(p, write=True)
+        _check_new_request(body)
+        async with db.transaction() as tx:
+            await recheck_workspace(tx, p, write=True)
+            await lock_names(tx, team)
             row = (
                 (
-                    await s.execute(
+                    await tx.execute(
                         text(
-                            "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w AND state='saved' FOR UPDATE"
+                            "SELECT a.* FROM workbench.assets a JOIN workbench.team_assets ta ON ta.asset_id=a.id WHERE a.id=:id AND ta.team_id=:team AND a.state='saved' FOR UPDATE OF a"
                         ),
-                        {"id": body.assetId, "w": workspace},
+                        {"id": body.assetId, "team": team},
                     )
                 )
                 .mappings()
@@ -1317,155 +1543,129 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             )
             if row is None:
                 failure(404, "Model not found.")
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            if row["deleted_at"] is not None:
-                failure(404, "Model not found.")
-            _check_new_request(body)
+            if row["is_deleted"]:
+                return success(
+                    {"id": str(body.assetId), "revision": row["revision"], "deleted": True}
+                )
             _check_revision(row, body.expectedRevision)
-            if row["published_ref"] is not None:
-                failure(403, "Published models cannot be deleted.")
-            if await s.scalar(
+            if row["is_competition_registered"]:
+                failure(403, "Registered models cannot be deleted.")
+            await reject_active_write(tx, body.assetId, "asset")
+            await tx.execute(
                 text(
-                    "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
+                    "UPDATE workbench.assets SET is_deleted=true,revision=revision+1,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id"
                 ),
-                {"id": body.assetId},
-            ):
-                failure(409, "This model is currently being saved.")
-            result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
-            await s.execute(
-                text("""UPDATE workbench.assets SET deleted_by=:a,deleted_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1,
-                last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
-                {
-                    "id": body.assetId,
-                    "rid": body.requestId,
-                    "a": p.nt,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
-                },
+                {"id": body.assetId, "a": p.nt},
             )
-        return success(result)
+            return success(
+                {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
+            )
 
     @router.post("/library/update")
     async def library_update(body: LibraryUpdate, p: Principal = Depends(reader)):
         from .creation import _stock_options
 
         require_admin(p, write=True)
+        _check_new_request(body)
         name = normalized_name(body.name, limit=256)
         ref = _reference(body.referenceUrl)
-        digest = fingerprint(body, actor=p.nt, operation="library/update")
-        async with db.transaction() as s:
-            await recheck_admin(s, p, write=True)
-            await lock_library_names(s)
-            row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True)
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            _check_new_request(body)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
+            await lock_library_names(tx)
+            row = await asset_row(
+                tx, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
+            )
             _check_revision(row, body.expectedRevision)
-            await _stock_options(s, body.vendorId, body.categoryId)
-            await assert_library_name_available(s, body.vendorId, body.categoryId, name, skip=body.assetId)
-            result = {
-                "id": str(body.assetId), "revision": row["revision"] + 1,
-                "name": name, "vendorId": str(body.vendorId), "categoryId": str(body.categoryId),
-                "referenceUrl": ref,
-            }
-            # Immutable storage allocation: changing taxonomy does not move files,
-            # invalidate existing saved assembly pins, or change publication state.
-            await s.execute(text("""
-                UPDATE workbench.robot_library_assets
-                SET name=:name,vendor_id=:vendor,category_id=:category,reference_url=:ref,
-                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
-                    last_mutation_id=:rid,last_mutation_actor=:actor,
-                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
-                WHERE id=:id
-            """), {
-                "id": body.assetId, "name": name, "vendor": body.vendorId, "category": body.categoryId,
-                "ref": ref, "actor": p.nt, "rid": body.requestId,
-                "fp": digest, "receipt": jsonstr(result),
-            })
-        return success(result)
+            await reject_active_write(tx, body.assetId, "library_asset")
+            await _stock_options(tx, body.vendorId, body.categoryId)
+            await assert_library_name_available(
+                tx, body.vendorId, body.categoryId, name, skip=body.assetId
+            )
+            await tx.execute(
+                text(
+                    "UPDATE workbench.robot_library_assets SET name=:name,vendor_id=:vendor,category_id=:category,reference_url=:ref,revision=revision+1,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id"
+                ),
+                {
+                    "id": body.assetId,
+                    "name": name,
+                    "vendor": body.vendorId,
+                    "category": body.categoryId,
+                    "ref": ref,
+                    "a": p.nt,
+                },
+            )
+            return success(
+                {
+                    "id": str(body.assetId),
+                    "revision": row["revision"] + 1,
+                    "name": name,
+                    "vendorId": str(body.vendorId),
+                    "categoryId": str(body.categoryId),
+                    "referenceUrl": ref,
+                }
+            )
 
     @router.post("/library/delete")
     async def library_delete(body: AssetDelete, p: Principal = Depends(reader)):
         require_admin(p, write=True)
-        digest = fingerprint(body, actor=p.nt, operation="library/delete")
-        async with db.transaction() as s:
-            await recheck_admin(s, p, write=True)
-            await lock_library_names(s)
-            row = (await s.execute(text("""
-                SELECT * FROM workbench.robot_library_assets
-                WHERE id=:id AND creation_state='ready' FOR UPDATE
-            """), {"id": body.assetId})).mappings().one_or_none()
-            if row is None:
-                failure(404, "Model not found.")
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            if row["deleted_at"] is not None:
-                failure(404, "Model not found.")
-            _check_new_request(body)
+        _check_new_request(body)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
+            await lock_library_names(tx)
+            row = await asset_row(
+                tx,
+                p,
+                body.assetId,
+                "library",
+                allow_admin_unlisted=True,
+                include_deleted=True,
+                lock=True,
+            )
+            if row["is_deleted"]:
+                return success(
+                    {"id": str(body.assetId), "revision": row["revision"], "deleted": True}
+                )
             _check_revision(row, body.expectedRevision)
-            result = {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
-            await s.execute(text("""
-                UPDATE workbench.robot_library_assets
-                SET visible=false,visibility_changed_by=:actor,visibility_changed_at=clock_timestamp(),
-                    deleted_by=:actor,deleted_at=clock_timestamp(),
-                    revision=revision+1,updated_by=:actor,updated_at=clock_timestamp(),
-                    last_mutation_id=:rid,last_mutation_actor=:actor,
-                    last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb)
-                WHERE id=:id
-            """), {
-                "id": body.assetId, "actor": p.nt, "rid": body.requestId,
-                "fp": digest, "receipt": jsonstr(result),
-            })
-        return success(result)
+            await reject_active_write(tx, body.assetId, "library_asset")
+            await tx.execute(
+                text(
+                    "UPDATE workbench.robot_library_assets SET is_deleted=true,revision=revision+1,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id"
+                ),
+                {"id": body.assetId, "a": p.nt},
+            )
+            return success(
+                {"id": str(body.assetId), "revision": row["revision"] + 1, "deleted": True}
+            )
 
     @router.post("/library/reference")
     async def reference(body: Reference, p: Principal = Depends(reader)):
         require_admin(p, write=True)
+        _check_new_request(body)
         url = _reference(body.referenceUrl)
-        digest = fingerprint(body, actor=p.nt, operation="library/reference")
-        async with db.transaction() as s:
-            await recheck_admin(s, p, write=True)
+        async with db.transaction() as tx:
+            await recheck_admin(tx, p, write=True)
             row = await asset_row(
-                s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
+                tx, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
-            _check_new_request(body)
             _check_revision(row, body.expectedRevision)
-            result = {
-                "id": str(body.assetId),
-                "revision": row["revision"] + 1,
-                "referenceUrl": url,
-            }
-            await s.execute(
-                text("""UPDATE workbench.robot_library_assets SET reference_url=:url,revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
-                last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
-                {
-                    "id": body.assetId,
-                    "url": url,
-                    "rid": body.requestId,
-                    "a": p.nt,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
-                },
+            await reject_active_write(tx, body.assetId, "library_asset")
+            await tx.execute(
+                text(
+                    "UPDATE workbench.robot_library_assets SET reference_url=:url,revision=revision+1,updated_at=clock_timestamp(),updated_by=:a WHERE id=:id"
+                ),
+                {"id": body.assetId, "url": url, "a": p.nt},
             )
-        return success(result)
+            return success(
+                {"id": str(body.assetId), "revision": row["revision"] + 1, "referenceUrl": url}
+            )
 
     @router.post("/library/visibility", dependencies=[Depends(acquire_protected_io)])
     async def visibility(body: Visibility, request: Request, p: Principal = Depends(reader)):
         require_admin(p, write=True)
-        digest = fingerprint(body, actor=p.nt, operation="library/visibility")
+        _check_new_request(body)
         async with db.transaction() as s:
             await recheck_admin(s, p, write=True)
             row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True)
-            replay = _replay(row, body, p, digest)
-            if replay is not None:
-                return success(replay)
             _check_new_request(body)
             _check_revision(row, body.expectedRevision)
         if body.visible:
@@ -1475,19 +1675,33 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             extras = _library_extras(row, required=True)
             for role, desc in row["file_manifest"].items():
                 data = await get_verified(
-                    storage, row["bucket"], desc,
+                    storage,
+                    row["bucket"],
+                    desc,
                     content_type=MIME[row["format"]] if role == "model" else "image/png",
                     limit=MODEL_LIMIT if role == "model" else PNG_LIMIT,
                 )
                 if role == "model":
                     _model_format(data, row["format"])
                 elif len(views) == 7:
-                    await to_thread.run_sync(lambda: verify_render_png(base64.b64encode(data).decode("ascii"), (512,360), catalog_quality=True), limiter=png_slots)
+                    await to_thread.run_sync(
+                        lambda: verify_render_png(
+                            base64.b64encode(data).decode("ascii"),
+                            (512, 360),
+                            catalog_quality=True,
+                        ),
+                        limiter=png_slots,
+                    )
                 else:
                     await to_thread.run_sync(_png, data, False, limiter=png_slots)
             for role, desc in extras.items():
-                data = await get_verified(storage, row["bucket"], desc,
-                                          content_type=desc["contentType"], limit=256*1024 if role == "metadata" else MODEL_LIMIT)
+                data = await get_verified(
+                    storage,
+                    row["bucket"],
+                    desc,
+                    content_type=desc["contentType"],
+                    limit=256 * 1024 if role == "metadata" else MODEL_LIMIT,
+                )
                 if role == "metadata":
                     _library_meta(data, row["format"])
                 else:
@@ -1499,22 +1713,35 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             latest = await asset_row(
                 s, p, body.assetId, "library", allow_admin_unlisted=True, lock=True
             )
-            replay = _replay(latest, body, p, digest)
-            if replay is not None:
-                return success(replay)
             _check_new_request(body)
             _check_revision(latest, body.expectedRevision)
-            if (
-                any(latest[k] != row[k] for k in ("file_manifest", "extra_files", "preview_keys", "model_key", "format", "vendor_id", "category_id", "bucket"))
+            if any(
+                latest[k] != row[k]
+                for k in (
+                    "file_manifest",
+                    "extra_files",
+                    "preview_keys",
+                    "model_key",
+                    "format",
+                    "vendor_id",
+                    "category_id",
+                    "bucket",
+                )
             ):
                 failure(409, "The model has changed. Refresh before saving.")
             if body.visible:
-                await assert_library_name_available(s, latest["vendor_id"], latest["category_id"], latest["name"], skip=body.assetId)
+                await assert_library_name_available(
+                    s,
+                    latest["vendor_id"],
+                    latest["category_id"],
+                    latest["name"],
+                    skip=body.assetId,
+                )
                 act = (
                     (
                         await s.execute(
                             text(
-                                "SELECT id FROM workbench.common_configs WHERE ((id=:vendor AND config_group='vendor') OR (id=:category AND config_group='category')) AND deleted_at IS NULL ORDER BY id FOR SHARE"
+                                "SELECT id FROM workbench.common_configs WHERE ((id=:vendor AND config_group='vendor') OR (id=:category AND config_group='category')) AND is_active ORDER BY id FOR SHARE"
                             ),
                             {"vendor": latest["vendor_id"], "category": latest["category_id"]},
                         )
@@ -1532,15 +1759,13 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                 "ready": True,
             }
             await s.execute(
-                text("""UPDATE workbench.robot_library_assets SET visible=:visible,visibility_changed_by=:a,visibility_changed_at=clock_timestamp(),revision=revision+1,updated_by=:a,updated_at=clock_timestamp(),
-                last_mutation_id=:rid,last_mutation_actor=:a,last_mutation_fingerprint=:fp,last_mutation_result=CAST(:receipt AS jsonb) WHERE id=:id"""),
+                text(
+                    """UPDATE workbench.robot_library_assets SET status=CASE WHEN :visible THEN 'published' ELSE 'unlisted' END,revision=revision+1,updated_by=:a,updated_at=clock_timestamp() WHERE id=:id"""
+                ),
                 {
                     "id": body.assetId,
                     "visible": body.visible,
-                    "rid": body.requestId,
                     "a": p.nt,
-                    "fp": digest,
-                    "receipt": jsonstr(result),
                 },
             )
         return success(result)

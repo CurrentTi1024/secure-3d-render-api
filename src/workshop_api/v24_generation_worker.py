@@ -3,39 +3,21 @@
 import asyncio
 import logging
 import random
-from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
 
+from .generated_delivery import InvalidDelivery
 from .generation_input import digest, strict_json
-from .generation_service import jsonstr, row, run
-from .generation_worker import InvalidDelivery
-from .receipt_worker import GenerationV23Worker, Image2CADProvider, ProviderUnavailable
+from .generation_service import job_policy, row, run
+from .receipt_worker import CallbackHTTPProvider, CallbackWorkerBase, ProviderUnavailable
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
 LOG = logging.getLogger(__name__)
 
 
-def admission_window(cfg, now):
-    if any(
-        cfg.get(k) is not None and cfg[k] > now for k in ("rate_paused_until", "cooldown_until")
-    ):
-        return None
-    delta = now - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    stamp = (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
-    raw = cfg["admission_timestamps"]
-    if any(type(v) is not int or v < 0 for v in raw):
-        raise RuntimeError("Invalid durable admission history.")
-    window = [v for v in raw if v > stamp - cfg["window_seconds"] * 1_000_000]
-    if len(window) >= cfg["max_starts"]:
-        return None
-    return sorted([*window, stamp])
-
-
-class Image2CADCallbackProvider(Image2CADProvider):
-    async def receipt(self, request_id, source_type):
-        raise ProviderUnavailable("Callback protocol has no provider receipt endpoint.")
+class Image2CADCallbackProvider(CallbackHTTPProvider):
+    """Image/Video V2.4 execute callback transport."""
 
 
 class Text2CADCallbackProvider(Image2CADCallbackProvider):
@@ -47,11 +29,7 @@ class Text2CADCallbackProvider(Image2CADCallbackProvider):
         return await self._post("execute", payload)
 
 
-class GenerationV24Worker(GenerationV23Worker):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.callback_protocol = True
-
+class GenerationV24Worker(CallbackWorkerBase):
     def payload(self, claim):
         data = super().payload(claim)
         data["output"]["receiptKey"] = claim.values["receipt_key"]
@@ -63,14 +41,13 @@ class GenerationV24Worker(GenerationV23Worker):
         async with self.db.transaction() as c:
             current = await row(
                 c,
-                """UPDATE workbench.job_execute_log SET sent_at=coalesce(sent_at,clock_timestamp()),
-                execute_fingerprint=:fp WHERE id=:id AND lease_owner=:worker AND fence=:fence
+                """UPDATE workbench.job_execute_log SET 
+                execute_fingerprint=:fp, callback_receipt=callback_receipt||jsonb_build_object('sentDispatchId',CAST(CAST(:dispatch AS uuid) AS text)) WHERE id=:id AND lease_token=:fence
                 AND lease_until>clock_timestamp() AND dispatch_id=:dispatch AND dispatch_deadline>clock_timestamp()
-                AND execution_id IS NULL AND sent_at IS NULL
-                AND (execute_fingerprint IS NULL OR execute_fingerprint=:fp) RETURNING sent_at""",
+                AND execution_id IS NULL AND callback_receipt->>'sentDispatchId' IS DISTINCT FROM CAST(CAST(:dispatch AS uuid) AS text)
+                AND (execute_fingerprint IS NULL OR execute_fingerprint=:fp) RETURNING id""",
                 fp=fp,
                 id=claim.id,
-                worker=self.worker_id,
                 fence=claim.fence,
                 dispatch=claim.values["dispatch_id"],
             )
@@ -82,7 +59,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 c,
                 "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE",
             )
-            cfg = await row(
+            await row(
                 c,
                 "SELECT * FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE",
                 scope=self.scope,
@@ -92,12 +69,12 @@ class GenerationV24Worker(GenerationV23Worker):
                 "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
+            cfg = await job_policy(c)
             current = await row(
                 c,
-                """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_owner=:worker
-             AND fence=:fence AND lease_until>clock_timestamp() AND finished_at IS NULL FOR UPDATE""",
+                """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_token=:fence
+             AND lease_until>clock_timestamp() AND state NOT IN ('succeeded','failed') FOR UPDATE""",
                 id=claim.id,
-                worker=self.worker_id,
                 fence=claim.fence,
             )
             if not current:
@@ -116,32 +93,23 @@ class GenerationV24Worker(GenerationV23Worker):
                     min(cfg["busy_max_seconds"], round(floor * (1 + random.uniform(0, 0.2)))),
                 )
                 since = current["busy_since"] or now
-                history = [
-                    *current["dispatch_history"],
-                    {
-                        "dispatchId": str(current["dispatch_id"]),
-                        "reason": "busy" if busy is not None else "ungranted_expired",
-                        "at": now.isoformat(),
-                    },
-                ][-32:]
                 await run(
                     c,
                     """UPDATE workbench.job_execute_log SET state='queued',dispatch_id=NULL,dispatch_deadline=NULL,
-                  admission_worker=NULL,admitted_at=NULL,released_at=NULL,sent_at=NULL,
-                  lease_owner=NULL,lease_until=NULL,fence=fence+1,dispatch_retry_count=:count,
-                  busy_since=:since,last_busy_at=:last,dispatch_history=CAST(:history AS jsonb),
-                  due_at=clock_timestamp()+make_interval(secs=>:delay),updated_at=clock_timestamp() WHERE id=:id""",
+                  admission_worker_id=NULL,admitted_at=NULL,released_at=NULL,
+                  lease_token=NULL,lease_until=NULL,dispatch_retry_count=:count,
+                  busy_since=:since,last_busy_at=:last,
+                  due_at=clock_timestamp()+make_interval(secs=>:delay),updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
                     count=count,
                     since=since if busy is not None else current["busy_since"],
                     last=now if busy is not None else current["last_busy_at"],
-                    history=jsonstr(history),
                     delay=delay,
                     id=claim.id,
                 )
                 recent_grant = await row(
                     c,
                     """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
-                  WHERE e.receipt_key IS NOT NULL AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
+                  WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                   AND claimed_at>clock_timestamp()-make_interval(secs=>:window) LIMIT 1""",
                     window=cfg["busy_alert_seconds"],
                     scope=self.scope,
@@ -153,7 +121,7 @@ class GenerationV24Worker(GenerationV23Worker):
                 persisted_busy = await row(
                     c,
                     """SELECT count(DISTINCT e.job_id) AS n FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
-                   WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope AND receipt_key IS NOT NULL AND state='queued' AND last_busy_at>clock_timestamp()-make_interval(secs=>:window)""",
+                   WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope AND state='queued' AND last_busy_at>clock_timestamp()-make_interval(secs=>:window)""",
                     window=cfg["busy_alert_seconds"],
                     scope=self.scope,
                 )
@@ -171,7 +139,7 @@ class GenerationV24Worker(GenerationV23Worker):
                     await run(
                         c,
                         """UPDATE workbench.job_runtime_config SET cooldown_until=clock_timestamp()+
-                    make_interval(secs=>:seconds) WHERE scope=:scope""",
+                    make_interval(secs=>:seconds),updated_at=clock_timestamp(),updated_by='worker' WHERE scope=:scope""",
                         seconds=cfg["busy_cooldown_seconds"],
                         scope=self.scope,
                     )
@@ -182,10 +150,10 @@ class GenerationV24Worker(GenerationV23Worker):
                 await run(
                     c,
                     """UPDATE workbench.job_execute_log SET state=CASE WHEN state='verifying' THEN state
-                   WHEN execution_id IS NULL THEN 'reconciling' ELSE state END,
+                   WHEN execution_id IS NULL THEN 'dispatching' ELSE state END,
                    due_at=CASE WHEN execution_id IS NULL THEN greatest(clock_timestamp(),dispatch_deadline)
                      ELSE clock_timestamp()+make_interval(secs=>:delay) END,
-                   lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=:id""",
+                   lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
                     id=claim.id,
                     delay=delay,
                 )
@@ -217,7 +185,7 @@ class GenerationV24Worker(GenerationV23Worker):
         hb = asyncio.create_task(self.heartbeat(claim))
         try:
             if claim.values["state"] == "verifying":
-                terminal = claim.values["callback_state"].get("succeeded", {}).get("payload")
+                terminal = claim.values["callback_receipt"].get("succeeded", {}).get("payload")
                 try:
                     if terminal is None:
                         raise InvalidDelivery("Missing terminal manifest.")
@@ -251,7 +219,9 @@ class GenerationV24Worker(GenerationV23Worker):
                 except (FileNotFoundError, ValueError, HTTPException, OSError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
-            elif claim.values["sent_at"] is None:
+            elif claim.values["callback_receipt"].get("sentDispatchId") != str(
+                claim.values["dispatch_id"]
+            ):
                 payload = self.payload(claim)
                 if await self.mark_sent(claim, payload):
                     if isinstance(self.provider, Image2CADCallbackProvider):

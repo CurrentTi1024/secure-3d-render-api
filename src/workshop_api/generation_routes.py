@@ -1,4 +1,4 @@
-"""Explicit V2.3 public Workshop generation routes; no implicit identity."""
+"""Explicit V2.4 public Workshop generation routes; no implicit identity."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.requests import ClientDisconnect
 
 from .generation_input import MultipartInput, strict_json, strict_uuid
-from .generation_service import PHASES, VIEWS, GenerationV23Service, Scope
+from .generation_service import PHASES, VIEWS, GenerationService, Scope
 
 
 def ok(data):
@@ -54,8 +54,8 @@ async def json_body(request):
         raise HTTPException(400, "Invalid JSON request.") from None
 
 
-def generation_v23_router(
-    service: GenerationV23Service, resolve_identity: Callable[..., Awaitable]
+def generation_router(
+    service: GenerationService, resolve_identity: Callable[..., Awaitable]
 ):
     router = APIRouter(prefix="/api/workbench/v1/job")
 
@@ -63,12 +63,11 @@ def generation_v23_router(
         principal = await resolve_identity(request)
         if principal is None:
             raise HTTPException(401, "Authentication required.")
-        if not principal.workspace_id or not principal.team_id:
+        if not principal.team_id:
             raise HTTPException(422, "Select a workspace.")
         if not principal.can_read or (write and not principal.can_edit):
             raise HTTPException(403, "Workspace access is not permitted.")
         return Scope(
-            principal.workspace_id,
             principal.nt,
             principal.team_id,
             principal.can_edit,
@@ -80,8 +79,8 @@ def generation_v23_router(
         )
 
     async def refresh(request, write=False):
-        if hasattr(request.state, "v23_principal"):
-            delattr(request.state, "v23_principal")
+        if hasattr(request.state, "workbench_principal"):
+            delattr(request.state, "workbench_principal")
         return await scope(request, write)
 
     @router.post("/create")
@@ -171,7 +170,7 @@ def generation_v23_router(
                     reauthorize=lambda: refresh(request, True),
                 )
             )
-        # Historical exact replay only when the production quality gate is active.
+        # Final prompt submission is distinct from the stateless quality-check round.
         body = fields(raw, ("requestId", "name", "prompt"), ("options", "locale"))
         if ("options" in body and body["options"] is None) or (
             "locale" in body and body["locale"] is None

@@ -30,7 +30,7 @@ _ACTIONS = (
 _MIB = 1024**2
 _BINARY_LIMIT = 32 * _MIB  # Render's GLB export/validation limit.
 _JSON_LIMIT = {
-    "frame": 5 * _MIB,  # Legacy private frame, without V2.3 selection layers.
+    "frame": 5 * _MIB,  # Legacy private frame, without V2.4 selection layers.
     "preview-six": 8 * _MIB,  # Set of 512x360 PNGs plus base64.
     "preview-views": 8 * _MIB,  # Seven real 512x360 PNGs plus base64.
     "inspect": 43 * _MIB,  # Optional <=32 MiB interaction proxy, base64-encoded.
@@ -151,7 +151,7 @@ def _precompute_busy_rejection(response):
 
 
 def _check_retry_cancelled():
-    # Production V2.3 uses AnyIO worker threads. Cooperatively stop before
+    # Production V2.4 uses AnyIO worker threads. Cooperatively stop before
     # a new native request if the caller's active cancel scope was cancelled.
     try:
         from_thread.check_cancelled()

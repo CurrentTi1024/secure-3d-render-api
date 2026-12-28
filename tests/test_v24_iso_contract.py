@@ -13,7 +13,7 @@ from PIL import Image
 
 from workshop_api.generation_service import make_summary
 from workshop_api.platform.editor import _views, _write_set
-from workshop_api.platform.metadata import Preview, _metadata
+from workshop_api.platform.metadata import Preview, _metadata, normalized_asset_projection
 from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import validate_render_data
@@ -43,24 +43,32 @@ def test_summary_hides_uncommitted_or_deleted():
         attempt_no=1,
         phase="pending_review",
         error_code=None,
-        progress=None,
+        execution_state="succeeded",
+        paused=False,
+        updated_by="x",
         name="SINGLE-X",
         source_type="image",
         created_by="x",
         created_at=now,
         last_update=now,
         can_retry=False,
-        file_manifest=manifest,
-        preview_keys=keys,
-        deleted_at=None,
-        input_expires_at=None,
+        file_manifest={"views": manifest},
+        is_deleted=False,
     )
     assert make_summary(row, detail=True)["availableViews"] == list(PREVIEW_VIEWS)
     assert make_summary(dict(row, phase="running"))["availableViews"] == []
-    assert make_summary(dict(row, phase="saved", deleted_at=now))["availableViews"] == []
-    asset_manifest = {v: {**desc, "bytes": 24, "sha256": "0"*64, "etag": "synthetic"} for v, desc in manifest.items()}
-    asset_manifest["model"] = {"key": "asset/model.glb", "contentType": "model/gltf-binary", "bytes": 24,
-                               "sha256": "1"*64, "etag": "synthetic"}
+    assert make_summary(dict(row, phase="saved", is_deleted=True))["availableViews"] == []
+    asset_manifest = {
+        v: {**desc, "bytes": 24, "sha256": "0" * 64, "etag": "synthetic"}
+        for v, desc in manifest.items()
+    }
+    asset_manifest["model"] = {
+        "key": "asset/model.glb",
+        "contentType": "model/gltf-binary",
+        "bytes": 24,
+        "sha256": "1" * 64,
+        "etag": "synthetic",
+    }
     asset = dict(
         id=uuid4(),
         kind="single",
@@ -71,11 +79,14 @@ def test_summary_hides_uncommitted_or_deleted():
         editable=True,
         created_at=now,
         updated_at=now,
-        file_manifest=asset_manifest,
-        model_key="asset/model.glb",
-        preview_keys=keys,
+        file_manifest={
+            "model": asset_manifest["model"],
+            "views": {k: v for k, v in asset_manifest.items() if k != "model"},
+        },
+        updated_by="x",
+        is_deleted=False,
     )
-    assert _metadata(asset)["availableViews"] == list(PREVIEW_VIEWS)
+    assert _metadata(normalized_asset_projection(asset))["availableViews"] == list(PREVIEW_VIEWS)
     assert Preview(assetId=uuid4(), expectedRevision=0, view="iso").view == "iso"
 
 
@@ -118,7 +129,9 @@ def test_render_and_editor_require_exact_seven():
     validator = RenderRobotUploadValidator(renderer, display_proxy=True, seven_views=True)
     assert set(asyncio.run(validator.validate(source)).png_previews) == set(PREVIEW_VIEWS)
     assert "catalogQuality" not in renderer.options[-1]
-    assert set(asyncio.run(validator.validate(source, catalog_quality=True)).png_previews) == set(PREVIEW_VIEWS)
+    assert set(
+        asyncio.run(validator.validate(source, catalog_quality=True)).png_previews
+    ) == set(PREVIEW_VIEWS)
     assert renderer.options[-1]["catalogQuality"] is True
 
 
@@ -180,7 +193,7 @@ def test_private_preview_uses_canonical_render_wire_contract():
 def test_legacy_iso_preview_404_before_object_read():
     from contextlib import asynccontextmanager
 
-    from workshop_api.generation_service import GenerationV23Service
+    from workshop_api.generation_service import GenerationService
 
     class DB:
         @asynccontextmanager
@@ -193,7 +206,7 @@ def test_legacy_iso_preview_404_before_object_read():
 
     keys, manifest = manifests(ORTHOGONAL_VIEWS)
 
-    class Service(GenerationV23Service):
+    class Service(GenerationService):
         async def check_scope(self, *args, **kwargs):
             pass
 
@@ -201,7 +214,7 @@ def test_legacy_iso_preview_404_before_object_read():
             return dict(
                 attempt_no=1,
                 phase="pending_review",
-                deleted_at=None,
+                is_deleted=False,
                 file_manifest=manifest,
                 preview_keys=keys,
                 revision=0,

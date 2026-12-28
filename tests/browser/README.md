@@ -1,65 +1,65 @@
-# Workshop browser staging integration
+# Native Workbench browser fixture — PostgreSQL 0014
 
-Validated source snapshots:
-- API: `fded3adfc36d58f1ba78b9134ce6a0658548b8ae` integrated staging checkout.
-- Frontend: `ef653adb8fab13654acddca8ab23d5a1980d9a91`, queue-stage Vite mode.
+This fixture is for a disposable local test only. It exercises the actual
+Workbench HTTP routes, Alembic 0014 / PostgreSQL, private Render VTK and the
+configured S3-compatible HTTP service. Never use a company or production
+database, endpoint or bucket. S3 compatibility emulators are acceptable for
+local development but must not be reported as native MinIO acceptance.
 
-Running the harness requires Node.js, an installed frontend checkout (Vite and playwright-core),
-a Python environment with API dependencies including boto3 for the preview module, embedded-postgres
-installed separately, and a local Chromium executable. The script starts and stops a disposable
-loopback database/API/Vite, applies the real Alembic migrations, and opens headless Chromium.
-No Playwright route overrides are used. Set environment variables:
-
-```sh
-WORKSHOP_TEST_API=/absolute/api/checkout \
-WORKSHOP_TEST_FE=/absolute/frontend/checkout \
-WORKSHOP_TEST_PYTHON=/absolute/venv/bin/python \
-WORKSHOP_EMBEDDED_PG=/absolute/node_modules/embedded-postgres/dist/index.js \
-WORKSHOP_CHROMIUM=/absolute/chromium \
-node run.mjs
-```
-
-Optional localhost port overrides: `WORKSHOP_TEST_WEB_PORT`, `WORKSHOP_TEST_API_PORT`,
-`WORKSHOP_TEST_DB_PORT`. Use ports not occupied by other software.
-Test identity claims are fixed in the fixture process, not supplied by request headers.
-Provider terminal transitions are seeded locally. The real preview API is exercised using
-valid synthetic PNG bytes returned by a test-only private object reader, not live MinIO.
-This is not a deployment command or a proof of official SSO, external provider, MinIO
-authorization, Kubernetes ingress, or Render integration.
-
-## Real GLB surface-prism acceptance (optional Chromium)
-
-The API release gate automatically runs the native V2 surface-prism test with the same
-disposable PostgreSQL, MinIO and private Render endpoints as the other release tests.
-It independently checks six orthographic mappings, all shape families and depth modes,
-rejection/authorization fences, geometric area change, seven PNG and GLB storage hashes,
-concurrent receipt application and immutable assembly references. The default feature flag
-remains off outside this native test. No production bucket or database may be used.
-
-The existing browser fixture also supports V2 via a synthetic six-color box; set
-`WORKSHOP_CUT_BROWSER_PRISM=1`. It creates real generated-model records, uses real native
-Render and MinIO and provides a test-only member identity. This is not a deployed identity
-provider. Run using the API and FE feature checkouts and the pinned Render checkout from
-the API workflow; provision unique disposable loopback PG16, MinIO and Render first, with
-`GLB_SURFACE_EDIT=1` on private Render and its normal worker token. Set the six standard
-`WORKSHOP_V23_TEST_*` variables listed in the API release workflow. The fixture requires a
-fresh database (apply real Alembic first) and a new private JSON path:
+Install API runtime dependencies and pressure-fixture packages
+`trimesh numpy Pillow py7zr psutil`; install Vite, playwright-core and Chromium
+for the frontend. Provision a disposable PostgreSQL database and actual Render
+service plus disposable S3-compatible storage on loopback. Apply migrations:
 
 ```sh
-export WORKSHOP_CUT_BROWSER_DSN="<disposable PostgreSQL DSN, postgresql://>"
-export WORKSHOP_MIGRATION_DATABASE_URL="$WORKSHOP_CUT_BROWSER_DSN"
+export WORKSHOP_STAGE4_DISPOSABLE=1
+export WORKSHOP_STAGE4_BROWSER_DSN=postgresql://fixture@127.0.0.1:54329/postgres
+export WORKSHOP_MIGRATION_DATABASE_URL="$WORKSHOP_STAGE4_BROWSER_DSN"
 export WORKSHOP_MIGRATION_LOCAL_PLAINTEXT=1
-export WORKSHOP_CUT_DISPOSABLE=1
-export WORKSHOP_CUT_BROWSER_PRISM=1
-# Create an isolated temporary directory and use an absent file inside it.
-export WORKSHOP_CUT_BROWSER_FIXTURE_JSON="$QA_TEMP/private-fixture.json"
+export WORKSHOP_V23_TEST_S3_ENDPOINT=http://127.0.0.1:59000
+export WORKSHOP_V23_TEST_S3_USER=fixture-user
+export WORKSHOP_V23_TEST_S3_PASSWORD=fixture-password
+export WORKSHOP_V23_TEST_RENDER_URL=http://127.0.0.1:58000
+export WORKSHOP_V23_TEST_RENDER_TOKEN=replace-with-test-only-key
+export WORKSHOP_V24_STAGE4_BROWSER_FIXTURE=/absolute/new/private-fixture.json
+export WORKSHOP_API_PORT=54814
+export WORKSHOP_V23_BROWSER_PORT=54815
 python -m alembic upgrade head
-python tests/browser/surface_cut_fixture.py
+PYTHONPATH=src python tests/browser/stage4_fixture.py
 ```
 
-Use a PostgreSQL DSN with scheme `postgresql://` for the browser fixture (psycopg), rather
-than the release gate's `postgresql+asyncpg://`; pass the same disposable credentials.
-In a second shell run the frontend real harness documented in its
-`tests/e2e/surface-prism-real.md`, then stop the fixture process, remove the private
-JSON and dispose of only the test-owned services. Never commit private fixture JSON
-or logs containing credentials. Test evidence includes screenshots and sanitized metrics only.
+The fixture uses synthetic server-side identity with two test-only tokens and
+the authoritative team_id schema. It creates an isolated random bucket, actual
+published Robot Library assets `Browser Arm` (GLB visual + STL collision ZIP,
+articulated links) and `Browser Gripper` (primitive URDF) via real Workbench
+upload and visibility endpoints. Optional `WORKSHOP_STAGE4_SEED_TEAM=1` adds
+team GLB, URDF ZIP and saved assembly through real API routes; omit it when the
+browser test creates its own team models. The private fixture JSON is written
+only when models are ready, with apiPort/webPort, tokens, scoped teamId,
+catalog vendor/category and actual asset IDs. It must not already exist.
+
+Run the frontend native browser harness with the fixture's values:
+
+```sh
+WORKSHOP_V23_BROWSER_FIXTURE=1 \
+WORKSHOP_V23_BROWSER_TOKEN='<fixture memberToken>' \
+WORKSHOP_API_PORT=54814 \
+WORKSHOP_V23_BROWSER_PORT=54815 \
+WORKSHOP_CHROMIUM=/absolute/chromium \
+WORKSHOP_NATIVE_FIXTURE_JSON=/absolute/new/private-fixture.json \
+node tests/e2e/workshop-real-platform.test.mjs
+```
+
+Stop the fixture process; dispose of only test-owned database/storage/Render
+services and remove private fixture JSON/logs. For shell sandboxes enforcing
+per-command localhost networks, launch all test-owned services, the API fixture
+and Chromium harness in the same process group. This fixture is not a
+production auth or external AI provider integration.
+
+The old `surface_cut_fixture.py` was retired because it depended on missing
+legacy helpers and removed database columns. Surface-cut functionality itself
+is not retired: current stateless preview token and exact-key writes have their
+own API boundary tests, and native Render geometry tests remain independent.
+A new generated-result fixture should seed via the current V2.4 claim/callback
+contract before a dedicated real surface-cut browser acceptance. Do not silently
+substitute imported GLB for authenticated Image/Video-to-CAD provenance.

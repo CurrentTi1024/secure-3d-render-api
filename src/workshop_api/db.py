@@ -11,23 +11,11 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-PHASE1_REVISION = "0002_workshop_expand"  # Retired, unreleased compatibility stage.
-V23_REVISION = "0013_workbench_team_members"
-V23_SCHEMA_TABLES = frozenset(
-    {
-        "team_workspaces",
-        "user_roles",
-        "generation_jobs",
-        "job_execute_log",
-        "job_runtime_config",
-        "assets",
-        "asset_write_ops",
-        "common_configs",
-        "robot_library_assets",
-        "surface_cut_intents",
-        "prompt_check_conversations",
-    }
-)
+from .workbench_schema import WORKBENCH_COLUMNS
+
+PHASE1_REVISION = "0002_workshop_expand"
+WORKBENCH_REVISION = "0014_workbench_schema_v24"
+WORKBENCH_SCHEMA_TABLES = frozenset(WORKBENCH_COLUMNS)
 
 
 @dataclass(frozen=True)
@@ -69,14 +57,14 @@ API_PROFILE = DatabaseProfile(pool_size=4, max_overflow=1)
 WORKER_PROFILE = DatabaseProfile(pool_size=2, max_overflow=0)
 # Production sizing: 4 Pods × (API 4+2 + image worker 2+1 + text worker 2+1)
 # = 48 maximum SQL sessions, with a one-Pod rolling surge = 60. Leave DB headroom.
-V23_API_PROFILE = DatabaseProfile(
+WORKBENCH_API_PROFILE = DatabaseProfile(
     pool_size=4,
     max_overflow=2,
     pool_timeout=5,
     lock_timeout_ms=2_000,
     idle_in_tx_timeout_ms=30_000,
 )
-V23_WORKER_PROFILE = DatabaseProfile(
+WORKBENCH_WORKER_PROFILE = DatabaseProfile(
     pool_size=2,
     max_overflow=1,
     pool_timeout=5,
@@ -93,7 +81,7 @@ MIGRATION_PROFILE = DatabaseProfile(
 
 def configured_database_profile(*, worker: bool = False) -> DatabaseProfile:
     """Read process-local pool limits once. Defaults remain role-specific."""
-    base = V23_WORKER_PROFILE if worker else V23_API_PROFILE
+    base = WORKBENCH_WORKER_PROFILE if worker else WORKBENCH_API_PROFILE
 
     def read_limit(name: str, default: int, minimum: int) -> int:
         raw = os.getenv(name)
@@ -227,17 +215,17 @@ class AsyncDatabase:
             await self.engine.dispose()
 
 
-class V23Database(AsyncDatabase):
+class WorkbenchDatabase(AsyncDatabase):
     """Production schema connection pool; schema creation is migration-only.
 
     Keep public as the connection default to avoid accidentally shadowing
-    legacy projects. Every v2.3 operation explicitly names workbench.*.
+    legacy projects. Every v2.4 operation explicitly names workbench.*.
     """
 
     def __init__(
         self,
         dsn: str,
-        profile: DatabaseProfile = V23_API_PROFILE,
+        profile: DatabaseProfile = WORKBENCH_API_PROFILE,
         *,
         ca_file: str | None = None,
         allow_local_plaintext: bool = False,
@@ -258,16 +246,26 @@ class V23Database(AsyncDatabase):
         """
         async with asyncio.timeout(3):
             async with self.transaction() as session:
-                revisions = set((await session.scalars(text(
-                    "SELECT version_num FROM public.alembic_version"
-                ))).all())
-                if revisions != {V23_REVISION}:
+                revisions = set(
+                    (
+                        await session.scalars(
+                            text("SELECT version_num FROM public.alembic_version")
+                        )
+                    ).all()
+                )
+                if revisions != {WORKBENCH_REVISION}:
                     raise RuntimeError("Workbench database migration is incompatible.")
-                rows = (await session.execute(text("""SELECT scope,provider_protocol
-                    FROM workbench.job_runtime_config
-                    WHERE scope IN ('image_video','text')"""))).all()
-                protocols = dict(rows)
-                if any(protocols.get(scope) != wanted for scope, wanted in expected_protocols.items()):
+                scopes = set(
+                    (
+                        await session.scalars(
+                            text("SELECT scope FROM workbench.job_runtime_config")
+                        )
+                    ).all()
+                )
+                if any(
+                    scope not in scopes or wanted != "callback_v24"
+                    for scope, wanted in expected_protocols.items()
+                ):
                     raise RuntimeError("Workbench generation protocol is incompatible.")
 
     async def check_schema(self):
@@ -281,8 +279,8 @@ class V23Database(AsyncDatabase):
                     )
                 ).all()
             )
-            if revisions != {V23_REVISION}:
-                raise RuntimeError("Workshop v2.3 PostgreSQL schema revision is incompatible.")
+            if revisions != {WORKBENCH_REVISION}:
+                raise RuntimeError("Workshop v2.4 PostgreSQL schema revision is incompatible.")
             names = set(
                 (
                     await session.scalars(
@@ -294,21 +292,19 @@ class V23Database(AsyncDatabase):
                     )
                 ).all()
             )
-            if names != V23_SCHEMA_TABLES:
-                raise RuntimeError("Workshop v2.3 PostgreSQL business tables are incomplete.")
-            role_columns = set((await session.scalars(text(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema='workbench' AND table_name='user_roles'"
-            ))).all())
-            if role_columns != {"nt","role","update_nt","create_time","update_time"}:
-                raise RuntimeError("Workbench local role table is incompatible.")
-            team_columns = set((await session.scalars(text(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema='workbench' AND table_name='team_workspaces'"
-            ))).all())
-            if team_columns != {"id","official_team_id","team_name","members","read_only",
-                                "create_time","update_time","update_nt"}:
-                raise RuntimeError("Workbench team roster table is incompatible.")
+            if names != WORKBENCH_SCHEMA_TABLES:
+                raise RuntimeError("Workshop v2.4 PostgreSQL business tables are incomplete.")
+            actual = {}
+            for table_name, column_name in (
+                await session.execute(
+                    text(
+                        "SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='workbench'"
+                    )
+                )
+            ).all():
+                actual.setdefault(table_name, set()).add(column_name)
+            if actual != {name: set(fields) for name, fields in WORKBENCH_COLUMNS.items()}:
+                raise RuntimeError("Workbench 10-table / 122-column schema is incompatible.")
             scopes = set(
                 (
                     await session.scalars(
@@ -319,7 +315,7 @@ class V23Database(AsyncDatabase):
                 ).all()
             )
             if scopes != {"global", "image_video", "text"}:
-                raise RuntimeError("Workshop v2.3 runtime configuration is incomplete.")
+                raise RuntimeError("Workshop v2.4 runtime configuration is incomplete.")
             guard = (
                 await session.execute(
                     text(

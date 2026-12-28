@@ -24,13 +24,13 @@ class Target(Empty):
     def valid_nt(cls, value):
         if not 1 <= len(value) <= 128 or value.strip() != value or not value.isprintable():
             raise ValueError("Invalid NT.")
-        return value
+        return value.lower()
 
 
 class Delete(Target):
-    expectedCreateTime: str
+    expectedCreatedAt: str
 
-    @field_validator("expectedCreateTime")
+    @field_validator("expectedCreatedAt")
     @classmethod
     def valid_time(cls, value):
         try:
@@ -49,8 +49,8 @@ def _timestamp(value):
 
 
 def _dto(row):
-    return {"nt": row["nt"], "role": row["role"], "updateNt": row["update_nt"],
-            "createTime": _timestamp(row["create_time"]), "updateTime": _timestamp(row["update_time"])}
+    return {"nt": row["nt"], "role": row["role"], "updatedBy": row["updated_by"],
+            "createdAt": _timestamp(row["created_at"]), "updatedAt": _timestamp(row["updated_at"])}
 
 
 def success(data):
@@ -62,7 +62,7 @@ async def _superadmin(db_session, actor):
         raise HTTPException(403, "Super administrator access is required.")
     await global_read_only(db_session, lock=True)
     if not await db_session.scalar(text("""SELECT nt FROM workbench.user_roles
-        WHERE nt=:nt AND role=0 AND create_time=:created FOR SHARE"""),
+        WHERE nt=:nt AND role=0 AND created_at=:created FOR SHARE"""),
         {"nt": actor.nt, "created": actor.admin_role_create_time}):
         raise HTTPException(403, "Super administrator authorization has changed.")
 
@@ -75,7 +75,7 @@ def create_role_router(db, identity):
         actor = await identity.resolve(request)
         async with db.transaction() as session:
             await _superadmin(session, actor)
-            rows = (await session.execute(text("""SELECT nt,role,update_nt,create_time,update_time
+            rows = (await session.execute(text("""SELECT nt,role,updated_by,created_at,updated_at
                 FROM workbench.user_roles ORDER BY role,nt COLLATE "C" """))).mappings().all()
             return success({"items": [_dto(row) for row in rows]})
 
@@ -85,9 +85,9 @@ def create_role_router(db, identity):
         async with db.transaction() as session:
             await _superadmin(session, actor)
             row = (await session.execute(text("""WITH t AS (SELECT clock_timestamp() AS created)
-                INSERT INTO workbench.user_roles(nt,role,update_nt,create_time,update_time)
+                INSERT INTO workbench.user_roles(nt,role,updated_by,created_at,updated_at)
                 SELECT :nt,1,:actor,t.created,t.created FROM t
-                ON CONFLICT(nt) DO NOTHING RETURNING nt,role,update_nt,create_time,update_time"""),
+                ON CONFLICT(nt) DO NOTHING RETURNING nt,role,updated_by,created_at,updated_at"""),
                 {"nt": body.nt, "actor": actor.nt})).mappings().one_or_none()
             if row is None:
                 raise HTTPException(409, "This user already has an administrator role.")
@@ -98,20 +98,20 @@ def create_role_router(db, identity):
     @router.post("/delete")
     async def role_delete(body: Delete, request: Request):
         actor = await identity.resolve(request)
-        expected = datetime.fromisoformat(body.expectedCreateTime.replace("Z", "+00:00"))
+        expected = datetime.fromisoformat(body.expectedCreatedAt.replace("Z", "+00:00"))
         async with db.transaction() as session:
             await _superadmin(session, actor)
             # Never wait for an unrelated super-admin's lock; no API may remove role 0.
             if body.nt == actor.nt:
                 raise HTTPException(403, "Super administrator role cannot be removed by API.")
-            row = (await session.execute(text("""SELECT role,create_time FROM workbench.user_roles
+            row = (await session.execute(text("""SELECT role,created_at FROM workbench.user_roles
                 WHERE nt=:nt"""), {"nt": body.nt})).mappings().one_or_none()
             if row is None:
                 raise HTTPException(404, "Administrator role not found.")
             if row["role"] == 0:
                 raise HTTPException(403, "Super administrator role cannot be removed by API.")
             removed = await session.scalar(text("""DELETE FROM workbench.user_roles
-                WHERE nt=:nt AND role=1 AND create_time=:created RETURNING nt"""),
+                WHERE nt=:nt AND role=1 AND created_at=:created RETURNING nt"""),
                 {"nt": body.nt, "created": expected})
             if removed is None:
                 raise HTTPException(409, "Administrator role has changed. Refresh the list.")

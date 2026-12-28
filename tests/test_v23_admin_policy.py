@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from workshop_api.generation_service import GenerationV23Service, Scope
+from workshop_api.generation_service import GenerationService, Scope
 from workshop_api.platform.identity import (
     OfficialClaims,
     OfficialIdentityAdapter,
@@ -41,18 +41,16 @@ class RosterDB:
     """Faithful in-memory SQL boundary double, not a PostgreSQL concurrency test."""
 
     def __init__(self):
-        self.a, self.b, self.disabled = uuid4(), uuid4(), uuid4()
+        self.a, self.b, self.disabled = "A", "B", "DISABLED"
         self.teams = [
             dict(
-                id=self.a,
-                official_team_id="A",
+                team_id=self.a,
                 team_name="A",
                 members=[{"nt":"alice","username":"Alice"},{"nt":"dual","username":None}],
                 read_only=False,
             ),
             dict(
-                id=self.b,
-                official_team_id="B",
+                team_id=self.b,
                 team_name="B",
                 members=[{"nt":"bob","username":None}],
                 read_only=False,
@@ -77,7 +75,7 @@ class RosterDB:
 
     def grant(self, nt):
         self.tick += timedelta(microseconds=1)
-        self.roles[nt] = {"nt":nt, "role":1, "create_time":self.tick, "update_time":self.tick}
+        self.roles[nt] = {"nt":nt, "role":1, "created_at":self.tick, "updated_at":self.tick}
 
     def revoke(self, nt):
         self.roles.pop(nt, None)
@@ -100,9 +98,9 @@ class RosterDB:
             if "FOR SHARE" in sql:
                 self.locked.append(("role", values["nt"]))
             row = self.roles.get(values["nt"])
-            if row is None or values.get("created", row["create_time"]) != row["create_time"]:
+            if row is None or values.get("created", row["created_at"]) != row["created_at"]:
                 return None
-            return row["create_time"]
+            return row["created_at"]
         raise AssertionError(sql)
 
     async def execute(self, stmt, values=None):
@@ -120,12 +118,12 @@ class RosterDB:
                     if owns or values["admin"]:
                         result.append({**team, "owns": owns})
                 return Result(result)
-            selected = [t for t in self.teams if t["id"] == values["workspace"]]
-            if "official_team_id=:team" in sql:
+            selected = [t for t in self.teams if t["team_id"] == values["workspace"]]
+            if "team_id=:team" in sql:
                 selected = [
                     t
                     for t in selected
-                    if t["official_team_id"] == values["team"]
+                    if t["team_id"] == values["team"]
                 ]
             if "FOR SHARE" in sql:
                 self.locked.append(("workspace", values["workspace"]))
@@ -136,7 +134,7 @@ class RosterDB:
 def request(token, target=None, extra=None):
     headers = [(b"authorization", f"Bearer {token}".encode())]
     if target is not None:
-        headers.append((b"x-workspace-id", str(target).encode()))
+        headers.append((b"x-team-id", str(target).encode()))
     headers.extend(extra or [])
     return Request({"type": "http", "headers": headers})
 
@@ -154,15 +152,15 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             async def context(token, target=None):
                 headers = {"Authorization": f"Bearer {token}"}
                 if target:
-                    headers["X-Workspace-Id"] = str(target)
+                    headers["X-Team-Id"] = str(target)
                 return await client.post("/api/workbench/v1/access/context", json={}, headers=headers)
 
             unset = (await context("admin")).json()["data"]
-            assert unset["activeWorkspaceId"] == str(db.a)
+            assert unset["activeTeamId"] == str(db.a)
             assert unset["actorNt"] == "operator" and unset["libraryAdmin"]
             assert unset["actorName"] == "Operator"
             alice = (await context("alice")).json()["data"]
-            assert alice["actorName"] == "Alice" and alice["activeWorkspaceId"] == str(db.a)
+            assert alice["actorName"] == "Alice" and alice["activeTeamId"] == str(db.a)
             assert unset["permissions"] == dict(
                 canRead=True, canEdit=False, canSubmitRegistration=False
             )
@@ -172,12 +170,12 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             )
             assert len(unset["workspaces"]) == 2
             target = (await context("admin", db.b)).json()["data"]
-            assert target["actorNt"] == "operator" and target["activeWorkspaceId"] == str(db.b)
+            assert target["actorNt"] == "operator" and target["activeTeamId"] == str(db.b)
             assert target["permissions"] == dict(
                 canRead=True, canEdit=True, canSubmitRegistration=False
             )
             own = (await context("dual")).json()["data"]
-            assert own["activeWorkspaceId"] == str(db.a)
+            assert own["activeTeamId"] == str(db.a)
             assert own["permissions"] == dict(
                 canRead=True, canEdit=True, canSubmitRegistration=True
             )
@@ -188,8 +186,8 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
             assert (await context("alice", db.b)).status_code == 403
             assert (await context("admin", db.disabled)).status_code == 403
             assert (await context("admin", uuid4())).status_code == 403
-            assert (await context("judge", db.a)).json()["data"]["activeWorkspaceId"] is None
-            assert (await context("stale", db.b)).json()["data"]["activeWorkspaceId"] is None
+            assert (await context("judge", db.a)).json()["data"]["activeTeamId"] is None
+            assert (await context("stale", db.b)).json()["data"]["activeTeamId"] is None
             assert db.active_admins == {"operator", "dual"}
             # Duplicate observation must not create a duplicate grant. Request
             # spoofing cannot substitute an admin role or choose multiple teams.
@@ -201,7 +199,7 @@ def test_admin_selects_active_target_without_impersonation_and_registration_is_i
                 )
             with pytest.raises(HTTPException, match="403"):
                 await adapter.resolve(
-                    request("admin", db.b, [(b"x-workspace-id", str(db.a).encode())])
+                    request("admin", db.b, [(b"x-team-id", str(db.a).encode())])
                 )
 
     asyncio.run(scenario())
@@ -249,7 +247,7 @@ def test_fresh_after_io_rejects_revoked_role_and_removed_target():
         adapter = OfficialIdentityAdapter(db, db.verify)
         req = request("admin", db.b)
         p = await adapter.resolve(req)
-        req.state.v23_principal = p
+        req.state.workbench_principal = p
         # A prior request-local principal is not sufficient after slow IO.
         db.revoke("operator")
         assert (await adapter.resolve(req)).can_edit
@@ -267,10 +265,9 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
     async def scenario():
         db = RosterDB()
         adapter = OfficialIdentityAdapter(db, db.verify)
-        svc = GenerationV23Service(db, None)
+        svc = GenerationService(db, None)
         p = await adapter.resolve(request("admin", db.b))
         s = Scope(
-            p.workspace_id,
             p.nt,
             p.team_id,
             p.can_edit,
@@ -295,7 +292,7 @@ def test_generation_scope_delegation_and_stale_roster_isolation():
         db.teams.pop(1)
         with pytest.raises(HTTPException, match="404"):
             await svc.check_scope(db, s)
-        member = Scope(db.a, "alice", "A", True, member_verified=True)
+        member = Scope("alice", db.a, True, member_verified=True)
         await svc.check_scope(db, member, write=True)
         db.teams[0]["members"] = [m for m in db.teams[0]["members"] if m["nt"] != "alice"]
         with pytest.raises(HTTPException, match="403"):
@@ -313,20 +310,19 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
         def guarded(value, extra=None, target=None, token="alice"):
             return request(
                 token, target=target,
-                extra=[(b"x-expected-workspace-id", str(value).encode()), *(extra or [])],
+                extra=[(b"x-expected-team-id", str(value).encode()), *(extra or [])],
             )
 
         req = guarded(db.a)
         principal = await adapter.resolve(req)
-        assert principal.workspace_id == db.a and not principal.explicit_workspace
+        assert principal.team_id == db.a and not principal.explicit_workspace
         assert principal.can_edit and principal.owns_active_team
         for invalid_req, code in (
             (guarded(db.b), 409),
             (guarded(uuid4()), 409),
-            (guarded("invalid"), 403),
-            (guarded(str(db.a).upper()), 403),
-            (guarded("00000000-0000-0000-0000-000000000000"), 403),
-            (guarded(db.a, extra=[(b"x-expected-workspace-id", str(db.a).encode())]), 403),
+            (guarded("bad/slash"), 403),
+            (guarded("00000000-0000-0000-0000-000000000000"), 409),
+            (guarded(db.a, extra=[(b"x-expected-team-id", str(db.a).encode())]), 403),
             (guarded(db.a, target=db.a), 403),
             (guarded(db.b, token="admin"), 409),
         ):
@@ -336,15 +332,15 @@ def test_expected_workspace_is_only_a_guard_and_rechecked_on_refresh():
         db.teams[1]["members"].append({"nt":"alice","username":None})
         # Both teams are authoritative; default is first by official ID, not token claims.
         multi = await adapter.resolve(request("alice"))
-        assert multi.workspace_id == db.a and len(multi.workspaces) == 2
+        assert multi.team_id == db.a and len(multi.workspaces) == 2
         assert multi.can_edit
-        assert (await adapter.resolve(request("alice", db.b))).workspace_id == db.b
-        assert (await adapter.resolve_fresh(req)).workspace_id == db.a
+        assert (await adapter.resolve(request("alice", db.b))).team_id == db.b
+        assert (await adapter.resolve_fresh(req)).team_id == db.a
         db.teams[0]["members"] = [m for m in db.teams[0]["members"] if m["nt"] != "alice"]
         with pytest.raises(HTTPException) as exc:
             await adapter.resolve_fresh(req)
         assert exc.value.status_code == 409
-        assert (await adapter.resolve(request("alice"))).workspace_id == db.b
+        assert (await adapter.resolve(request("alice"))).team_id == db.b
         explicit = await adapter.resolve(request("admin", db.b))
         assert explicit.explicit_workspace and explicit.can_edit
 

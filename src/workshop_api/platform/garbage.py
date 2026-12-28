@@ -1,576 +1,369 @@
-"""Fenced retirement of *previous* committed model sets, never active assets or inputs."""
+"""Once-daily exact-key maintenance with a cluster-wide PG session lock.
 
+No bucket LIST, no physical purge of saved or logically deleted assets. The only
+object-delete authority is the durable file_ops exact key collection.
+"""
+
+import json
+import logging
 import re
-from datetime import datetime
-from uuid import uuid4
+from datetime import datetime, time
+from time import monotonic
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from .creation import base_root, expire_one_creation, retirement_due
-from .metadata import jsonstr
+from .file_ops import manifest_keys
 
-_SAFE = re.compile(r"^[A-Za-z0-9_./-]{1,1024}$")
-
-
-def _prior(row):
-    descriptors = (
-        list(row["previous_manifest"].values())
-        + row["previous_dependencies"]
-        + row["previous_extra_files"]
-    )
-    target_keys = {
-        d.get("key")
-        for d in list(row["target_manifest"].values())
-        + row["target_dependencies"]
-        + row["target_extra_files"]
-    }
-    out = {}
-    boundary = "robotic_workshop/3d_workbench/" + row["official_team_id"] + "/"
-    for d in descriptors:
-        if not isinstance(d, dict):
-            raise ValueError("Invalid retirement descriptor.")
-        key = d.get("key")
-        if (
-            not isinstance(key, str)
-            or not _SAFE.fullmatch(key)
-            or not key.startswith(boundary)
-            or "/assets/" + str(row["asset_id"]) + "/" not in key
-            or any(x in ("", ".", "..") for x in key.split("/"))
-            or key in target_keys
-            or not isinstance(d.get("sha256"), str)
-            or not re.fullmatch("[a-f0-9]{64}", d["sha256"])
-            or type(d.get("bytes")) is not int
-            or not 0 < d["bytes"] <= 33554432
-            or not isinstance(d.get("contentType"), str)
-        ):
-            raise ValueError("Retirement descriptor does not belong to this retired asset set.")
-        if key in out and out[key] != d:
-            raise ValueError("Conflicting retirement descriptors.")
-        out[key] = d
-    return out
+LOG = logging.getLogger(__name__)
+ZONE = ZoneInfo("Asia/Taipei")
+# Greater than bounded 300s editor deadline, storage operation deadlines, and
+# source request processing; a stale operation is fenced first, not deleted.
+STALE_HOURS = 2
+SAFE_KEY = re.compile(r"robotic_workshop/[A-Za-z0-9_.\-/]{1,1020}\Z")
+LOCK = "SELECT pg_try_advisory_lock(hashtextextended('workbench-daily-gc',0))"
+UNLOCK = "SELECT pg_advisory_unlock(hashtextextended('workbench-daily-gc',0))"
 
 
-async def _reachable(s, bucket, key, *, ignore_team=None, ignore_stock=None):
-    """All current asset states including soft-deleted, staging and global catalog."""
-    return await s.scalar(
-        text("""
-        SELECT EXISTS(
-          SELECT 1 FROM workbench.assets a WHERE a.bucket=:bucket AND (CAST(:ignore_team AS uuid) IS NULL OR a.id<>:ignore_team OR a.file_manifest IS NOT NULL) AND
-            (a.model_key=:key OR EXISTS(SELECT 1 FROM jsonb_each_text(a.preview_keys) p WHERE p.value=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_each(a.file_manifest) p WHERE p.value->>'key'=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.assembly_dependencies||a.extra_files) p WHERE p->>'key'=:key))
-          UNION ALL
-          SELECT 1 FROM workbench.robot_library_assets a WHERE a.bucket=:bucket AND (CAST(:ignore_stock AS uuid) IS NULL OR a.id<>:ignore_stock OR a.file_manifest IS NOT NULL) AND
-            (a.model_key=:key OR EXISTS(SELECT 1 FROM jsonb_each_text(a.preview_keys) p WHERE p.value=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_each(a.file_manifest) p WHERE p.value->>'key'=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.extra_files) p WHERE p->>'key'=:key))
-          UNION ALL
-          SELECT 1 FROM workbench.asset_write_ops o JOIN workbench.assets a ON a.id=o.asset_id
-          WHERE a.bucket=:bucket AND o.finished_at IS NULL AND
-            (EXISTS(SELECT 1 FROM jsonb_each(o.previous_manifest) p WHERE p.value->>'key'=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_each(o.target_manifest) p WHERE p.value->>'key'=:key)
-             OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.previous_dependencies||o.target_dependencies||o.previous_extra_files||o.target_extra_files) p WHERE p->>'key'=:key)
-             OR (left(:key,length(o.staging_map->>'prefix')+1)=(o.staging_map->>'prefix')||'/'))
-          UNION ALL
-          SELECT 1 FROM workbench.generation_jobs j
-          WHERE j.input_payload->>'bucket'=:bucket AND (:key=j.input_payload->>'mediaKey' OR :key=j.input_payload->>'selectionKey')
-        )
-    """),
-        {
-            "bucket": bucket,
-            "key": key,
-            "ignore_team": ignore_team,
-            "ignore_stock": ignore_stock,
-        },
+def _safe_key(key):
+    return (
+        isinstance(key, str)
+        and SAFE_KEY.fullmatch(key)
+        and not any(x in ("", ".", "..") for x in key.split("/"))
     )
 
 
-async def _claim(db):
-    owner = str(uuid4())
+async def _config(db):
     async with db.transaction() as s:
-        row = (
+        values = dict(
             (
                 await s.execute(
                     text("""
-            SELECT o.*,a.bucket,w.official_team_id FROM workbench.asset_write_ops o
-            JOIN workbench.assets a ON a.id=o.asset_id
-            JOIN workbench.team_workspaces w ON w.id=a.workspace_id
-            WHERE o.state IN ('done','failed') AND o.gc_after<=clock_timestamp() AND o.gc_done_at IS NULL
-              AND (CASE WHEN jsonb_typeof(o.observations->'gcLeaseEpoch')='number'
-                    THEN (o.observations->>'gcLeaseEpoch')::numeric ELSE 0 END)
-                  < extract(epoch from clock_timestamp())
-            ORDER BY o.gc_after,o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
+            SELECT config_key,config_value FROM workbench.common_configs
+            WHERE config_group='maintenance' AND is_active
         """)
                 )
-            )
-            .mappings()
-            .one_or_none()
+            ).all()
         )
-        if row is None:
-            return None
-        await s.execute(
-            text("""
-            UPDATE workbench.asset_write_ops SET
-              observations=observations||jsonb_build_object('gcOwner',CAST(:owner AS text),
-                 'gcLeaseEpoch',extract(epoch from clock_timestamp())+900)
-            WHERE id=:id
-        """),
-            {"owner": owner, "id": row["id"]},
-        )
-    return row, owner
+
+    def bounded(key, default, minimum, maximum):
+        value = values.get(key, default)
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ValueError("Invalid GC configuration: " + key)
+        return value
+
+    raw = values.get("gc_run_time", "00:00")
+    if not isinstance(raw, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", raw):
+        raise ValueError("Invalid GC run time")
+    return (
+        time.fromisoformat(raw),
+        values.get("gc_last_success_date"),
+        bounded("orphan_grace_hours", 24, 1, 720),
+        bounded("job_input_retry_hours", 24, 1, 720),
+        bounded("receipt_retention_days", 30, 1, 3650),
+        bounded("discarded_retention_days", 90, 1, 3650),
+    )
 
 
-async def _renew_and_check(db, row, owner, key):
+async def _fence_stale(db):
     async with db.transaction() as s:
-        updated = await s.scalar(
-            text("""
-            UPDATE workbench.asset_write_ops SET
-              observations=observations||jsonb_build_object('gcLeaseEpoch',extract(epoch from clock_timestamp())+900)
-            WHERE id=:id AND state IN ('done','failed') AND gc_done_at IS NULL
-              AND observations->>'gcOwner'=:owner
-              AND (observations->>'gcLeaseEpoch')::numeric>=extract(epoch from clock_timestamp())
-            RETURNING id
-        """),
-            {"id": row["id"], "owner": owner},
-        )
-        if updated is None:
-            return False
-        return not await _reachable(s, row["bucket"], key)
-
-
-async def _finish(db, row, owner, done):
-    async with db.transaction() as s:
-        if done:
-            # Clear retired descriptors after verified absence; preserve execution/audit receipt.
-            # Do not clear target manifest receipt, which is the committed save ledger.
-            await s.execute(
-                text("""
-                UPDATE workbench.asset_write_ops SET gc_done_at=clock_timestamp(),
-                  previous_manifest='{}'::jsonb,previous_dependencies='[]'::jsonb,
-                  previous_extra_files='[]'::jsonb,previous_metadata='{}'::jsonb,
-                  target_manifest='{}'::jsonb,target_dependencies='[]'::jsonb,
-                  target_extra_files='[]'::jsonb,target_metadata='{}'::jsonb,
-                  observations=(observations-'gcOwner'-'gcLeaseEpoch')||jsonb_build_object('gcResult','retired')
-                WHERE id=:id AND gc_done_at IS NULL AND observations->>'gcOwner'=:owner
-                  AND (observations->>'gcLeaseEpoch')::numeric>=extract(epoch from clock_timestamp())
-            """),
-                {"id": row["id"], "owner": owner},
-            )
-        else:
-            await s.execute(
-                text("""
-                UPDATE workbench.asset_write_ops SET gc_after=clock_timestamp()+interval '10 minutes',
-                  observations=(observations-'gcOwner'-'gcLeaseEpoch')||jsonb_build_object('gcResult','deferred')
-                WHERE id=:id AND gc_done_at IS NULL AND observations->>'gcOwner'=:owner
-            """),
-                {"id": row["id"], "owner": owner},
-            )
-
-
-async def retire_one_asset_set(db, storage):
-    """Single bounded GC task. True means a candidate was processed, not necessarily retired."""
-    claimed = await _claim(db)
-    if claimed is None:
-        return False
-    row, owner = claimed
-    completed = False
-    try:
-        if row["bucket"] != storage.bucket:
-            return True
-        if row["state"] == "failed":
-            # A terminal failed write cannot be published. Only inspect its exact
-            # operation-owned prefix, never list the asset root or public library.
-            prefix = row["staging_map"].get("prefix")
-            expected = rf"robotic_workshop/3d_workbench/{re.escape(row['official_team_id'])}/[0-9]{{4}}/[0-9]{{2}}/[0-9]{{2}}/assets/{row['asset_id']}/ops/{row['id']}"
-            if not isinstance(prefix, str) or not re.fullmatch(expected, prefix):
-                return True
-            keys = await storage.list_prefix(row["bucket"], prefix + "/")
-            if len(keys) > 128 or any(
-                not isinstance(k, str)
-                or not k.startswith(prefix + "/")
-                or not _SAFE.fullmatch(k)
-                or any(x in ("", ".", "..") for x in k.split("/"))
-                for k in keys
-            ):
-                return True
-            for key in keys:
-                if not await _renew_and_check(db, row, owner, key):
-                    return True
-                await storage.delete(row["bucket"], key)
-            # Require second inventory after deleting, since no immutable descriptor
-            # exists for uncommitted bytes. Failed candidates already aged ≥1h.
-            if await storage.list_prefix(row["bucket"], prefix + "/"):
-                return True
-            completed = True
-            return True
-        descriptors = _prior(row)
-        for key, desc in descriptors.items():
-            if not await _renew_and_check(db, row, owner, key):
-                return True
-            try:
-                # Never delete a mismatched object, even within our own retired prefix.
-                await storage.verify(
-                    row["bucket"], key, desc["sha256"], desc["bytes"], desc["contentType"]
-                )
-            except FileNotFoundError:
-                continue
-            if not await _renew_and_check(db, row, owner, key):
-                return True
-            await storage.delete(row["bucket"], key)
-            try:
-                await storage.verify(
-                    row["bucket"], key, desc["sha256"], desc["bytes"], desc["contentType"]
-                )
-            except FileNotFoundError:
-                continue
-            # Delete completion cannot be proven; keep receipt for retry.
-            return True
-        completed = True
-        return True
-    except (ValueError, OSError, TimeoutError, AttributeError):
-        return True
-    finally:
-        await _finish(db, row, owner, completed)
-
-
-async def expire_one_asset_write(db):
-    """Fence a stale uncommitted replacement, then allow later writes to proceed.
-
-    No deletion here: the candidate prefix is retired after another hour. The
-    authoritative pointer must still be the prior manifest; if not, quarantine
-    until explicit operator reconciliation.
-    """
-    async with db.transaction() as s:
-        row = (
-            await s.execute(
-                text("""
-            SELECT id,asset_id FROM workbench.asset_write_ops
-            WHERE state IN ('prepared','writing','needs_reconcile')
-             AND (lease_until IS NULL OR lease_until<clock_timestamp())
-             AND updated_at<clock_timestamp()-interval '1 hour'
-            ORDER BY updated_at,id LIMIT 1
-        """)
-            )
-        ).one_or_none()
-        if row is None:
-            return False
-        asset = (
-            (
-                await s.execute(
-                    text(
-                        "SELECT revision,file_manifest FROM workbench.assets WHERE id=:id FOR UPDATE"
-                    ),
-                    {"id": row.asset_id},
-                )
-            )
-            .mappings()
-            .one_or_none()
-        )
-        op = (
+        rows = (
             (
                 await s.execute(
                     text("""
-            SELECT * FROM workbench.asset_write_ops WHERE id=:id
-             AND state IN ('prepared','writing','needs_reconcile')
-             AND (lease_until IS NULL OR lease_until<clock_timestamp())
-             AND updated_at<clock_timestamp()-interval '1 hour' FOR UPDATE
+            SELECT id,target_type,target_id FROM workbench.file_ops WHERE state='writing'
+            AND updated_at<=clock_timestamp()-make_interval(hours=>:hours)
+            ORDER BY updated_at,id
         """),
-                    {"id": row.id},
+                    {"hours": STALE_HOURS},
                 )
             )
             .mappings()
-            .one_or_none()
+            .all()
         )
-        if not op or not asset:
-            return False
-        if (
-            asset["revision"] != op["previous_revision"]
-            or asset["file_manifest"] != op["previous_manifest"]
-        ):
-            # An anomalous DB state must not be "repaired" by deleting storage.
-            await s.execute(
-                text("""UPDATE workbench.asset_write_ops SET
-                observations=observations||jsonb_build_object('gcResult','quarantine-pointer-mismatch'),
-                updated_at=clock_timestamp() WHERE id=:id"""),
-                {"id": row.id},
-            )
-            return True
-        await s.execute(
-            text("""UPDATE workbench.asset_write_ops SET state='failed',
-            error_code='STALE_WRITE_EXPIRED',error_message='Uncommitted model save expired.',
-            lease_owner=NULL,lease_until=NULL,fence=fence+1,finished_at=clock_timestamp(),
-            updated_at=clock_timestamp(),gc_after=clock_timestamp()+interval '1 hour',
-            observations=observations||jsonb_build_object('gcResult','candidate-retired')
-            WHERE id=:id"""),
-            {"id": row.id},
-        )
-        return True
-
-
-async def _claim_creation_gc(db):
-    from .creation import RETIRE_GRACE, TABLE
-
-    for kind, table in TABLE.items():
+    count = 0
+    for row in rows:
         async with db.transaction() as s:
-            row = (
+            table = {
+                "asset": "assets",
+                "library_asset": "robot_library_assets",
+                "job_input": "generation_jobs",
+                "job_output": "job_execute_log",
+            }[row["target_type"]]
+            await s.execute(
+                text(f"SELECT id FROM workbench.{table} WHERE id=:id FOR UPDATE"),
+                {"id": row["target_id"]},
+            )
+            opid = await s.scalar(
+                text("""
+                UPDATE workbench.file_ops SET state='failed',error_code='WRITE_INTERRUPTED',
+                error_message='The file write was interrupted.',updated_at=clock_timestamp(),
+                updated_by='gc' WHERE id=:id AND state='writing'
+                AND updated_at<=clock_timestamp()-make_interval(hours=>:hours) RETURNING id
+            """),
+                {"id": row["id"], "hours": STALE_HOURS},
+            )
+            if opid is None:
+                continue
+            if row["target_type"] in ("asset", "library_asset"):
+                column = "state" if row["target_type"] == "asset" else "status"
+                failed = "discarded" if row["target_type"] == "asset" else "failed"
+                await s.execute(
+                    text(f"""
+                    UPDATE workbench.{table} SET {column}=:failed,updated_at=clock_timestamp(),
+                    updated_by='gc' WHERE id=:id AND {column}='staging'
+                """),
+                    {"id": row["target_id"], "failed": failed},
+                )
+            count += 1
+    return count
+
+
+def _owned_asset_key(key, target):
+    # Retired references must retain the owning asset UUID as a whole component.
+    # Candidate paths are generated by reserve; no new writer can re-use them.
+    parts = key.split("/")
+    ident = str(target)
+    if len(parts) < 5 or ident not in parts[:-1]:
+        return False
+    if parts[:2] == ["robotic_workshop", "robot_library"]:
+        return len(parts) > 5 and parts[4] == ident
+    if parts[:2] in (["robotic_workshop", "3d_workbench"], ["robotic_workshop", "workspaces"]):
+        return any(x == "assets" and parts[i + 1] == ident for i, x in enumerate(parts[:-1]))
+    return any(x == "assets" and parts[i + 1] == ident for i, x in enumerate(parts[:-1]))
+
+
+async def _eligible(db, op, key):
+    if not _safe_key(key):
+        return False
+    typ = op["target_type"]
+    target = op["target_id"]
+    async with db.transaction() as s:
+        # Lock target using its authoritative table. An active file op never
+        # introduces retired keys; its registered set is still checked below.
+        if typ in ("asset", "library_asset"):
+            table = "assets" if typ == "asset" else "robot_library_assets"
+            owner = (
                 (
                     await s.execute(
                         text(f"""
-              SELECT * FROM workbench.{table}
-              WHERE creation_cleanup_after<=clock_timestamp() AND retired_creations<>'[]'::jsonb
-              ORDER BY creation_cleanup_after,id LIMIT 1 FOR UPDATE SKIP LOCKED
-            """)
+                SELECT bucket,file_manifest FROM workbench.{table} WHERE id=:id FOR UPDATE
+            """),
+                        {"id": target},
                     )
                 )
                 .mappings()
                 .one_or_none()
             )
-            if row is None:
-                continue
-            now = await s.scalar(text("SELECT clock_timestamp()"))
-            record = next(
+            if (
+                owner is None
+                or owner["bucket"] != op["bucket"]
+                or not _owned_asset_key(key, target)
+            ):
+                return False
+            if key in manifest_keys(owner["file_manifest"]):
+                return False
+        elif typ == "job_input":
+            job = (
                 (
-                    r
-                    for r in row["retired_creations"]
-                    if datetime.fromisoformat(r["retiredAt"]) + RETIRE_GRACE <= now
-                ),
-                None,
-            )
-            if record is None:
-                await s.execute(
-                    text(
-                        f"UPDATE workbench.{table} SET creation_cleanup_after=:next WHERE id=:id"
-                    ),
-                    {"next": retirement_due(row["retired_creations"]), "id": row["id"]},
-                )
-                continue
-            # Delayed re-selection is a bounded claim; duplicate sweeps after timeout
-            # are safe because a retired prefix can never become active again.
-            await s.execute(
-                text(f"""
-                UPDATE workbench.{table} SET creation_cleanup_after=clock_timestamp()+interval '15 minutes'
-                WHERE id=:id
+                    await s.execute(
+                        text("""
+                SELECT input_payload,input_state,team_id,created_at FROM workbench.generation_jobs WHERE id=:id FOR UPDATE
             """),
-                {"id": row["id"]},
-            )
-            return kind, row, record
-    return None
-
-
-def _valid_creation_prefix(row, record):
-    prefix = record.get("prefix")
-    if not isinstance(prefix, str) or not _SAFE.fullmatch(prefix):
-        return False
-    try:
-        root = base_root(row["model_key"], row["id"])
-    except ValueError:
-        return False
-    match = re.fullmatch(re.escape(root) + r"/create/([1-9][0-9]*)", prefix)
-    if (
-        not match
-        or int(match.group(1)) > row["creation_fence"]
-        or prefix == row["creation_prefix"]
-    ):
-        return False
-    if "/" + str(row["id"]) + "/create/" not in prefix:
-        return False
-    if row["file_manifest"] is not None and row["model_key"].startswith(prefix + "/"):
-        return False
-    return True
-
-
-async def _creation_scope_matches(s, kind, row):
-    try:
-        root = base_root(row["model_key"], row["id"])
-    except ValueError:
-        return False
-    if kind == "team":
-        team = await s.scalar(
-            text("SELECT official_team_id FROM workbench.team_workspaces WHERE id=:id"),
-            {"id": row["workspace_id"]},
-        )
-        return bool(team and root.startswith(f"robotic_workshop/3d_workbench/{team}/"))
-    rows = (
-        (
-            await s.execute(
-                text(
-                    "SELECT id,config_group,config_key FROM workbench.common_configs WHERE id=ANY(CAST(:ids AS uuid[]))"
-                ),
-                {"ids": [row["vendor_id"], row["category_id"]]},
-            )
-        )
-        .mappings()
-        .all()
-    )
-    slugs = {r["config_group"]: r["config_key"] for r in rows}
-    return (
-        "vendor" in slugs
-        and "category" in slugs
-        and root
-        == f"robotic_workshop/robot_library/{slugs['vendor']}/{slugs['category']}/{row['id']}"
-    )
-
-
-async def _creation_gc_check(db, kind, row, record, key=None):
-    from .creation import TABLE
-
-    table = TABLE[kind]
-    async with db.transaction() as s:
-        current = (
-            (
-                await s.execute(
-                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
-                    {"id": row["id"]},
+                        {"id": target},
+                    )
                 )
+                .mappings()
+                .one_or_none()
             )
-            .mappings()
-            .one_or_none()
-        )
-        if (
-            current is None
-            or current["bucket"] != row["bucket"]
-            or record not in current["retired_creations"]
-            or not _valid_creation_prefix(current, record)
-            or not await _creation_scope_matches(s, kind, current)
-        ):
-            return False
-        if key is None:
-            return True
-        # A NULL-manifest failed row can retain old planned keys but has never
-        # published them. Exclude only that exact row's unverified pointer, never
-        # any live/soft-deleted found asset nor another staging reservation.
-        return not await _reachable(
-            s,
-            row["bucket"],
-            key,
-            ignore_team=row["id"] if kind == "team" else None,
-            ignore_stock=row["id"] if kind == "stock" else None,
-        )
-
-
-async def _finish_creation_gc(db, kind, row, record, done):
-    from .creation import TABLE
-
-    table = TABLE[kind]
-    async with db.transaction() as s:
-        current = (
-            (
-                await s.execute(
-                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
-                    {"id": row["id"]},
+            if job is None:
+                return False
+            payload=job["input_payload"]
+            keys={payload.get(x) for x in ("mediaKey","selectionKey")}
+            if op["state"]=="failed":
+                from workshop_api.generation_service import prefix
+                expected=f"{prefix(job['team_id'],job['created_at'])}/jobs/{target}/input/1-{op['id']}"
+                if op["candidate_prefix"]!=expected or not key.startswith(expected+"/") or key in keys:
+                    return False
+            elif (job["input_state"] not in ("deleting","deleted") or
+                  payload.get("bucket")!=op["bucket"] or key not in keys):
+                return False
+        elif typ == "job_output":
+            execution = (
+                (
+                    await s.execute(
+                        text("""
+                SELECT state,released_at,reserved_output_keys FROM workbench.job_execute_log
+                WHERE id=:id FOR UPDATE
+            """),
+                        {"id": target},
+                    )
                 )
+                .mappings()
+                .one_or_none()
             )
-            .mappings()
-            .one_or_none()
-        )
-        if current is None or record not in current["retired_creations"]:
-            return
-        records = list(current["retired_creations"])
-        if (
-            done
-            and _valid_creation_prefix(current, record)
-            and await _creation_scope_matches(s, kind, current)
-        ):
-            records.remove(record)
-            schedule = retirement_due(records)
+            if (
+                execution is None
+                or execution["state"] not in ("succeeded", "failed")
+                or execution["released_at"] is None
+            ):
+                return False
+            reserved = execution["reserved_output_keys"] or {}
+            if reserved.get("bucket") != op["bucket"] or key not in {
+                reserved.get("modelKey"),
+                reserved.get("receiptKey"),
+                *reserved.get("views", {}).values(),
+            }:
+                return False
+            owner = (
+                (
+                    await s.execute(
+                        text("""
+                SELECT bucket,file_manifest FROM workbench.assets WHERE attempt_id=:id FOR UPDATE
+            """),
+                        {"id": target},
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                owner
+                and owner["bucket"] == op["bucket"]
+                and key in manifest_keys(owner["file_manifest"])
+            ):
+                return False
         else:
-            schedule = await s.scalar(text("SELECT clock_timestamp()+interval '10 minutes'"))
-        await s.execute(
-            text(f"""
-            UPDATE workbench.{table} SET retired_creations=CAST(:retired AS jsonb),
-              creation_cleanup_after=:schedule WHERE id=:id
+            return False
+
+        # Migration guarantees independent owned copies and rejects ambiguous
+        # cross-owner references. Active candidates are uniquely rooted and
+        # registered before any PUT. No whole-table manifest search.
+        referenced = await s.scalar(
+            text("""
+            SELECT EXISTS(SELECT 1 FROM workbench.file_ops
+                WHERE target_type=:typ AND target_id=:target AND state='writing'
+                AND bucket=:bucket AND cleanup_keys ? :key)
         """),
-            {"retired": jsonstr(records), "schedule": schedule, "id": row["id"]},
+            {"typ": typ, "target": target, "bucket": op["bucket"], "key": key},
         )
+        return not referenced
 
 
-async def retire_one_creation(db, storage):
-    picked = await _claim_creation_gc(db)
-    if picked is None:
-        return False
-    kind, row, record = picked
-    done = False
+async def _finish_key(db, op, key):
+    async with db.transaction() as s:
+        await s.execute(
+            text("""
+            UPDATE workbench.file_ops SET cleanup_keys=cleanup_keys - CAST(:key AS text)
+            WHERE id=:id AND state IN ('committed','failed') AND bucket=:bucket
+        """),
+            {"id": op["id"], "bucket": op["bucket"], "key": key},
+        )
+        if op["target_type"] == "job_input":
+            await s.execute(
+                text("""
+                UPDATE workbench.generation_jobs SET input_state='deleted'
+                WHERE id=:id AND input_state='deleting' AND NOT EXISTS(
+                   SELECT 1 FROM workbench.file_ops WHERE target_type='job_input' AND target_id=:id
+                   AND cleanup_keys <> '[]'::jsonb
+                )
+            """),
+                {"id": op["target_id"]},
+            )
+
+
+async def _collect(db, storage, grace_hours):
+    async with db.transaction() as s:
+        ops = (
+            (
+                await s.execute(
+                    text("""
+            SELECT id,target_type,target_id,bucket,cleanup_keys,candidate_prefix,state
+            FROM workbench.file_ops WHERE state IN ('committed','failed')
+            AND cleanup_keys <> '[]'::jsonb
+            AND updated_at<=clock_timestamp()-make_interval(hours=>:hours)
+            ORDER BY updated_at,id
+        """),
+                    {"hours": grace_hours},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    deleted = errors = 0
+    for op in ops:
+        if op["bucket"] != storage.bucket:
+            errors += 1
+            continue
+        for key in op["cleanup_keys"]:
+            try:
+                if not await _eligible(db, op, key):
+                    # An active reference is never removed. Fail closed and
+                    # retain the exact key for later reconciliation.
+                    errors += 1
+                    continue
+                await storage.delete(op["bucket"], key)
+                await _finish_key(db, op, key)
+                deleted += 1
+            except Exception:
+                errors += 1
+                LOG.warning("workbench_gc_key_failed op=%s", op["id"])
+    return deleted, errors
+
+
+async def collect_asset_garbage(db, storage):
+    """Worker callback. Only the configured daily run owns ordinary cleanup."""
     try:
-        prefix = record.get("prefix")
-        if row["bucket"] != storage.bucket or not _valid_creation_prefix(row, record):
-            return True
-        if not await _creation_gc_check(db, kind, row, record):
-            return True
-        keys = await storage.list_creation_prefix(row["bucket"], prefix + "/")
-        if len(keys) > 128 or any(
-            not isinstance(k, str)
-            or not k.startswith(prefix + "/")
-            or not _SAFE.fullmatch(k)
-            or any(x in ("", ".", "..") for x in k.split("/"))
-            for k in keys
-        ):
-            return True
-        for key in keys:
-            if not await _creation_gc_check(db, kind, row, record, key):
-                return True
-            await storage.delete(row["bucket"], key)
-        if await storage.list_creation_prefix(row["bucket"], prefix + "/"):
-            return True
-        done = await _creation_gc_check(db, kind, row, record)
-        return True
-    except (ValueError, OSError, TimeoutError, AttributeError):
-        return True
-    finally:
-        await _finish_creation_gc(db, kind, row, record, done)
+        run_time, last, grace, retry, receipt, discarded = await _config(db)
+        local = datetime.now(ZONE)
+        today = local.date().isoformat()
+        if local.time() < run_time or last == today:
+            return 0
+        async with db.engine.connect() as conn:
+            locked = await conn.scalar(text(LOCK))
+            await conn.commit()
+            if not locked:
+                return 0
+            started = monotonic()
+            try:
+                _, last, grace, retry, receipt, discarded = await _config(db)
+                if last == today:
+                    return 0
+                from workshop_api.generation_service import schedule_generation_gc
 
-
-async def collect_expired_cut_intents(db, *, limit=64):
-    """Bounded ephemeral receipt cleanup; never deletes model objects."""
-    if not 1 <= limit <= 256:
-        raise ValueError("Invalid intent cleanup batch.")
-    async with db.transaction() as session:
-        records = await session.execute(
-            text("""
-                WITH expired AS (
-                  SELECT id FROM workbench.surface_cut_intents
-                  WHERE expires_at<=clock_timestamp()
-                  ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
+                fenced = await _fence_stale(db)
+                await schedule_generation_gc(
+                    db, retry_hours=retry, receipt_days=receipt, discarded_days=discarded
                 )
-                DELETE FROM workbench.surface_cut_intents i
-                USING expired WHERE i.id=expired.id RETURNING i.id
-            """),
-            {"limit": limit},
-        )
-        return len(records.all())
-
-
-async def collect_expired_prompt_conversations(db, *, limit=64):
-    """Delete bounded, expired dialog receipts; final Jobs remain durable."""
-    if not 1 <= limit <= 256:
-        raise ValueError("Invalid conversation cleanup batch.")
-    async with db.transaction() as session:
-        records = await session.execute(
-            text("""
-                WITH expired AS (
-                  SELECT id FROM workbench.prompt_check_conversations
-                  WHERE expires_at<=clock_timestamp()
-                  ORDER BY expires_at,id LIMIT :limit FOR UPDATE SKIP LOCKED
+                deleted, errors = await _collect(db, storage, grace)
+                # Record the daily run even with partial deletion failures;
+                # failed keys are retained and retried tomorrow, not in a loop.
+                async with db.transaction() as s:
+                    await s.execute(
+                        text("""
+                        INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)
+                        VALUES(gen_random_uuid(),'maintenance','gc_last_success_date',CAST(:day AS jsonb),'gc')
+                        ON CONFLICT(config_group,config_key) DO UPDATE SET
+                        config_value=EXCLUDED.config_value,updated_at=clock_timestamp(),updated_by='gc',is_active=true
+                    """),
+                        {"day": json.dumps(today)},
+                    )
+                LOG.info(
+                    "workbench_gc_done date=%s fenced=%d deleted=%d errors=%d seconds=%.3f",
+                    today,
+                    fenced,
+                    deleted,
+                    errors,
+                    monotonic() - started,
                 )
-                DELETE FROM workbench.prompt_check_conversations c
-                USING expired WHERE c.id=expired.id RETURNING c.id
-            """),
-            {"limit": limit},
-        )
-        return len(records.all())
-
-
-async def collect_asset_garbage(db, storage, *, limit=1):
-    """Best-effort bounded maintenance, one image-worker callback at a time."""
-    if not 1 <= limit <= 8:
-        raise ValueError("Invalid garbage collection batch.")
-    processed = await collect_expired_cut_intents(db)
-    processed += await collect_expired_prompt_conversations(db)
-    for _ in range(limit):
-        expired = await expire_one_asset_write(db)
-        retired = await retire_one_asset_set(db, storage)
-        creation_expired = await expire_one_creation(db)
-        creation_retired = await retire_one_creation(db, storage)
-        if not expired and not retired and not creation_expired and not creation_retired:
-            break
-        processed += int(expired) + int(retired) + int(creation_expired) + int(creation_retired)
-    return processed
+                return fenced + deleted
+            finally:
+                try:
+                    await conn.execute(text(UNLOCK))
+                    await conn.commit()
+                except BaseException:
+                    await conn.invalidate()
+                    raise
+    except Exception:
+        LOG.exception("workbench_gc_run_failed")
+        return 0

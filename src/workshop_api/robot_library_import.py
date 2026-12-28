@@ -13,7 +13,7 @@ from PIL import Image
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import invalid_render, valid_number, validate_render_data
-from workshop_api.robot_library_upload import (
+from workshop_api.robot_validation import (
     MAX_UPLOAD,
     MAX_VIEW,
     VIEWS,

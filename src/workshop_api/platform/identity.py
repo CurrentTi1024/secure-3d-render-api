@@ -2,10 +2,10 @@
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Awaitable, Callable
-from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, Request
@@ -28,7 +28,6 @@ class OfficialClaims:
 class Principal:
     nt: str
     is_admin: bool
-    workspace_id: UUID | None
     team_id: str | None
     can_read: bool
     can_edit: bool
@@ -57,7 +56,7 @@ class Principal:
         return (
             self.is_admin is True
             and self.explicit_workspace
-            and self.workspace_id is not None
+            and self.team_id is not None
         )
 
     @property
@@ -65,7 +64,7 @@ class Principal:
         return (
             self.is_admin is True
             and (self.explicit_workspace or not self.owns_active_team)
-            and self.workspace_id is not None
+            and self.team_id is not None
         )
 
     @property
@@ -78,11 +77,11 @@ Verifier = Callable[[str], Awaitable[OfficialClaims | None]]
 
 
 def require_workspace(p: Principal, *, write: bool = False):
-    if not p.workspace_id:
+    if not p.team_id:
         raise HTTPException(403, "Select an authorized workspace first.")
     if not p.can_read or (write and not p.can_edit):
         raise HTTPException(403, "This workspace operation is not permitted.")
-    return p.workspace_id
+    return p.team_id
 
 
 def require_admin(p: Principal, *, write=False):
@@ -161,7 +160,7 @@ class OfficialIdentityAdapter:
         return await self._resolve(request, use_cache=False)
 
     async def _resolve(self, request: Request, *, use_cache: bool) -> Principal:
-        cached = getattr(request.state, "v23_principal", None)
+        cached = getattr(request.state, "workbench_principal", None)
         if use_cache and isinstance(cached, Principal):
             return cached
         headers = request.headers.getlist("authorization")
@@ -173,21 +172,18 @@ class OfficialIdentityAdapter:
         token = header[7:]
         if not token or not token.isascii() or any(not 33 <= ord(c) <= 126 for c in token):
             raise HTTPException(401, "Verified identity is required.")
-        selectors = request.headers.getlist("x-workspace-id")
-        expected = request.headers.getlist("x-expected-workspace-id")
+        selectors = request.headers.getlist("x-team-id")
+        expected = request.headers.getlist("x-expected-team-id")
         if len(selectors) + len(expected) > 1:
             raise HTTPException(403, "Workspace selection is invalid.")
 
         def canonical_workspace(values):
             if not values:
                 return None
-            try:
-                workspace = UUID(values[0])
-                if workspace.int == 0 or str(workspace) != values[0]:
-                    raise ValueError
-                return workspace
-            except (ValueError, AttributeError):
-                raise HTTPException(403, "Workspace selection is invalid.") from None
+            team = values[0]
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", team) or team.lower()=="robot_library":
+                raise HTTPException(403, "Team selection is invalid.")
+            return team
 
         selected = canonical_workspace(selectors)
         expected_workspace = canonical_workspace(expected)
@@ -208,7 +204,7 @@ class OfficialIdentityAdapter:
             or not 1 <= len(claims.user_id) <= 128
             or claims.user_id != claims.user_id.strip()
             or not claims.user_id.isprintable()
-            or not isinstance(claims.nt, str)
+            or not isinstance(claims.nt.lower(), str)
             or not 1 <= len(claims.nt) <= 128
             or claims.nt != claims.nt.strip()
             or any(not c.isprintable() for c in claims.nt)
@@ -228,23 +224,23 @@ class OfficialIdentityAdapter:
         async with self.db.transaction() as session:
             site_frozen = await global_read_only(session)
             role_row = (await session.execute(text(
-                "SELECT role,create_time FROM workbench.user_roles WHERE nt=:nt"
-            ), {"nt": claims.nt})).mappings().one_or_none()
+                "SELECT role,created_at FROM workbench.user_roles WHERE nt=:nt"
+            ), {"nt": claims.nt.lower()})).mappings().one_or_none()
             role = role_row["role"] if role_row else None
-            admin_role_create_time = role_row["create_time"] if role_row else None
+            admin_role_create_time = role_row["created_at"] if role_row else None
             effective_admin = role in (0,1)
             rows = [] if request.scope.get("path") in GLOBAL_ADMIN_PATHS else (
                 (
                     await session.execute(
                         text("""
-                SELECT id, official_team_id, team_name, read_only,
+                SELECT team_id, team_name, members, read_only,
                        (members @> CAST(:member AS jsonb)) AS owns
                 FROM workbench.team_workspaces
                 WHERE (:admin OR members @> CAST(:member AS jsonb))
-                ORDER BY official_team_id COLLATE "C", id
+                ORDER BY team_id COLLATE "C"
             """),
                         {
-                            "member": json.dumps([{"nt": claims.nt}], ensure_ascii=False),
+                            "member": json.dumps([{"nt": claims.nt.lower()}], ensure_ascii=False),
                             "admin": effective_admin,
                         },
                     )
@@ -252,11 +248,11 @@ class OfficialIdentityAdapter:
                 .mappings()
                 .all()
             )
-        own = tuple(str(r["official_team_id"]) for r in rows if r["owns"])
+        own = tuple(str(r["team_id"]) for r in rows if r["owns"])
         if request.scope.get("path") in GLOBAL_ADMIN_PATHS:
             row = None  # Global role administration is independent of team selection.
         elif selected is not None:
-            row = next((r for r in rows if r["id"] == selected), None)
+            row = next((r for r in rows if r["team_id"] == selected), None)
             if row is None and (rows or request.scope.get("path") != ACCESS_CONTEXT):
                 raise HTTPException(403, "Workspace selection is not permitted.")
         else:
@@ -264,12 +260,13 @@ class OfficialIdentityAdapter:
             # Only server-authorized rows are eligible; prefer personal membership.
             row = owned[0] if owned else (rows[0] if rows else None)
             if expected_workspace is not None and (
-                row is None or row["id"] != expected_workspace
+                row is None or row["team_id"] != expected_workspace
             ):
                 raise HTTPException(409, "Workspace selection has changed. Refresh the workspace.")
         options = tuple(
             {
-                "id": str(r["id"]),
+                "teamId": r["team_id"],
+                "members": r["members"],
                 "teamName": r["team_name"],
                 "readOnly": bool(not effective_admin and (site_frozen or r["read_only"])),
                 "role": {
@@ -281,10 +278,9 @@ class OfficialIdentityAdapter:
             for r in rows
         )
         return Principal(
-            claims.nt,
+            claims.nt.lower(),
             effective_admin,
-            row["id"] if row else None,
-            row["official_team_id"] if row else None,
+            row["team_id"] if row else None,
             row is not None,
             bool((row["owns"] or (effective_admin and selected is not None))
                  and (effective_admin or not (site_frozen or row["read_only"]))) if row else False,
@@ -306,7 +302,7 @@ async def has_current_admin_role(
     if create_time is None:
         return False
     sql = """SELECT nt FROM workbench.user_roles
-        WHERE nt=:nt AND role IN (0,1) AND create_time=:created"""
+        WHERE nt=:nt AND role IN (0,1) AND created_at=:created"""
     return await session.scalar(text(sql + (" FOR SHARE" if lock else "")),
                                 {"nt": nt, "created": create_time}) is not None
 
@@ -344,7 +340,7 @@ async def recheck_workspace(session, p: Principal, *, write=True):
         (
             await session.execute(
                 text("""SELECT members,read_only FROM workbench.team_workspaces
-                    WHERE id=:workspace AND official_team_id=:team FOR SHARE"""),
+                    WHERE team_id=:team FOR SHARE"""),
                 {"workspace": workspace, "team": p.team_id},
             )
         )
@@ -373,7 +369,6 @@ async def fresh_identity(
     if (
         current.nt != previous.nt
         or current.actor_user_id != previous.actor_user_id
-        or current.workspace_id != previous.workspace_id
         or current.team_id != previous.team_id
     ):
         raise HTTPException(403, "Workspace authorization has changed.")

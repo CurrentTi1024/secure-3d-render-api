@@ -1,0 +1,100 @@
+"""Real PostgreSQL migration/connection/constraint tests (disposable loopback only)."""
+
+import asyncio
+import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
+import pytest
+from workbench_fixtures import alembic
+from workbench_fixtures import dsn as dsn
+
+from workshop_api.db import (
+    WORKBENCH_REVISION,
+    WorkbenchDatabase,
+)
+
+
+def test_fresh_migrate_exact_122_and_readiness(dsn):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for future in [pool.submit(alembic, dsn, "upgrade", "head") for _ in range(2)]:
+            future.result()
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("""SELECT count(DISTINCT table_name),count(*) FROM information_schema.columns
+            WHERE table_schema='workbench'""").fetchone() == (10, 122)
+        assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
+            WORKBENCH_REVISION,
+        )
+
+    async def exercise():
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+        try:
+            await db.check_schema()
+            await db.probe_ready({"image_video": "callback_v24", "text": "callback_v24"})
+            with pytest.raises(RuntimeError):
+                await db.probe_ready({"image_video": "receipt_v23"})
+        finally:
+            await db.dispose()
+
+    asyncio.run(exercise())
+    assert alembic(dsn, "downgrade", "0013_workbench_team_members", ok=False).returncode != 0
+
+
+def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatch):
+    alembic(dsn, "upgrade", "0013_workbench_team_members")
+    team, asset = uuid.uuid4(), uuid.uuid4()
+    views = {v: f"fixture/{v}.png" for v in ("front", "back", "left", "right", "top", "bottom")}
+    manifest = {
+        v: {
+            "key": k,
+            "bytes": 42,
+            "sha256": "a" * 64,
+            "contentType": "image/png",
+            "etag": "fake",
+        }
+        for v, k in views.items()
+    }
+    manifest["model"] = {
+        "key": "fixture/model.glb",
+        "bytes": 100,
+        "sha256": "b" * 64,
+        "contentType": "model/gltf-binary",
+        "etag": "fake",
+    }
+    with psycopg.connect(dsn) as conn:
+        conn.execute(
+            """INSERT INTO workbench.team_workspaces
+            (id,official_team_id,team_name,members,update_nt) VALUES (%s,'T001','Synthetic',
+            '[{"nt":"USER01","username":"User"}]','seed')""",
+            (team,),
+        )
+        conn.execute(
+            """INSERT INTO workbench.assets(id,workspace_id,created_by,name,source,kind,format,
+            state,bucket,model_key,preview_keys,file_manifest,deleted_by,deleted_at)
+            VALUES(%s,%s,'user01','SINGLE-model','upload','single','glb','saved','fixture-bucket',
+                   'fixture/model.glb',%s::jsonb,%s::jsonb,'user01',now())""",
+            (asset, team, json.dumps(views), json.dumps(manifest)),
+        )
+    assert alembic(dsn, "upgrade", "head", ok=False).returncode != 0
+    monkeypatch.setenv("WORKBENCH_SCHEMA_BACKUP_CONFIRMED", "1")
+    monkeypatch.setenv("WORKBENCH_SCHEMA_DRAIN_CONFIRMED", "1")
+    monkeypatch.setenv("WORKBENCH_SCHEMA_BACKUP_REF", "synthetic-populated-fixture")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute(
+            """SELECT a.state,a.is_deleted,a.file_manifest,ta.team_id,t.members
+            FROM workbench.assets a JOIN workbench.team_assets ta ON ta.asset_id=a.id
+            JOIN workbench.team_workspaces t ON t.team_id=ta.team_id WHERE a.id=%s""",
+            (asset,),
+        ).fetchone()
+        assert row[0:2] == ("saved", True) and row[3] == "T001"
+        assert row[2]["model"] == manifest["model"] and row[2]["views"] == {
+            v: manifest[v] for v in views
+        }
+        assert row[4][0]["nt"] == "user01"
+        assert conn.execute(
+            "SELECT count(*) FROM workbench_archive_0013.assets"
+        ).fetchone() == (1,)
+        with pytest.raises(psycopg.Error), conn.transaction():
+            conn.execute("UPDATE workbench_archive_0013.assets SET name='changed'")

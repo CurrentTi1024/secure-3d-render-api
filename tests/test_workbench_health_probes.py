@@ -6,12 +6,11 @@ from time import monotonic
 import httpx
 import psycopg
 from fastapi.testclient import TestClient
-from test_v23_boundary_storage import DB, Identity
-from test_v23_schema_pg import alembic
-from test_v23_schema_pg import dsn as dsn
+from workbench_fixtures import DB, Identity, alembic
+from workbench_fixtures import dsn as dsn
 
-from workshop_api.app import create_v23_app
-from workshop_api.db import V23_REVISION, V23Database
+from workshop_api.app import create_workbench_app
+from workshop_api.db import WORKBENCH_REVISION, WorkbenchDatabase
 
 
 def test_private_health_live_ready_boundary_and_dependency_separation():
@@ -24,7 +23,7 @@ def test_private_health_live_ready_boundary_and_dependency_separation():
     async def deep_startup_check():
         calls.append("startup")
 
-    app = create_v23_app(
+    app = create_workbench_app(
         DB(), origin="http://127.0.0.1", identity=identity, routers=[],
         readiness_checker=deep_startup_check, probe_checker=probe_checker,
     )
@@ -72,7 +71,7 @@ def test_readiness_failure_and_deadline_do_not_damage_liveness():
             finally:
                 cancelled.set()
 
-        app=create_v23_app(
+        app=create_workbench_app(
             DB(),origin="http://127.0.0.1",identity=identity,routers=[],probe_checker=dependency,
         )
         async with httpx.AsyncClient(
@@ -100,27 +99,26 @@ def test_readiness_checks_actual_postgres_migration_and_protocol(dsn):
     alembic(dsn,"upgrade","head")
 
     async def scenario():
-        db=V23Database(dsn,allow_local_plaintext=True)
-        protocols={"image_video":"receipt_v23","text":"receipt_v23"}
+        db=WorkbenchDatabase(dsn,allow_local_plaintext=True)
+        protocols={"image_video":"callback_v24","text":"callback_v24"}
         async def checker():
             await db.probe_ready(protocols)
         try:
-            app=create_v23_app(db, origin="http://127.0.0.1", identity=Identity(),
+            app=create_workbench_app(db, origin="http://127.0.0.1", identity=Identity(),
                 routers=[],probe_checker=checker)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                    base_url="http://127.0.0.1") as client:
                 assert (await client.get("/health/ready")).json()["data"]=={"ready":True}
-                with psycopg.connect(dsn) as conn:
-                    conn.execute("UPDATE workbench.job_runtime_config SET provider_protocol='callback_v24' WHERE scope='text'")
+                protocols["text"]="receipt_v23"
                 rejected=await client.get("/health/ready")
                 assert rejected.status_code==503 and rejected.json()["data"] is None
                 assert (await client.get("/health/live")).json()["data"]=={"alive":True}
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("UPDATE workbench.job_runtime_config SET provider_protocol='receipt_v23' WHERE scope='text'")
+                    protocols["text"]="callback_v24"
                     conn.execute("UPDATE public.alembic_version SET version_num='wrong-revision'")
                 assert (await client.get("/health/ready")).status_code==503
                 with psycopg.connect(dsn) as conn:
-                    conn.execute("UPDATE public.alembic_version SET version_num=%s",(V23_REVISION,))
+                    conn.execute("UPDATE public.alembic_version SET version_num=%s",(WORKBENCH_REVISION,))
                 assert (await client.get("/health/ready")).json()["data"]=={"ready":True}
         finally:
             await db.dispose()

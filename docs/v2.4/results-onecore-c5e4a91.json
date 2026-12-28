@@ -1,0 +1,2001 @@
+{
+  "scope": "isolated real PostgreSQL/native Render/HTTP S3; fixture auth",
+  "render_cpu_affinity": [
+    0
+  ],
+  "cases": [
+    {
+      "route": "asset/import",
+      "label": "glb",
+      "bytes": 1024,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "0ebcb7a7-be91-533c-95e4-c030a4cecf6b",
+          "revision": 0
+        },
+        "seconds": 1.045
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 178.71,
+          "peak_rss_MiB": 182.16,
+          "cpu_seconds": 0.28,
+          "cpu_mean_cores": 0.265,
+          "sampled_peak_cores": 0.695
+        },
+        "render": {
+          "baseline_rss_MiB": 378.15,
+          "peak_rss_MiB": 405.14,
+          "cpu_seconds": 0.5,
+          "cpu_mean_cores": 0.474,
+          "sampled_peak_cores": 1.077
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "optional-glb",
+      "bytes": 1220,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "d5b6ac65-6155-599d-9c12-3640c63b055f",
+          "revision": 0
+        },
+        "seconds": 0.8428
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.16,
+          "peak_rss_MiB": 182.26,
+          "cpu_seconds": 0.22,
+          "cpu_mean_cores": 0.26,
+          "sampled_peak_cores": 0.691
+        },
+        "render": {
+          "baseline_rss_MiB": 405.14,
+          "peak_rss_MiB": 405.22,
+          "cpu_seconds": 0.33,
+          "cpu_mean_cores": 0.39,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "primitive-urdf",
+      "bytes": 672,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "1a1f2d8f-5e4a-5664-9a4f-0cbef8479411",
+          "revision": 0
+        },
+        "seconds": 0.8981
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.26,
+          "peak_rss_MiB": 182.35,
+          "cpu_seconds": 0.31,
+          "cpu_mean_cores": 0.343,
+          "sampled_peak_cores": 0.763
+        },
+        "render": {
+          "baseline_rss_MiB": 405.22,
+          "peak_rss_MiB": 405.48,
+          "cpu_seconds": 0.32,
+          "cpu_mean_cores": 0.354,
+          "sampled_peak_cores": 0.993
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "mixed-zip-uppercase",
+      "bytes": 1388,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "899fbe21-a83f-570e-b7d0-71f060cc4233",
+          "revision": 0
+        },
+        "seconds": 1.1673
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.35,
+          "peak_rss_MiB": 182.42,
+          "cpu_seconds": 0.35,
+          "cpu_mean_cores": 0.299,
+          "sampled_peak_cores": 0.785
+        },
+        "render": {
+          "baseline_rss_MiB": 405.48,
+          "peak_rss_MiB": 405.57,
+          "cpu_seconds": 0.41,
+          "cpu_mean_cores": 0.35,
+          "sampled_peak_cores": 0.977
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "mixed-7z",
+      "bytes": 1158,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "b05094c3-f64d-55fc-abce-15c6591efde2",
+          "revision": 0
+        },
+        "seconds": 1.483
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.42,
+          "peak_rss_MiB": 182.53,
+          "cpu_seconds": 0.27,
+          "cpu_mean_cores": 0.181,
+          "sampled_peak_cores": 0.692
+        },
+        "render": {
+          "baseline_rss_MiB": 405.57,
+          "peak_rss_MiB": 426.18,
+          "cpu_seconds": 0.43,
+          "cpu_mean_cores": 0.288,
+          "sampled_peak_cores": 1.059
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "stl-visual",
+      "bytes": 663,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "26aa6b97-b5e5-501c-84fa-bc069b7417bd",
+          "revision": 0
+        },
+        "seconds": 0.6009
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.53,
+          "peak_rss_MiB": 182.58,
+          "cpu_seconds": 0.18,
+          "cpu_mean_cores": 0.297,
+          "sampled_peak_cores": 0.694
+        },
+        "render": {
+          "baseline_rss_MiB": 405.64,
+          "peak_rss_MiB": 405.66,
+          "cpu_seconds": 0.27,
+          "cpu_mean_cores": 0.445,
+          "sampled_peak_cores": 0.992
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "dae-visual",
+      "bytes": 1243,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "86759cf4-c94c-5e0b-bc02-b7e564f0995f",
+          "revision": 0
+        },
+        "seconds": 0.8285
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.58,
+          "peak_rss_MiB": 182.62,
+          "cpu_seconds": 0.21,
+          "cpu_mean_cores": 0.253,
+          "sampled_peak_cores": 0.57
+        },
+        "render": {
+          "baseline_rss_MiB": 405.66,
+          "peak_rss_MiB": 406.2,
+          "cpu_seconds": 0.39,
+          "cpu_mean_cores": 0.469,
+          "sampled_peak_cores": 0.966
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "textured-glb",
+      "bytes": 2848,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "d0db1b0a-0528-5094-aa87-e643053f0421",
+          "revision": 0
+        },
+        "seconds": 0.6838
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.62,
+          "peak_rss_MiB": 182.66,
+          "cpu_seconds": 0.14,
+          "cpu_mean_cores": 0.203,
+          "sampled_peak_cores": 0.487
+        },
+        "render": {
+          "baseline_rss_MiB": 406.2,
+          "peak_rss_MiB": 406.97,
+          "cpu_seconds": 0.35,
+          "cpu_mean_cores": 0.506,
+          "sampled_peak_cores": 0.992
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "textured-mixed",
+      "bytes": 1924,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "68b37818-77cd-53de-83c5-18020d2053a0",
+          "revision": 0
+        },
+        "seconds": 0.5408
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.66,
+          "peak_rss_MiB": 182.71,
+          "cpu_seconds": 0.16,
+          "cpu_mean_cores": 0.292,
+          "sampled_peak_cores": 0.496
+        },
+        "render": {
+          "baseline_rss_MiB": 406.97,
+          "peak_rss_MiB": 407.01,
+          "cpu_seconds": 0.23,
+          "cpu_mean_cores": 0.42,
+          "sampled_peak_cores": 0.977
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "required-extension",
+      "bytes": 1268,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "GLB uses unsupported extensions; export an uncompressed static GLB with standard materials.",
+        "data": null,
+        "seconds": 0.0653
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.71,
+          "peak_rss_MiB": 182.75,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.294,
+          "sampled_peak_cores": 0.294
+        },
+        "render": {
+          "baseline_rss_MiB": 407.01,
+          "peak_rss_MiB": 407.08,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.147,
+          "sampled_peak_cores": 0.147
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "external-glb",
+      "bytes": 1064,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "GLB has external resources; embed buffers and PNG/JPEG textures.",
+        "data": null,
+        "seconds": 0.0588
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.75,
+          "peak_rss_MiB": 182.75,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.334,
+          "sampled_peak_cores": 0.334
+        },
+        "render": {
+          "baseline_rss_MiB": 407.08,
+          "peak_rss_MiB": 407.11,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.167,
+          "sampled_peak_cores": 0.167
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "truncated-glb",
+      "bytes": 1023,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "The GLB header or declared size is invalid.",
+        "data": null,
+        "seconds": 0.0209
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.75,
+          "peak_rss_MiB": 182.76,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.456,
+          "sampled_peak_cores": 0.456
+        },
+        "render": {
+          "baseline_rss_MiB": 407.11,
+          "peak_rss_MiB": 407.11,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "path-traversal",
+      "bytes": 1495,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.0674
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.76,
+          "peak_rss_MiB": 182.78,
+          "cpu_seconds": 0.03,
+          "cpu_mean_cores": 0.427,
+          "sampled_peak_cores": 0.427
+        },
+        "render": {
+          "baseline_rss_MiB": 407.11,
+          "peak_rss_MiB": 407.14,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.142,
+          "sampled_peak_cores": 0.142
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "missing-mesh",
+      "bytes": 438,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "URDF \u00b7 Missing or ambiguous archive mesh path: kit/meshes/missing.GLB",
+        "data": null,
+        "seconds": 0.1445
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.78,
+          "peak_rss_MiB": 182.82,
+          "cpu_seconds": 0.07,
+          "cpu_mean_cores": 0.47,
+          "sampled_peak_cores": 0.478
+        },
+        "render": {
+          "baseline_rss_MiB": 407.14,
+          "peak_rss_MiB": 407.16,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.134,
+          "sampled_peak_cores": 0.45
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "external-urdf-uri",
+      "bytes": 790,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.0695
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.82,
+          "peak_rss_MiB": 182.83,
+          "cpu_seconds": 0.03,
+          "cpu_mean_cores": 0.417,
+          "sampled_peak_cores": 0.417
+        },
+        "render": {
+          "baseline_rss_MiB": 407.16,
+          "peak_rss_MiB": 407.19,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.278,
+          "sampled_peak_cores": 0.278
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "truncated-archive",
+      "bytes": 1383,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.0459
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.83,
+          "peak_rss_MiB": 182.86,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.42,
+          "sampled_peak_cores": 0.42
+        },
+        "render": {
+          "baseline_rss_MiB": 407.19,
+          "peak_rss_MiB": 407.24,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "invalid-bytes",
+      "bytes": 11,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Use GLB, URDF, ZIP or 7z model data.",
+        "data": null,
+        "seconds": 0.0168
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.86,
+          "peak_rss_MiB": 182.87,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        },
+        "render": {
+          "baseline_rss_MiB": 407.24,
+          "peak_rss_MiB": 407.24,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "asset/import",
+      "label": "size+1",
+      "bytes": 33554433,
+      "expected": 413,
+      "matched": true,
+      "result": {
+        "http": 413,
+        "code": 413,
+        "message": "Request body or multipart field is too large.",
+        "data": null,
+        "seconds": 0.5502
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 182.87,
+          "peak_rss_MiB": 184.35,
+          "cpu_seconds": 0.33,
+          "cpu_mean_cores": 0.539,
+          "sampled_peak_cores": 0.794
+        },
+        "render": {
+          "baseline_rss_MiB": 407.24,
+          "peak_rss_MiB": 407.24,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "glb",
+      "bytes": 1024,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "3b0bc281-c1fb-5228-a4f9-7c0c2b010214",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.0543
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 184.35,
+          "peak_rss_MiB": 185.62,
+          "cpu_seconds": 0.2,
+          "cpu_mean_cores": 0.19,
+          "sampled_peak_cores": 0.595
+        },
+        "render": {
+          "baseline_rss_MiB": 407.24,
+          "peak_rss_MiB": 471.67,
+          "cpu_seconds": 0.65,
+          "cpu_mean_cores": 0.616,
+          "sampled_peak_cores": 1.077
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "optional-glb",
+      "bytes": 1220,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "2e6f834b-005d-59fd-b431-f90dd35ee160",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 0.8589
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.62,
+          "peak_rss_MiB": 185.66,
+          "cpu_seconds": 0.17,
+          "cpu_mean_cores": 0.197,
+          "sampled_peak_cores": 0.496
+        },
+        "render": {
+          "baseline_rss_MiB": 449.69,
+          "peak_rss_MiB": 468.55,
+          "cpu_seconds": 0.51,
+          "cpu_mean_cores": 0.592,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "primitive-urdf",
+      "bytes": 672,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "8870442c-8e15-5e3c-9358-f29af3a577e2",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 0.9321
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.66,
+          "peak_rss_MiB": 185.68,
+          "cpu_seconds": 0.19,
+          "cpu_mean_cores": 0.203,
+          "sampled_peak_cores": 0.496
+        },
+        "render": {
+          "baseline_rss_MiB": 449.7,
+          "peak_rss_MiB": 468.61,
+          "cpu_seconds": 0.52,
+          "cpu_mean_cores": 0.556,
+          "sampled_peak_cores": 1.078
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "mixed-zip-uppercase",
+      "bytes": 1388,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "18ec5c19-b0ed-5d22-a65d-5e33cb83df6d",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.0319
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.68,
+          "peak_rss_MiB": 185.7,
+          "cpu_seconds": 0.25,
+          "cpu_mean_cores": 0.242,
+          "sampled_peak_cores": 3.174
+        },
+        "render": {
+          "baseline_rss_MiB": 449.75,
+          "peak_rss_MiB": 462.29,
+          "cpu_seconds": 0.55,
+          "cpu_mean_cores": 0.532,
+          "sampled_peak_cores": 1.075
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "mixed-7z",
+      "bytes": 1158,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "9efa4ec7-dc9a-5e40-8dab-073503cda514",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 0.9799
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.7,
+          "peak_rss_MiB": 185.72,
+          "cpu_seconds": 0.24,
+          "cpu_mean_cores": 0.244,
+          "sampled_peak_cores": 0.793
+        },
+        "render": {
+          "baseline_rss_MiB": 462.29,
+          "peak_rss_MiB": 462.29,
+          "cpu_seconds": 0.54,
+          "cpu_mean_cores": 0.55,
+          "sampled_peak_cores": 1.09
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "stl-visual",
+      "bytes": 663,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "05587ca1-5075-5d7e-a33c-2c9096d2f78b",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.0954
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.72,
+          "peak_rss_MiB": 185.74,
+          "cpu_seconds": 0.26,
+          "cpu_mean_cores": 0.236,
+          "sampled_peak_cores": 0.692
+        },
+        "render": {
+          "baseline_rss_MiB": 462.29,
+          "peak_rss_MiB": 462.3,
+          "cpu_seconds": 0.57,
+          "cpu_mean_cores": 0.518,
+          "sampled_peak_cores": 1.09
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "dae-visual",
+      "bytes": 1243,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "4efe725a-d37d-5908-b51c-3401d0d22d20",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.0263
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.74,
+          "peak_rss_MiB": 185.75,
+          "cpu_seconds": 0.21,
+          "cpu_mean_cores": 0.204,
+          "sampled_peak_cores": 0.643
+        },
+        "render": {
+          "baseline_rss_MiB": 462.3,
+          "peak_rss_MiB": 462.33,
+          "cpu_seconds": 0.58,
+          "cpu_mean_cores": 0.564,
+          "sampled_peak_cores": 1.089
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "textured-glb",
+      "bytes": 2848,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "524c3020-0866-5c6f-a850-618be400acfe",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.183
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.75,
+          "peak_rss_MiB": 185.78,
+          "cpu_seconds": 0.24,
+          "cpu_mean_cores": 0.202,
+          "sampled_peak_cores": 0.893
+        },
+        "render": {
+          "baseline_rss_MiB": 462.33,
+          "peak_rss_MiB": 462.37,
+          "cpu_seconds": 0.65,
+          "cpu_mean_cores": 0.547,
+          "sampled_peak_cores": 0.993
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "textured-mixed",
+      "bytes": 1924,
+      "expected": 0,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "d7609ffe-b8cf-5283-98c2-addd5e916240",
+          "revision": 0,
+          "status": "unlisted",
+          "ready": true
+        },
+        "seconds": 1.1598
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.78,
+          "peak_rss_MiB": 185.79,
+          "cpu_seconds": 0.21,
+          "cpu_mean_cores": 0.181,
+          "sampled_peak_cores": 0.693
+        },
+        "render": {
+          "baseline_rss_MiB": 462.37,
+          "peak_rss_MiB": 462.41,
+          "cpu_seconds": 0.65,
+          "cpu_mean_cores": 0.56,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "required-extension",
+      "bytes": 1268,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "GLB uses unsupported extensions; export an uncompressed static GLB with standard materials.",
+        "data": null,
+        "seconds": 0.0667
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.79,
+          "peak_rss_MiB": 185.8,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.296,
+          "sampled_peak_cores": 0.296
+        },
+        "render": {
+          "baseline_rss_MiB": 462.41,
+          "peak_rss_MiB": 462.41,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.148,
+          "sampled_peak_cores": 0.148
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "external-glb",
+      "bytes": 1064,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "GLB has external resources; embed buffers and PNG/JPEG textures.",
+        "data": null,
+        "seconds": 0.0849
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.8,
+          "peak_rss_MiB": 185.8,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.229,
+          "sampled_peak_cores": 0.229
+        },
+        "render": {
+          "baseline_rss_MiB": 462.41,
+          "peak_rss_MiB": 462.43,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.114,
+          "sampled_peak_cores": 0.114
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "truncated-glb",
+      "bytes": 1023,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "The GLB header or declared size is invalid.",
+        "data": null,
+        "seconds": 0.026
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.8,
+          "peak_rss_MiB": 185.8,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        },
+        "render": {
+          "baseline_rss_MiB": 462.43,
+          "peak_rss_MiB": 462.43,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "path-traversal",
+      "bytes": 1495,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.07
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.8,
+          "peak_rss_MiB": 185.81,
+          "cpu_seconds": 0.02,
+          "cpu_mean_cores": 0.277,
+          "sampled_peak_cores": 0.277
+        },
+        "render": {
+          "baseline_rss_MiB": 462.43,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.138,
+          "sampled_peak_cores": 0.138
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "missing-mesh",
+      "bytes": 438,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "URDF \u00b7 Missing or ambiguous archive mesh path: kit/meshes/missing.GLB",
+        "data": null,
+        "seconds": 0.0719
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.81,
+          "peak_rss_MiB": 185.81,
+          "cpu_seconds": 0.03,
+          "cpu_mean_cores": 0.389,
+          "sampled_peak_cores": 0.389
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "external-urdf-uri",
+      "bytes": 790,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.056
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.81,
+          "peak_rss_MiB": 185.82,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.166,
+          "sampled_peak_cores": 0.166
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.166,
+          "sampled_peak_cores": 0.166
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "truncated-archive",
+      "bytes": 1383,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Unsupported model or scene.",
+        "data": null,
+        "seconds": 0.0869
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.82,
+          "peak_rss_MiB": 185.82,
+          "cpu_seconds": 0.04,
+          "cpu_mean_cores": 0.451,
+          "sampled_peak_cores": 0.451
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "invalid-bytes",
+      "bytes": 11,
+      "expected": 422,
+      "matched": true,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Use GLB, URDF, ZIP or 7z model data.",
+        "data": null,
+        "seconds": 0.0225
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.82,
+          "peak_rss_MiB": 185.82,
+          "cpu_seconds": 0.01,
+          "cpu_mean_cores": 0.365,
+          "sampled_peak_cores": 0.365
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    },
+    {
+      "route": "library/upload",
+      "label": "size+1",
+      "bytes": 33554433,
+      "expected": 413,
+      "matched": true,
+      "result": {
+        "http": 413,
+        "code": 413,
+        "message": "Request body or multipart field is too large.",
+        "data": null,
+        "seconds": 0.4365
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 185.82,
+          "peak_rss_MiB": 186.09,
+          "cpu_seconds": 0.22,
+          "cpu_mean_cores": 0.453,
+          "sampled_peak_cores": 0.582
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.0,
+          "cpu_mean_cores": 0.0,
+          "sampled_peak_cores": 0
+        }
+      }
+    }
+  ],
+  "pressure": [
+    {
+      "concurrency": 1,
+      "mixed": false,
+      "elapsed": 0.9333098430001883,
+      "offered_rps": 1.0714555380509345,
+      "successful_rps": 1.0714555380509345,
+      "p50_seconds": 0.9179,
+      "p95_seconds": 0.9179,
+      "codes": {
+        "0": 1
+      },
+      "individual": [
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "7baadcd3-0ce4-5a6e-8d20-317bb8a1c8bc",
+            "revision": 0
+          },
+          "seconds": 0.9179
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.09,
+          "peak_rss_MiB": 186.1,
+          "cpu_seconds": 0.26,
+          "cpu_mean_cores": 0.279,
+          "sampled_peak_cores": 0.593
+        },
+        "render": {
+          "baseline_rss_MiB": 462.44,
+          "peak_rss_MiB": 462.44,
+          "cpu_seconds": 0.33,
+          "cpu_mean_cores": 0.354,
+          "sampled_peak_cores": 1.088
+        }
+      }
+    },
+    {
+      "concurrency": 1,
+      "mixed": true,
+      "elapsed": 1.2934054600000309,
+      "offered_rps": 0.7731527590736907,
+      "successful_rps": 0.7731527590736907,
+      "p50_seconds": 1.2858,
+      "p95_seconds": 1.2858,
+      "codes": {
+        "0": 1
+      },
+      "individual": [
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "a050b6fa-1103-5763-865e-78aefa02153d",
+            "revision": 0,
+            "status": "unlisted",
+            "ready": true
+          },
+          "seconds": 1.2858
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.1,
+          "peak_rss_MiB": 186.13,
+          "cpu_seconds": 0.26,
+          "cpu_mean_cores": 0.201,
+          "sampled_peak_cores": 0.893
+        },
+        "render": {
+          "baseline_rss_MiB": 443.63,
+          "peak_rss_MiB": 477.61,
+          "cpu_seconds": 0.74,
+          "cpu_mean_cores": 0.572,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "concurrency": 2,
+      "mixed": false,
+      "elapsed": 0.7757425429999785,
+      "offered_rps": 2.578174960297434,
+      "successful_rps": 1.289087480148717,
+      "p50_seconds": 0.4562,
+      "p95_seconds": 0.7682,
+      "codes": {
+        "0": 1,
+        "503": 1
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.1442
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "ccf0c782-4e52-5d4d-abcc-e27f19b47ef1",
+            "revision": 0
+          },
+          "seconds": 0.7682
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.13,
+          "peak_rss_MiB": 186.31,
+          "cpu_seconds": 0.24,
+          "cpu_mean_cores": 0.31,
+          "sampled_peak_cores": 0.694
+        },
+        "render": {
+          "baseline_rss_MiB": 455.59,
+          "peak_rss_MiB": 455.59,
+          "cpu_seconds": 0.32,
+          "cpu_mean_cores": 0.413,
+          "sampled_peak_cores": 1.058
+        }
+      }
+    },
+    {
+      "concurrency": 2,
+      "mixed": true,
+      "elapsed": 0.789245352999842,
+      "offered_rps": 2.5340662347877014,
+      "successful_rps": 1.2670331173938507,
+      "p50_seconds": 0.48385,
+      "p95_seconds": 0.7825,
+      "codes": {
+        "0": 1,
+        "503": 1
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.1852
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "389479d5-1b92-51ba-9c44-6a68cf9d560f",
+            "revision": 0
+          },
+          "seconds": 0.7825
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.31,
+          "peak_rss_MiB": 186.37,
+          "cpu_seconds": 0.22,
+          "cpu_mean_cores": 0.279,
+          "sampled_peak_cores": 0.491
+        },
+        "render": {
+          "baseline_rss_MiB": 455.59,
+          "peak_rss_MiB": 455.59,
+          "cpu_seconds": 0.33,
+          "cpu_mean_cores": 0.419,
+          "sampled_peak_cores": 1.074
+        }
+      }
+    },
+    {
+      "concurrency": 4,
+      "mixed": false,
+      "elapsed": 0.902138093999838,
+      "offered_rps": 4.433910979487712,
+      "successful_rps": 1.108477744871928,
+      "p50_seconds": 0.23954999999999999,
+      "p95_seconds": 0.8907,
+      "codes": {
+        "0": 1,
+        "503": 3
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2603
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "2fb762b5-0e33-53f9-9bd2-204a73cb4112",
+            "revision": 0
+          },
+          "seconds": 0.8907
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2188
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.1454
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.37,
+          "peak_rss_MiB": 186.55,
+          "cpu_seconds": 0.29,
+          "cpu_mean_cores": 0.322,
+          "sampled_peak_cores": 0.595
+        },
+        "render": {
+          "baseline_rss_MiB": 455.59,
+          "peak_rss_MiB": 455.59,
+          "cpu_seconds": 0.4,
+          "cpu_mean_cores": 0.444,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "concurrency": 4,
+      "mixed": true,
+      "elapsed": 0.7658080329997574,
+      "offered_rps": 5.223241109565727,
+      "successful_rps": 1.3058102773914317,
+      "p50_seconds": 0.2407,
+      "p95_seconds": 0.7523,
+      "codes": {
+        "0": 1,
+        "503": 3
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2667
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2147
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "ab298b07-dd44-5eb7-9a91-74ad8ef42f7e",
+            "revision": 0
+          },
+          "seconds": 0.7523
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.1552
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.55,
+          "peak_rss_MiB": 186.62,
+          "cpu_seconds": 0.25,
+          "cpu_mean_cores": 0.327,
+          "sampled_peak_cores": 0.495
+        },
+        "render": {
+          "baseline_rss_MiB": 433.79,
+          "peak_rss_MiB": 433.8,
+          "cpu_seconds": 0.3,
+          "cpu_mean_cores": 0.392,
+          "sampled_peak_cores": 1.058
+        }
+      }
+    },
+    {
+      "concurrency": 8,
+      "mixed": false,
+      "elapsed": 1.5406845649999923,
+      "offered_rps": 5.192497011872148,
+      "successful_rps": 1.9471863794520554,
+      "p50_seconds": 0.6577999999999999,
+      "p95_seconds": 1.5173,
+      "codes": {
+        "0": 3,
+        "503": 5
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2012
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "89453915-1ddd-5b85-b47a-f82b3d42e07d",
+            "revision": 0
+          },
+          "seconds": 0.8731
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.3593
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.4425
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2598
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "a3495534-2a7c-59dd-b686-1e0e9c32341c",
+            "revision": 0
+          },
+          "seconds": 1.15
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "cb3a3afc-4323-5d5e-a001-66df54c1b1a9",
+            "revision": 0
+          },
+          "seconds": 1.5173
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 1.196
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 186.62,
+          "peak_rss_MiB": 187.65,
+          "cpu_seconds": 0.74,
+          "cpu_mean_cores": 0.481,
+          "sampled_peak_cores": 0.992
+        },
+        "render": {
+          "baseline_rss_MiB": 433.8,
+          "peak_rss_MiB": 433.82,
+          "cpu_seconds": 0.92,
+          "cpu_mean_cores": 0.598,
+          "sampled_peak_cores": 1.091
+        }
+      }
+    },
+    {
+      "concurrency": 8,
+      "mixed": true,
+      "elapsed": 1.2561895359999653,
+      "offered_rps": 6.368465721720692,
+      "successful_rps": 1.592116430430173,
+      "p50_seconds": 0.39915,
+      "p95_seconds": 1.2352,
+      "codes": {
+        "0": 2,
+        "503": 6
+      },
+      "individual": [
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.1939
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "02e1011b-7fa5-55b8-8bc5-af77728f1659",
+            "revision": 0
+          },
+          "seconds": 0.7727
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.3313
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.4826
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.3749
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.4234
+        },
+        {
+          "http": 503,
+          "code": 503,
+          "message": "Rendering capacity is busy.",
+          "data": null,
+          "seconds": 0.2596
+        },
+        {
+          "http": 200,
+          "code": 0,
+          "message": "Success",
+          "data": {
+            "id": "7e5142cc-1f1f-5d9b-9865-9b1d460d3d95",
+            "revision": 0
+          },
+          "seconds": 1.2352
+        }
+      ],
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 187.64,
+          "peak_rss_MiB": 187.67,
+          "cpu_seconds": 0.57,
+          "cpu_mean_cores": 0.454,
+          "sampled_peak_cores": 0.686
+        },
+        "render": {
+          "baseline_rss_MiB": 433.82,
+          "peak_rss_MiB": 433.84,
+          "cpu_seconds": 0.59,
+          "cpu_mean_cores": 0.47,
+          "sampled_peak_cores": 0.992
+        }
+      }
+    }
+  ],
+  "dense": [
+    {
+      "faces": 101250,
+      "bytes": 1828688,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "d177cb9c-4186-5cc0-91b6-04e9b34ccf52",
+          "revision": 0
+        },
+        "seconds": 1.2989
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 187.78,
+          "peak_rss_MiB": 192.75,
+          "cpu_seconds": 0.25,
+          "cpu_mean_cores": 0.191,
+          "sampled_peak_cores": 0.642
+        },
+        "render": {
+          "baseline_rss_MiB": 433.86,
+          "peak_rss_MiB": 447.84,
+          "cpu_seconds": 0.8,
+          "cpu_mean_cores": 0.612,
+          "sampled_peak_cores": 1.09
+        }
+      }
+    },
+    {
+      "faces": 500000,
+      "bytes": 9012792,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "3469cf16-dc3f-562e-94b5-860fd95cc782",
+          "revision": 0
+        },
+        "seconds": 3.8286
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 192.75,
+          "peak_rss_MiB": 206.5,
+          "cpu_seconds": 0.49,
+          "cpu_mean_cores": 0.127,
+          "sampled_peak_cores": 0.879
+        },
+        "render": {
+          "baseline_rss_MiB": 441.27,
+          "peak_rss_MiB": 603.95,
+          "cpu_seconds": 2.75,
+          "cpu_mean_cores": 0.715,
+          "sampled_peak_cores": 1.09
+        }
+      }
+    },
+    {
+      "faces": 999698,
+      "bytes": 18012328,
+      "result": {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "f5cd5411-827f-5c5f-a0fa-253005735d64",
+          "revision": 0
+        },
+        "seconds": 5.3053
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 193.34,
+          "peak_rss_MiB": 220.37,
+          "cpu_seconds": 0.97,
+          "cpu_mean_cores": 0.182,
+          "sampled_peak_cores": 1.091
+        },
+        "render": {
+          "baseline_rss_MiB": 603.93,
+          "peak_rss_MiB": 731.73,
+          "cpu_seconds": 3.78,
+          "cpu_mean_cores": 0.71,
+          "sampled_peak_cores": 1.09
+        }
+      }
+    },
+    {
+      "faces": 1506848,
+      "bytes": 27144888,
+      "result": {
+        "http": 200,
+        "code": 422,
+        "message": "Triangle budget exceeded",
+        "data": null,
+        "seconds": 1.151
+      },
+      "resources": {
+        "api": {
+          "baseline_rss_MiB": 212.11,
+          "peak_rss_MiB": 267.27,
+          "cpu_seconds": 0.48,
+          "cpu_mean_cores": 0.401,
+          "sampled_peak_cores": 0.888
+        },
+        "render": {
+          "baseline_rss_MiB": 731.73,
+          "peak_rss_MiB": 740.45,
+          "cpu_seconds": 0.38,
+          "cpu_mean_cores": 0.317,
+          "sampled_peak_cores": 0.99
+        }
+      }
+    }
+  ],
+  "paced": {
+    "interval_seconds": 0.9,
+    "individual": [
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "be99fa6f-4b80-5047-8976-097bdc12412b",
+          "revision": 0
+        },
+        "seconds": 0.8766
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "869799f1-d053-5783-b20e-c47cbc8814b0",
+          "revision": 0
+        },
+        "seconds": 0.6361
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "58cc101b-4909-50e3-9822-c6d00ffc417c",
+          "revision": 0
+        },
+        "seconds": 0.7292
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "c646dde0-c7f7-51f0-8acc-6bbafee7a59f",
+          "revision": 0
+        },
+        "seconds": 0.6335
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "ea4cf63b-2687-5580-b023-7a37e1c3571c",
+          "revision": 0
+        },
+        "seconds": 0.6143
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "a8d458ad-f795-5d6d-9868-2269ac6b1f8c",
+          "revision": 0
+        },
+        "seconds": 0.4726
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "0f2111fd-44c6-5c98-af7c-8bbf8c3bd1fd",
+          "revision": 0
+        },
+        "seconds": 0.4792
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "2fcccdfd-77fb-552e-af39-133b51ae6023",
+          "revision": 0
+        },
+        "seconds": 0.5219
+      }
+    ],
+    "resources": {
+      "api": {
+        "baseline_rss_MiB": 187.65,
+        "peak_rss_MiB": 187.72,
+        "cpu_seconds": 1.31,
+        "cpu_mean_cores": 0.191,
+        "sampled_peak_cores": 0.588
+      },
+      "render": {
+        "baseline_rss_MiB": 433.84,
+        "peak_rss_MiB": 433.85,
+        "cpu_seconds": 2.09,
+        "cpu_mean_cores": 0.305,
+        "sampled_peak_cores": 1.189
+      }
+    }
+  },
+  "duplicate_import": {
+    "responses": [
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This upload is already in progress.",
+        "data": null,
+        "seconds": 0.0642
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "7d8c26ef-8741-5367-8df7-66be587ebe47",
+          "revision": 0
+        },
+        "seconds": 0.5918
+      },
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This upload is already in progress.",
+        "data": null,
+        "seconds": 0.0781
+      },
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This upload is already in progress.",
+        "data": null,
+        "seconds": 0.0898
+      }
+    ],
+    "replay": {
+      "http": 200,
+      "code": 0,
+      "message": "Success",
+      "data": {
+        "id": "7d8c26ef-8741-5367-8df7-66be587ebe47",
+        "revision": 0
+      },
+      "seconds": 0.0266
+    },
+    "different_payload": {
+      "http": 200,
+      "code": 409,
+      "message": "This request ID is already used for another operation.",
+      "data": null,
+      "seconds": 0.0204
+    }
+  },
+  "duplicate_save": {
+    "responses": [
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This save is already in progress or failed; refresh before retrying.",
+        "data": null,
+        "seconds": 0.1115
+      },
+      {
+        "http": 200,
+        "code": 0,
+        "message": "Success",
+        "data": {
+          "id": "7d8c26ef-8741-5367-8df7-66be587ebe47",
+          "revision": 1
+        },
+        "seconds": 0.6935
+      },
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This save is already in progress or failed; refresh before retrying.",
+        "data": null,
+        "seconds": 0.0994
+      },
+      {
+        "http": 200,
+        "code": 409,
+        "message": "This save is already in progress or failed; refresh before retrying.",
+        "data": null,
+        "seconds": 0.0894
+      }
+    ],
+    "replay": {
+      "http": 200,
+      "code": 0,
+      "message": "Success",
+      "data": {
+        "id": "7d8c26ef-8741-5367-8df7-66be587ebe47",
+        "revision": 1
+      },
+      "seconds": 0.0222
+    },
+    "stale": {
+      "http": 200,
+      "code": 409,
+      "message": "The model has changed. Refresh before saving.",
+      "data": null,
+      "seconds": 0.0249
+    }
+  },
+  "partial_write": {
+    "result": {
+      "http": 503,
+      "code": 503,
+      "message": "Object storage is temporarily unavailable.",
+      "data": null,
+      "seconds": 0.4772
+    },
+    "target": "646665a4-8d81-52e0-8c55-6c4f6df3b952",
+    "state": "failed",
+    "registered_keys": 4,
+    "actual_objects": 3,
+    "all_written_keys_registered": true
+  },
+  "persistence": {
+    "assets": 52,
+    "catalog": 22,
+    "saved": 31,
+    "library_ready": 10,
+    "half_manifest": [],
+    "writing_ops": 0,
+    "failed_ops": 33,
+    "duplicate_target_count": 1
+  }
+}

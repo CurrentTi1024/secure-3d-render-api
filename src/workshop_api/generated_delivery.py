@@ -1,5 +1,4 @@
 """Offline admission of generated model deliveries; no downloads, rendering or runtime wiring."""
-import hashlib
 import io
 import json
 import math
@@ -7,10 +6,7 @@ import posixpath
 import stat
 import struct
 import zlib
-from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import BinaryIO, Literal, Protocol
-from uuid import UUID
+from typing import BinaryIO
 from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
@@ -18,8 +14,6 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 from PIL import Image, UnidentifiedImageError
 
-from .generation_queue import VIEWS, Delivery, StagedAsset
-from .generation_worker import InvalidDelivery
 from .schemas import MAX_UPLOAD_BYTES
 
 _XML_MAX = 2 * 1024**2
@@ -29,114 +23,8 @@ _MAX_JSON_BYTES = 4 * 1024**2
 _MAX_TEXTURE_PIXELS = 32_000_000
 
 
-@dataclass(frozen=True)
-class Limits:
-    model_bytes: int = MAX_UPLOAD_BYTES
-    image_bytes: int = 4 * 1024**2
-    total_wire_bytes: int = 56 * 1024**2
-    max_image_side: int = 4096
-    max_image_pixels: int = 12_000_000
-    total_preview_pixels: int = 48_000_000
-
-    def __post_init__(self):
-        if not (0 < self.model_bytes <= MAX_UPLOAD_BYTES and 0 < self.image_bytes <= 4 * 1024**2
-                and 0 < self.total_wire_bytes <= 56 * 1024**2 and 0 < self.max_image_side <= 4096
-                and 0 < self.max_image_pixels <= 16_777_216
-                and 0 < self.total_preview_pixels <= 48_000_000):
-            raise ValueError("Delivery validation budgets are outside supported bounds.")
-
-
-@dataclass(frozen=True)
-class Blob:
-    data: bytes
-    content_type: str
-    sha256: str
-
-    @classmethod
-    def of(cls, data: bytes, content_type: str):
-        return cls(data, content_type, hashlib.sha256(data).hexdigest())
-
-
-@dataclass(frozen=True)
-class Prepared:
-    """Output of the offline validator, not an externally supplied object."""
-    model_format: Literal["glb", "urdf"]
-    model: Blob
-    previews: tuple[tuple[str, str, Blob], ...]
-
-
-class ObjectDigestConflict(InvalidDelivery):
-    """An immutable object already exists with a different verified digest."""
-
-
-class AtomicObjectStore(Protocol):
-    async def create_or_same(self, *, bucket: str, key: str, blob: Blob) -> None:
-        """Atomically create this key if absent, or verify existing bytes have this SHA-256.
-
-        MUST NOT overwrite. If existing bytes differ, raise ObjectDigestConflict.
-        Two successful concurrent calls for different bytes would violate this contract.
-        Treat availability/ambiguous transport errors as retryable, not proof of an absence.
-        """
-        ...
-
-
-def prepare(
-    model_format: Literal["glb", "urdf"], model: BinaryIO, views: Mapping[str, BinaryIO],
-    *, limits: Limits = Limits(),
-) -> Prepared:
-    """Read bounded binary streams already supplied by a trusted adapter. Never opens URLs."""
-    _require(set(views) == set(VIEWS), "Expected exactly six named preview images.")
-    raw = _read(model, min(limits.model_bytes, limits.total_wire_bytes))
-    remaining = limits.total_wire_bytes - len(raw)
-    if model_format == "glb":
-        _glb(raw)
-        model_blob = Blob.of(raw, "model/gltf-binary")
-    elif model_format == "urdf":
-        model_blob = Blob.of(_urdf_package(raw, limits.model_bytes), "application/zip")
-    else:
-        raise InvalidDelivery("Unsupported generated model format.")
-    previews = []
-    preview_pixels = limits.total_preview_pixels
-    for view in VIEWS:
-        source = _read(views[view], min(limits.image_bytes, remaining))
-        remaining -= len(source)
-        format_, pixels = _image(source, limits.max_image_side, min(limits.max_image_pixels, preview_pixels))
-        preview_pixels -= pixels
-        extension = "png" if format_ == "PNG" else "jpeg"
-        previews.append((view, extension, Blob.of(source, f"image/{extension}")))
-    _require(
-        len(model_blob.data) + sum(len(blob.data) for _, _, blob in previews) <= limits.total_wire_bytes,
-        "Canonical model delivery exceeds the byte budget.",
-    )
-    return Prepared(model_format, model_blob, tuple(previews))
-
-
-async def publish_prepared(store: AtomicObjectStore, asset: StagedAsset, delivery: Prepared) -> Delivery:
-    """Publish an immutable, complete result or raise. Does not mark the SQL asset visible."""
-    model_name = "model.glb" if delivery.model_format == "glb" else "robot.zip"
-    pieces = asset.model_key.split("/")
-    try:
-        workspace = str(UUID(pieces[2]))
-    except (IndexError, ValueError):
-        raise InvalidDelivery("Reserved asset coordinates do not match the delivery.") from None
-    if pieces != ["robotic_workshop", "workspaces", workspace, "assets", str(asset.id), model_name]:
-        raise InvalidDelivery("Reserved asset coordinates do not match the delivery.")
-    root = asset.model_key.rsplit("/", 1)[0]
-    named = [(model_name, delivery.model)]
-    named.extend((f"previews/{view}.{extension}", blob) for view, extension, blob in delivery.previews)
-    manifest = Blob.of(json.dumps({
-        "format": delivery.model_format,
-        "objects": {name: {
-            "sha256": blob.sha256, "size": len(blob.data), "type": blob.content_type,
-        } for name, blob in named},
-    }, sort_keys=True, separators=(",", ":")).encode("ascii"), "application/json")
-    # Reserve the entire content set, preventing retries from mixing different result files.
-    await store.create_or_same(bucket=asset.bucket, key=f"{root}/delivery-manifest.json", blob=manifest)
-    for name, blob in named:
-        await store.create_or_same(bucket=asset.bucket, key=f"{root}/{name}", blob=blob)
-    return Delivery(len(delivery.model.data), delivery.model.sha256, {
-        view: f"{root}/previews/{view}.{extension}" for view, extension, _ in delivery.previews
-    })
+class InvalidDelivery(Exception):
+    """Generated artifact content does not meet the bounded structural contract."""
 
 
 def _require(condition, message="Invalid or unsupported generated model."):

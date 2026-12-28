@@ -1,4 +1,4 @@
-"""V2.3 public HTTP application, composed explicitly from verified dependencies.
+"""V2.4 public HTTP application, composed explicitly from verified dependencies.
 
 The earlier phase-one application is not the production entry point.
 """
@@ -99,7 +99,7 @@ _WORKSPACE_WRITES = frozenset({
     "/api/workbench/v1/asset/import", "/api/workbench/v1/asset/rename", "/api/workbench/v1/asset/delete", "/api/workbench/v1/editor/save",
     "/api/workbench/v1/editor/open", "/api/workbench/v1/editor/frame",
     "/api/workbench/v1/editor/surface-cut-source", "/api/workbench/v1/editor/surface-cut-preview",
-    "/api/workbench/v1/editor/surface-cut-cancel", "/api/workbench/v1/editor/surface-cut-apply",
+    "/api/workbench/v1/editor/surface-cut-apply",
 })
 _SHARED_WRITES = frozenset({
     "/api/workbench/v1/config/upsert", "/api/workbench/v1/config/delete", "/api/workbench/v1/runtime/update",
@@ -108,7 +108,7 @@ _SHARED_WRITES = frozenset({
 })
 
 
-class V23Boundary:
+class WorkbenchBoundary:
     """Count actual bytes; authenticate before multipart body parsing/spooling."""
 
     def __init__(self, app, *, origin, identity, routes=(), callback_keys=None):
@@ -151,7 +151,7 @@ class V23Boundary:
                 request_id,
                 type(exc).__name__,
             )
-            state["v23_business_code"] = 500
+            state["workbench_business_code"] = 500
             await failure(500, "The service could not complete the request.", status=500)(
                 scope, receive, observed_send
             )
@@ -161,7 +161,7 @@ class V23Boundary:
                 request_id,
                 route,
                 status or 0,
-                state.get("v23_business_code", 0 if status == 200 else (status or 0)),
+                state.get("workbench_business_code", 0 if status == 200 else (status or 0)),
                 (perf_counter() - start) * 1000,
             )
 
@@ -178,7 +178,7 @@ class V23Boundary:
             await send(event)
 
         async def reject(code, message, *, transport=True, extra=None):
-            state["v23_business_code"] = code
+            state["workbench_business_code"] = code
             await failure(code, message, status=code if transport else 200, headers=extra)(
                 scope, receive, protected_send
             )
@@ -235,7 +235,7 @@ class V23Boundary:
                 return await reject(503, "Authentication service is temporarily unavailable.")
             if principal is None:
                 return await reject(401, "Authentication is required.")
-            state["v23_principal"] = principal
+            state["workbench_principal"] = principal
             # Context is the only public route for a verified but ineligible actor.
             # Reject before reading/spooling any body; private callbacks and readiness
             # use their independent authentication above.
@@ -244,7 +244,7 @@ class V23Boundary:
             if path in TEAM_PATHS and (not principal.is_admin or principal.role not in (0,1)):
                 return await reject(403, "Administrator access is required.", transport=False)
             if path not in GLOBAL_ADMIN_PATHS and path != "/api/workbench/v1/access/context" and (
-                not principal.workspace_id or not principal.can_read
+                not principal.team_id or not principal.can_read
             ):
                 return await reject(403, "No eligible workspace.", transport=False)
             if path in _WORKSPACE_WRITES and not principal.can_edit:
@@ -297,12 +297,12 @@ class V23Boundary:
             if event["type"] == "http.request":
                 count += len(event.get("body", b""))
                 if count > limit:
-                    state["v23_body_limited"] = 413
+                    state["workbench_body_limited"] = 413
                     raise HTTPException(413, "Request body is too large.")
                 if length is not None and (
                     count > length or (not event.get("more_body", False) and count != length)
                 ):
-                    state["v23_body_limited"] = 400
+                    state["workbench_body_limited"] = 400
                     raise HTTPException(400, "Invalid content length.")
             return event
 
@@ -376,8 +376,8 @@ class V23Boundary:
 
 def identity_dependency(identity):
     async def resolve_identity(request: Request):
-        if hasattr(request.state, "v23_principal"):
-            return request.state.v23_principal
+        if hasattr(request.state, "workbench_principal"):
+            return request.state.workbench_principal
         return await identity.resolve(request)
 
     return resolve_identity
@@ -394,7 +394,7 @@ def _fixture_lan_ipv4(host):
     )
 
 
-def create_v23_app(
+def create_workbench_app(
     db,
     *,
     origin,
@@ -438,7 +438,7 @@ def create_v23_app(
     registered = {route.path for router in routers for route in router.routes}
     registered.update(PRIVATE_HEALTH_PATHS)
     app.add_middleware(
-        V23Boundary,
+        WorkbenchBoundary,
         origin=origin,
         identity=identity,
         routes=registered,
@@ -447,8 +447,8 @@ def create_v23_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, _exc):
-        limited = getattr(request.state, "v23_body_limited", None)
-        request.state.v23_business_code = limited or 422
+        limited = getattr(request.state, "workbench_body_limited", None)
+        request.state.workbench_business_code = limited or 422
         if limited is not None:
             return failure(
                 limited, "Request body exceeded its limit or length.", status=limited
@@ -457,16 +457,16 @@ def create_v23_app(
 
     @app.exception_handler(HTTPException)
     async def business(request, exc):
-        code = getattr(request.state, "v23_body_limited", exc.status_code)
-        request.state.v23_business_code = code
+        code = getattr(request.state, "workbench_body_limited", exc.status_code)
+        request.state.workbench_business_code = code
         return failure(
             code, _message(exc), status=code if code in _TRANSPORT else 200, headers=exc.headers
         )
 
     @app.exception_handler(RoutingError)
     async def routing(request, exc):
-        code = getattr(request.state, "v23_body_limited", exc.status_code)
-        request.state.v23_business_code = code
+        code = getattr(request.state, "workbench_body_limited", exc.status_code)
+        request.state.workbench_business_code = code
         return failure(code, _message(exc), status=code, headers=exc.headers)
 
     @app.exception_handler(DBTimeout)
@@ -474,7 +474,7 @@ def create_v23_app(
     @app.exception_handler(OSError)
     @app.exception_handler(TimeoutError)
     async def unavailable(request, _exc):
-        request.state.v23_business_code = 503
+        request.state.workbench_business_code = 503
         return failure(503, "The service is temporarily unavailable.", status=503)
 
     @app.get(PRIVATE_LIVE, include_in_schema=False)

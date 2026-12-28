@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
 from workshop_api import v24_upload_boundary as boundary
-from workshop_api.app import create_v23_app
+from workshop_api.app import create_workbench_app
 
 
 class DB:
@@ -24,7 +24,7 @@ class DB:
 
 class Identity:
     async def resolve(self, _request):
-        return SimpleNamespace(nt="tester", workspace_id="test-workspace", can_read=True, can_edit=True)
+        return SimpleNamespace(nt="tester", team_id="test-workspace", can_read=True, can_edit=True)
 
 
 PATHS = list(boundary.FIELDS)
@@ -48,7 +48,7 @@ def app_and_calls():
 
     for path in PATHS:
         router.add_api_route(path, upload, methods=["POST"])
-    return create_v23_app(
+    return create_workbench_app(
         DB(), origin="http://127.0.0.1", identity=Identity(), routers=[router]
     ), calls
 

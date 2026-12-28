@@ -5,8 +5,8 @@ import json
 from uuid import uuid4
 
 import psycopg
-from test_v23_schema_pg import alembic
-from test_v23_schema_pg import dsn as dsn  # pytest fixture, loopback disposable DB only
+from workbench_fixtures import alembic
+from workbench_fixtures import dsn as dsn  # pytest fixture, loopback disposable DB only
 
 from workshop_api.preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
 

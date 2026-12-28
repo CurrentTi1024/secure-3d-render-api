@@ -1,7 +1,7 @@
 """One-shot ingestion of a reviewed official team roster.
 
 Only an audited deployment operator can write. The canonical membership is
-stored in the team row; its update_time is the optimistic concurrency fence.
+stored in the team row; its updated_at is the optimistic concurrency fence.
 """
 
 from __future__ import annotations
@@ -15,11 +15,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from uuid import UUID
 
 from sqlalchemy import text
 
-from .db import V23Database
+from .db import WorkbenchDatabase
 
 _TEAM = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", re.ASCII)
@@ -69,7 +68,7 @@ class RosterSnapshot:
                 and (item[1] is None or _printable(item[1], 256))
                 for item in self.members
             )
-            or len({nt for nt, _ in self.members}) != len(self.members)
+            or len({nt.lower() for nt, _ in self.members}) != len(self.members)
             or (
                 self.expected_update_time is not None
                 and (
@@ -83,7 +82,7 @@ class RosterSnapshot:
 
 @dataclass(frozen=True)
 class RosterResult:
-    workspace_id: UUID | None  # None for a dry-run planned insert or missing stale row.
+    team_id: str | None  # None for a dry-run planned insert or missing stale row.
     update_time: datetime | None
     status: str
 
@@ -94,7 +93,7 @@ def _roster_values(snapshot: RosterSnapshot):
     return {
         "team": snapshot.team_id,
         "name": snapshot.team_name.strip(),
-        "members": [{"nt": nt, "username": username} for nt, username in sorted(snapshot.members)],
+        "members": [{"nt": nt.lower(), "username": username} for nt, username in sorted(snapshot.members, key=lambda item: item[0].lower())],
     }
 
 
@@ -110,18 +109,18 @@ async def _sync_verified_roster_in_tx(conn, snapshot: RosterSnapshot, *, dry_run
                 text("""
                     WITH t AS (SELECT clock_timestamp() AS ts)
                     INSERT INTO workbench.team_workspaces
-                        (official_team_id,team_name,members,create_time,update_time,update_nt)
+                        (team_id,team_name,members,created_at,updated_at,updated_by)
                     SELECT :team,:name,CAST(:members AS jsonb),ts,ts,:operator FROM t
-                    ON CONFLICT (official_team_id) DO NOTHING RETURNING id,update_time
+                    ON CONFLICT (team_id) DO NOTHING RETURNING team_id,updated_at
                 """),
-                {**values, "members": json.dumps(values["members"]), "operator": operator_nt},
+                {**values, "members": json.dumps(values["members"]), "operator": operator_nt.lower()},
             )).mappings().one_or_none()
         )
         if created is not None:
-            return RosterResult(created["id"], created["update_time"], "created")
+            return RosterResult(created["team_id"], created["updated_at"], "created")
 
-    sql = """SELECT id,team_name,members,update_time
-                FROM workbench.team_workspaces WHERE official_team_id=:team"""
+    sql = """SELECT team_id,team_name,members,updated_at
+                FROM workbench.team_workspaces WHERE team_id=:team"""
     current = (
         (await conn.execute(
             text(sql if dry_run else sql + " FOR UPDATE"), {"team": snapshot.team_id}
@@ -144,33 +143,33 @@ async def _sync_verified_roster_in_tx(conn, snapshot: RosterSnapshot, *, dry_run
         for member in values["members"]
     ]
     if current["team_name"] == values["name"] and existing == desired:
-        return RosterResult(current["id"], current["update_time"], "replayed")
+        return RosterResult(current["team_id"], current["updated_at"], "replayed")
     if expected is None:
         raise ValueError(
             "Existing roster differs; review its current updateTime and explicitly "
             "supply expectedUpdateTime before applying a change."
         )
-    if expected != current["update_time"]:
-        return RosterResult(current["id"], current["update_time"], "stale")
+    if expected != current["updated_at"]:
+        return RosterResult(current["team_id"], current["updated_at"], "stale")
     if dry_run:
-        return RosterResult(current["id"], current["update_time"], "updated")
+        return RosterResult(current["team_id"], current["updated_at"], "updated")
     new_time = await conn.scalar(
         text("""
             UPDATE workbench.team_workspaces
             SET team_name=:name,members=CAST(:members AS jsonb),
-                update_time=GREATEST(clock_timestamp(),update_time+interval '1 microsecond'),
-                update_nt=:operator
-            WHERE id=:id AND update_time=:expected
-            RETURNING update_time
+                updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond'),
+                updated_by=:operator
+            WHERE team_id=:id AND updated_at=:expected
+            RETURNING updated_at
         """),
         {
-            "id": current["id"], "name": values["name"], "members": json.dumps(desired),
-            "expected": expected, "operator": operator_nt,
+            "id": current["team_id"], "name": values["name"], "members": json.dumps(desired),
+            "expected": expected, "operator": operator_nt.lower(),
         },
     )
     if new_time is None:
         raise RuntimeError("Roster changed during import.")
-    return RosterResult(current["id"], new_time, "updated")
+    return RosterResult(current["team_id"], new_time, "updated")
 
 
 async def sync_verified_roster(db, snapshot: RosterSnapshot, *, operator_nt) -> RosterResult:
@@ -281,7 +280,7 @@ async def run_sync(*, file=None, apply=False, expected_count=None, operator_nt=N
         fetch = getattr(importlib.import_module(module), name)()
         if not callable(fetch):
             raise RuntimeError("Roster factory must return an async snapshot fetcher.")
-    db = V23Database(
+    db = WorkbenchDatabase(
         os.environ["DATABASE_URL"],
         ca_file=os.getenv("PG_CA_FILE") or None,
         allow_compose_local=os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1",

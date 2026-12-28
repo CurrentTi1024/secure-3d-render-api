@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import hmac
+import json
+import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,8 +21,16 @@ from sqlalchemy import text
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_response import validate_render_data
 
+from . import file_ops
 from .creation import base_root
-from .editor import ASSET_NS, MIME, _id, _write_set, display_stats
+from .editor import (
+    MIME,
+    _canonical_manifest,
+    _model_properties,
+    _write_set,
+    display_stats,
+    render_cache_scope,
+)
 from .identity import Principal, fresh_identity, recheck_workspace, require_workspace
 from .metadata import (
     Body,
@@ -135,10 +148,10 @@ def valid_stored_recipe(recipe, source_sha):
     if not sha256_string(source_sha):
         return False
     if recipe.get("algorithm") == PRISM_ALGORITHM:
-        return (
-            set(recipe) == PRISM_FIELDS | {"algorithm", "sourceSha256"}
-            and valid_prism_fields({key: recipe[key] for key in PRISM_FIELDS})
-        )
+        return set(recipe) == PRISM_FIELDS | {
+            "algorithm",
+            "sourceSha256",
+        } and valid_prism_fields({key: recipe[key] for key in PRISM_FIELDS})
     return (
         recipe.get("algorithm") == ALGORITHM
         and set(recipe) == {"algorithm", "sourceSha256", "cutterMinM", "cutterMaxM"}
@@ -148,11 +161,11 @@ def valid_stored_recipe(recipe, source_sha):
     )
 
 
-class CutCancel(CutTarget):
-    previewId: UUID
+class CutConfirm(CutTarget):
+    previewId: str = Field(min_length=20, max_length=16384)
 
 
-class CutApply(CutCancel):
+class CutApply(CutConfirm):
     requestId: UUID
 
 
@@ -162,7 +175,7 @@ def editable_asset(row, p):
         row["kind"] != "single"
         or row["format"] != "glb"
         or not row["editable"]
-        or row["published_ref"]
+        or row["is_competition_registered"]
         or row["source"] != "ai"
         or row["attempt_id"] is None
         or row["assembly_dependencies"]
@@ -186,19 +199,26 @@ def editable_asset(row, p):
 
 
 def delegated_role_time(p):
-    return p.admin_role_create_time if p.may_delegate_workspace and not p.owns_active_team else None
+    return (
+        p.admin_role_create_time
+        if p.may_delegate_workspace and not p.owns_active_team
+        else None
+    )
 
 
 async def require_image_video_source(session, row, p):
     # Fail closed for uploads, text-derived GLBs and unknown legacy provenance.
     # The relational generation job, not a UI-supplied type or asset name, is authoritative.
-    eligible = await session.scalar(text("""
+    eligible = await session.scalar(
+        text("""
         SELECT EXISTS(
           SELECT 1 FROM workbench.job_execute_log e
-          JOIN workbench.generation_jobs j ON j.id=e.job_id AND j.workspace_id=e.workspace_id
-          WHERE e.id=:attempt AND e.workspace_id=:w AND e.state='succeeded'
+          JOIN workbench.generation_jobs j ON j.id=e.job_id
+          WHERE e.id=:attempt AND j.team_id=:w AND e.state='succeeded'
             AND j.source_type IN ('image','video'))
-    """), {"attempt": row["attempt_id"], "w": p.workspace_id})
+    """),
+        {"attempt": row["attempt_id"], "w": p.team_id},
+    )
     if eligible is not True:
         failure(422, "Only Image/Video-to-CAD GLBs support surface editing.")
 
@@ -219,19 +239,34 @@ def require_stable_anchor(result):
         failure(422, "This cut would change the model origin. Keep its outer bounds.")
 
 
-async def _mark_failed(db, opid, owner):
-    """A failed pre-commit attempt cannot publish; existing GC retires only its owned prefix."""
-    async with db.transaction() as s:
-        await s.execute(
-            text("""
-              UPDATE workbench.asset_write_ops SET state='failed',
-                error_code='CUT_REJECTED',error_message='Surface cut did not commit.',
-                finished_at=clock_timestamp(),updated_at=clock_timestamp(),
-                gc_after=clock_timestamp()+interval '1 hour',lease_owner=NULL,lease_until=NULL
-              WHERE id=:id AND state='writing' AND lease_owner=:owner
-            """),
-            {"id": opid, "owner": owner},
-        )
+def _encode_preview(secret, payload):
+    value = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+    ).rstrip(b"=")
+    digest = hmac.digest(secret, b"workbench-cut-v1:" + value, "sha256").hex()
+    return value.decode() + "." + digest
+
+
+def _decode_preview(secret, token, p, body):
+    try:
+        encoded, signature = token.split(".")
+        wire = encoded.encode("ascii")
+        expected = hmac.digest(secret, b"workbench-cut-v1:" + wire, "sha256").hex()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError
+        raw = base64.urlsafe_b64decode(wire + b"=" * ((-len(wire)) % 4))
+        value = json.loads(raw)
+        if (
+            value["asset"] != str(body.assetId)
+            or value["team"] != str(p.team_id)
+            or value["actor"] != p.nt
+            or value["revision"] != body.expectedRevision
+            or value["expiry"] <= datetime.now(timezone.utc).timestamp()
+        ):
+            raise ValueError
+        return value
+    except (ValueError, TypeError, KeyError, UnicodeError):
+        failure(409, "The preview has expired or changed. Preview again.")
 
 
 async def native_call(fn, limiter):
@@ -257,6 +292,9 @@ async def native_call(fn, limiter):
 def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False):
     router = APIRouter(prefix="/api/workbench/v1/editor")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
+    secret = os.environ.get("WORKSHOP_INTERNAL_API_KEY", "").encode()
+    if enabled and len(secret) < 32:
+        raise RuntimeError("Surface editing requires a configured internal signing key.")
     slots = asyncio.Semaphore(2)
     threads = CapacityLimiter(2)
 
@@ -370,14 +408,29 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 if latest["file_manifest"]["model"]["sha256"] != result["sourceSha256"]:
                     failure(409, "The model has changed. Refresh before editing.")
             # Deliberately exclude internal digest/algorithm/triangle metadata.
-            return success({
-                "assetId": str(body.assetId),
-                "revision": body.expectedRevision,
-                **{key: result[key] for key in (
-                    "view", "projectionId", "width", "height", "spanM", "centerM",
-                    "right", "up", "depthMaxMm", "imagePng", "boundsMinM", "boundsMaxM",
-                )},
-            })
+            return success(
+                {
+                    "assetId": str(body.assetId),
+                    "revision": body.expectedRevision,
+                    **{
+                        key: result[key]
+                        for key in (
+                            "view",
+                            "projectionId",
+                            "width",
+                            "height",
+                            "spanM",
+                            "centerM",
+                            "right",
+                            "up",
+                            "depthMaxMm",
+                            "imagePng",
+                            "boundsMinM",
+                            "boundsMaxM",
+                        )
+                    },
+                }
+            )
 
     @router.post("/surface-cut-preview")
     async def preview(
@@ -394,51 +447,25 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
             result = await cut("surface-cut-preview", raw, **recipe, view=body.view)
             require_stable_anchor(result)
             p = await fresh_identity(identity, request, p, write=True)
-            preview_id = uuid4()
+            expiry = datetime.now(timezone.utc) + timedelta(minutes=5)
             async with db.transaction() as s:
                 await recheck_workspace(s, p)
-                latest = await load_target(s, p, body, lock=True)
+                latest = await load_target(s, p, body)
                 if latest["file_manifest"]["model"]["sha256"] != recipe["sourceSha256"]:
                     failure(409, "The model has changed. Refresh before editing.")
-                active = await s.scalar(
-                    text("""
-                    SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops
-                    WHERE asset_id=:id AND finished_at IS NULL)
-                """),
-                    {"id": body.assetId},
-                )
-                if active:
-                    failure(409, "This model is currently being saved.")
-                # One draft per actor/workspace across tabs. Atomic replacement invalidates
-                # any previous receipt. No render PNG or model bytes are stored in PostgreSQL.
-                expiry = await s.scalar(
-                    text("""
-                    INSERT INTO workbench.surface_cut_intents
-                      (id,asset_id,workspace_id,actor_nt,admin_role_create_time,source_revision,source_sha,
-                       derived_sha,recipe,result_faces,created_at,expires_at)
-                    VALUES (:id,:a,:w,:nt,:role_time,:rev,:src,:dst,CAST(:recipe AS jsonb),:faces,
-                            statement_timestamp(),statement_timestamp()+interval '5 minutes')
-                    ON CONFLICT(workspace_id,actor_nt) DO UPDATE SET id=EXCLUDED.id,
-                       asset_id=EXCLUDED.asset_id,admin_role_create_time=EXCLUDED.admin_role_create_time,
-                       source_revision=EXCLUDED.source_revision,
-                       source_sha=EXCLUDED.source_sha,derived_sha=EXCLUDED.derived_sha,
-                       recipe=EXCLUDED.recipe,result_faces=EXCLUDED.result_faces,
-                       created_at=EXCLUDED.created_at,expires_at=EXCLUDED.expires_at
-                    RETURNING expires_at
-                """),
-                    {
-                        "id": preview_id,
-                        "a": body.assetId,
-                        "w": workspace,
-                        "nt": p.nt,
-                        "role_time": delegated_role_time(p),
-                        "rev": body.expectedRevision,
-                        "src": recipe["sourceSha256"],
-                        "dst": result["derivedSha256"],
-                        "recipe": jsonstr(recipe),
-                        "faces": result["resultFaces"],
-                    },
-                )
+            preview_id = _encode_preview(
+                secret,
+                {
+                    "asset": str(body.assetId),
+                    "team": str(workspace),
+                    "actor": p.nt,
+                    "revision": body.expectedRevision,
+                    "expiry": expiry.timestamp(),
+                    "recipe": recipe,
+                    "derived": result["derivedSha256"],
+                    "faces": result["resultFaces"],
+                },
+            )
             return success(
                 {
                     "previewId": str(preview_id),
@@ -454,157 +481,55 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 }
             )
 
-    @router.post("/surface-cut-cancel")
-    async def cancel(body: CutCancel, p: Principal = Depends(reader)):
-        gate()
-        workspace = require_workspace(p, write=True)
-        async with db.transaction() as s:
-            await recheck_workspace(s, p)
-            await s.execute(
-                text("""
-                DELETE FROM workbench.surface_cut_intents
-                WHERE id=:id AND asset_id=:a AND workspace_id=:w AND actor_nt=:nt
-                  AND source_revision=:rev
-            """),
-                {
-                    "id": body.previewId,
-                    "a": body.assetId,
-                    "w": workspace,
-                    "nt": p.nt,
-                    "rev": body.expectedRevision,
-                },
-            )
-        # No cross-team/actor intent-existence oracle; cancel is idempotent.
-        return success({"cancelled": True})
-
     @router.post("/surface-cut-apply")
     async def apply(body: CutApply, request: Request, p: Principal = Depends(reader)):
         gate()
         workspace = require_workspace(p, write=True)
         fp = fingerprint(body, actor=p.nt, operation="editor/surface-cut-apply")
-        opid = _id(ASSET_NS, "surface-cut", str(body.assetId), p.nt, str(body.requestId))
-        owner = uuid4()
         async with admitted():
             async with db.transaction() as s:
                 await recheck_workspace(s, p)
                 await lock_names(s, workspace)
                 current = await asset_row(s, p, body.assetId, "workspace", lock=True)
-                # Receipt is independent of intent expiry and retained by the write ledger.
-                existing = (
-                    (
-                        await s.execute(
-                            text("""
-                    SELECT * FROM workbench.asset_write_ops
-                    WHERE asset_id=:a AND requested_by=:nt AND request_id=:rid FOR UPDATE
-                """),
-                            {"a": body.assetId, "nt": p.nt, "rid": body.requestId},
-                        )
-                    )
-                    .mappings()
-                    .one_or_none()
+                existing = await file_ops.existing_op(
+                    s,
+                    target_type="asset",
+                    target_id=body.assetId,
+                    actor=p.nt,
+                    request_id=body.requestId,
+                    fingerprint=fp,
                 )
-                if existing is not None:
-                    if existing["request_fingerprint"] != fp or existing["id"] != opid:
-                        failure(409, "This request ID is already used for another operation.")
-                    if existing["state"] == "done":
+                if existing:
+                    if existing["state"] == "committed":
                         return success(
-                            {
-                                "id": str(body.assetId),
-                                "revision": existing["previous_revision"] + 1,
-                            }
+                            {"id": str(body.assetId), "revision": current["revision"]}
                         )
-                    if existing["state"] == "failed":
-                        failure(409, "This cut failed. Refresh and preview again.")
-                    failure(
-                        409,
-                        "This cut is already being saved. Refresh the model before retrying.",
-                    )
+                    failure(409, "This cut is in progress or failed. Refresh before retrying.")
                 if current["revision"] != body.expectedRevision:
                     failure(409, "The model has changed. Refresh before editing.")
                 root, desc = editable_asset(current, p)
                 await require_image_video_source(s, current, p)
-                intent = (
-                    (
-                        await s.execute(
-                            text("""
-                    SELECT * FROM workbench.surface_cut_intents
-                    WHERE id=:id AND asset_id=:a AND workspace_id=:w AND actor_nt=:nt
-                      AND source_revision=:rev AND expires_at>clock_timestamp() FOR UPDATE
-                """),
-                            {
-                                "id": body.previewId,
-                                "a": body.assetId,
-                                "w": workspace,
-                                "nt": p.nt,
-                                "rev": body.expectedRevision,
-                            },
-                        )
-                    )
-                    .mappings()
-                    .one_or_none()
-                )
-                if (intent is None or intent["source_sha"] != desc["sha256"]
-                    or intent["admin_role_create_time"] != delegated_role_time(p)):
-                    failure(409, "The preview has expired or changed. Preview again.")
-                active = await s.scalar(
-                    text("""
-                    SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops
-                    WHERE asset_id=:id AND finished_at IS NULL)
-                """),
-                    {"id": body.assetId},
-                )
-                if active:
-                    failure(409, "This model is currently being saved.")
+                intent = _decode_preview(secret, body.previewId, p, body)
                 recipe = intent["recipe"]
-                if not valid_stored_recipe(recipe, intent["source_sha"]):
-                    failure(502, "Stored preview metadata is invalid.")
-                expected_sha = intent["derived_sha"]
-                faces = intent["result_faces"]
-                prefix = root + "/ops/" + str(opid)
-                await s.execute(
-                    text("""
-                    INSERT INTO workbench.asset_write_ops(
-                      id,asset_id,request_id,requested_by,request_fingerprint,state,
-                      previous_revision,previous_manifest,target_manifest,previous_dependencies,
-                      previous_extra_files,previous_metadata,staging_map,lease_owner,lease_until,fence)
-                    VALUES(:id,:a,:rid,:nt,:fp,'writing',:rev,CAST(:old AS jsonb),'{}',
-                      CAST(:deps AS jsonb),CAST(:extras AS jsonb),CAST(:meta AS jsonb),
-                      CAST(:plan AS jsonb),:owner,clock_timestamp()+interval '15 minutes',1)
-                """),
-                    {
-                        "id": opid,
-                        "a": body.assetId,
-                        "rid": body.requestId,
-                        "nt": p.nt,
-                        "fp": fp,
-                        "rev": body.expectedRevision,
-                        "old": jsonstr(current["file_manifest"]),
-                        "deps": jsonstr(current["assembly_dependencies"]),
-                        "extras": jsonstr(current["extra_files"]),
-                        "meta": jsonstr(current["dimensions"] or {}),
-                        "plan": jsonstr({"prefix": prefix, "operation": "surface-cut"}),
-                        "owner": owner,
-                    },
+                if not valid_stored_recipe(recipe, desc["sha256"]):
+                    failure(409, "The preview has expired or changed. Preview again.")
+                expected_sha = intent["derived"]
+                faces = intent["faces"]
+                claim = await file_ops.reserve(
+                    s,
+                    target_type="asset",
+                    target_id=body.assetId,
+                    actor=p.nt,
+                    request_id=body.requestId,
+                    fingerprint=fp,
+                    expected_revision=current["revision"],
+                    bucket=current["bucket"],
+                    root=root,
                 )
-                await s.execute(
-                    text("DELETE FROM workbench.surface_cut_intents WHERE id=:id"),
-                    {"id": body.previewId},
-                )
+                prefix = claim.prefix
 
-            # The commit of the claim consumes the receipt. No external IO while row locks held.
-            async def guard():
-                async with db.transaction() as s:
-                    found = await s.scalar(
-                        text("""
-                        UPDATE workbench.asset_write_ops
-                        SET lease_until=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp()
-                        WHERE id=:id AND lease_owner=:o AND state='writing' AND lease_until>clock_timestamp()
-                        RETURNING id
-                    """),
-                        {"id": opid, "o": owner},
-                    )
-                    if found is None:
-                        failure(409, "Surface cut ownership has expired.")
+            async def guard(key=None):
+                await file_ops.register_key(db, claim, key)
 
             committing = False
             try:
@@ -631,12 +556,15 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                         ],
                         rigs=[],
                         interactionProxy=True,
-                        cacheScope=str(workspace),
+                        cacheScope=render_cache_scope(workspace),
                     ),
                     limiter=threads,
                 )
+
                 def verified_display():
-                    validate_render_data("preview-views", display, interaction_proxy=True, strict=True)
+                    validate_render_data(
+                        "preview-views", display, interaction_proxy=True, strict=True
+                    )
                     stats = display_stats(display)
                     if not stats or stats["approximate"] or stats["originalTriangles"] != faces:
                         failure(502, "The derivative could not be rendered exactly.")
@@ -650,8 +578,14 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     "baseDimensionsMm": display["dimensionsMm"],
                 }
                 model, keys, manifest, _ = await _write_set(
-                    storage, current["bucket"], prefix, "glb", derivative, views, guard=guard,
-                    view_names=PREVIEW_VIEWS
+                    storage,
+                    current["bucket"],
+                    prefix,
+                    "glb",
+                    derivative,
+                    views,
+                    guard=guard,
+                    view_names=PREVIEW_VIEWS,
                 )
                 p = await fresh_identity(identity, request, p, write=True)
                 committing = True
@@ -661,51 +595,43 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     latest = await load_target(s, p, body, lock=True)
                     if latest["file_manifest"] != current["file_manifest"]:
                         failure(409, "The model has changed.")
-                    lease = await s.scalar(
-                        text("""
-                        SELECT id FROM workbench.asset_write_ops WHERE id=:id AND lease_owner=:o
-                        AND state='writing' AND lease_until>clock_timestamp() FOR UPDATE
-                    """),
-                        {"id": opid, "o": owner},
-                    )
-                    if lease is None:
-                        failure(409, "Surface cut ownership has expired.")
+                    await file_ops.assert_writing(s, claim)
                     revision = latest["revision"] + 1
-                    params = {
-                        "id": body.assetId,
-                        "model": model,
-                        "keys": jsonstr(keys),
-                        "manifest": jsonstr(manifest),
-                        "meta": jsonstr(meta),
-                        "rev": revision,
-                        "op": opid,
-                        "o": owner,
-                    }
-                    await s.execute(
-                        text("""
-                        UPDATE workbench.assets SET model_key=:model,preview_keys=CAST(:keys AS jsonb),
-                        file_manifest=CAST(:manifest AS jsonb),dimensions=CAST(:meta AS jsonb),
-                        revision=:rev,updated_at=clock_timestamp() WHERE id=:id
-                    """),
-                        params,
+                    canonical = _canonical_manifest(manifest, [], [])
+                    previous = _canonical_manifest(
+                        current["file_manifest"],
+                        current["extra_files"],
+                        current["assembly_dependencies"],
                     )
                     await s.execute(
                         text("""
-                        UPDATE workbench.asset_write_ops SET state='done',
-                        target_manifest=CAST(:manifest AS jsonb),target_metadata=CAST(:meta AS jsonb),
-                        finished_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,
-                        lease_until=NULL,gc_after=clock_timestamp()+interval '1 hour'
-                        WHERE id=:op AND lease_owner=:o
+                        UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
+                        model_properties=CAST(:meta AS jsonb),revision=:rev,
+                        updated_at=clock_timestamp(),updated_by=:actor WHERE id=:id
                     """),
-                        params,
+                        dict(
+                            id=body.assetId,
+                            manifest=jsonstr(canonical),
+                            meta=jsonstr(_model_properties(meta)),
+                            rev=revision,
+                            actor=p.nt,
+                        ),
                     )
+                    await file_ops.commit(s, claim, previous=previous, current=canonical)
                 return success({"id": str(body.assetId), "revision": revision})
             except BaseException as exc:
                 if not committing or isinstance(exc, HTTPException):
                     # No attempted commit (or an explicit in-transaction rejection): retire only the fenced candidate.
                     # Cancellation/process interruption is handled by the existing stale writer sweeper.
                     try:
-                        await asyncio.shield(_mark_failed(db, opid, owner))
+                        await asyncio.shield(
+                            file_ops.fail(
+                                db,
+                                claim,
+                                code="CUT_REJECTED",
+                                message="Surface cut did not commit.",
+                            )
+                        )
                     except BaseException:
                         pass
                 # Commit response can be ambiguous. Never mark/delete candidate after commit began;

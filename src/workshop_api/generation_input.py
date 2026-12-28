@@ -1,4 +1,4 @@
-"""Bounded media decoding and streaming multipart for V2.3 generation."""
+"""Bounded media decoding and streaming multipart for V2.4 generation."""
 
 import base64
 import hashlib

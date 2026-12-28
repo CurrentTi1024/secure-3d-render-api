@@ -1,1 +1,1 @@
-"""Workshop platform V2.3."""
+"""Workshop platform V2.4."""

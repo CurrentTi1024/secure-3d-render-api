@@ -1,4 +1,4 @@
-"""Protected import/editor routes and atomic manifest replacement for V2.3."""
+"""Protected import/editor routes and atomic manifest replacement for V2.4."""
 
 import asyncio
 import base64
@@ -27,6 +27,7 @@ from workshop_api.robot_library_import import (
     verify_catalog_png,
 )
 
+from . import file_ops
 from .creation import (
     _stock_options,
     assert_creation,
@@ -95,6 +96,11 @@ def _id(namespace, *parts):
     return uuid5(namespace, jsonstr(parts))
 
 
+def render_cache_scope(team_id):
+    """Private Render cache requires UUID; derive a namespace, never a DB identity."""
+    return str(uuid5(NAMESPACE_URL, "workbench-render-cache:" + str(team_id)))
+
+
 def _root(p, ident):
     # Stable date derives from UTC+08 first operation. Reservation before object I/O
     # records actual key; never recompute a persisted last-day key on retry.
@@ -138,19 +144,32 @@ async def _write_set(
     if set(views) != set(view_names):
         failure(502, "Incomplete model preview set.")
     if guard:
-        await guard()
+        await guard(model_key)
     manifest = {"model": await _put(storage, bucket, model_key, raw, MIME[fmt])}
     for v in view_names:
         if guard:
-            await guard()
+            await guard(view_keys[v])
         manifest[v] = await _put(storage, bucket, view_keys[v], views[v], "image/png")
     extras = []
     for role, filename, data, mime in extra:
         if guard:
-            await guard()
+            await guard(prefix + "/" + filename)
         desc = await _put(storage, bucket, prefix + "/" + filename, data, mime)
         extras.append({**desc, "role": role})
     return model_key, view_keys, manifest, extras
+
+
+def _canonical_manifest(manifest, extras, dependencies):
+    return {
+        "model": manifest["model"],
+        "views": {key: value for key, value in manifest.items() if key != "model"},
+        "extras": extras,
+        "dependencies": dependencies,
+    }
+
+
+def _model_properties(meta, scale=(1, 1, 1), joints=None):
+    return {**meta, "scaleXYZ": list(scale), "jointPreset": joints or {}}
 
 
 async def _read_upload(file, expected):
@@ -401,7 +420,9 @@ def create_editor_router(
         if validator is None:
             failure(503, "Rendering service is not configured.")
         try:
-            return await validator.validate(data, cache_scope=cache_scope, catalog_quality=catalog_quality)
+            return await validator.validate(
+                data, cache_scope=cache_scope, catalog_quality=catalog_quality
+            )
         except InvalidRobotUpload as e:
             failure(422, str(e))
 
@@ -446,8 +467,8 @@ def create_editor_router(
         if replay is not None:
             return success(replay)
 
-        async def guard():
-            await heartbeat_creation(db, claim)
+        async def guard(key=None):
+            await heartbeat_creation(db, claim, key)
 
         try:
             await guard()
@@ -477,14 +498,16 @@ def create_editor_router(
                 await recheck_admin(s, p, write=True)
                 await assert_creation(s, claim)
                 await _stock_options(s, vendorId, categoryId)
+                canonical = _canonical_manifest(manifest, extras, [])
                 await s.execute(
-                    text("""UPDATE workbench.robot_library_assets SET creation_state='ready',
-                    file_manifest=CAST(:manifest AS jsonb),extra_files=CAST(:extras AS jsonb),
-                    creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,
-                    creation_error_code=NULL,creation_error_message=NULL,updated_at=clock_timestamp()
-                    WHERE id=:id"""),
-                    {"id": ident, "manifest": jsonstr(manifest), "extras": jsonstr(extras)},
+                    text("""
+                    UPDATE workbench.robot_library_assets SET status='unlisted',
+                    file_manifest=CAST(:manifest AS jsonb),updated_at=clock_timestamp(),
+                    updated_by=:actor WHERE id=:id
+                """),
+                    {"id": ident, "manifest": jsonstr(canonical), "actor": p.nt},
                 )
+                await file_ops.commit(s, claim, current=canonical)
             return success(
                 {"id": str(ident), "revision": 0, "status": "unlisted", "ready": True}
             )
@@ -530,19 +553,19 @@ def create_editor_router(
         if replay is not None:
             return success(replay)
 
-        async def guard():
-            await heartbeat_creation(db, claim)
+        async def guard(key=None):
+            await heartbeat_creation(db, claim, key)
 
         try:
             await guard()
-            v = await validate_upload(data, cache_scope=str(workspace))
+            v = await validate_upload(data, cache_scope=render_cache_scope(workspace))
             if v.file_format != detected:
                 failure(422, "The model format has changed.")
             meta = _meta(v)
             deps = []
             if kind == "assembly":
                 inst_id = _id(ASSET_NS, str(ident), "source").hex
-                await guard()
+                await guard(claim.prefix + "/dependencies/source." + v.file_format)
                 dep = await _put(
                     storage,
                     claim.bucket,
@@ -607,19 +630,21 @@ def create_editor_router(
                 await lock_names(s, workspace)
                 await assert_creation(s, claim)
                 await assert_name_available(s, workspace, label, skip=ident)
+                canonical = _canonical_manifest(manifest, extras, deps)
                 await s.execute(
-                    text("""UPDATE workbench.assets SET state='saved',file_manifest=CAST(:manifest AS jsonb),
-                  extra_files=CAST(:extras AS jsonb),assembly_dependencies=CAST(:deps AS jsonb),dimensions=CAST(:meta AS jsonb),
-                  creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,creation_error_code=NULL,
-                  creation_error_message=NULL,updated_at=clock_timestamp() WHERE id=:id"""),
+                    text("""
+                    UPDATE workbench.assets SET state='saved',file_manifest=CAST(:manifest AS jsonb),
+                    model_properties=CAST(:props AS jsonb),updated_at=clock_timestamp(),
+                    updated_by=:actor WHERE id=:id
+                """),
                     {
                         "id": ident,
-                        "manifest": jsonstr(manifest),
-                        "extras": jsonstr(extras),
-                        "deps": jsonstr(deps),
-                        "meta": jsonstr(meta),
+                        "manifest": jsonstr(canonical),
+                        "props": jsonstr(_model_properties(meta)),
+                        "actor": p.nt,
                     },
                 )
+                await file_ops.commit(s, claim, current=canonical)
             return success({"id": str(ident), "revision": 0})
         except BaseException:
             await retire_on_failure(db, claim)
@@ -673,7 +698,7 @@ def create_editor_router(
                 nodes=[node],
                 rigs=["asset"] if rig is not None else [],
                 interactionProxy=True,
-                cacheScope=str(workspace),
+                cacheScope=render_cache_scope(workspace),
             )
             validate_render_data(
                 "preview-six", display, interaction_proxy=True, strict=strict_wire
@@ -995,9 +1020,9 @@ def create_editor_router(
             }
         )
         await s.execute(
-            text("""SELECT id FROM workbench.assets
-            WHERE workspace_id=:w AND id=ANY(CAST(:ids AS uuid[]))
-            ORDER BY id FOR UPDATE"""),
+            text("""SELECT a.id FROM workbench.assets a JOIN workbench.team_assets t ON t.asset_id=a.id
+            WHERE t.team_id=:w AND a.id=ANY(CAST(:ids AS uuid[]))
+            ORDER BY a.id FOR UPDATE OF a"""),
             {"w": workspace, "ids": team_ids},
         )
         library_ids = sorted(
@@ -1050,7 +1075,10 @@ def create_editor_router(
                 selected=body.selected or "",
                 points=body.points,
                 **(
-                    {"interactionProxy": True, "cacheScope": str(require_workspace(p))}
+                    {
+                        "interactionProxy": True,
+                        "cacheScope": render_cache_scope(require_workspace(p)),
+                    }
                     if not body.points and not body.exactDisplay
                     else {}
                 ),
@@ -1147,7 +1175,11 @@ def create_editor_router(
 
     async def preview_display(files, opts, workspace):
         result = await render(
-            preview_action, files, **opts, interactionProxy=True, cacheScope=str(workspace)
+            preview_action,
+            files,
+            **opts,
+            interactionProxy=True,
+            cacheScope=render_cache_scope(workspace),
         )
         validate_render_data(preview_action, result, interaction_proxy=True, strict=strict_wire)
         return result
@@ -1162,7 +1194,11 @@ def create_editor_router(
     }
 
     def exact_capacity(exc):
-        return exc.status_code == 422 and isinstance(exc.detail, str) and exc.detail in exact_export_limits
+        return (
+            exc.status_code == 422
+            and isinstance(exc.detail, str)
+            and exc.detail in exact_export_limits
+        )
 
     async def optional_derived(files, opts):
         """Only an optional private acceleration artifact, not assembly authority."""
@@ -1308,21 +1344,11 @@ def create_editor_router(
             failure(503, "Object storage is not configured.")
         ident = body.id or _id(ASSET_NS, "assembly", str(workspace), p.nt, str(body.requestId))
         fp = fingerprint(body, actor=p.nt, operation="editor/save")
-        opid = _id(ASSET_NS, "replace", str(ident), p.nt, str(body.requestId))
-        owner = uuid4()
         existing = body.id is not None
         claim = None
         if not existing:
-            # Historical creation replays may use older UUID formats, but never create new ones.
             if body.requestId.version != 4:
-                async with db.transaction() as s:
-                    if not await s.scalar(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM workbench.assets WHERE id=:id AND workspace_id=:w)"
-                        ),
-                        {"id": ident, "w": workspace},
-                    ):
-                        failure(422, "A new save requires a UUIDv4 request ID.")
+                failure(422, "A new save requires a UUIDv4 request ID.")
             name = "ASSEMBLY-" + normalized_name(body.name)
             claim, replay = await claim_creation(
                 db,
@@ -1341,7 +1367,6 @@ def create_editor_router(
             )
             if replay is not None:
                 return success(replay)
-            prefix = claim.prefix
         else:
             async with db.transaction() as s:
                 await recheck_workspace(s, p)
@@ -1349,115 +1374,71 @@ def create_editor_router(
                 row = (
                     (
                         await s.execute(
-                            text(
-                                "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
-                            ),
+                            text("""
+                    SELECT a.* FROM workbench.assets a JOIN workbench.team_assets t ON t.asset_id=a.id
+                    WHERE a.id=:id AND t.team_id=:w FOR UPDATE OF a
+                """),
                             {"id": ident, "w": workspace},
                         )
                     )
                     .mappings()
                     .one_or_none()
                 )
-                if existing:
-                    if row is None or row["deleted_at"] or row["state"] != "saved":
-                        failure(404, "Model not found.")
-                    if not row["editable"] or row["kind"] != body.kind or row["published_ref"]:
-                        failure(403, "This model cannot be edited.")
-                    op = (
-                        (
-                            await s.execute(
-                                text(
-                                    "SELECT * FROM workbench.asset_write_ops WHERE id=:id FOR UPDATE"
-                                ),
-                                {"id": opid},
-                            )
-                        )
-                        .mappings()
-                        .one_or_none()
-                    )
-                    if op:
-                        if op["request_fingerprint"] != fp:
-                            failure(
-                                409, "This request ID is already used for another operation."
-                            )
-                        if op["state"] == "done":
-                            return success(
-                                {"id": str(ident), "revision": op["previous_revision"] + 1}
-                            )
-                        if op["state"] == "failed":
-                            failure(409, "This save failed; refresh before retrying.")
-                        if op["lease_until"] and op["lease_until"] > datetime.now(timezone.utc):
-                            failure(409, "This save is already in progress.")
-                    if row["revision"] != body.expectedRevision:
-                        failure(409, "The model has changed. Refresh before saving.")
-                    if not seven_views and "iso" in row["preview_keys"]:
-                        failure(
-                            409,
-                            "Seven-view rendering is temporarily unavailable. Try again later.",
-                        )
-                    if body.requestId.version != 4:
-                        failure(422, "A new save requires a UUIDv4 request ID.")
-                    name = (
-                        row["name"]
-                        if body.name is None
-                        else body.kind.upper() + "-" + normalized_name(body.name)
-                    )
-                    await assert_name_available(s, workspace, name, skip=ident)
-                    # Existing root is stable; each operation uses its own immutable candidate set.
-                    key = row["model_key"]
-                    try:
-                        root = base_root(key, row["id"])
-                    except ValueError:
-                        failure(409, "Stored asset path is inconsistent.")
-                    if not root.startswith(f"robotic_workshop/3d_workbench/{p.team_id}/"):
-                        failure(409, "Stored asset path is inconsistent.")
-                    prefix = root + "/ops/" + str(opid)
-                    if op is None:
-                        if await s.scalar(
-                            text(
-                                "SELECT EXISTS(SELECT 1 FROM workbench.asset_write_ops WHERE asset_id=:id AND finished_at IS NULL)"
-                            ),
-                            {"id": ident},
-                        ):
-                            failure(409, "This model is currently being saved.")
-                        await s.execute(
-                            text("""INSERT INTO workbench.asset_write_ops(id,asset_id,request_id,requested_by,request_fingerprint,state,previous_revision,previous_manifest,target_manifest,previous_dependencies,previous_extra_files,staging_map,lease_owner,lease_until,fence)
-                           VALUES(:op,:id,:rid,:a,:fp,'writing',:rev,CAST(:old AS jsonb),'{}',CAST(:deps AS jsonb),CAST(:extras AS jsonb),CAST(:plan AS jsonb),:owner,clock_timestamp()+interval '15 minutes',1)"""),
-                            {
-                                "op": opid,
-                                "id": ident,
-                                "rid": body.requestId,
-                                "a": p.nt,
-                                "fp": fp,
-                                "rev": row["revision"],
-                                "old": jsonstr(row["file_manifest"]),
-                                "deps": jsonstr(row["assembly_dependencies"]),
-                                "extras": jsonstr(row["extra_files"]),
-                                "plan": jsonstr({"prefix": prefix}),
-                                "owner": owner,
-                            },
-                        )
-                    else:
-                        await s.execute(
-                            text(
-                                """UPDATE workbench.asset_write_ops SET lease_owner=:owner,lease_until=clock_timestamp()+interval '15 minutes',state='writing',fence=fence+1,updated_at=clock_timestamp() WHERE id=:op"""
-                            ),
-                            {"op": opid, "owner": owner},
-                        )
-
-        async def guard():
-            _check_render_deadline()
-            if not existing:
-                await heartbeat_creation(db, claim)
-                return
-            async with db.transaction() as s:
-                found = await s.scalar(
-                    text("""UPDATE workbench.asset_write_ops SET lease_until=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp()
-                    WHERE id=:op AND lease_owner=:owner AND state='writing' AND lease_until>clock_timestamp() RETURNING id"""),
-                    {"op": opid, "owner": owner},
+                if row is None or row["is_deleted"] or row["state"] != "saved":
+                    failure(404, "Model not found.")
+                if row["is_competition_registered"] or row["kind"] != body.kind:
+                    failure(403, "This model cannot be edited.")
+                op = await file_ops.existing_op(
+                    s,
+                    target_type="asset",
+                    target_id=ident,
+                    actor=p.nt,
+                    request_id=body.requestId,
+                    fingerprint=fp,
                 )
-                if found is None:
-                    failure(409, "Save ownership has expired.")
+                if op:
+                    if op["state"] == "committed":
+                        return success({"id": str(ident), "revision": row["revision"]})
+                    failure(
+                        409,
+                        "This save is already in progress or failed; refresh before retrying.",
+                    )
+                if row["revision"] != body.expectedRevision:
+                    failure(409, "The model has changed. Refresh before saving.")
+                if not seven_views and "iso" in row["file_manifest"]["views"]:
+                    failure(
+                        409, "Seven-view rendering is temporarily unavailable. Try again later."
+                    )
+                if body.requestId.version != 4:
+                    failure(422, "A new save requires a UUIDv4 request ID.")
+                name = (
+                    row["name"]
+                    if body.name is None
+                    else body.kind.upper() + "-" + normalized_name(body.name)
+                )
+                await assert_name_available(s, workspace, name, skip=ident)
+                try:
+                    root = base_root(row["file_manifest"]["model"]["key"], row["id"])
+                except (KeyError, ValueError):
+                    failure(409, "Stored asset path is inconsistent.")
+                if not root.startswith(f"robotic_workshop/3d_workbench/{p.team_id}/"):
+                    failure(409, "Stored asset path is inconsistent.")
+                claim = await file_ops.reserve(
+                    s,
+                    target_type="asset",
+                    target_id=ident,
+                    actor=p.nt,
+                    request_id=body.requestId,
+                    fingerprint=fp,
+                    expected_revision=row["revision"],
+                    bucket=row["bucket"],
+                    root=root,
+                )
+        prefix = claim.prefix
+
+        async def guard(key=None):
+            _check_render_deadline()
+            await file_ops.register_key(db, claim, key)
 
         try:
             await guard()
@@ -1474,7 +1455,7 @@ def create_editor_router(
             ) = await prepare_save(p, body)
             deps = []
             for i, rec in enumerate(records):
-                await guard()
+                await guard(prefix + f"/dependencies/{i}.{rec['format']}")
                 dep = await _put(
                     storage,
                     storage.bucket,
@@ -1504,9 +1485,10 @@ def create_editor_router(
                 row = (
                     (
                         await s.execute(
-                            text(
-                                "SELECT * FROM workbench.assets WHERE id=:id AND workspace_id=:w FOR UPDATE"
-                            ),
+                            text("""
+                    SELECT a.* FROM workbench.assets a JOIN workbench.team_assets t ON t.asset_id=a.id
+                    WHERE a.id=:id AND t.team_id=:w FOR UPDATE OF a
+                """),
                             {"id": ident, "w": workspace},
                         )
                     )
@@ -1516,87 +1498,51 @@ def create_editor_router(
                 if existing:
                     if (
                         row["revision"] != body.expectedRevision
-                        or row["deleted_at"]
+                        or row["is_deleted"]
                         or row["state"] != "saved"
                     ):
                         failure(409, "The model has changed.")
-                    if not row["editable"] or row["kind"] != body.kind or row["published_ref"]:
+                    if row["is_competition_registered"] or row["kind"] != body.kind:
                         failure(403, "This model cannot be edited.")
-                    if not seven_views and "iso" in row["preview_keys"]:
+                    if not seven_views and "iso" in row["file_manifest"]["views"]:
                         failure(
                             409,
                             "Seven-view rendering is temporarily unavailable. Try again later.",
                         )
-                    op = (
-                        (
-                            await s.execute(
-                                text(
-                                    "SELECT * FROM workbench.asset_write_ops WHERE id=:op AND lease_owner=:owner AND lease_until>clock_timestamp() FOR UPDATE"
-                                ),
-                                {"op": opid, "owner": owner},
-                            )
-                        )
-                        .mappings()
-                        .one_or_none()
-                    )
-                    if op is None:
-                        failure(409, "Save ownership has expired.")
                     revision = row["revision"] + 1
                 else:
                     await assert_creation(s, claim)
                     revision = 0
+                await file_ops.assert_writing(s, claim)
                 await assert_name_available(s, workspace, name, skip=ident)
-                params = {
-                    "id": ident,
-                    "name": name,
-                    "fmt": fmt,
-                    "model": model,
-                    "keys": jsonstr(keys),
-                    "manifest": jsonstr(manifest),
-                    "extras": jsonstr(extra_files),
-                    "deps": jsonstr(deps),
-                    "meta": jsonstr(meta),
-                    "scale": jsonstr(scale),
-                    "joints": jsonstr(joints),
-                    "rev": revision,
-                }
+                canonical = _canonical_manifest(manifest, extra_files, deps)
                 await s.execute(
-                    text(
-                        """UPDATE workbench.assets SET name=:name,format=:fmt,state='saved',model_key=:model,preview_keys=CAST(:keys AS jsonb),file_manifest=CAST(:manifest AS jsonb),extra_files=CAST(:extras AS jsonb),assembly_dependencies=CAST(:deps AS jsonb),dimensions=CAST(:meta AS jsonb),scale_xyz=CAST(:scale AS jsonb),joint_preset=CAST(:joints AS jsonb),revision=:rev,creation_owner=NULL,creation_lease_until=NULL,creation_prefix=NULL,creation_error_code=NULL,creation_error_message=NULL,updated_at=clock_timestamp() WHERE id=:id"""
+                    text("""
+                    UPDATE workbench.assets SET name=:name,format=:fmt,state='saved',
+                    file_manifest=CAST(:manifest AS jsonb),model_properties=CAST(:props AS jsonb),
+                    revision=:rev,updated_at=clock_timestamp(),updated_by=:actor WHERE id=:id
+                """),
+                    dict(
+                        id=ident,
+                        name=name,
+                        fmt=fmt,
+                        manifest=jsonstr(canonical),
+                        props=jsonstr(_model_properties(meta, scale, joints)),
+                        rev=revision,
+                        actor=p.nt,
                     ),
-                    params,
                 )
-                if existing:
-                    await s.execute(
-                        text(
-                            """UPDATE workbench.asset_write_ops SET state='done',target_manifest=CAST(:manifest AS jsonb),target_dependencies=CAST(:deps AS jsonb),target_extra_files=CAST(:extras AS jsonb),target_metadata=CAST(:meta AS jsonb),finished_at=clock_timestamp(),updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL,gc_after=clock_timestamp()+interval '1 hour' WHERE id=:op AND lease_owner=:owner"""
-                        ),
-                        {**params, "op": opid, "owner": owner},
-                    )
+                await file_ops.commit(
+                    s, claim, previous=row["file_manifest"], current=canonical
+                )
             return success({"id": str(ident), "revision": revision})
-        except BaseException as e:
+        except BaseException:
             if not existing:
                 await retire_on_failure(db, claim)
-            elif isinstance(e, HTTPException):
-                # Definite validation errors may terminate this candidate; transport/ownership
-                # failures remain reconciliable. Never delete candidates on ambiguous outcomes.
+            else:
                 try:
-                    async with db.transaction() as s:
-                        if e.status_code in (403, 404, 422):
-                            await s.execute(
-                                text(
-                                    """UPDATE workbench.asset_write_ops SET state='failed',error_code='SAVE_REJECTED',error_message='Save validation rejected.',finished_at=clock_timestamp(),updated_at=clock_timestamp(),gc_after=clock_timestamp()+interval '1 hour',lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
-                                ),
-                                {"op": opid, "o": owner},
-                            )
-                        else:
-                            await s.execute(
-                                text(
-                                    """UPDATE workbench.asset_write_ops SET state='needs_reconcile',updated_at=clock_timestamp(),lease_owner=NULL,lease_until=NULL WHERE id=:op AND lease_owner=:o"""
-                                ),
-                                {"op": opid, "o": owner},
-                            )
-                except Exception:
+                    await asyncio.shield(file_ops.fail(db, claim))
+                except BaseException:
                     pass
             raise
 

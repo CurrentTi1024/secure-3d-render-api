@@ -1,45 +1,26 @@
-"""Fenced durable initial creation reservations in the existing two asset tables.
-
-No object is written before the request identity and exact candidate prefix are
-committed. Each retry owns a new monotonically numbered private candidate set.
-"""
+"""Fenced initial asset creation using file_ops and immutable candidates."""
 
 import re
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from datetime import timedelta, timezone
+from uuid import UUID
 
 from sqlalchemy import text
 
+from . import file_ops
 from .identity import recheck_admin, recheck_workspace
 from .metadata import (
     assert_library_name_available,
     assert_name_available,
     failure,
-    jsonstr,
     lock_library_names,
     lock_names,
 )
 
-LEASE = timedelta(minutes=15)
-RETRY_HORIZON = timedelta(hours=24)
-RETIRE_GRACE = timedelta(hours=1)
-MAX_RETIRED = 16
-
 TABLE = {"team": "assets", "stock": "robot_library_assets"}
-STATE = {"team": "state", "stock": "creation_state"}
-READY = {"team": "saved", "stock": "ready"}
+STATE = {"team": "state", "stock": "status"}
+READY = {"team": "saved", "stock": "unlisted"}
 FAILED = {"team": "discarded", "stock": "failed"}
-
-
-@dataclass(frozen=True)
-class Creation:
-    kind: str
-    id: UUID
-    owner: UUID
-    fence: int
-    prefix: str
-    bucket: str
+TARGET = {"team": "asset", "stock": "library_asset"}
 
 
 def keys(prefix, fmt, view_names=("front", "back", "left", "right", "top", "bottom")):
@@ -61,7 +42,7 @@ def base_root(model_key: str, asset_id: UUID) -> str:
     if len(parts) >= 5 and parts[-4] == expected:
         suffix, token = parts[-3:-1]
         valid = suffix == "create" and re.fullmatch(r"[1-9][0-9]{0,17}", token)
-        if suffix == "ops":
+        if suffix in ("ops", "candidate"):
             try:
                 valid = str(UUID(token)) == token
             except ValueError:
@@ -76,28 +57,13 @@ def base_root(model_key: str, asset_id: UUID) -> str:
     raise ValueError("Stored asset path is outside its expected identity root.")
 
 
-def retirement_due(records):
-    if not records:
-        return None
-    return min(datetime.fromisoformat(x["retiredAt"]) + RETIRE_GRACE for x in records)
-
-
-def append_retired(records, prefix, now):
-    result = list(records)
-    if prefix and not any(x["prefix"] == prefix for x in result):
-        if len(result) >= MAX_RETIRED:
-            failure(503, "Previous upload cleanup must finish before retrying.")
-        result.append({"prefix": prefix, "retiredAt": now.astimezone(timezone.utc).isoformat()})
-    return result
-
-
 async def _stock_options(s, vendor_id, category_id):
     rows = (
         (
             await s.execute(
                 text("""
         SELECT id,config_group,config_key FROM workbench.common_configs
-        WHERE id=ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL
+        WHERE id=ANY(CAST(:ids AS uuid[])) AND is_active
         ORDER BY id FOR SHARE
     """),
                 {"ids": [vendor_id, category_id]},
@@ -136,12 +102,10 @@ async def claim_creation(
     vendor_id=None,
     category_id=None,
     reference_url=None,
-    view_names=("front", "back", "left", "right", "top", "bottom"),
+    view_names=(),
     require_editable_replay=False,
 ):
-    """Return (Creation, None) or (None, immutable prior creation receipt)."""
-    table, state = TABLE[kind], STATE[kind]
-    owner = uuid4()
+    table = TABLE[kind]
     async with db.transaction() as s:
         if kind == "team":
             workspace = await recheck_workspace(s, p)
@@ -149,198 +113,120 @@ async def claim_creation(
         else:
             await recheck_admin(s, p, write=True)
             await lock_library_names(s)
-        # Same deterministic row ID across attempts; lock even before INSERT.
         await s.execute(
-            text(
-                "SELECT pg_advisory_xact_lock(hashtextextended('workshop-creation:' || CAST(CAST(:id AS uuid) AS text),0))"
-            ),
+            text("""
+            SELECT pg_advisory_xact_lock(hashtextextended('workbench-creation:' ||
+            CAST(CAST(:id AS uuid) AS text),0))
+        """),
             {"id": ident},
         )
-        now = await s.scalar(text("SELECT clock_timestamp()"))
         row = (
             (
                 await s.execute(
-                    text(f"SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE"),
+                    text(f"""
+            SELECT * FROM workbench.{table} WHERE id=:id FOR UPDATE
+        """),
                     {"id": ident},
                 )
             )
             .mappings()
             .one_or_none()
         )
-        if row is not None:
-            if (
-                row["created_by"] != p.nt
-                or row["creation_request_id"] != request_id
-                or row["creation_fingerprint"] != fingerprint
-                or (kind == "team" and row["workspace_id"] != workspace)
-                or (
-                    kind == "stock" and row[state] != READY[kind]
-                    and (row["vendor_id"] != vendor_id or row["category_id"] != category_id)
-                )
-            ):
-                failure(409, "This request ID is already used for another operation.")
-            if row[state] == READY[kind]:
-                if kind == "stock" and row["deleted_at"] is not None:
-                    failure(404, "Model not found.")
-                if require_editable_replay and kind == "team":
-                    if row["deleted_at"]:
-                        failure(404, "Model not found.")
-                    if not row["editable"] or row["published_ref"] or row["kind"] != asset_kind:
-                        failure(403, "This model cannot be edited.")
-                receipt = {"id": str(ident), "revision": 0}
-                if kind == "stock":
-                    receipt.update(status="unlisted", ready=True)
-                return None, receipt
-            if row[state] not in ("staging", FAILED[kind]):
-                failure(409, "This creation cannot be resumed.")
-            if row["creation_expires_at"] is None or row["creation_expires_at"] <= now:
-                failure(410, "The upload reservation expired. Start a new upload.")
-            if row["creation_owner"] is not None and row["creation_lease_until"] > now:
-                failure(409, "This upload is already in progress.")
-            retired = append_retired(row["retired_creations"], row["creation_prefix"], now)
-            # Preserve one slot for retiring the newly acquired candidate on failure.
-            if len(retired) >= MAX_RETIRED:
-                failure(503, "Previous upload cleanup must finish before retrying.")
-            if row["bucket"] != bucket or row["format"] != fmt:
-                failure(409, "The upload format or storage has changed.")
-            try:
-                root = base_root(row["model_key"], row["id"])
-            except ValueError:
-                failure(409, "Stored upload path is inconsistent.")
-            fence = row["creation_fence"] + 1
-            expires = row["creation_expires_at"]
-            if kind == "stock":
-                options = await _stock_options(s, vendor_id, category_id)
-                await assert_library_name_available(s, vendor_id, category_id, name, skip=ident)
-                expected = f"robotic_workshop/robot_library/{options['vendor'][1]}/{options['category'][1]}/{ident}"
-                if root != expected:
-                    failure(409, "Stored upload path is inconsistent.")
-            else:
-                if not root.startswith(f"robotic_workshop/3d_workbench/{p.team_id}/"):
-                    failure(409, "Stored upload path is inconsistent.")
-                await assert_name_available(s, workspace, name, skip=ident)
-            prefix = root + "/create/" + str(fence)
-            model, previews = keys(prefix, fmt, view_names)
-            await s.execute(
-                text(f"""
-                UPDATE workbench.{table} SET {state}='staging',
-                  creation_owner=:owner,creation_fence=:fence,creation_lease_until=:lease,
-                  creation_prefix=:prefix,retired_creations=CAST(:retired AS jsonb),
-                  creation_cleanup_after=:cleanup,creation_error_code=NULL,creation_error_message=NULL,
-                  model_key=:model,preview_keys=CAST(:views AS jsonb),updated_at=clock_timestamp()
-                WHERE id=:id
+        op = await file_ops.existing_op(
+            s,
+            target_type=TARGET[kind],
+            target_id=ident,
+            actor=p.nt,
+            request_id=request_id,
+            fingerprint=fingerprint,
+        )
+        if row:
+            if row["created_by"] != p.nt:
+                failure(409, "This request ID is already in use.")
+            if kind == "team" and not await s.scalar(
+                text("""
+                SELECT EXISTS(SELECT 1 FROM workbench.team_assets WHERE team_id=:team AND asset_id=:id)
             """),
-                {
-                    "owner": owner,
-                    "fence": fence,
-                    "lease": min(now + LEASE, expires),
-                    "prefix": prefix,
-                    "retired": jsonstr(retired),
-                    "cleanup": retirement_due(retired),
-                    "model": model,
-                    "views": jsonstr(previews),
-                    "id": ident,
-                },
+                dict(team=workspace, id=ident),
+            ):
+                failure(409, "This request ID is already in use.")
+            if op and op["state"] == "committed":
+                if row["is_deleted"]:
+                    failure(404, "Model not found.")
+                if require_editable_replay and (
+                    row["is_competition_registered"] or row["kind"] != asset_kind
+                ):
+                    failure(403, "This model cannot be edited.")
+                receipt = {"id": str(ident), "revision": row["revision"]}
+                if kind == "stock":
+                    receipt.update(status=row["status"], ready=True)
+                return None, receipt
+            if op and op["state"] == "writing":
+                failure(409, "This upload is already in progress.")
+            failure(409, "This upload failed; start a new upload.")
+        if op:
+            failure(409, "This request ID is already in use.")
+        params = dict(id=ident, actor=p.nt, name=name, fmt=fmt, bucket=bucket)
+        if kind == "team":
+            await assert_name_available(s, workspace, name)
+            now = await s.scalar(text("SELECT clock_timestamp()"))
+            date = now.astimezone(timezone(timedelta(hours=8))).strftime("%Y/%m/%d")
+            root = f"robotic_workshop/3d_workbench/{p.team_id}/{date}/assets/{ident}"
+            await s.execute(
+                text("""
+                INSERT INTO workbench.assets(id,name,source,kind,format,state,bucket,created_by,updated_by)
+                VALUES(:id,:name,:source,:kind,:fmt,'staging',:bucket,:actor,:actor)
+            """),
+                {**params, "source": source, "kind": asset_kind},
+            )
+            await s.execute(
+                text("""
+                INSERT INTO workbench.team_assets(team_id,asset_id,updated_by)
+                VALUES(:team,:id,:actor)
+            """),
+                {**params, "team": workspace},
             )
         else:
-            if kind == "team":
-                await assert_name_available(s, workspace, name)
-                date = now.astimezone(timezone(timedelta(hours=8))).strftime("%Y/%m/%d")
-                root = f"robotic_workshop/3d_workbench/{p.team_id}/{date}/assets/{ident}"
-            else:
-                options = await _stock_options(s, vendor_id, category_id)
-                await assert_library_name_available(s, vendor_id, category_id, name)
-                root = f"robotic_workshop/robot_library/{options['vendor'][1]}/{options['category'][1]}/{ident}"
-            fence = 1
-            expires = now + RETRY_HORIZON
-            prefix = root + "/create/1"
-            model, previews = keys(prefix, fmt, view_names)
-            params = {
-                "id": ident,
-                "actor": p.nt,
-                "name": name,
-                "rid": request_id,
-                "fp": fingerprint,
-                "fmt": fmt,
-                "bucket": bucket,
-                "model": model,
-                "views": jsonstr(previews),
-                "owner": owner,
-                "lease": now + LEASE,
-                "expires": expires,
-                "prefix": prefix,
-            }
-            if kind == "team":
-                await s.execute(
-                    text("""
-                    INSERT INTO workbench.assets(id,workspace_id,created_by,name,creation_request_id,
-                       creation_fingerprint,source,kind,format,state,bucket,model_key,preview_keys,
-                       creation_owner,creation_fence,creation_lease_until,creation_expires_at,creation_prefix)
-                    VALUES(:id,:workspace,:actor,:name,:rid,:fp,:source,:kind,:fmt,'staging',:bucket,
-                        :model,CAST(:views AS jsonb),:owner,1,:lease,:expires,:prefix)
-                """),
-                    {**params, "workspace": workspace, "source": source, "kind": asset_kind},
-                )
-            else:
-                await s.execute(
-                    text("""
-                    INSERT INTO workbench.robot_library_assets(id,vendor_id,category_id,name,format,bucket,
-                       model_key,preview_keys,reference_url,created_by,updated_by,creation_request_id,
-                       creation_fingerprint,creation_state,creation_owner,creation_fence,
-                       creation_lease_until,creation_expires_at,creation_prefix)
-                    VALUES(:id,:vendor,:category,:name,:fmt,:bucket,:model,CAST(:views AS jsonb),:ref,
-                       :actor,:actor,:rid,:fp,'staging',:owner,1,:lease,:expires,:prefix)
-                """),
-                    {
-                        **params,
-                        "vendor": vendor_id,
-                        "category": category_id,
-                        "ref": reference_url,
-                    },
-                )
-    return Creation(kind, ident, owner, fence, prefix, bucket), None
-
-
-async def heartbeat_creation(db, claim: Creation):
-    table, state = TABLE[claim.kind], STATE[claim.kind]
-    async with db.transaction() as s:
-        found = await s.scalar(
-            text(f"""
-            UPDATE workbench.{table}
-            SET creation_lease_until=LEAST(clock_timestamp()+interval '15 minutes',creation_expires_at),
-                updated_at=clock_timestamp()
-            WHERE id=:id AND {state}='staging' AND creation_owner=:owner AND creation_fence=:fence
-              AND creation_prefix=:prefix AND creation_lease_until>clock_timestamp()
-              AND creation_expires_at>clock_timestamp() RETURNING id
-        """),
-            {
-                "id": claim.id,
-                "owner": claim.owner,
-                "fence": claim.fence,
-                "prefix": claim.prefix,
-            },
+            options = await _stock_options(s, vendor_id, category_id)
+            await assert_library_name_available(s, vendor_id, category_id, name)
+            root = f"robotic_workshop/robot_library/{options['vendor'][1]}/{options['category'][1]}/{ident}"
+            await s.execute(
+                text("""
+                INSERT INTO workbench.robot_library_assets(id,vendor_id,category_id,name,format,
+                bucket,reference_url,created_by,updated_by,status)
+                VALUES(:id,:vendor,:category,:name,:fmt,:bucket,:ref,:actor,:actor,'staging')
+            """),
+                {**params, "vendor": vendor_id, "category": category_id, "ref": reference_url},
+            )
+        claim = await file_ops.reserve(
+            s,
+            target_type=TARGET[kind],
+            target_id=ident,
+            actor=p.nt,
+            request_id=request_id,
+            fingerprint=fingerprint,
+            expected_revision=None,
+            bucket=bucket,
+            root=root,
         )
-        if found is None:
-            failure(409, "Upload ownership has expired.")
+    return claim, None
 
 
-async def assert_creation(s, claim: Creation):
-    table, state = TABLE[claim.kind], STATE[claim.kind]
+async def heartbeat_creation(db, claim, key=None):
+    await file_ops.register_key(db, claim, key)
+
+
+async def assert_creation(s, claim):
+    table = "assets" if claim.target_type == "asset" else "robot_library_assets"
+    state = "state" if claim.target_type == "asset" else "status"
     row = (
         (
             await s.execute(
                 text(f"""
-        SELECT * FROM workbench.{table}
-        WHERE id=:id AND {state}='staging' AND creation_owner=:owner AND creation_fence=:fence
-          AND creation_prefix=:prefix AND creation_lease_until>clock_timestamp()
-          AND creation_expires_at>clock_timestamp() FOR UPDATE
+        SELECT * FROM workbench.{table} WHERE id=:id AND {state}='staging'
+        AND NOT is_deleted FOR UPDATE
     """),
-                {
-                    "id": claim.id,
-                    "owner": claim.owner,
-                    "fence": claim.fence,
-                    "prefix": claim.prefix,
-                },
+                dict(id=claim.target_id),
             )
         )
         .mappings()
@@ -348,80 +234,33 @@ async def assert_creation(s, claim: Creation):
     )
     if row is None:
         failure(409, "Upload ownership has expired.")
+    await file_ops.assert_writing(s, claim)
     return row
 
 
-async def fail_creation(db, claim: Creation):
-    # If commit succeeded but its acknowledgement was lost, row is ready, owner
-    # is cleared and this handler deliberately has no effect.
-    table, state = TABLE[claim.kind], STATE[claim.kind]
+async def fail_creation(db, claim):
+    # Target and operation are fenced together; never discard a published target.
+    table = "assets" if claim.target_type == "asset" else "robot_library_assets"
+    state = "state" if claim.target_type == "asset" else "status"
+    failed = "discarded" if claim.target_type == "asset" else "failed"
     async with db.transaction() as s:
-        row = (
-            (
-                await s.execute(
-                    text(f"""
-            SELECT * FROM workbench.{table} WHERE id=:id AND {state}='staging'
-            AND creation_owner=:owner AND creation_fence=:fence AND creation_prefix=:prefix FOR UPDATE
-        """),
-                    {
-                        "id": claim.id,
-                        "owner": claim.owner,
-                        "fence": claim.fence,
-                        "prefix": claim.prefix,
-                    },
-                )
-            )
-            .mappings()
-            .one_or_none()
+        await s.execute(
+            text(f"SELECT id FROM workbench.{table} WHERE id=:id FOR UPDATE"),
+            dict(id=claim.target_id),
         )
-        if row is None:
-            return
-        await fail_locked(s, claim.kind, row)
-
-
-async def fail_locked(s, kind, row):
-    table, state = TABLE[kind], STATE[kind]
-    now = await s.scalar(text("SELECT clock_timestamp()"))
-    retired = append_retired(row["retired_creations"], row["creation_prefix"], now)
-    await s.execute(
-        text(f"""
-        UPDATE workbench.{table} SET {state}=:failed,creation_owner=NULL,creation_lease_until=NULL,
-           creation_prefix=NULL,creation_error_code='CREATION_INCOMPLETE',
-           creation_error_message='Uncommitted model creation did not finish.',
-           retired_creations=CAST(:retired AS jsonb),creation_cleanup_after=:cleanup,
-           updated_at=clock_timestamp() WHERE id=:id
-    """),
-        {
-            "failed": FAILED[kind],
-            "retired": jsonstr(retired),
-            "cleanup": retirement_due(retired),
-            "id": row["id"],
-        },
-    )
-
-
-async def expire_one_creation(db):
-    # No candidate cleanup before owner has been durably invalidated. A retry
-    # may safely acquire a new fence while this sweeper works.
-    for kind in ("team", "stock"):
-        table, state = TABLE[kind], STATE[kind]
-        async with db.transaction() as s:
-            source_filter = "AND source<>'ai'" if kind == "team" else ""
-            row = (
-                (
-                    await s.execute(
-                        text(f"""
-                SELECT * FROM workbench.{table} WHERE {state}='staging' {source_filter}
-                AND creation_owner IS NOT NULL AND creation_lease_until<=clock_timestamp()
-                AND jsonb_array_length(retired_creations)<{MAX_RETIRED}
-                ORDER BY creation_lease_until,id LIMIT 1 FOR UPDATE SKIP LOCKED
-            """)
-                    )
-                )
-                .mappings()
-                .one_or_none()
+        changed = await s.scalar(
+            text("""
+            UPDATE workbench.file_ops SET state='failed',error_code='CREATION_INCOMPLETE',
+            error_message='Model creation did not complete.',updated_at=clock_timestamp()
+            WHERE id=:id AND state='writing' AND candidate_prefix=:prefix RETURNING id
+        """),
+            dict(id=claim.id, prefix=claim.prefix),
+        )
+        if changed:
+            await s.execute(
+                text(f"""
+                UPDATE workbench.{table} SET {state}=:failed,updated_at=clock_timestamp()
+                WHERE id=:id AND {state}='staging'
+            """),
+                dict(id=claim.target_id, failed=failed),
             )
-            if row:
-                await fail_locked(s, kind, row)
-                return True
-    return False

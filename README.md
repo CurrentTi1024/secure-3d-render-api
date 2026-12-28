@@ -13,9 +13,9 @@ Do not treat successful local synthetic tests as production qualification.
 | Text CAD and Prompt Check | [API](docs/v2.4/Text2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Text2CAD_API_v2.4.openapi.json) |
 | Render and Editor | [API](docs/v2.4/Render_Service_API_v2.4.md) | [OpenAPI](docs/v2.4/Render_Service_API_v2.4.openapi.json) |
 | Workbench platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
-| GLB surface cut (disabled by default) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Surface_Cut_API.openapi.json) |
+| GLB surface cut (disabled by default) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
 
-- [Seven-AP architecture, PostgreSQL/MinIO, Job state machine](docs/v2.4/Workshop_V2.4_Architecture_and_PG.md); [architecture diagram](docs/v2.4/workshop-seven-ap-architecture-v2.4.svg) and [PG ERD](docs/v2.4/workshop-pg-v2.4-erd.svg).
+- [Eight AP architecture](docs/v2.4/Workbench_8AP_Architecture.md), [Complete PG dictionary](docs/v2.4/Workbench_PG_Schema.md), [ERD](docs/v2.4/Workbench_PG_ERD.png), [0014 migration](docs/v2.4/Workbench_PG_0014_Migration.md).
 - [Execution and acceptance](docs/v2.4/Workshop_V2.4_Execution_Plan.md); [final independent review](docs/v2.4/Workshop_V2.4_Independent_Review.md); [machine evidence](docs/v2.4/Workshop_V2.4_Final_Integrated_Verification_20261224.json).
 - [Deployment and legacy reconciliation](deploy/v2.4/README.md), [Image callback rollout](docs/v2.4/Image2CAD_V24_Deployment_Runbook.md), [Text callback and Prompt Check rollout](docs/v2.4/Text2CAD_V24_Deployment_Runbook.md), [operations](docs/v2.4/Operations_and_Observability.md).
 
@@ -66,14 +66,7 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active schema head is `0013_workbench_team_members` (9 core tables, two auxiliary
-tables: surface-cut intents and short-lived PromptCheck conversation receipts); Alembic never executes at runtime startup. Do not edit historical
-migration IDs or use a fresh database assumption for real legacy content.
-See the current deployment guide for required environment variables and safe
-source-protocol switching. Image receipt mode remains a compatibility/recovery
-path; new Text submits fail closed unless callback_v24 and the private Prompt
-Check origin are configured. Server-only `WORKSHOP_INTERNAL_API_KEY` are injected via Vault-backed Secrets; callbacks also require the verified source selector. No browser credentials or source CIDR authentication for internal services. The render feature is HTTP synchronous and no raw
-GLB/URDF model is returned to a browser.
+The active head is `0014_workbench_schema_v24`, 10 tables and 122 columns. Stop old writers, verify backup and drain before applying Alembic. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. Authorized Admin ZIP collection includes retained logically deleted assets; normal users cannot access their raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
 
 ## Verification
 
@@ -81,12 +74,10 @@ GLB/URDF model is returned to a browser.
 docker build -t workbench-backend:v2.4-local .
 python -m pip install '.[test]'
 python -m ruff check src tests
-python scripts/verify-receipt-compat-contract.py
 python scripts/verify-v24-contract.py
 python scripts/verify-v24-text-contract.py
 python scripts/verify-v24-render-contract.py
 python scripts/verify-v24-platform-contract.py
-python -m openapi_spec_validator docs/v2.4/Surface_Cut_API.openapi.json
 python scripts/verify-v24-release.py
 ```
 
@@ -118,17 +109,4 @@ tests/fixtures/               Test-only historical compatibility inputs
 Historical design files remain available through Git history, not as competing
 designs. See [AGENTS.md](AGENTS.md) for branch and documentation maintenance rules.
 
-### Preserved compatibility and regression code
-
-The current deployment imports the normalized bootstrap and current platform
-routes only. The earlier local demo/staged entrypoints (`main.py`, `stage_app.py`)
-are explicitly unmounted in that deployment. The Render repository's existing
-editor, vendor-model, taxonomy and workshop benchmark helpers still launch the
-local demo; staged PG/MinIO fixture tests exercise the historical route/data
-handlers. They cannot be removed without replacing that coverage. The isolated
-legacy inventory explains old data and assists a controlled cutover, and the
-receipt adapter is needed until accepted receipt-mode work is drained. Historical
-Alembic migrations remain immutable. An import-reachability check of the runtime,
-migration, benchmark entrypoints and tests identified and removed the unused
-staging-only Robot Library binding; no unattached alternate production service
-or old release workflow remains.
+Historical immutable migrations and archival records support controlled migration, not alternate production runtimes.

@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 
 from .generation_input import digest
-from .generation_service import jsonstr, row, run
+from .generation_service import job_policy, jsonstr, row, run
 from .internal_auth import matches_key, validate_key
 
 PATH = "/api/workbench/v1/internal/job-callback"
@@ -32,11 +32,18 @@ class CallbackKeys:
 
     def resolve(self, _scope, headers):
         # Dedicated provider endpoint: browser credentials cannot be substituted.
-        if any(headers.getlist(h) for h in (
-            "authorization", "cookie", "origin", "sec-fetch-site",
-            "x-workspace-id", "x-expected-workspace-id",
-            "x-workshop-callback-source",
-        )):
+        if any(
+            headers.getlist(h)
+            for h in (
+                "authorization",
+                "cookie",
+                "origin",
+                "sec-fetch-site",
+                "x-workspace-id",
+                "x-expected-workspace-id",
+                "x-workshop-callback-source",
+            )
+        ):
             return None
         sources = headers.getlist("x-provider-source")
         if len(sources) != 1:
@@ -159,8 +166,9 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             "SELECT * FROM workbench.job_runtime_config WHERE scope=:source FOR UPDATE",
             source=source_scope,
         )
-        if not cfg or cfg["provider_protocol"] != "callback_v24":
+        if not cfg:
             conflict()
+        cfg.update(await job_policy(c))
         job = await row(
             c,
             """SELECT j.id FROM workbench.generation_jobs j JOIN workbench.job_execute_log e ON e.job_id=j.id
@@ -172,7 +180,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             conflict()
         latest = await row(
             c,
-            """SELECT e.*, a.model_key,a.preview_keys FROM workbench.job_execute_log e
+            """SELECT e.* FROM workbench.job_execute_log e
              JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.job_id=:job ORDER BY e.attempt_no DESC LIMIT 1 FOR UPDATE OF e""",
             job=job["id"],
         )
@@ -180,22 +188,29 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             not latest
             or latest["id"] != request_id
             or latest["dispatch_id"] != dispatch_id
-            or not latest["receipt_key"]
+            or not latest["reserved_output_keys"]
         ):
             conflict()
-        ledger = dict(latest["callback_state"])
+        ledger = dict(latest["callback_receipt"])
         if manual_audit is not None:
             if event != "failed" or latest["execution_id"] != execution_id:
                 conflict()
             if "manualResolution" in ledger and ledger["manualResolution"] != manual_audit:
                 conflict()
-        prev = latest["provider_state"]
+        prev = next(
+            (
+                event
+                for event in ("succeeded", "failed", "delivering", "running")
+                if ledger.get(event, {}).get("ack", {}).get("applied")
+            ),
+            "accepted" if latest["execution_id"] else None,
+        )
         owner = latest["execution_id"]
         if event == "claim":
             if (
                 latest["execute_fingerprint"] != data["requestSha256"]
                 or latest["released_at"] is not None
-                or latest["finished_at"] is not None
+                or latest["state"] in TERMINAL
             ):
                 conflict()
             ack = {**ids, "granted": True, "state": "accepted"}
@@ -209,8 +224,9 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
             if (
                 latest["dispatch_deadline"] <= now
-                or latest["sent_at"] is None
-                or latest["state"] not in {"submitting", "reconciling"}
+                or latest["execute_fingerprint"] is None
+                or ledger.get("sentDispatchId") != str(dispatch_id)
+                or latest["state"] not in {"dispatching"}
             ):
                 conflict()
             if await row(
@@ -223,9 +239,9 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             await run(
                 c,
                 """UPDATE workbench.job_execute_log SET execution_id=:owner,claimed_at=clock_timestamp(),
-              provider_state='accepted',observed_state='accepted',observed_at=clock_timestamp(),
-              state='running',due_at=clock_timestamp()+make_interval(secs=>:delay),lease_owner=NULL,lease_until=NULL,
-              fence=fence+1,callback_state=CAST(:ledger AS jsonb),busy_since=NULL,last_busy_at=NULL,updated_at=clock_timestamp()
+              
+              state='running',due_at=clock_timestamp()+make_interval(secs=>:delay),lease_token=NULL,lease_until=NULL,
+              callback_receipt=CAST(:ledger AS jsonb),busy_since=NULL,last_busy_at=NULL,updated_at=clock_timestamp(),updated_by='worker'
               WHERE id=:id""",
                 owner=execution_id,
                 delay=cfg["reconcile_after_seconds"],
@@ -258,7 +274,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         if not applied:
             await run(
                 c,
-                "UPDATE workbench.job_execute_log SET callback_state=CAST(:ledger AS jsonb) WHERE id=:id",
+                "UPDATE workbench.job_execute_log SET callback_receipt=CAST(:ledger AS jsonb) WHERE id=:id",
                 ledger=jsonstr(ledger),
                 id=request_id,
             )
@@ -273,16 +289,13 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         )
         await run(
             c,
-            """UPDATE workbench.job_execute_log SET provider_state=:event,observed_state=:event,
-          observed_at=clock_timestamp(),state=:state,progress=:progress,
+            """UPDATE workbench.job_execute_log SET state=:state,
           released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
-          due_at=CASE WHEN :success THEN clock_timestamp() ELSE clock_timestamp()+make_interval(secs=>:delay) END,
-          lease_owner=NULL,lease_until=NULL,fence=fence+1,callback_state=CAST(:ledger AS jsonb),
-          error_code=:code,error_message=:message,finished_at=CASE WHEN :failed THEN clock_timestamp() ELSE NULL END,
-          updated_at=clock_timestamp() WHERE id=:id""",
-            event=event,
+          due_at=CASE WHEN :failed THEN NULL WHEN :success THEN clock_timestamp() ELSE clock_timestamp()+make_interval(secs=>:delay) END,
+          lease_token=NULL,lease_until=NULL,callback_receipt=CAST(:ledger AS jsonb),
+          error_code=:code,error_message=:message,
+          updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
             state=next_state,
-            progress=data.get("progress"),
             release=release,
             success=event == "succeeded",
             delay=cfg["reconcile_after_seconds"],
@@ -295,13 +308,8 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         if event == "failed":
             await run(
                 c,
-                "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp() WHERE attempt_id=:id AND state='staging'",
+                "UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp(),updated_by='worker' WHERE attempt_id=:id AND state='staging'",
                 id=request_id,
-            )
-            await run(
-                c,
-                "UPDATE workbench.generation_jobs SET input_expires_at=CASE WHEN source_type='text' THEN NULL ELSE clock_timestamp()+interval '24 hours' END,updated_at=clock_timestamp() WHERE id=:id",
-                id=job["id"],
             )
         return ack
 

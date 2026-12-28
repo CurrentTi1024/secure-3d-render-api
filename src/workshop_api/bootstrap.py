@@ -18,19 +18,18 @@ import signal
 
 import httpx
 
-from .app import create_v23_app, identity_dependency
-from .db import V23Database, configured_database_profile
+from .app import create_workbench_app, identity_dependency
+from .db import WorkbenchDatabase, configured_database_profile
 from .generation_input import FFprobeDecoder
-from .generation_routes import generation_v23_router
-from .generation_service import GenerationV23Service, row
+from .generation_routes import generation_router
+from .generation_service import GenerationService
 from .internal_auth import configured_key
-from .object_store import V23ObjectStore
+from .object_store import WorkbenchObjectStore
 from .platform.identity import OfficialIdentityAdapter
 from .platform.metadata import create_metadata_router
 from .platform.roles import create_role_router
 from .platform.teams import create_team_router
 from .preflight import assert_legacy_cutover
-from .receipt_worker import GenerationV23Worker, Image2CADProvider
 from .render_client_v1 import PostRenderClient
 from .v24_callback import CallbackKeys, create_callback_router
 from .v24_generation_worker import (
@@ -50,7 +49,7 @@ def required(name):
 
 
 def local_test():
-    return os.getenv("WORKSHOP_V23_LOCAL_TEST") == "1"
+    return os.getenv("WORKSHOP_LOCAL_TEST") == "1"
 
 
 def compose_local_storage():
@@ -97,11 +96,11 @@ def database(*, worker=False):
         "allow_compose_local": compose_local_storage(),
     }
     options["profile"] = configured_database_profile(worker=worker)
-    return V23Database(required("DATABASE_URL"), **options)
+    return WorkbenchDatabase(required("DATABASE_URL"), **options)
 
 
 def storage():
-    return V23ObjectStore.configure(
+    return WorkbenchObjectStore.configure(
         endpoint=required("MINIO_ENDPOINT_URL"),
         bucket=required("MINIO_BUCKET"),
         access_key=required("MINIO_ACCESS_KEY"),
@@ -122,29 +121,22 @@ class SyncClientResource:
 
 
 def image_protocol():
-    protocol = os.getenv("IMAGE_CAD_PROTOCOL", "receipt_v23").strip()
-    if protocol not in {"receipt_v23", "callback_v24"}:
+    protocol = os.getenv("IMAGE_CAD_PROTOCOL", "callback_v24").strip()
+    if protocol != "callback_v24":
         raise RuntimeError("Invalid IMAGE_CAD_PROTOCOL.")
     return protocol
 
 
 def text_protocol():
-    protocol = os.getenv("TEXT_CAD_PROTOCOL", "receipt_v23").strip()
-    if protocol not in {"receipt_v23", "callback_v24"}:
+    protocol = os.getenv("TEXT_CAD_PROTOCOL", "callback_v24").strip()
+    if protocol != "callback_v24":
         raise RuntimeError("Invalid TEXT_CAD_PROTOCOL.")
     return protocol
 
 
 async def assert_source_protocol(db, scope):
     expected = text_protocol() if scope == "text" else image_protocol()
-    async with db.transaction() as c:
-        cfg = await row(
-            c,
-            "SELECT provider_protocol FROM workbench.job_runtime_config WHERE scope=:scope",
-            scope=scope,
-        )
-        if not cfg or cfg["provider_protocol"] != expected:
-            raise RuntimeError(f"Generation protocol configuration mismatch: {scope}.")
+    await db.probe_ready({scope: expected})
 
 
 async def assert_image_protocol(db):
@@ -158,22 +150,14 @@ def make_generation(db, objects, *, prompt_checker=None):
         raise RuntimeError("FFPROBE_PATH does not resolve to an installed ffprobe.")
     spool_dir = os.getenv("WORKSHOP_SPOOL_DIR") or None
     decoder = FFprobeDecoder(executable, spool_dir=spool_dir)
-    text_factory = os.getenv("WORKSHOP_TEXT_PROVIDER_FACTORY", "").strip()
-    if text_factory and text_protocol() == "receipt_v23":
-        if text_factory.count(":") != 1:
-            raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
-        module, attribute = text_factory.split(":")
-        if not callable(getattr(importlib.import_module(module), attribute)):
-            raise RuntimeError("Invalid WORKSHOP_TEXT_PROVIDER_FACTORY.")
-    return GenerationV23Service(
+    return GenerationService(
         db,
         objects,
         video_decoder=decoder,
         spool_dir=spool_dir,
-        text_enabled=bool(text_factory) or text_protocol() == "callback_v24",
-        text_callback_enabled=text_protocol() == "callback_v24",
-        callback_enabled=image_protocol() == "callback_v24",
-        prompt_check_required=True,
+        text_enabled=True,
+        text_callback_enabled=True,
+        callback_enabled=True,
         prompt_checker=prompt_checker,
     )
 
@@ -219,22 +203,11 @@ def create_app():
         else None
     )
     generation = make_generation(db, objects, prompt_checker=prompt_checker)
-    image_enabled = image_protocol() == "callback_v24"
-    text_enabled = text_protocol() == "callback_v24"
-    if text_enabled:
-        required("TEXT_CAD_URL")
-    callback_enabled = image_enabled or text_enabled
-    callback_keys = (
-        CallbackKeys(
-            configured_key("WORKSHOP_INTERNAL_API_KEY"),
-            sources=tuple(source for source, enabled in (("image_video", image_enabled), ("text", text_enabled)) if enabled),
-        )
-        if callback_enabled
-        else None
-    )
+    required("TEXT_CAD_URL")
+    callback_keys = CallbackKeys(configured_key("WORKSHOP_INTERNAL_API_KEY"), sources=("image_video","text"))
     surface_cut_enabled = os.getenv("WORKSHOP_SURFACE_EDIT") == "1"
     routers = [
-        generation_v23_router(generation, identity_dependency(identity)),
+        generation_router(generation, identity_dependency(identity)),
         create_metadata_router(db, identity, objects, surface_cut_enabled=surface_cut_enabled),
         create_role_router(db, identity),
         create_team_router(db, identity),
@@ -244,12 +217,11 @@ def create_app():
             identity,
             objects,
             renderer,
-            seven_views=os.getenv("WORKSHOP_SEVEN_VIEWS", "1") == "1",
+            seven_views=True,
         ),
     ]
 
-    if callback_enabled:
-        routers.append(create_callback_router(generation))
+    routers.append(create_callback_router(generation))
 
     async def readiness():
         await assert_image_protocol(db)
@@ -263,7 +235,7 @@ def create_app():
     async def probe_ready():
         await db.probe_ready({"image_video": image_protocol(), "text": text_protocol()})
 
-    return create_v23_app(
+    return create_workbench_app(
         db,
         origin=origin,
         identity=identity,
@@ -294,43 +266,19 @@ async def run_worker(scope):
             report_path=os.getenv("WORKSHOP_LEGACY_CUTOVER_REPORT"),
         )
         generation = make_generation(db, objects)
-        worker_type = GenerationV23Worker
-        if scope == "image_video":
-            # Must be enabled only after upstream proves durable duration-bounded exact replay.
-            if generation.callback_enabled:
-                worker_type = GenerationV24Worker
-            provider_type = (
-                Image2CADCallbackProvider if generation.callback_enabled else Image2CADProvider
-            )
-            provider = provider_type(
-                required("IMAGE_CAD_URL"),
-                api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
-                durable_exact_replay=os.getenv("IMAGE_CAD_DURABLE_REPLAY") == "1",
-                allow_loopback=local_test(),
-                allow_compose_fixture=compose_fixture(),
-                ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
-            )
-        elif scope == "text":
-            if generation.text_callback_enabled:
-                worker_type = GenerationV24Worker
-                provider = Text2CADCallbackProvider(
-                    required("TEXT_CAD_URL"),
-                    api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
-                    allow_loopback=local_test(),
-                    allow_compose_fixture=compose_fixture(),
-                    ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
-                )
-            else:
-                provider = load_factory("WORKSHOP_TEXT_PROVIDER_FACTORY")
-        else:
+        if scope not in {"image_video","text"}:
             raise RuntimeError("Invalid worker scope.")
+        provider_type=Image2CADCallbackProvider if scope=="image_video" else Text2CADCallbackProvider
+        provider=provider_type(required("IMAGE_CAD_URL" if scope=="image_video" else "TEXT_CAD_URL"),
+            api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),allow_loopback=local_test(),
+            allow_compose_fixture=compose_fixture(),ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None)
 
         async def maintenance():
             from .platform.garbage import collect_asset_garbage
 
-            return await collect_asset_garbage(db, objects, limit=1)
+            return await collect_asset_garbage(db, objects)
 
-        worker = worker_type(
+        worker = GenerationV24Worker(
             generation,
             provider,
             scope=scope,

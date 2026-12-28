@@ -14,7 +14,7 @@ from stat import S_ISREG
 
 from sqlalchemy import text
 
-from .db import V23_REVISION, V23_SCHEMA_TABLES, V23Database
+from .db import WORKBENCH_REVISION, WORKBENCH_SCHEMA_TABLES, WorkbenchDatabase
 
 # Historical public tables created by the preserved phase-one migration.
 PHASE_ONE_TABLES = (
@@ -71,7 +71,7 @@ async def legacy_inventory(db):
             raise RuntimeError("Historical inventory guard is incompatible.")
         domains = {
             table: await c.scalar(text(f"SELECT count(*) FROM workbench.{table}"))
-            for table in sorted(V23_SCHEMA_TABLES - {"surface_cut_intents", "prompt_check_conversations"})
+            for table in sorted(WORKBENCH_SCHEMA_TABLES)
         }
         return {
             "migrationHeads": version,
@@ -175,14 +175,14 @@ def _validate_report(report, current, *, strict_target):
     if type(recorded) is not dict or set(recorded) != set(current):
         raise ValueError("Evidence inventory incomplete.")
     if (
-        recorded["migrationHeads"] != [V23_REVISION]
+        recorded["migrationHeads"] != [WORKBENCH_REVISION]
         or type(recorded["legacyProjectCount"]) is not int
         or recorded["legacyProjectCount"] < 0
         or type(recorded["legacyPhaseOnePresent"]) is not bool
         or type(recorded["legacyPhaseOneRuntimeBootstrapOnly"]) is not bool
         or not _valid_count_map(recorded["legacyPhaseOneCounts"], PHASE_ONE_TABLES)
         or not _valid_count_map(
-            recorded["normalizedCounts"], V23_SCHEMA_TABLES - {"surface_cut_intents", "prompt_check_conversations"}
+            recorded["normalizedCounts"], WORKBENCH_SCHEMA_TABLES
         )
     ):
         raise ValueError("Invalid evidence counts.")
@@ -199,7 +199,7 @@ def _validate_report(report, current, *, strict_target):
         for key, value in recorded["normalizedCounts"].items()
     ):
         # Runtime permits normal additions after approval, but not disappearance
-        # below the approved baseline. V2.3 uses retained rows and soft deletes.
+        # below the approved baseline. V2.4 uses retained rows and soft deletes.
         raise ValueError("Target counts fell below the approved baseline.")
 
 
@@ -225,12 +225,12 @@ async def assert_legacy_cutover(db, evidence=None, *, report_path=None, strict_t
         # Never print private record values, report contents, path or credentials.
         raise RuntimeError(
             "Legacy business data exists. Verified deployment-owned migration evidence "
-            "is required; missing, invalid or drifted reconciliation blocks V2.3 traffic."
+            "is required; missing, invalid or drifted reconciliation blocks V2.4 traffic."
         ) from None
 
 
 async def _main():
-    db = V23Database(
+    db = WorkbenchDatabase(
         os.environ["DATABASE_URL"],
         ca_file=os.getenv("PG_CA_FILE") or None,
         allow_compose_local=os.getenv("WORKSHOP_COMPOSE_LOCAL_STORAGE") == "1",
