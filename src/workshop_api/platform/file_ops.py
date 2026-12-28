@@ -43,7 +43,7 @@ async def existing_op(s, *, target_type, target_id, actor, request_id, fingerpri
             await s.execute(
                 text("""
         SELECT * FROM workbench.file_ops WHERE target_type=:type AND target_id=:target
-        AND requested_by=:actor AND request_id=:request FOR UPDATE
+        AND requested_by=lower(:actor) AND request_id=:request FOR UPDATE
     """),
                 dict(type=target_type, target=target_id, actor=actor, request=request_id),
             )

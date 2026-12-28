@@ -35,6 +35,7 @@ from workshop_api.object_store import S3Limits, WorkbenchObjectStore, sdk_client
 from workshop_api.platform.editor import create_editor_router
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
 from workshop_api.platform.metadata import create_metadata_router
+from workshop_api.platform.surface_cut import create_surface_cut_router
 from workshop_api.render_client_v1 import PostRenderClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,33 @@ def fixture_glb(tm):
     return model.export(file_type="glb")
 
 
+def fixture_textured_ngon_glb(tm):
+    """A real binary glTF with embedded PBR texture and Assimp n-gon hint."""
+    import numpy as np
+
+    cube = tm.creation.box(extents=[0.2, 0.1, 0.18])
+    pixels = Image.new("RGB", (4, 4), (245, 60, 35))
+    pixels.putpixel((0, 0), (10, 160, 240))
+    cube.visual = tm.visual.texture.TextureVisuals(
+        uv=np.asarray(cube.vertices[:, :2]) * 5 + 0.5,
+        material=tm.visual.material.PBRMaterial(
+            baseColorTexture=pixels, metallicFactor=0.15, roughnessFactor=0.6,
+        ),
+    )
+    src = cube.export(file_type="glb")
+    _, _, _, size, _ = struct.unpack_from("<4sIII4s", src)
+    metadata = json.loads(src[20:20 + size])
+    metadata.setdefault("extensionsUsed", []).append("FB_ngon_encoding")
+    for mesh in metadata["meshes"]:
+        for primitive in mesh["primitives"]:
+            primitive.setdefault("extensions", {})["FB_ngon_encoding"] = {}
+    data = json.dumps(metadata).encode()
+    data += b" " * (-len(data) % 4)
+    body = src[20 + size:]
+    return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(data) + len(body),
+                       len(data), b"JSON") + data + body
+
+
 def archive_bytes(files, seven=False, password=None):
     out = io.BytesIO()
     if seven:
@@ -109,9 +137,11 @@ def external_glb(data):
     not all(os.getenv(k) for k in NEEDED),
     reason="Explicit disposable PG, S3, Render test environment required.",
 )
-def test_native_archive_calibration_and_pins():
+def test_native_archive_calibration_and_pins(monkeypatch):
     trimesh = pytest.importorskip("trimesh")
     seven_views = os.getenv("WORKSHOP_V24_TEST_SEVEN_VIEWS") == "1"
+    cut_enabled = os.getenv("WORKSHOP_GLBCUT_E2E") == "1"
+    monkeypatch.setenv("WORKSHOP_SURFACE_SIGNING_KEY", "local-disposable-cut-signing-key-123456")
     url = make_url(os.environ["WORKSHOP_V23_TEST_DSN"])
     endpoint = os.environ["WORKSHOP_V23_TEST_S3_ENDPOINT"]
     render_url = os.environ["WORKSHOP_V23_TEST_RENDER_URL"]
@@ -179,6 +209,7 @@ def test_native_archive_calibration_and_pins():
                 origin=render_url,
                 token=os.environ["WORKSHOP_V23_TEST_RENDER_TOKEN"],
                 canonical=True,
+                strict=os.getenv("WORKSHOP_RENDER_V24_STRICT") == "1",
             )
 
             async def verifier(token):
@@ -199,7 +230,8 @@ def test_native_archive_calibration_and_pins():
                 identity=identity,
                 routers=[
                     generation_router(generation, identity_dependency(identity)),
-                    create_metadata_router(db, identity, store),
+                    create_metadata_router(db, identity, store, surface_cut_enabled=cut_enabled),
+                    create_surface_cut_router(db, identity, store, renderer, enabled=cut_enabled),
                     create_editor_router(
                         db, identity, store, renderer, seven_views=seven_views
                     ),
@@ -400,6 +432,76 @@ def test_native_archive_calibration_and_pins():
                 assert s3_bytes(static["file_manifest"]["model"]) == glb
                 assert static["file_manifest"]["model"]["contentType"] == "model/gltf-binary"
                 all_previews(imported_glb["id"], imported_glb["revision"])
+
+                # Regression: import had accepted the Assimp hint but exact assembly
+                # export/resize previously rejected it. Use actual Renderer + MinIO and
+                # verify the assembly's source pin retains the original textured GLB.
+                textured = fixture_textured_ngon_glb(trimesh)
+                imported_texture = upload("Textured FB ngon", "ngon.glb", textured,
+                                          "model/gltf-binary")
+                texture_id = imported_texture["id"]
+                original = stored(texture_id)
+                assert s3_bytes(original["file_manifest"]["model"]) == textured
+                assert all_previews(texture_id, imported_texture["revision"])
+                texture_open = post("editor/open", {"assetId": texture_id})
+                texture_scene = texture_open["scene"]
+                plain_open = post("editor/open", {"assetId": imported_glb["id"]})["scene"]
+                plain = {**plain_open["instances"][0], "id": uuid4().hex, "positionMm": [350, 0, 0]}
+                assert plain["id"] != texture_scene["instances"][0]["id"]
+                mixed = {"schemaVersion": 1, "instances": [texture_scene["instances"][0], plain]}
+                mixed_frame = frame(mixed, 101)
+                mixed_save = post("editor/save", {"kind": "assembly", "name": "NGon texture regression",
+                    "requestId": str(uuid4()), "scene": mixed})
+                mixed_manifest = stored(mixed_save["id"])
+                assert len(mixed_manifest["assembly_dependencies"]) == 2
+                pin = next(d for d in mixed_manifest["assembly_dependencies"] if d["assetId"] == texture_id)
+                assert s3_bytes(pin) == textured
+                merged = next(e for e in mixed_manifest["extra_files"] if e["role"] == "merged_glb")
+                assert s3_bytes(merged).startswith(b"glTF")
+                reopened_mixed = post("editor/open", {"assetId": mixed_save["id"]})
+                assert frame(reopened_mixed["scene"], 102) == mixed_frame
+                assert all_previews(mixed_save["id"], mixed_save["revision"])
+                # Single-model resize exercises private Render exact export as well.
+                dims = [v * 1.1 for v in texture_open["asset"]["dimensionsMm"]]
+                texture_scene["instances"][0]["dimensionsMm"] = dims
+                resized = post("editor/save", {"kind": "single", "id": texture_id,
+                    "expectedRevision": imported_texture["revision"], "requestId": str(uuid4()),
+                    "scene": texture_scene})
+                assert resized["revision"] == imported_texture["revision"] + 1
+                assert post("editor/open", {"assetId": texture_id})["asset"]["dimensionsMm"] == pytest.approx(dims)
+                # Extended source cannot be replaced by a derivative that loses FB
+                # polygon/material data. Logical resize must retain the full input.
+                latest_texture = stored(texture_id)
+                assert s3_bytes(latest_texture["file_manifest"]["model"]) == textured
+                assert latest_texture["scale_xyz"] == pytest.approx([1.1, 1.1, 1.1])
+                assert s3_bytes(pin) == textured  # original dependency remains intact
+                assert frame(post("editor/open", {"assetId": mixed_save["id"]})["scene"], 103) == mixed_frame
+
+                if cut_enabled:
+                    assert post("access/context", {})["features"]["surfaceCut"] is True
+                    cube = trimesh.creation.box(extents=[0.20, 0.20, 0.20]).export(file_type="glb")
+                    cut_asset = upload("Imported cut cube", "cube.glb", cube, "model/gltf-binary")
+                    target = {"assetId": cut_asset["id"], "expectedRevision": cut_asset["revision"]}
+                    assert post("editor/surface-cut-capability", target)["enabled"] is True
+                    projection = post("editor/surface-cut-source", {**target, "view": "front"})
+                    preview = post("editor/surface-cut-preview", {
+                        **target, "selectionView": "front", "projectionId": projection["projectionId"],
+                        "selection": {"shape": "rectangle", "bbox": [0.43, 0.43, 0.57, 0.57]},
+                        "depthMm": projection["depthMaxMm"], "through": True, "view": "iso",
+                    })
+                    assert preview["previewPng"] != preview["sourcePreviewPng"]
+                    # Preview does not mutate persisted geometry until Apply.
+                    row = stored(cut_asset["id"])
+                    assert row["revision"] == cut_asset["revision"]
+                    assert s3_bytes(row["file_manifest"]["model"]) == cube
+                    applied = post("editor/surface-cut-apply", {
+                        **target, "previewId": preview["previewId"], "requestId": str(uuid4()),
+                    })
+                    assert applied["revision"] == cut_asset["revision"] + 1
+                    updated = stored(cut_asset["id"])
+                    assert s3_bytes(updated["file_manifest"]["model"]) != cube
+                    assert all_previews(cut_asset["id"], applied["revision"])
+                    api_failure("editor/surface-cut-source", {**target, "view": "front"}, (409,))
 
                 saved = []
                 for label, fmt, filename, raw, mime in (

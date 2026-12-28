@@ -1,7 +1,6 @@
 """Isolated contract checks; the PG/MinIO gate also exercises durable writes."""
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -114,7 +113,7 @@ class RosterDB:
             if " AS owns" in sql:
                 result = []
                 for team in self.teams:
-                    owns = json.loads(values["member"])[0]["nt"] in {m["nt"] for m in team["members"]}
+                    owns = values["nt"].lower() in {m["nt"] for m in team["members"]}
                     if owns or values["admin"]:
                         result.append({**team, "owns": owns})
                 return Result(result)

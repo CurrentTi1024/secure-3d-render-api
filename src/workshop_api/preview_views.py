@@ -1,7 +1,7 @@
 """Shared view names and verified-manifest availability for v2.4."""
 
 ORTHOGONAL_VIEWS = ("front", "back", "left", "right", "top", "bottom")
-PREVIEW_VIEWS = (*ORTHOGONAL_VIEWS, "iso")
+PREVIEW_VIEWS = ("iso", *ORTHOGONAL_VIEWS)
 
 
 def available_views(manifest, preview_keys):

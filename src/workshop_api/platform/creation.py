@@ -141,7 +141,7 @@ async def claim_creation(
             fingerprint=fingerprint,
         )
         if row:
-            if row["created_by"] != p.nt:
+            if row["created_by"].lower() != p.nt.lower():
                 failure(409, "This request ID is already in use.")
             if kind == "team" and not await s.scalar(
                 text("""

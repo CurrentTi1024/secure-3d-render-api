@@ -27,7 +27,7 @@
 | A03 | 防繞過最終確認／重送 | 0009_prompt_check_conversations 保存24h短期可信摘要、已用 request IDs 及最近回覆；每輪完整歷史後端驗證，只有可信 confirm+Y+passed 才原子建立 URDF Job，無需上游連 PG。不能信前端自行宣告 passed；過期需重開，已受理精確重放仍有持久收據 | API | 79474e0、be86868；PromptCheck_Auth_Integration_20261226.json，實際 300 秒超時及錯誤路徑證據 |
 | A04 | 18 語系及等待期間 | 18 個 locale 與同語系回饋；靜態 UI 使用 i18n；等待可見機器人動畫與提示，預設 PromptCheck API 300s，gateway/frontend 預算較大且可配置；不因逾時自動放行 | FE/API | Text2CAD_API_v2.4、18 locale schema；12/26 OAuth fixture |
 | A05 | 七視角固定與最終來源 | Image2CAD GLB、Text2CAD 新任務 URDF ZIP、六正視角＋iso；使用者查看後再儲存/廢棄；網頁只看受保護 PNG/metadata，不下載模型。異步 generation callback 與現有 PG job permits 不因 UI 修改而改變 | API/FE/Render | 四份 V2.4 契約；實際 Text URDF、Image GLB、Video mask/callback/七視角流程 |
-| A06 | 內部 Key 精簡 | 私網共用 WORKSHOP_INTERNAL_API_KEY（開發 test-internal）；六個 A 路由獨立公開 IMAGE_CAD_BROWSER_API_KEY（開發 test-browser）。正式兩值不同、32–512 URL-safe ASCII，Vault/secret 注入；兩者不得互換，私網 key 不進瀏覽器。Callback 另明示 X-Provider-Source 並檢查 PG source、dispatch、execution fencing；共用 key 不識別獨立 peer | API/FE/Render | API bbc15c2、FE 99c97a9、Render 1e6567f；兩 key 設定及錯誤路由測試 |
+| A06 | 內部 Key 精簡 | 私網共用 WORKSHOP_INTERNAL_API_KEY（開發 test-internal）；五個 A 路由（2026-12-29 無狀態影片精簡）獨立公開 IMAGE_CAD_BROWSER_API_KEY（開發 test-browser）。正式兩值不同、32–512 URL-safe ASCII，Vault/secret 注入；兩者不得互換，私網 key 不進瀏覽器。Callback 另明示 X-Provider-Source 並檢查 PG source、dispatch、execution fencing；共用 key 不識別獨立 peer | API/FE/Render | API bbc15c2、FE 99c97a9、Render 1e6567f；兩 key 設定及錯誤路由測試 |
 | A07 | 不改公司 Proxy，不增加 A relay | OAuth2 Proxy 已登入同源 Cookie；A 六條分割/影片路徑直連 Image2CAD，用公開 A-only key；C 由代理注入官方 Bearer，API 仍驗證。圖片 A 忽略代理傳入 Cookie/Authorization；視頻 A 驗證代理注入簽署 token 並核對 owner，兩者均不記錄/轉傳；私有 execute/callback/render 拒絕瀏覽器身分。Web 僅靜態資源。無手動 token 登入 | FE/API | 官方 OAuth2 Proxy＋Dex 簽章及實際 ordinary response probe、private route deny、瀏覽器無手動 token；公司代理仍需聯調 |
 | A08 | 使用者資料跟著 response 更新 | 集中 Axios 讀取可配置 NT、姓名、使用者 ID、部門標頭；存在且有效時更新記憶體顯示，缺失保留；NT 不符已驗證 actor 時取消舊 scope、重新查 access/context；不從 Header 授予角色或隊伍，不保存 bearer。官方標準 X-Auth-Request-User 在 Dex 實測為 opaque subject，不可當 NT；公司名稱待確認 | FE/API | FE 5fcfc64/92ab728；actual OAuth headers，Platform 1.2.1 |
 | A09 | 公司名單與 Team 隔離 | 官方驗證 NT、Admin、可選姓名，PG active roster 為唯一隊伍成員權威；舊 team_ids/default 欄位忽略。離線 JSON CLI 乾跑、expect-count 75、--apply 全批原子；無 HTTP 匯入，不新增表，未列隊伍不自動停用 | API | ad3b527、Official_Roster_Import.md；實際 PG 匯入及撤權邊界 |
@@ -110,3 +110,15 @@
 2. 公司 OAuth2 Proxy 實際同源 response headers 語義、正式 NT/Admin 角色撤銷、名單版本與 workspace 權限聯調、Vault 密鑰、HTTPS/ACL、pool/timeout、滾動部署；核對目前 0011 Alembic head。
 3. 真實公司問題 GLB/URDF ZIP、材質與關節姿態、高清預覽、CPU/內存與實際 Pod 配額壓測；不要以本機 sample 支援全部材質與模型作承諾。
 4. 由公司官網確認「參賽提交」跳轉及真實報名 API 會獨立驗證目前身份、隊伍與期限，工作台不另造競賽時程。
+
+
+## 2026-12-29 Backend 實測與交付界限
+
+- 0015 在真實 PostgreSQL 16.4 loopback 的隔離資料庫 fresh migration、原有 0014 回填與 10 表／123 欄驗證；不增加資料欄位。廠商目錄 15 筆預設由既有前端常數遷移，現改由 DBA 維護；普通使用者 API 只讀取啟用且安全 HTTP(S) URL。
+- HTTP 實測：NT 大小寫、角色與 workspace 重驗、未發布／刪除／下載的 Admin-only 權限、七視角 ISO 第一，以及多照片 gate 與 Worker rollback，54/54 focused tests 通過。DB 既有 canonical lower CHECK、PK/GIN 維持。
+- 真實 Render CPU HTTP + strict API GLB 驗證：實際 Assimp 生成 FB_ngon_encoding GLB，以及帶內嵌 PBR 貼圖的 FB_ngon_encoding GLB 均成功預覽／組裝輸出；單一模型縮放若 exact derivative 會遺失原始材質或 polygon metadata，保留原完整檔及邏輯 scale。不得將未知／損壞／不安全檔案誤當成容量問題。
+- 本機完整 native archive／GLB 組裝 save／reload／原始 pin／Library 上傳路徑使用真實 PG + CPU Render，S3 protocol emulator；8/8 focused cases。原 MinIO 固定 release 已從公開原始碼成功編譯，但雲端 netlink 限制使其無法啟動，不能視為真 MinIO 驗收。實際 MinIO、Render 2GiB cgroup、完整裁切 apply 與原檔保留為 GitHub Docker 強制 gate。
+- 多照片新增原始照片及對應 mask（2–8、單檔20MiB、合計100MiB，預設64Mi decoded pixels）到現有 job/create；不改單照/影片。實際 PG+ASGI 及 multipart 35/35；既有 Image2CAD provider fixture 12/12，完整新契約及 FFmpeg VFR 播放驗證。合成 SSO/Provider，不代替同事的真實生成服務聯調。
+- 上線前多照片預設關閉；切換 gate 透過共同 ConfigMap，API/Worker 使用相同配置，先確認所有 Image2CAD Pod 支援 ZIP 再開啟，rollback 先停送並 drain 已授權生成。
+
+- 最終本機 API 全套：533 passed、4 subtests、1 optional legacy demo smoke skipped，116.32s。真實隔離 PG + strict Render HTTP + S3 emulator；未假稱實際 MinIO 或有限 cgroup 裁切 apply 驗證。CI 仍必須實跑實際 MinIO、有限 cgroup Render 與七視角裁切。

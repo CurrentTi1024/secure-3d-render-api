@@ -245,7 +245,7 @@ async function reviewAndEdit(job, joint=false){
   const segmented=await (await mask).json();
   assert.equal(segmented.code,0,JSON.stringify(segmented));
   assert.equal(segmented.data.width,64);
-  await page.locator(".generation-mask img").last().waitFor({timeout});
+  await page.locator("canvas[role=img][aria-label=\"服務端產生的分割預覽\"]").waitFor({timeout});
   await page.locator(".model-name-control input").fill(unique+"-Image");
   result=page.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/job/create"),{timeout});
   await page.locator(".generation-submit").click();
@@ -276,7 +276,9 @@ async function reviewAndEdit(job, joint=false){
   const hit=hitData.data;
   assert.equal(typeof hit.mask.frameIndex,"number");
   assert(!("revision" in hit) && !("objectId" in hit));
-  await page.locator(".generation-mask img").last().waitFor({timeout});
+  await page.locator("canvas[role=img][aria-label=\"服務端產生的分割預覽\"]").waitFor({timeout});
+  const beforeVideoJob=calls.filter(x=>x.path.endsWith("/job/create")).length;
+  assert.equal(await page.locator(".generation-submit").isDisabled(),true);
   const trackResponse=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/video/propagate"),{timeout});
   await page.getByRole("button",{name:"追蹤影片",exact:true}).click({timeout});
   const propagationData=await (await trackResponse).json();
@@ -285,16 +287,21 @@ async function reviewAndEdit(job, joint=false){
   assert.equal(propagation.canGenerate,true);
   assert.equal(propagation.selected.length,16);
   assert.match(propagation.propagationId,/^[a-f0-9-]{36}$/);
-  const batchBody={videoId:session.videoId,propagationId:propagation.propagationId,start:0,count:4};
-  const batch=await request("video/masks",batchBody);
-  assert.equal(batch.items.length,4);
-  assert.equal(batch.propagationId,propagation.propagationId);
-  // The provider has no current revision: later stateless segmentation cannot
-  // mutate previously committed propagation data.
+  const previewBody={videoId:session.videoId,propagationId:propagation.propagationId};
+  async function getPreview() {
+    const r=await fetch(new URL("/api/image2cad/v1/video/preview",base),{method:"POST",headers:{...headers,"X-API-Key":browserKey,"Content-Type":"application/json"},body:JSON.stringify(previewBody)});
+    assert.equal(r.status,200);assert.match(r.headers.get("content-type"),/^video\/mp4/u);
+    const bytes=Buffer.from(await r.arrayBuffer());assert.equal(bytes.subarray(4,8).toString(),"ftyp");assert(bytes.length<=32*1024**2);return bytes;
+  }
+  const originalPreview=await getPreview();
   const videoPrompt={frameIndex:0,points:[{x:.5,y:.5,positive:true}]};
   await request("video/segment",{videoId:session.videoId,frameIndex:0,prompts:[videoPrompt]});
-  assert.deepEqual(await request("video/masks",batchBody),batch);
+  assert.deepEqual(await getPreview(),originalPreview);
   await request("video/segment",{videoId:session.videoId,frameIndex:1,prompts:[videoPrompt]},422);
+  const previewPlayer=page.getByTestId("masked-propagation-video");
+  await previewPlayer.waitFor({timeout});
+  await previewPlayer.evaluate(async(v)=>{if(v.readyState<2)await new Promise((resolve,reject)=>{v.addEventListener("loadeddata",resolve,{once:true});v.addEventListener("error",reject,{once:true})});await v.play();await new Promise(r=>setTimeout(r,150));v.pause()});
+  assert.equal(calls.filter(x=>x.path.endsWith("/job/create")).length,beforeVideoJob,"No job before user confirmation");
   result=page.waitForResponse(r=>r.url().endsWith("/api/workbench/v1/job/create"),{timeout});
   await page.locator(".generation-submit:enabled").waitFor({timeout});
   await page.locator(".generation-submit").click({timeout});
@@ -319,7 +326,7 @@ async function reviewAndEdit(job, joint=false){
   const discardedJson=await (await discardedEvent).json();
   assert.equal(discardedJson.code,0,JSON.stringify(discardedJson));
   assert.equal(discardedJson.data.state,"discarded");
-  record("Actual browser video upload, exact PTS validation, 16 masks and callback, seven previews, discard",{jobId:videoJob.jobId,frames:session.frameCount});
+  record("Actual browser video upload, exact PTS, native masked MP4 playback, explicit confirmation, 16 masks and callback, seven previews, discard",{jobId:videoJob.jobId,frames:session.frameCount});
 
   await page.goto(new URL("/editor/new?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
   for(const type of ["Image","Text"]){
@@ -443,7 +450,7 @@ async function reviewAndEdit(job, joint=false){
   assert(calls.filter(x=>/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.auth&&x.browserKey));
   assert(calls.every(x=>!x.internalKey&&!x.auth));
   assert(calls.filter(x=>!/\/api\/v1\/(image|video)\//.test(x.path)).every(x=>!x.browserKey));
-  for(const expected of ["/job/text-create","/image/segment","/job/create","/job/preview","/job/decide","/editor/open","/editor/frame","/editor/save"]){
+  for(const expected of ["/job/text-create","/image/segment","/video/preview","/job/create","/job/preview","/job/decide","/editor/open","/editor/frame","/editor/save"]){
     assert(calls.some(x=>x.path.endsWith(expected)), "missing browser path "+expected);
   }
   assert.deepEqual(binaries,[]);

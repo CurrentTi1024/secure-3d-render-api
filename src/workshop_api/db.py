@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from .workbench_schema import WORKBENCH_COLUMNS
 
 PHASE1_REVISION = "0002_workshop_expand"
-WORKBENCH_REVISION = "0014_workbench_schema_v24"
+WORKBENCH_REVISION = "0015_links_nt_lookup"
 WORKBENCH_SCHEMA_TABLES = frozenset(WORKBENCH_COLUMNS)
 
 

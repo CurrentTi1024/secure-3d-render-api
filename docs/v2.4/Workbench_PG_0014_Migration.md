@@ -1,6 +1,6 @@
 # Workbench 0014 migration and cutover gate
 
-Authoritative Workbench schema: 10 tables, 123 columns; migration 0014_workbench_schema_v24 follows unchanged historical 0013. User-facing Image2CAD/Text2CAD API files are untouched.
+Authoritative Workbench schema: 10 tables, 123 columns. Baseline 0014_workbench_schema_v24 follows unchanged historical 0013. Current migration head 0015_links_nt_lookup adds DBA-managed public Robot Library links to existing common_configs and seeds existing directory (no new columns); ordinary NT canonical constraints and indexes are unchanged.
 
 ## Before cutover
 

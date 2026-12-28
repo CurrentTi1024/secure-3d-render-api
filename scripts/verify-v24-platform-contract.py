@@ -91,6 +91,16 @@ def request(route, data, expected=True):
 
 
 uid = "00000000-0000-4000-8000-000000000002"
+multi_view = {"width": 3, "height": 4, "maskBase64": "QUJDREVGR0hJ", "mediaSha256": "a"*64}
+multi = {"requestId": uid, "name": "Fixture", "sourceType": "image",
+         "selection":{"views":[multi_view, {**multi_view,"mediaSha256":"b"*64}]},
+         "file":["fixture1.png","fixture2.png"]}
+generate = {"$ref":"#/components/schemas/Job_GenerateRequest"}
+check(generate,multi)
+check(generate,{**multi,"mediaSha256":"c"*64},False)
+check(generate,{**multi,"file":["fixture1.png"]},False)
+check(generate,{**multi,"sourceType":"video"},False)
+check(generate,{**multi,"selection":{"views":[multi_view]}},False)
 request("asset/download", {"assetId": uid, "expectedRevision": 1})
 request("asset/download", {"assetId": uid, "expectedRevision": -1}, False)
 request("asset/list", {"scope": "single", "includeDeleted": True})

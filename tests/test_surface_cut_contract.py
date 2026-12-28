@@ -592,7 +592,7 @@ def test_surface_cut_does_not_retry_integrity_rejection():
 
 @pytest.mark.parametrize("change", [
     {"scale_xyz": [1, 1.1, 1]},  # Dense logical scale must not misrepresent authored metres.
-    {"source": "upload", "attempt_id": None},
+    {"source": "upload", "attempt_id": uuid4()},
     {"format": "urdf"},
     {"kind": "assembly"},
     {"is_competition_registered": True},
@@ -609,6 +609,7 @@ def test_unsupported_asset_fails_before_private_geometry(change):
          "file_manifest":{"model":{"key":key,"sha256":"a"*64}}}
     principal=SimpleNamespace(team_id="TEAM")
     assert editable_asset(row,principal)[1]["key"] == key
+    assert editable_asset(row | {"source": "upload", "attempt_id": None}, principal)[1]["key"] == key
     with pytest.raises(HTTPException) as exc:
         editable_asset(row|change,principal)
     assert exc.value.status_code == 422

@@ -1,12 +1,12 @@
-# GLB 表面裁切 — V2.4 獨立功能分支
+# GLB 表面裁切 — V2.4 現行設計
 
-**預設關閉，不合併或啟用至正式環境。** 只對 Image/Video to CAD 生成、已儲存且可編輯的靜態 SINGLE GLB 提供矩形移除表面功能。Text to CAD、使用者匯入、Robot Library、URDF、組裝模型與實體布林挖空不適用。裁切為開放表面、不補洞；實體挖空另需幾何、資源及安全驗證，未有 API。
+**預設啟用，Render 與 API 必須配套部署。** 對已儲存且可編輯的靜態 SINGLE GLB（上傳或成功生成）提供矩形、圓／橢圓及自由多邊形表面裁切。Robot Library、URDF、組裝模型、鎖定資產與實體布林挖空不適用。裁切為開放表面、不補洞；實體挖空另需幾何、資源及安全驗證，未有 API。
 
 ## 1. 公開 API
 
-所有路徑為 POST /api/workbench/v1/editor/{function}，使用既有 Authorization Bearer 和可選 X-Workspace-Id，沿用 code/message/data、private no-store 與 nosniff。瀏覽器只收到受保護 PNG 與非機密數值，不回傳 GLB、MinIO URI、物件鍵、私有摘要、Worker 密鑰或令牌。會員及明確選擇 active workspace 的 Administrator 需重新確認現行權限，記錄實際 NT。
+所有路徑為 POST /api/workbench/v1/editor/{function}，使用既有 Authorization Bearer 和可選 X-Team-Id，沿用 code/message/data、private no-store 與 nosniff。瀏覽器只收到受保護 PNG 與非機密數值，不回傳 GLB、MinIO URI、物件鍵、私有摘要、Worker 密鑰或令牌。會員及明確選擇 active workspace 的 Administrator 需重新確認現行權限，記錄實際 NT。
 
-POST /api/workbench/v1/access/context 加入 data.features.surfaceCut（boolean，預設 false、須具當前 workspace 編輯權）。此為入口提示，不代表單一模型資格或授權憑證。
+POST /api/workbench/v1/access/context 加入 data.features.surfaceCut（boolean，部署預設 true、須具當前 workspace 編輯權）。此為入口提示，不代表單一模型資格或授權憑證。
 
 | 路徑（相同前綴） | Request | data（成功） |
 |---|---|---|
@@ -14,12 +14,12 @@ POST /api/workbench/v1/access/context 加入 data.features.surfaceCut（boolean�
 | surface-cut-source（新） | assetId, expectedRevision, view（六向正交） | assetId, revision, view, projectionId, width, height, spanM, centerM, right, up, depthMaxMm, imagePng, boundsMinM, boundsMaxM |
 | surface-cut-preview（V2） | assetId, expectedRevision, selectionView, projectionId, selection, depthMm, through, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
 | surface-cut-preview（既有 V1） | assetId, expectedRevision, cutterMinM, cutterMaxM, view | previewId, assetId, revision, sourceFaces, resultFaces, view, sourcePreviewPng, previewPng, expiresAt, anchorCompensationM |
-| surface-cut-cancel | assetId, expectedRevision, previewId | {cancelled:true}；僅取消自身、同工作區、同修訂的未消耗預覽，冪等 |
+| 取消 | 無 API | 清除前端預覽即可；未修改原檔 |
 | surface-cut-apply | assetId, expectedRevision, previewId, requestId | {id, revision}；同一 assetId 新修訂，原子替換 |
 
 ID 為 UUID；revision 0…2^53-1、整數。AABB 三軸為原始 GLB authored coordinates（Y up，公尺，±20m），每軸至少 0.1mm；不可由螢幕座標或非權威資料推算。view 為 front/back/left/right/top/bottom 或 iso；iso 只審閱、不用作選取平面。sourcePreviewPng、previewPng 是同一相機的兩張 1000×700 base64 PNG，兩張都必須有效；每張 ≤3MiB、合計 ≤3.5MiB、私有回應 ≤5MiB。
 
-資格以真實 generation_jobs.source_type、job_execute_log 成功狀態、assets.attempt_id 與 workspace 聯結確認：僅 image/video、已儲存、editable、single、glb、未發布引用、無額外檔案、組裝依賴及關節預設。≤1M 面的原本 GLB 尺寸校準會由既有 Render resize 烘焙成真實新幾何，scale_xyz=[1,1,1]；裁切直接使用此校準後物件的精確公尺範圍。>1M 面使用邏輯縮放，超出本功能絕對 ceiling，不接受 non-unit scale，避免錯誤距離或位移。裁切亦限零 anchor shift（誤差≤1e-8m）。絕對 wire ceiling source/result ≤1,000,000 faces、GLB 32MiB；Render 實際部署限制仍可比 ceiling 低，不由 API 或 UI 提高。歷史驗證標準 source 10k、result 100k；本次 Render 經真實 Linux 私有 HTTP 測試到 source/result 1M、texture ≤4M pixels。僅在有限 cgroup ≥2GiB、單 native admission、顯式啟用與其他安全門檻均滿足時可使用該 ceiling；實際 Fab corpus 與持續並發仍須另測。
+資格以真實 generation_jobs.source_type、job_execute_log 成功狀態、assets.attempt_id 與 workspace 聯結確認：上傳 GLB 或已成功 image/video/text 生成、已儲存、editable、single、glb、未發布引用、無額外檔案、組裝依賴及關節預設。≤1M 面的原本 GLB 尺寸校準會由既有 Render resize 烘焙成真實新幾何，scale_xyz=[1,1,1]；裁切直接使用此校準後物件的精確公尺範圍。>1M 面使用邏輯縮放，超出本功能絕對 ceiling，不接受 non-unit scale，避免錯誤距離或位移。裁切亦限零 anchor shift（誤差≤1e-8m）。絕對 wire ceiling source/result ≤1,000,000 faces、GLB 32MiB；Render 實際部署限制仍可比 ceiling 低，不由 API 或 UI 提高。歷史驗證標準 source 10k、result 100k；本次 Render 經真實 Linux 私有 HTTP 測試到 source/result 1M、texture ≤4M pixels。僅在有限 cgroup ≥2GiB、單 native admission、顯式啟用與其他安全門檻均滿足時可使用該 ceiling；實際 Fab corpus 與持續並發仍須另測。
 
 提交後重新產生七個原生 512×360 RGBA PNG（六正交+真正等角），確保 exact triangle count 非 display proxy，所有圖片、模型 bytes/sha/MIME 與寫入確認完成才原子更新。先前合法六視角模型也會升為七視角。已有儲存組裝使用獨立 immutable model pins，不受單模型替換影響。
 
@@ -31,9 +31,9 @@ ID 為 UUID；revision 0…2^53-1、整數。AABB 三軸為原始 GLB authored c
 - view／selectionView 從 front/back/left/right/top/bottom 擇一；view 在預覽 request 則為 review angle，可另選 iso。source 傳回正交 authored frame：spanM 垂直跨度為 max(1.12 × bounding-box diagonal, 0.01 m)，centerM 是原始模型座標框中心，right/up 是正交單位向量，depthMaxMm 是該視向模型厚度（0.1~40000 mm）。projectionId 為 Render 對既定 source digest、演算法、相機參數與視向產生的 64 位小寫 hex SHA256；preview/derive 必須由 Render 重算確認。前端永不傳入相機矩陣或改寫 frame。
 - selection 為帶 shape 的 union：rectangle／ellipse 接受 bbox: [left, top, right, bottom]（四值均在 0~1，左<右、上<下）；polygon 接受 points: [[u,v], ...]，3~64 個有序、互異且不重複閉合點的頂點。拒絕自相交、退化輪廓、額外欄位、非有限值、數字字串及 boolean 數字替代；API 預先驗證基本輪廓，Render 再依物理尺度、容差、面數、拓撲與工作量判斷。V2 前端用真實正交 PNG 作指標映射，不能用 bbox 示意代替真實影像；圓形是橢圓工具的等物理半徑模式。
 - depthMm 是從近端模型平面朝視線內部的裁切深度，至少 0.1 mm、至多來源 depthMaxMm；through 必填 boolean，true 時 depthMm 必須等於 source depthMaxMm（Render 1e-6 mm 容差）。裁切為移除 prism 內表面，不是挖空實體或產生封閉新孔壁。
-- API 將 algorithm=surface-prism-v2、sourceSha256 與完整選取 recipe（selectionView、projectionId、selection、depthMm、through）保存在現有 intent JSONB，保留不變的 expiresAt、previewId、workspace、actor、grant、source/derived SHA 與 CAS 規範；review view 不屬於幾何 recipe。apply 重驗完整 recipe schema、來源 hash、版本、權限、預覽與衍生檔摘要，不需要新的資料表，也不重用客戶端提供的影像或矩陣。private Render transport 針對 surface-cut-source 的 PNG JSON 和 V2 preview 使用現有 hard deadline/no retry 與 5 MiB response limit，derive 仍為 private binary；API 對來源 frame 和 preview echo 嚴格校驗，錯誤 upstream payload 為 HTTP 502。
-- Private Render V2 wire：surface-cut-source request 僅 algorithm、sourceSha256、view；成功 data 回傳 algorithm、sourceSha256、sourceFaces、view、projectionId、boundsMinM、boundsMaxM、width、height、spanM、centerM、right、up、depthMaxMm、imagePng。surface-cut-preview request 為 algorithm、sourceSha256、selectionView、projectionId、selection、depthMm、through、view；data 精確 echo 全部 request fields，另 sourceFaces、resultFaces、derivedSha256、anchorCompensationM、sourcePreviewPng、previewPng。surface-cut-derive request 去除 review view，加入 expectedDerivedSha256，成功為原始 private GLB binary + source/derived SHA headers。Render 以原始 GLB bytes 重算 canonical projection，projectionId 不符或深度／選取無效由 Render 拒絕（code 422），不得寫入 intent 或資產。
-- 舊 surface-window-v1 AABB request 及短期持久化 recipe 相容保留；V2 不接受混用 V1 cutterMinM/cutterMaxM 與新 selection 欄位。現有 capability V1 API 仍可探測資格，新 FE 採 V2 source/preview。候選分支預設關閉；部署時需成套配對 API、Render、FE 版本，不對 main 或既有網站自動啟用。
+- API 將 algorithm=surface-prism-v2、sourceSha256 與完整選取 recipe（selectionView、projectionId、selection、depthMm、through）封裝為 server-signed previewId，不持久化 intent；保留 expiresAt、workspace、actor、grant、source/derived SHA 與 CAS 規範；review view 不屬於幾何 recipe。apply 重驗完整 recipe schema、來源 hash、版本、權限、預覽與衍生檔摘要，不需要新的資料表，也不重用客戶端提供的影像或矩陣。private Render transport 針對 surface-cut-source 的 PNG JSON 和 V2 preview 使用現有 hard deadline/no retry 與 5 MiB response limit，derive 仍為 private binary；API 對來源 frame 和 preview echo 嚴格校驗，錯誤 upstream payload 為 HTTP 502。
+- Private Render V2 wire：surface-cut-source request 僅 algorithm、sourceSha256、view；成功 data 回傳 algorithm、sourceSha256、sourceFaces、view、projectionId、boundsMinM、boundsMaxM、width、height、spanM、centerM、right、up、depthMaxMm、imagePng。surface-cut-preview request 為 algorithm、sourceSha256、selectionView、projectionId、selection、depthMm、through、view；data 精確 echo 全部 request fields，另 sourceFaces、resultFaces、derivedSha256、anchorCompensationM、sourcePreviewPng、previewPng。surface-cut-derive request 去除 review view，加入 expectedDerivedSha256，成功為原始 private GLB binary + source/derived SHA headers。Render 以原始 GLB bytes 重算 canonical projection，projectionId 不符或深度／選取無效由 Render 拒絕（code 422），不得寫入資產。
+- 舊 surface-window-v1 AABB request 及短期持久化 recipe 相容保留；V2 不接受混用 V1 cutterMinM/cutterMaxM 與新 selection 欄位。現有 capability V1 API 仍可探測資格，新 FE 採 V2 source/preview。預設啟用；部署時需成套配對 API、Render、FE 版本，可設定 0 緊急停用。
 
 
 ## 2. 技術鏈路
@@ -73,35 +73,15 @@ API 不跨 IO 鎖住 PG；不確定 commit-response 失敗不刪候選。Image W
 
 ## 4. 部署及驗收
 
-- WORKSHOP_SURFACE_EDIT 與 Render GLB_SURFACE_EDIT 預設 0，兩端 matching feature code 才能啟用。
+- WORKSHOP_SURFACE_EDIT 與 Render GLB_SURFACE_EDIT 預設 1，兩端 matching feature code 才能啟用；可設 0 緊急停用。Production 依 Vault 私網金鑰做預覽簽章；明確 development 才接受獨立本地簽章金鑰，不能用短 test-internal。
 - 使用遷移角色執行 alembic upgrade head 到 0012。新增 API role SELECT/INSERT/UPDATE/DELETE、Image worker role SELECT/DELETE 到 workbench.surface_cut_intents；其餘授權不變。此 ephemeral 表不納入歷史業務 reconciliation，legacy cutover 報告的 migrationHeads 由部署方更新。
 - 降級先關閉兩端入口及 drain 所有 asset_write_ops；0008 downgrade 拒絕活躍 cut-owned asset write（其他舊 migration 防護保留），之後僅刪 ephemeral 表，已儲存模型不復原。
 - 正式啟用前需真實 Fab GLB corpus、資源/故障、目標 IAM/TLS/SSO/K8s，以及 native child 安全隔離（獨立容器、無 secret 掛載、唯讀、最小 capability、network deny 等）；不把相同 UID/RLIMIT 宣稱為完整安全邊界。
 - 既有單元與真實跨模組驗證見最終實測紀錄。
 
-### PG 增量 ERD（既有九張 domain 表不變）
+### PG 現行 ERD
 
-~~~mermaid
-erDiagram
- TEAM_WORKSPACES ||--o{ ASSETS : 擁有
- TEAM_WORKSPACES ||--o{ SURFACE_CUT_INTENTS : 限定工作區
- ASSETS ||--o{ SURFACE_CUT_INTENTS : 綁定來源修訂
- ASSETS ||--o{ ASSET_WRITE_OPS : 原子儲存紀錄
- SURFACE_CUT_INTENTS {
-   uuid id PK
-   uuid workspace_id FK
-   uuid asset_id FK
-   text actor_nt
-   timestamptz admin_role_create_time
-   bigint source_revision
-   text source_sha
-   text derived_sha
-   jsonb recipe
-   int result_faces
-   timestamptz created_at
-   timestamptz expires_at
- }
-~~~
+裁切無 PG intent 表。簽章 previewId 在前端短暫保留，確認時透過 file_ops 的 revision/CAS 和 candidate key 原子替換 assets manifest。完整資料庫以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md) 為準。
 
 ## 5. 最終獨立分支實測（2026-12-24）
 

@@ -94,7 +94,8 @@ def generation_router(
         reservation = None
         try:
             parser = MultipartInput(
-                request.headers.get("content-type", ""), spool_dir=service.spool_dir
+                request.headers.get("content-type", ""), spool_dir=service.spool_dir,
+                multi_image_limits=service.multi_image_limits,
             )
             async with asyncio.timeout(180):
                 async for chunk in request.stream():
@@ -115,6 +116,7 @@ def generation_router(
                     parser.file,
                     parser.size,
                     reauthorize=lambda: refresh(request, True),
+                    multi_files=parser.files if parser.meta.multi_image else None,
                 )
             )
             try:

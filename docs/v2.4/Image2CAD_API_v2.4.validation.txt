@@ -19,3 +19,12 @@ No actual external provider code available; Docker/MinIO not available here (off
 - verify-v24-platform-contract.py: PASS 37 public POST, private callback, two private GET, runtime request schema parity. OpenAPI spec validation and HTML anchor uniqueness PASS. Only four interactive response contracts/descriptions changed; request bodies, auth, job/execute/callback operations unchanged.
 - tests/compose/test_producer.py: 10 PASS (synthetic provider). Force both interactive slots occupied by blocked mask computation; all four interactive calls return exact BUSY, no extra computation, S3 reads/writes, request receipt or callback. Same-request propagation succeeds then replays after capacity becomes available; normal failures release permits; upload/close use independent control gate and ordinary503, generation slots independent.
 - Ruff and git diff --check PASS. Real provider implementation and K8s/MinIO/GPU load acceptance are not part of this isolated synthetic fixture verification.
+
+2026-12-29 stateless video contract revision
+- PASS: 13 POST paths, 39 schemas, 46 request/response examples, 24 negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.
+- Fixture tests: 11 passed (one existing Starlette TestClient deprecation warning). Actual FFmpeg H.264 MP4 encode, FFprobe codec/pixel format/frame count/duration and decode; cross-app owner/expiry, near-expiry admission and cold-app restart, actual VFR relative PTS and duration, exact replay/concurrent publication, BUSY, failed encode, missing preview object. Synthetic only; real provider rollout not verified.
+- VFR regression: the default B-frame encoder returned 1.12s vs 1.20s despite matching visible PTS; fixture H264 `-bf 0` preserved duration and all relative timestamps. This finding motivates measuring actual model encoder output.
+
+2026-12-29 multi-image feature-gated contract revision
+- PASS: 13 POST paths, 42 schemas, 47 request/response examples, 31 negative cases; unchanged generation claim digest and output keys.
+- Synthetic provider full suite: 12 passed (17.30s, one existing Starlette deprecation warning); true PNG/JPEG ZIP_STORED, per-image SHA/size/mask, mismatch/wrong-order/missing/duplicate/extra/unsafe name/compression/count negatives, accepted callback + failure receipt. Real provider fusion not verified.

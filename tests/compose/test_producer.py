@@ -19,7 +19,7 @@ from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import httpx
 import producer
@@ -268,6 +268,84 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(response.json(), replay.json())
         self.assertEqual(events, len(self.callbacks.events))
 
+    def test_multi_image_archive_validation_and_existing_callback_contract(self):
+        client = self.setup_app("image")
+        jpeg = io.BytesIO()
+        Image.new("RGB", (32, 24), (20, 80, 120)).save(jpeg, format="JPEG")
+        raw0, raw1 = jpeg.getvalue(), producer.png(48, 32)
+        files = [("000.jpg", raw0), ("001.png", raw1)]
+        views = [
+            {"fileName": name, "mediaSha256": producer.digest(raw), "width": size[0], "height": size[1],
+             "maskBase64": producer.mask(*size)}
+            for (name, raw), size in zip(files, ((32, 24), (48, 32)))
+        ]
+
+        def archive(entries, compress=None):
+            output = io.BytesIO()
+            with ZipFile(output, "w") as z:
+                for name, raw in entries:
+                    info = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                    if compress is not None:
+                        info.compress_type = compress
+                    z.writestr(info, raw)
+            return output.getvalue()
+
+        def validate(entries, metadata, compress=None):
+            producer.validate_multi_image_fixture(archive(entries, compress), producer.json_bytes(metadata))
+
+        validate(files, {"views": views})
+        wrong_sha = deepcopy(views)
+        wrong_sha[0]["mediaSha256"] = "a" * 64
+        wrong_name = deepcopy(views)
+        wrong_name[0]["fileName"] = "../000.jpg"
+        missing_mask = deepcopy(views)
+        del missing_mask[0]["maskBase64"]
+        wrong_dim = deepcopy(views)
+        wrong_dim[0]["width"] = 31
+        wrong_mask = deepcopy(views)
+        wrong_mask[0]["maskBase64"] = producer.mask(48, 32)
+        duplicate = deepcopy(views)
+        duplicate[1] = {**duplicate[0], "fileName": "001.jpg"}
+        tests = [
+            (files, {"views": wrong_sha}, None),
+            (files, {"views": wrong_name}, None),
+            (files, {"views": missing_mask}, None),
+            (files, {"views": wrong_dim}, None),
+            (files, {"views": wrong_mask}, None),
+            (list(reversed(files)), {"views": views}, None),
+            (files[:1], {"views": views[:1]}, None),
+            (files[:1], {"views": views}, None),
+            (files, {"views": views}, ZIP_DEFLATED),
+            ([files[0], ("001.jpg", raw0)], {"views": duplicate}, None),
+            (files, {"views": views * 5}, None),
+            (files + [("extra.txt", b"unrelated")], {"views": views}, None),
+        ]
+        for entries, metadata, compress in tests:
+            with self.assertRaises(ValueError):
+                validate(entries, metadata, compress)
+        media = archive(files)
+        selection = producer.json_bytes({"views": views})
+        body = dispatch("image", PREFIX + "multi-result")
+        body["input"].update(mediaKey=PREFIX + "source.zip", mediaSha256=producer.digest(media),
+                             selectionSha256=producer.digest(selection))
+        self.store.data[PREFIX + "source.zip"] = (media, "application/zip")
+        self.store.data[PREFIX + "selection.json"] = (selection, "application/json")
+        response = client.post("/api/image2cad/v1/reconstruction/execute", json=body)
+        self.assertEqual(response.json()["data"]["state"], "accepted")
+        self.assert_delivery(body, "model/gltf-binary")
+        self.assertEqual(response.json(), client.post("/api/image2cad/v1/reconstruction/execute", json=body).json())
+        # A changed, internally invalid selection can have a valid outer SHA
+        # but must still fail the fixture's per-view validation (no output GLB).
+        invalid = producer.json_bytes({"views": wrong_sha})
+        bad = dispatch("image", PREFIX + "bad-multi-result")
+        bad["input"].update(mediaKey=PREFIX + "source.zip", mediaSha256=producer.digest(media),
+                            selectionSha256=producer.digest(invalid))
+        self.store.data[PREFIX + "selection.json"] = (invalid, "application/json")
+        failed = client.post("/api/image2cad/v1/reconstruction/execute", json=bad)
+        self.assertEqual(failed.json()["data"]["state"], "accepted")
+        self.assertEqual(json.loads(self.store.data[bad["output"]["receiptKey"]][0])["event"], "failed")
+        self.assertNotIn(bad["output"]["modelKey"], self.store.data)
+
     def test_image_single_generation_slot_busy_does_not_block_segmentation(self):
         client = self.setup_app("image")
         self.store.data[PREFIX + "source.png"] = (b"media fixture", "image/png")
@@ -348,7 +426,7 @@ class ProducerTests(unittest.TestCase):
         propagate = {"videoId": vid, "requestId": str(uuid4()), "prompts": prompts}
         seeded = client.post(api + "video/propagate", json=propagate).json()
         self.assertEqual(seeded["code"], 0, seeded)
-        masks = {"videoId": vid, "propagationId": seeded["data"]["propagationId"], "start": 0, "count": 2}
+        preview_body = {"videoId": vid, "propagationId": seeded["data"]["propagationId"]}
         new_propagate = {**propagate, "requestId": str(uuid4())}
 
         busy_envelope = {"code": 429, "message": "Image2CAD busy.", "data": None}
@@ -381,7 +459,7 @@ class ProducerTests(unittest.TestCase):
                             image_segment(),
                             client.post(api + "video/segment", json=segment),
                             client.post(api + "video/propagate", json=new_propagate),
-                            client.post(api + "video/masks", json=masks),
+                            client.post(api + "video/preview", json=preview_body),
                         ):
                             self.assertEqual(response.status_code, 200)
                             self.assertEqual(response.json(), busy_envelope)
@@ -390,11 +468,8 @@ class ProducerTests(unittest.TestCase):
                     self.assertEqual(calls, 2)
                     self.assertEqual(self.store.data, before)
                     self.assertEqual(self.callbacks.events, [])
-                    # Upload replay and close are independent control operations.
+                    # Upload replay uses an independent control permit.
                     self.assertEqual(upload().json(), source)
-                    self.assertEqual(client.post(
-                        api + "video/close", json={"videoId": "A" * 32}
-                    ).json(), {"code": 0, "message": "Success", "data": {"done": True}})
                 finally:
                     release.set()
                 for future in running:
@@ -405,9 +480,11 @@ class ProducerTests(unittest.TestCase):
         for response in (
             image_segment(),
             client.post(api + "video/segment", json=segment),
-            client.post(api + "video/masks", json=masks),
         ):
             self.assertEqual(response.json()["code"], 0, response.text)
+        playable = client.post(api + "video/preview", json=preview_body)
+        self.assertEqual(playable.headers["content-type"], "video/mp4")
+        self.assertEqual(playable.content[4:8], b"ftyp")
         retry = client.post(api + "video/propagate", json=new_propagate).json()
         self.assertEqual(retry["code"], 0, retry)
         self.assertEqual(client.post(api + "video/propagate", json=new_propagate).json(), retry)
@@ -422,7 +499,7 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(image_segment().json()["code"], 0)
 
         # Control saturation is not the interactive BUSY signal: keep upload/
-        # close ordinary 503 and prove the interactive gate remains usable.
+        # ordinary 503 and prove the interactive gate remains usable.
         control_entered, control_release = Event(), Event()
         control_calls = 0
         real_get = self.store.get_object
@@ -446,16 +523,12 @@ class ProducerTests(unittest.TestCase):
                     ordinary = upload().json()
                     self.assertEqual(ordinary["code"], 503)
                     self.assertNotEqual(ordinary, busy_envelope)
-                    ordinary = client.post(api + "video/close", json={"videoId": vid}).json()
-                    self.assertEqual(ordinary["code"], 503)
                     self.assertEqual(image_segment().json()["code"], 0)
                 finally:
                     control_release.set()
                 for future in pending:
                     self.assertEqual(future.result().json(), source)
         self.assertEqual(upload().json(), source)
-        self.assertEqual(client.post(api + "video/close", json={"videoId": vid}).json()["code"], 0)
-        self.assertEqual(client.post(api + "video/segment", json=segment).json()["code"], 410)
 
     def test_text_fixed_urdf_prompt_check_and_replay(self):
         client = self.setup_app("text")
@@ -626,12 +699,12 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(replay, output)
         self.assertEqual([m["ptsUs"] for m in output["data"]["selected"]], data["framePtsUs"])
         self.assertTrue(producer.uuid_ok(output["data"]["propagationId"]))
-        batch = {"videoId": data["videoId"], "propagationId": output["data"]["propagationId"],
-                 "start": 0, "count": 3}
-        result2 = post(clients[3], "masks", batch)
-        self.assertEqual(result2["data"]["nextStart"], 3)
-        self.assertEqual(len(result2["data"]["items"]), 3)
-        self.assertEqual(post(other, "masks", batch)["code"], 410)
+        preview_body = {"videoId": data["videoId"], "propagationId": output["data"]["propagationId"]}
+        result2 = clients[3].post(api + "preview", json=preview_body)
+        self.assertEqual(result2.headers["content-type"], "video/mp4")
+        self.assertEqual(result2.content[4:8], b"ftyp")
+        self.assertEqual(post(other, "preview", preview_body)["code"], 410)
+        self.assertEqual(forged.post(api + "preview", json=preview_body).status_code, 403)
         self.assertEqual(post(clients[0], "propagate", track), output)
         changed = [{"frameIndex": 3, "points": point}]
         self.assertEqual(post(clients[0], "propagate", {**track, "prompts": changed})["code"], 409)
@@ -639,8 +712,8 @@ class ProducerTests(unittest.TestCase):
         # immutable result. Client owns the visible snapshot, not the provider.
         next_result = post(clients[1], "propagate", {**track, "requestId": str(uuid4()), "prompts": changed})
         self.assertEqual(next_result["code"], 0, next_result)
-        self.assertNotEqual(next_result["data"]["propagationId"], batch["propagationId"])
-        self.assertEqual(post(clients[2], "masks", batch), result2)
+        self.assertNotEqual(next_result["data"]["propagationId"], preview_body["propagationId"])
+        self.assertEqual(clients[2].post(api + "preview", json=preview_body).content, result2.content)
 
         # A failure after immutable output writes but before receipt publication
         # leaves no visible orphan; the same request can safely retry.
@@ -654,16 +727,33 @@ class ProducerTests(unittest.TestCase):
         self.store.before_put = lambda _: None
         orphan = next(k.rsplit("/", 1)[-1].removesuffix(".json")
                       for k in set(self.store.data) - before if "/results/" in k)
-        self.assertEqual(post(clients[1], "masks", {**batch, "propagationId": orphan})["code"], 404)
+        self.assertEqual(post(clients[1], "preview", {**preview_body, "propagationId": orphan})["code"], 404)
         self.assertEqual(post(clients[3], "propagate", failed)["code"], 0)
 
-        # Closing another actor's opaque ID reveals nothing and cannot affect it.
-        self.assertEqual(post(other, "close", {"videoId": data["videoId"]})["data"], {"done": True})
-        self.assertEqual(post(clients[2], "masks", batch), result2)
-        for client in clients[:2]:
-            self.assertEqual(post(client, "close", {"videoId": data["videoId"]})["data"], {"done": True})
-        self.assertEqual(upload(clients[3])["code"], 410)
-        self.assertEqual(post(clients[1], "masks", batch)["code"], 410)
+        # A freshly constructed provider app after publication stands in for a
+        # cold Pod restart; it must read only the shared immutable result.
+        with patch.object(producer, "fixture_video_verifier", return_value=verify):
+            restarted = TestClient(producer.make_app("image"), headers={
+                "X-API-Key": "test-browser", "Authorization": "Bearer actor-a",
+            })
+        self.assertEqual(restarted.post(api + "preview", json=preview_body).content, result2.content)
+        self.assertEqual(post(restarted, "propagate", track), output)
+        class AlmostExpired(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(minutes=59)
+        with patch.object(producer, "datetime", AlmostExpired):
+            self.assertEqual(post(restarted, "propagate", track), output)
+            self.assertEqual(post(restarted, "propagate", {**track, "requestId": str(uuid4())})["code"], 410)
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(minutes=61)
+        with patch.object(producer, "datetime", Later):
+            self.assertEqual(upload(clients[3])["code"], 410)
+            self.assertEqual(post(clients[1], "preview", preview_body)["code"], 410)
+            self.assertEqual(post(clients[1], "segment", segment)["code"], 410)
+            self.assertEqual(post(clients[2], "propagate", track)["code"], 410)
         # Workbench stores a frozen selection with the original media. The
         # parser and actual FFprobe decoder must not look up provider session state.
         selection = {
@@ -698,13 +788,13 @@ class ProducerTests(unittest.TestCase):
         class Later(datetime):
             @classmethod
             def now(cls, tz=None):
-                return datetime.now(tz) + timedelta(minutes=20)
+                return datetime.now(tz) + timedelta(minutes=61)
         with patch.object(producer, "datetime", Later):
             self.assertEqual(upload(other)["code"], 410)
 
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
-    def test_video_chunk_boundaries_and_insufficient_frames(self):
+    def test_video_preview_decoding_and_insufficient_frames(self):
         client = self.setup_app("image")
         api = "/api/image2cad/v1/video/"
         prompts = [{"frameIndex": 0, "points": [{"x": 0.2, "y": 0.2, "positive": True}]}]
@@ -738,24 +828,72 @@ class ProducerTests(unittest.TestCase):
                 self.assertEqual(len({f["frameIndex"] for f in tracked["selected"]}), 16)
                 self.assertEqual(tracked["selected"][0]["frameIndex"], 0)
                 self.assertEqual(tracked["selected"][-1]["frameIndex"], frames - 1)
-                body = {"videoId": session["videoId"], "propagationId": tracked["propagationId"]}
-                page = client.post(api + "masks", json={**body, "start": 27, "count": 8}).json()
-                self.assertEqual(page["code"], 0, page)
-                self.assertEqual([f["frameIndex"] for f in page["data"]["items"]], list(range(27, 35)))
-                self.assertEqual(page["data"]["nextStart"], 35)
-                end = client.post(api + "masks", json={**body, "start": 40, "count": 1}).json()
-                self.assertEqual(end["data"], {"propagationId": tracked["propagationId"], "items": []})
-                self.assertEqual(client.post(api + "masks", json={**body, "start": 0, "count":31}).json()["code"], 422)
-                self.assertEqual(client.post(api + "masks", json={**body, "start": 41, "count":1}).json()["code"], 422)
-                self.assertEqual(client.post(api + "masks", json={
-                    **body, "propagationId": str(uuid4()), "start": 0, "count": 1,
-                }).json()["code"], 404)
-                # Artifact corruption/outage must be retryable, not a false expiry.
-                chunk_key = next(k for k in self.store.data if tracked["propagationId"] in k and k.endswith("/30.json"))
-                previous = self.store.data.pop(chunk_key)
-                self.assertEqual(client.post(api + "masks", json={**body, "start": 27, "count":8}).json()["code"], 503)
-                self.store.data[chunk_key] = previous
-                self.assertEqual(client.post(api + "masks", json={**body, "start": 27, "count":8}).json(), page)
+            body = {"videoId": session["videoId"], "propagationId": tracked["propagationId"]}
+            playable = client.post(api + "preview", json=body)
+            self.assertEqual(playable.status_code, 200)
+            self.assertEqual(playable.headers["content-type"], "video/mp4")
+            self.assertEqual(playable.content[4:8], b"ftyp")
+            self.assertLessEqual(len(playable.content), producer.MAX_PREVIEW_BYTES)
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "preview.mp4"
+                path.write_bytes(playable.content)
+                probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=codec_name,pix_fmt,nb_frames,duration", "-of", "json", str(path)],
+                    check=True, timeout=10, capture_output=True)
+                stream = json.loads(probe.stdout)["streams"][0]
+                self.assertEqual(stream["codec_name"], "h264")
+                self.assertEqual(stream["pix_fmt"], "yuv420p")
+                self.assertEqual(int(stream["nb_frames"]), frames)
+                self.assertAlmostEqual(float(stream["duration"]), frames / 25, places=2)
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"],
+                               check=True, timeout=10)
+            self.assertEqual(client.post(api + "preview", json={**body, "count": 1}).json()["code"], 422)
+            self.assertEqual(client.post(api + "preview", json={**body, "propagationId": str(uuid4())}).json()["code"], 404)
+            preview_key = next(k for k in self.store.data if tracked["propagationId"] in k and k.endswith(".mp4"))
+            previous = self.store.data.pop(preview_key)
+            self.assertEqual(client.post(api + "preview", json=body).json()["code"], 503)
+            self.store.data[preview_key] = previous
+            self.assertEqual(client.post(api + "preview", json=body).content, playable.content)
+            # Genuine encoding failure must not publish a readable result receipt.
+            before = set(self.store.data)
+            with patch.object(producer.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+                failed = client.post(api + "propagate", json={"requestId": str(uuid4()), "videoId": session["videoId"], "prompts": prompts}).json()
+            self.assertEqual(failed["code"], 503)
+            self.assertEqual(set(self.store.data), before)
+
+
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_video_preview_preserves_vfr_relative_timestamps(self):
+        client = self.setup_app("image")
+        api = "/api/image2cad/v1/video/"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "vfr.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=25:d=0.80",
+                            "-vf", "setpts=if(lt(N\\,8)\\,N\\,8+(N-8)*2)", "-fps_mode", "vfr",
+                            "-c:v", "mpeg4", "-threads", "1", str(path)], check=True, timeout=15)
+            raw = path.read_bytes()
+            uploaded = client.post(api + "upload", data={"requestId": str(uuid4())},
+                                   files={"file": ("clip.mp4", raw, "video/mp4")}).json()
+            self.assertEqual(uploaded["code"], 0, uploaded)
+            source = uploaded["data"]
+            self.assertEqual(source["frameRateMode"], "variable")
+            pts = source["framePtsUs"]
+            self.assertGreaterEqual(len(pts), 16)
+            self.assertGreater(len(set(b-a for a,b in zip(pts, pts[1:]))), 1)
+            response = client.post(api + "propagate", json={"requestId": str(uuid4()),
+                                   "videoId": source["videoId"], "prompts": [{"frameIndex":0,"points":[{"x":.5,"y":.5,"positive":True}]}]}).json()
+            self.assertEqual(response["code"], 0, response)
+            preview_body = {"videoId": source["videoId"], "propagationId": response["data"]["propagationId"]}
+            playable = client.post(api + "preview", json=preview_body)
+            self.assertEqual(playable.headers["content-type"], "video/mp4")
+            out = Path(temp) / "preview.mp4"
+            out.write_bytes(playable.content)
+            probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
+                                    "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", str(out)],
+                                   check=True, timeout=10, capture_output=True)
+            displayed = [round(float(x["best_effort_timestamp_time"]) * 1_000_000) for x in json.loads(probe.stdout)["frames"]]
+            self.assertEqual([x - displayed[0] for x in displayed], pts)
 
 
 if __name__ == "__main__":

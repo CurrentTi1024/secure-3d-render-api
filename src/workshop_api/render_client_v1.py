@@ -210,6 +210,7 @@ def error_payload(code, message):
             "GLB requires an extension without a supported preview decoder.",
             "GLB extension data or its fallback geometry is invalid.",
             "GLB decoded preview exceeds the safe rendering resource budget.",
+            "GLB exact resize would discard original material data.",
             "GLB is not a complete binary glTF 2.0 model.",
             "GLB uses unsupported extensions; export an uncompressed static GLB with standard materials.",
             "GLB has external resources; embed buffers and PNG/JPEG textures.",

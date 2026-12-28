@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import random
 import re
 import tempfile
@@ -55,6 +56,8 @@ PUBLIC_GROUPS = ("vendor", "category")
 PNG_LIMIT = 8 * 1024**2
 MODEL_LIMIT = 32 * 1024**2
 MAX_PAGE = 100000
+_LOG = logging.getLogger(__name__)
+RESOURCE_LINK_GROUP = "robot_library_link"
 MIME = {
     "glb": "model/gltf-binary",
     "urdf": "application/xml",
@@ -695,6 +698,23 @@ def _reference(value):
     return value
 
 
+def resource_link(row):
+    """Map a DB-maintained public link, rejecting unsafe or malformed entries individually."""
+    value = row["config_value"]
+    if not isinstance(value, dict) or set(value) != {"label", "url"}:
+        return None
+    label, url = value["label"], value["url"]
+    if (not isinstance(label, str) or not 1 <= len(label) <= 256
+            or label != label.strip() or not label.isprintable()
+            or not isinstance(url, str) or not 1 <= len(url) <= 2048):
+        return None
+    try:
+        _reference(url)
+    except HTTPException:
+        return None
+    return {"id": str(row["id"]), "key": row["config_key"], "label": label, "url": url}
+
+
 def normalized_asset_projection(row, *, library=False):
     if row is None:
         return None
@@ -781,7 +801,9 @@ def _retry_read_snapshot(handler):
     return run
 
 
-def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=False):
+def create_metadata_router(
+    db, identity, storage=None, *, surface_cut_enabled=False, multi_image_limits=None
+):
     router = APIRouter(prefix="/api/workbench/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
     png_slots = CapacityLimiter(2)
@@ -800,6 +822,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
 
     @router.post("/access/context")
     async def context(_: Body, p: Principal = Depends(reader)):
+        multi_enabled = bool(multi_image_limits is not None and p.can_edit)
         return success(
             {
                 "actorNt": p.nt,
@@ -820,14 +843,21 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                     "canSubmitRegistration": p.can_submit_registration,
                 },
                 "libraryAdmin": bool(p.is_admin and p.can_read),
-                "features": {"surfaceCut": bool(surface_cut_enabled and p.can_edit)},
+                "features": {
+                    "surfaceCut": bool(surface_cut_enabled and p.can_edit),
+                    "multiImageGeneration": multi_enabled,
+                    **({
+                        "multiImageMaxImages": multi_image_limits.max_images,
+                        "multiImageMaxBytes": multi_image_limits.max_bytes,
+                    } if multi_enabled else {}),
+                },
             }
         )
 
     @router.post("/config/query")
     @_retry_read_snapshot
     async def config_query(body: ConfigQuery, p: Principal = Depends(reader)):
-        if body.group == POLICY_GROUP:
+        if body.group in (POLICY_GROUP, RESOURCE_LINK_GROUP):
             failure(403, "This configuration is operator-managed.")
         if (
             body.includeInactive or (body.group is not None and body.group not in PUBLIC_GROUPS)
@@ -835,13 +865,14 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
             failure(403, "Administrator access is required.")
         groups = [body.group] if body.group else ([] if p.is_admin else list(PUBLIC_GROUPS))
         filters = [
-            "config_group<>:policy_group",
+            "config_group NOT IN (:policy_group,:link_group)",
             "(:all_groups OR config_group = ANY(CAST(:groups AS text[])))",
             "(:inactive OR is_active)",
             "(strpos(lower(config_key), lower(:keyword))>0 OR strpos(lower(coalesce(config_value#>>'{}','')),lower(:keyword))>0 OR :keyword='')",
         ]
         params = {
             "policy_group": POLICY_GROUP,
+            "link_group": RESOURCE_LINK_GROUP,
             "all_groups": p.is_admin and not body.group,
             "groups": groups,
             "inactive": body.includeInactive,
@@ -883,7 +914,7 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
     async def config_upsert(body: ConfigUpsert, p: Principal = Depends(reader)):
         require_admin(p, write=True)
         _check_new_request(body)
-        if body.group == POLICY_GROUP:
+        if body.group in (POLICY_GROUP, RESOURCE_LINK_GROUP):
             failure(403, "This configuration is operator-managed.")
         async with db.transaction() as tx:
             await recheck_admin(tx, p, write=True)
@@ -1205,7 +1236,18 @@ def create_metadata_router(db, identity, storage=None, *, surface_cut_enabled=Fa
                         "count": facet_counts.get((r["config_group"], r["id"]), 0),
                     }
 
+                links = (await s.execute(text(
+                    "SELECT id,config_key,config_value FROM workbench.common_configs "
+                    "WHERE config_group=:group AND is_active ORDER BY sort_order,config_key,id"
+                ), {"group": RESOURCE_LINK_GROUP})).mappings().all()
+                resource_links = []
+                for row in links:
+                    if item := resource_link(row):
+                        resource_links.append(item)
+                    else:
+                        _LOG.warning("Ignoring invalid Robot Library resource link key=%s", row["config_key"])
                 extra = {
+                    "resourceLinks": resource_links,
                     "categories": [
                         option(r) for r in configs if r["config_group"] == "category"
                     ],

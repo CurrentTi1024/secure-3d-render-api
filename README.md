@@ -66,7 +66,7 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active head is `0014_workbench_schema_v24`, 10 tables and 123 columns. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. Authorized Admin ZIP collection includes retained logically deleted assets; normal users cannot access their raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
+The active head is `0015_links_nt_lookup` (operator-maintained resource links; no new columns). The baseline is `0014_workbench_schema_v24`, 10 tables and 123 columns. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. Authorized Admin ZIP collection includes retained logically deleted assets; normal users cannot access their raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
 
 ## Verification
 

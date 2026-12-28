@@ -376,9 +376,9 @@ erDiagram
 | 欄位 | PostgreSQL 型別／約束 | 必填（DB） | 簡短說明 | 單欄示例 | 必要性／命名審查 |
 |---|---|:---:|---|---|---|
 | `id` | uuid PK | 是 | 配置項識別 | `00000000-0000-4000-8000-000000000005` | 穩定 FK 字典身份，key 不用重複到引用表 |
-| `config_group` | text | 是 | vendor / category / workbench_policy / maintenance / job_policy | `vendor` | 區分廠商、分類及業務政策 |
+| `config_group` | text | 是 | vendor / category / workbench_policy / maintenance / job_policy / robot_library_link | `vendor` | 區分廠商、分類及業務政策 |
 | `config_key` | text | 是 | 組內唯一穩定 key/slug；不因顯示名稱變更而改 | `example-vendor` | 組內唯一 key，可新增配置列而非欄 |
-| `config_value` | jsonb | 是 | 按 group/key 嚴格型別驗證；字典名稱或數值等，不存 secrets | `Example Vendor` | 依 key 的型別化值，如字串/數值/布林 |
+| `config_value` | jsonb | 是 | 按 group/key 嚴格型別驗證；字典名稱、數值、廠商連結 {label,url} 等，不存 secrets | `Example Vendor` | 依 key 的型別化值，如字串/數值/布林 |
 | `sort_order` | integer DEFAULT 0 | 是 | 字典/UI 顯示排序 | `10` | UI 有序呈現（非名稱字母排序） |
 | `is_active` | boolean DEFAULT true | 是 | 停用後不能新引用，既有引用有效 | `true` | 停用不再新引用，原 FK 仍有效 |
 | `created_at` | timestamptz DEFAULT now() | 是 | 建立時間，UTC instant | `2026-12-28T00:00:00+00:00` | 建立時間；不與狀態變更時間混用 |
@@ -816,3 +816,16 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 - [v24_generation_worker.py](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/src/workshop_api/v24_generation_worker.py)：fingerprint、busy timestamps、退避；[v24_callback.py](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/src/workshop_api/v24_callback.py)：claim、權威 event、optional progress、release；[receipt_worker.py](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/src/workshop_api/receipt_worker.py)：admission、due、lease、舊 role snapshot、維運。
 - [editor.py](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/src/workshop_api/platform/editor.py)、[metadata.py](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/src/workshop_api/platform/metadata.py)：模型 metadata、保存及 audit。
 - [PostgreSQL constraints](https://www.postgresql.org/docs/current/ddl-constraints.html)、[SELECT locking](https://www.postgresql.org/docs/current/sql-select.html)。實作依已部署 PG 版本驗證。
+
+### 0015 增量：Robot Library 廠商連結及 NT 查詢
+
+不增加表或欄位（維持 10 表／123 欄；既有 PNG 關係圖仍適用，draw.io 欄位文字與本節提供新 group 值）。`common_configs.config_group` 新增 `robot_library_link`，`config_value` 為 JSONB `{"label":"FANUC","url":"https://www.fanuc.eu/eu-en/robot-finder"}`。現有 15 筆廠商連結由 0015 seed，DBA 可直接新增、改名、排序或停用；公開只讀 API 不提供寫入。範例：
+
+```sql
+UPDATE workbench.common_configs
+SET config_value = '{"label":"FANUC","url":"https://www.fanuc.eu/eu-en/robot-finder"}'::jsonb,
+    sort_order = 3, is_active = true, updated_at = clock_timestamp(), updated_by = 'admin_nt'
+WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
+```
+
+0014 已有 `user_roles.nt` 小寫 CHECK 與唯一 PK、team_workspaces.members 小寫正規化 CHECK，因此不新增冗餘 index；SQL 對查詢 NT 參數執行 lower()，角色 PK 及 roster GIN 仍可使用。既有欄位與關聯維持不變。身份／隊伍授權用 SQL lower() 查詢並於後續交易重檢；個人帳號仍在服務端正規化。

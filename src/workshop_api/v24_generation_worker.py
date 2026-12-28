@@ -219,6 +219,10 @@ class GenerationV24Worker(CallbackWorkerBase):
                 except (FileNotFoundError, ValueError, HTTPException, OSError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
+            elif self.multi_image_paused(claim):
+                # A deployment rollback must not send a new unsupported ZIP.
+                # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.
+                await self.defer_or_revoke(claim)
             elif claim.values["callback_receipt"].get("sentDispatchId") != str(
                 claim.values["dispatch_id"]
             ):

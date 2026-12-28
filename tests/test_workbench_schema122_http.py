@@ -109,6 +109,7 @@ def test_team_scope_delete_and_admin_collection(dsn):
             ) as c:
                 context = (await call(c, "member", "access/context", {})).json()["data"]
                 assert context["activeTeamId"] == "TEAM1" and "activeWorkspaceId" not in context
+                assert context["features"] == {"surfaceCut":False,"multiImageGeneration":False}
                 body = {"assetId": str(asset), "requestId": str(uuid4()), "expectedRevision": 0}
                 assert (await call(c, "outsider", "asset/delete", body)).json()["code"] == 404
                 assert (await call(c, "outsider", "asset/delete", body, "TEAM1")).json()[

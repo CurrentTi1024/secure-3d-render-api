@@ -32,7 +32,7 @@ def test_availability_from_committed_descriptors(names):
     assert available_views(manifest, keys) == list(names)
     assert available_views(None, keys) == []
     manifest["front"]["key"] = "wrong"
-    assert available_views(manifest, keys) == list(names[1:])
+    assert available_views(manifest, keys) == [view for view in names if view != "front"]
 
 
 def test_summary_hides_uncommitted_or_deleted():

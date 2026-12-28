@@ -2191,7 +2191,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "Single-image/video upload unchanged. Optional multi-image original files + per-file masks accepted only when access/context.features.multiImageGeneration=true; backend verifies all views before enqueue, stores deterministic ZIP and selection JSON in existing input keys."
       }
     },
     "/api/workbench/v1/job/list": {
@@ -4172,13 +4173,61 @@
             "properties": {
               "surfaceCut": {
                 "type": "boolean"
+              },
+              "multiImageGeneration": {
+                "type": "boolean",
+                "description": "Opt-in backend + provider deployment feature; false for read-only or disabled environment."
+              },
+              "multiImageMaxImages": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 8
+              },
+              "multiImageMaxBytes": {
+                "type": "integer",
+                "minimum": 20971520,
+                "maximum": 104857600
               }
             },
             "required": [
-              "surfaceCut"
+              "surfaceCut",
+              "multiImageGeneration"
             ],
             "additionalProperties": false,
-            "description": "Additive optional surface-cut feature branch context; absent in older baseline clients."
+            "description": "Deployment feature capability; enabled limits returned only when multiImageGeneration=true. Feature never grants workspace rights.",
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "multiImageGeneration": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "multiImageMaxImages",
+                    "multiImageMaxBytes"
+                  ]
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "multiImageMaxImages"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "multiImageMaxBytes"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
           },
           "readOnly": {
             "type": "boolean",
@@ -4611,7 +4660,8 @@
                 "bottom",
                 "iso"
               ]
-            ]
+            ],
+            "description": "Committed view names ordered iso, front, back, left, right, top, bottom; legacy six views omit iso."
           },
           "calibrated": {
             "type": "boolean"
@@ -4861,7 +4911,8 @@
                 "bottom",
                 "iso"
               ]
-            ]
+            ],
+            "description": "Committed view names ordered iso, front, back, left, right, top, bottom; legacy six views omit iso."
           },
           "calibrated": {
             "type": "boolean"
@@ -5194,6 +5245,13 @@
               "$ref": "#/components/schemas/Option"
             },
             "description": "Subset of vendors with count>0; same counts and ordering. Clear incompatible vendor selections when category changes."
+          },
+          "resourceLinks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceLink"
+            },
+            "description": "Robot Library only; active common_configs robot_library_link entries ordered by sort_order,config_key,id."
           }
         },
         "required": [
@@ -5206,15 +5264,23 @@
         "dependentRequired": {
           "categories": [
             "vendors",
-            "vendorFacets"
+            "vendorFacets",
+            "resourceLinks"
           ],
           "vendors": [
             "categories",
-            "vendorFacets"
+            "vendorFacets",
+            "resourceLinks"
           ],
           "vendorFacets": [
             "categories",
-            "vendors"
+            "vendors",
+            "resourceLinks"
+          ],
+          "resourceLinks": [
+            "categories",
+            "vendors",
+            "vendorFacets"
           ]
         }
       },
@@ -6371,6 +6437,9 @@
           },
           {
             "$ref": "#/components/schemas/Job_VideoGenerateRequest"
+          },
+          {
+            "$ref": "#/components/schemas/Job_MultiImageGenerateRequest"
           }
         ]
       },
@@ -7648,7 +7717,8 @@
                 "bottom",
                 "iso"
               ]
-            ]
+            ],
+            "description": "Committed view names ordered iso, front, back, left, right, top, bottom; legacy six views omit iso."
           },
           "calibrated": {
             "type": "boolean"
@@ -7808,7 +7878,8 @@
                 "bottom",
                 "iso"
               ]
-            ]
+            ],
+            "description": "Committed view names ordered iso, front, back, left, right, top, bottom; legacy six views omit iso."
           },
           "calibrated": {
             "type": "boolean"
@@ -8954,7 +9025,8 @@
                 "bottom",
                 "iso"
               ]
-            }
+            },
+            "description": "Committed view names ordered iso, front, back, left, right, top, bottom; legacy six views omit iso."
           },
           "errorMessage": {
             "anyOf": [
@@ -10805,6 +10877,149 @@
           "visible"
         ],
         "title": "Visibility"
+      },
+      "ResourceLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "key",
+          "label",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?://"
+          }
+        },
+        "description": "Active operator-managed manufacturer/resource link. No browser write endpoint."
+      },
+      "Job_MultiImageView": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "校正方向后的原尺寸，px；总像素不超过 16,777,216"
+          },
+          "maskBase64": {
+            "type": "string",
+            "description": "标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "description": "实际内容 SHA-256 小写十六进制",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "maskBase64",
+          "mediaSha256"
+        ],
+        "additionalProperties": false,
+        "description": "One ordered original image and its confirmed grayscale PNG mask. Unique SHA-256 among views."
+      },
+      "Job_MultiImageSelection": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job_MultiImageView"
+            },
+            "minItems": 2,
+            "maxItems": 8,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "additionalProperties": false,
+        "description": "Ordered views matching repeated file parts. Application validates distinct image SHA, exact dimensions/PNG mask, configured count, aggregate bytes and decoded pixel budget."
+      },
+      "Job_MultiImageGenerateRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "调用方幂等 UUIDv4；重发同一操作保持不变",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+            "allOf": [
+              {
+                "pattern": "^\\S(?:.*\\S)?$"
+              },
+              {
+                "not": {
+                  "pattern": "^[Ss][Ii][Nn][Gg][Ll][Ee]-|^[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]-"
+                }
+              }
+            ]
+          },
+          "sourceType": {
+            "const": "image"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Job_MultiImageSelection"
+          },
+          "file": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "minItems": 2,
+            "maxItems": 8,
+            "description": "Repeated multipart field named file, in exact order of selection.views; each original image <=20 MiB; total <=100 MiB and configured limits. Client must not upload ZIP. All metadata fields precede files."
+          }
+        },
+        "required": [
+          "requestId",
+          "name",
+          "sourceType",
+          "selection",
+          "file"
+        ],
+        "additionalProperties": false,
+        "description": "Optional multi-image variant, disabled until configured provider supports the deterministic backend ZIP contract. No top-level mediaSha256."
       }
     }
   }

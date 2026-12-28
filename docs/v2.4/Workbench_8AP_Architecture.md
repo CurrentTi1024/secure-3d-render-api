@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — 8 AP 架構與技術重點
 
 **2026-12-28｜V2.4 callback 模式，現行分支源碼核對；10 表 / 123 欄新 PG 設計實作中。**
-現行 hotfix：API `d8c8a9d892b4900cc8a5ba96871725fd3777ca0b`、Render `ea447ef52a19a201ba2b34ae6f48c1d282c83092`；FE 基線 `3a7f5eb136d3d459bdb868298d336db0089a0735`。同事 Image2CAD / Text2CAD V2.4 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
+現行 hotfix：API `d8c8a9d892b4900cc8a5ba96871725fd3777ca0b`、Render `ea447ef52a19a201ba2b34ae6f48c1d282c83092`；FE 基線 `3a7f5eb136d3d459bdb868298d336db0089a0735`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
 
 ## 核心痛點及設計
 
@@ -59,11 +59,11 @@ flowchart TB
 | Image Worker | PG 原子認領、全域/來源/Worker quota、重派、退避、receipt 核對 | 私網 `/api/image2cad/v1/reconstruction/execute` |
 | Text Worker | PG 全域／Text quota、生成派送及異常核對 | 私網 `/api/text2cad/v1/generation/execute` |
 | Render Service | CPU VTK offscreen、GLB/URDF、FK、量測 pick、尺寸、LOD、七視角、裁切 | 私網 `/api/render/v1/{action}`；即時 HTTP，無獨立生成 queue、不連主 PG |
-| Image2CAD | Image/Video 分割、重建、一 Pod 一生成、輸出 GLB/七視角 | 6 條 A 互動 API；execute 僅私網 |
+| Image2CAD | Image/Video 分割、重建、一 Pod 一生成、輸出 GLB/七視角 | 5 條 A 互動 API；execute 僅私網 |
 | Text2CAD | 無狀態 PromptCheck、多輪問題引導、最終 prompt → URDF ZIP＋七視角 | 私網 generation/prompt-check 和 generation/execute；LLM key 容量由上游管理 |
 
 WorkBench 公開 feature allowlist：access、job、asset、editor、library、config、runtime、role、team。不得以整個 AP prefix wildcard 放行 internal。
-Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propagate`、`video/masks`、`video/close`；皆在 `/api/image2cad/v1/`。公開 A-only key 與私網 key 嚴格分開。Callback `/api/workbench/v1/internal/job-callback` 使用內部 X-API-Key + X-Provider-Source，非公開路徑。
+Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propagate`、`video/preview`；皆在 `/api/image2cad/v1/`。公開 A-only key 與私網 key 嚴格分開。Callback `/api/workbench/v1/internal/job-callback` 使用內部 X-API-Key + X-Provider-Source，非公開路徑。
 
 **重要現況：** 現行正式路由定義的 PromptCheck 是 Workbench Backend → Text2CAD 私網；最新改動讓前端管理會話歷史及 passed gate，不持久化會話，但仍沿用現有 Workbench 入口及 B2 代理，避免變更同事 API 或公開私網 key。如果未來改成 OAuth2 Proxy 直接轉發 PromptCheck，需要同事及企業網關正式確認公開邊界，本版不變更對方接口。
 
@@ -76,5 +76,5 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 ### 來源
 - [V2.4 系統架構與 PG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_V2.4_Architecture_and_PG.md)
 - [Workbench API](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_Platform_API_v2.4.md)
-- [Image2CAD V2.4](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Image2CAD_API_v2.4.md)
+- [Image2CAD V2.4](Image2CAD_API_v2.4.md)
 - [Text2CAD V2.4](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Text2CAD_API_v2.4.md)
