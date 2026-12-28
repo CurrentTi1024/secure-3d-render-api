@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — PostgreSQL DB Schema 獨立設計規格
 
-**2026-12-28 00:59 UTC+8（ID 生命週期與重送機制再審查）｜設計定稿基線，本版 0014 實作同步；未於公司環境執行。**
-資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 123 欄**（含 generated、3 個 audit 欄），少 122 欄、約 49.8%。數字不是效能實測，也不是為減欄犧牲安全。
+**2026-12-29（資產來源保留與清理隔離增量）｜0014 基線與現行增量設計；未於公司環境執行。**
+資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 124 欄**（含 generated、3 個 audit 欄），少 121 欄、約 49.4%。數字不是效能實測，也不是為減欄犧牲安全。
 
 本稿取代全部先前提案。維持 Image2CAD、Text2CAD 已約定的 V2.4 API（完整 schema、routes、bucket/key、requestId/dispatchId/executionId、claim 和 callback）不變。Workbench 自有 API、SQLAlchemy model、前端和 worker 的內部欄位須同步。不得操作公司電腦、正式 DB；實施經測試後按已約定日期分支交付。
 
@@ -14,14 +14,14 @@
 | `generation_jobs` | 17 | 12 | 一次使用者提交的生成需求與輸入 |
 | `job_execute_log` | 38 | 26 | 一次正式生成執行；自動重派仍同一筆 |
 | `job_runtime_config` | 27 | 8 | 三個 scope 的動態生成額度 |
-| `assets` | 45 | 17 | 使用者模型／組裝，只有最新已保存內容（含邏輯刪除保留） |
+| `assets` | 45 | 18 | 使用者模型／組裝，只有最新已保存內容（含邏輯刪除保留） |
 | `team_assets` | 0 | 5 | 隊伍與資產關聯；現在一資產僅一隊 |
 | `file_ops` | 27 | 16 | 已提交的檔案寫入／清理工作；不保存草稿 |
 | `robot_library_assets` | 39 | 17 | 共享 Robot Library；與使用者資產隔離 |
 | `common_configs` | 15 | 9 | 通用字典與可調整政策；配置項為資料列 |
 | prompt_check_conversations | 12 | 0 | 前端歷史與通過判斷，不落 PG |
 | surface_cut_intents | 12 | 0 | stateless preview；正式保存時查 revision 並重新執行 |
-| **總計** | **245** | **123** | **11 → 10 表** |
+| **總計** | **245** | **124** | **11 → 10 表** |
 
 原 asset_write_ops 改名統一為 file_ops。未新增 grant、roster、文件逐檔、草稿、版本、assembly_items、GC 日誌、dispatch log、逾時表。job_execute_log 保留為 durable 執行控制資料，不是 console log。
 
@@ -118,6 +118,7 @@ erDiagram
     text format
     text bucket
     jsonb file_manifest
+    jsonb source_material
     jsonb model_properties
     text state
     boolean is_deleted
@@ -286,7 +287,7 @@ erDiagram
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
 
-### 3.6 assets（17 欄） — 隊伍模型及組裝
+### 3.6 assets（18 欄） — 隊伍模型及組裝
 
 每列是一個使用者資產或組裝；保存最新完整資料、邏輯刪除標記與官網參賽凍結。未提交的預覽不建立草稿。
 
@@ -300,6 +301,7 @@ erDiagram
 | `format` | text CHECK | 是 | 沿用 glb / urdf / zip / 7z / assembly_json 及既有規則 | `glb` | 載入器路由與驗證／查詢，不靠副檔名猜內容 |
 | `bucket` | text | 是 | MinIO bucket，與 key 分存 | `workbench-models` | 與 key 分存符合上游協議及 object lookup |
 | `file_manifest` | jsonb NULL | 否 | 已驗證模型、視角、依賴、extras 的精確 object key；staging 可空 | @J5 | 唯一已確認完整 MinIO 內容指標 |
+| `source_material` | jsonb NULL CHECK | 否 | AI 文字最終 prompt 或有序原始照片 descriptors；影片／匯入／組裝及未保存來源可空 | @J5A | 原始來源獨立於可覆寫模型 manifest；不存 mask、影片、對話歷史，無新表 |
 | `model_properties` | jsonb DEFAULT '{}' | 是 | 同一模型的 dimensionsMm/baseDimensionsMm、scaleXYZ、jointPreset、rig 等既有 typed metadata；同交易保存 | @J6 | 載入與保存所需模型 aggregate，合併原三欄 |
 | `state` | text CHECK | 是 | staging / pending_review / saved / discarded；staging 不是編輯草稿 | `saved` | 建立／審閱／已儲存／未採用的業務生命週期 |
 | `is_deleted` | boolean NOT NULL DEFAULT false | 是 | 已保存資產的獨立邏輯刪除旗標；保留 state、完整 manifest、關聯與全部檔案，暫無 purge | `false` | 頁面邏輯刪除，與業務狀態正交且不得 purge |
@@ -508,6 +510,18 @@ erDiagram
 }
 ```
 
+**J5A · assets.source_material（兩種互斥結構）**
+
+```json
+{"type":"text","prompt":"Create a 6-axis robot arm with a parallel gripper."}
+```
+
+```json
+{"type":"image","files":[{"key":"robotic_workshop/T001/assets/00000000-0000-4000-8000-000000000004/candidate/00000000-0000-4000-8000-000000000008/source/000.png","bytes":24576,"sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","contentType":"image/png","etag":"example-etag"}]}
+```
+
+來源限 AI，text 精確鍵 `type,prompt`，保留正式生成使用的最終 prompt；image 精確鍵 `type,files`，按送出次序對應 1..8 張原始 JPEG/PNG，每筆 descriptor 精確鍵 `key,bytes,sha256,contentType,etag`，同資產 bucket；key 必須屬資產候選作業的 `source/000.png` 或 `source/000.jpg` 等固定名稱，非外部 URL、非原始上傳檔名。每張 1..20,000,000 bytes，總量 ≤100MiB、SHA256 為小寫 64 hex，且 MIME 與實際原件一致。既有業務媒體限制於建立任務時生效。影片、匯入和組裝為 NULL；舊已保存圖像已遭 GC 者無法還原、不杜撰來源。
+
 **J6 · assets.model_properties**
 
 ```json
@@ -588,8 +602,8 @@ erDiagram
 - 本次改善：`admission_worker` → `admission_worker_id`，由 text 調整為 uuid，符合目前 Worker 程序 uuid4() 事實，避免任意文字 ID。舊欄需 migration 驗證可轉 UUID，非字串不可強行轉換。其他欄位保持前次已核准名稱，包括 `reserved_output_keys`、`is_competition_registered`、`is_deleted`。不改上游 Wire API。
 - 容易誤判為重複但不可刪：admission 與 lease 識別、dispatch 與 execution ID、admitted/claimed/released 時點、busy 起始與最近、前端與 provider fingerprint、計畫 keys 與已驗證 manifest、source/kind/format、state/soft-delete/參賽 flag、created_by/updated_by、audit 三欄。各欄的相異語義見資料字典。
 - 唯二可推導的 generated 常量 vendor_group/category_group 保留以讓 PG 本身強制 typed FK，不需人工維護；不是為了查詢而新增冗餘資料。
-- 額外安全判斷：`lease_token` 與 `lease_until` 同時為空或非空；已授權的 `execution_id` 應對應 `claimed_at`；終態 `due_at=NULL`；成功已保存資產 manifest 非空；`is_competition_registered=true` 僅 saved assembly 且 is_deleted=false；`file_ops` asset/library write command 的 request_id 與 request_fingerprint 在合適類型時同時存在。目標 DB 以 CHECK 或交易層落實跨表規則。生成／輸入／檔案狀態的可空不是 UI 選填。
-- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 123 欄；角色名稱與優先權為獨立概念。
+- 額外安全判斷：`lease_token` 與 `lease_until` 同時為空或非空；已授權的 `execution_id` 應對應 `claimed_at`；終態 `due_at=NULL`；成功已保存資產 manifest 非空；source_material 若有值須符合 J5A 且為 AI 資產；`is_competition_registered=true` 僅 saved assembly 且 is_deleted=false；`file_ops` asset/library write command 的 request_id 與 request_fingerprint 在合適類型時同時存在。目標 DB 以 CHECK 或交易層落實跨表規則。生成／輸入／檔案狀態的可空不是 UI 選填。
+- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 124 欄；角色名稱與優先權為獨立概念。
 
 ## 4. 身分、唯讀、模型與元資料
 
@@ -602,7 +616,7 @@ erDiagram
 
 ### 4.1 資產邏輯刪除與管理員收集
 
-- 兩張資產表統一 `is_deleted BOOLEAN NOT NULL DEFAULT FALSE`，和原本業務狀態是正交概念；不加 deleted_at/deleted_by，刪除命令在同一交易更新 revision、updated_at、updated_by。軟刪後原 status/state 不變（例如 saved/published），完整 file_manifest、MinIO 模型與七視角、依賴與 team_assets 關聯均保留；絕不建立退休 cleanup_keys，也不排程 purge。重複刪除是冪等，不刷新刪除稽核。
+- 兩張資產表統一 `is_deleted BOOLEAN NOT NULL DEFAULT FALSE`，和原本業務狀態是正交概念；不加 deleted_at/deleted_by，刪除命令在同一交易更新 revision、updated_at、updated_by。軟刪後原 status/state 不變（例如 saved/published），完整 file_manifest、使用者資產的 immutable source_material（如有）、MinIO 模型與七視角、依賴與 team_assets 關聯均保留；絕不建立退休 cleanup_keys，也不排程 purge。重複刪除是冪等，不刷新刪除稽核。
 - 一般使用者所有 list/detail/download/選擇器/搜尋/計數必須以 is_deleted=false 過濾；不能直接用 ID 繞過。已邏輯刪除的資產不允許新的編輯、保存、發布、組裝引用，既有組裝的獨立 pins 仍有效。已報名凍結資產保持不得刪除的既有規則。刪除與保存、報名同一 row lock/CAS，提交後的 stale writer 不得覆蓋。
 - Admin 跨隊資產檢視可明確包括已刪除項，展示刪除標識，授權下瀏覽、下載、收集最新保留的檔案；不重新公開、不預建 restore 或 purge API，待後續需求。正常頁面預設不顯示已刪除。名稱查重、庫發布計數只統計未刪除資產；若歷史同名可由資產 ID、隊伍、時間分辨。不影響 Admin 查看全量。
 - **覆寫 ≠ 頁面刪除**。已保存模型的正式覆寫仍以候選檔案 + CAS 直接替換目前指標，僅其真正淘汰且無參照的舊檔進 GC。不保留每個編輯版本，不為已邏輯刪除資產 purge；未曾保存的廢棄生成結果與失敗上傳中間產物才依既有保留期限清理。
@@ -798,7 +812,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 | 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 只有真正釋放才 release，source/global row locks。Readonly 於 claim 重驗；未知保持額度。 |
 | 4 交易、MinIO 保存與清理 | 重複 bucket 語義、草稿、GC full scan、過期欄、人為清理後更新时间被污染 | bucket/key 不改外約；candidate+atomic pointer swap；cleanup_keys exact；無 expires_at/gc_after，daily once、orphan grace 共用；不刪 active 及任何邏輯刪除已保存資產、typed indexed owner join；partial delete retry，stdout log，不落 GC stats。 |
 | 5 安全及業務相容 | admin 例外可能越權、跨隊 FK 消失、報名 freeze 假成功、PromptCheck 混安全功能 | Team_asset owner 唯一、同交易授權；管理員即時重驗，已報名不可改，官網正式結果需 CAS/補償；PromptCheck 不落 PG，明確產品前端 gate；provider API 及 format allowlist 不改，真實舊六視角保留。 |
-| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 123 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
+| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 124 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
 
 **審查結論：可作為實施定稿。** 六輪是對最新設計、現有 source evidence 的桌面推演和修正，不等於六次已跑 migration 或實機壓測。重點不是欄位越少越好，而是**同一事實只有一個權威來源，任何欄位都能指向真實業務或故障處理機制**。仍需正式上線驗收。
 
@@ -819,7 +833,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 
 ### 0015 增量：Robot Library 廠商連結及 NT 查詢
 
-不增加表或欄位（維持 10 表／123 欄；既有 PNG 關係圖仍適用，draw.io 欄位文字與本節提供新 group 值）。`common_configs.config_group` 新增 `robot_library_link`，`config_value` 為 JSONB `{"label":"FANUC","url":"https://www.fanuc.eu/eu-en/robot-finder"}`。現有 15 筆廠商連結由 0015 seed，DBA 可直接新增、改名、排序或停用；公開只讀 API 不提供寫入。範例：
+0015 當時不增加表或欄位（10 表／123 欄基線；現行 ERD 另納入來源欄位）。`common_configs.config_group` 新增 `robot_library_link`，`config_value` 為 JSONB `{"label":"FANUC","url":"https://www.fanuc.eu/eu-en/robot-finder"}`。現有 15 筆廠商連結由 0015 seed，DBA 可直接新增、改名、排序或停用；公開只讀 API 不提供寫入。範例：
 
 ```sql
 UPDATE workbench.common_configs
@@ -842,3 +856,12 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 | multi_image_max_count | 8 | 2..8 | 多角度照片數量 |
 
 有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。接入時刷新 context、分割前客戶端檢查，提交時 Workbench 重新讀取配置、驗證真實檔案及影片時長，最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。
+
+
+### 0017 — 資產來源保存：assets.source_material（新增一個 nullable JSONB 欄位）
+
+- 生成成功回調：確認 job source type，text 取正式 job 最終 prompt；image 從已驗證原件（單圖或內部多圖 ZIP）複製各原始圖片至資產專屬候選 `source/` 路徑，按原始順序記錄 descriptor。驗證完整性後，以既有 file_ops／交易 fence 同步提交資產指標與 pending_review、attempt succeeded；任何複製/驗證失敗不得先宣告成功，舊回調不得覆寫已提交來源，重送冪等。新增驗證與資料庫約束，不改任何外部生成、claim、callback wire schema。
+- 正式保存、改名、裁切、模型覆蓋、邏輯刪除維持同一 source_material（歷史原始輸入不隨模型工作內容更動）。來源不混入 file_manifest，不進一般退休模型檔清單；GC 必須保護仍被 asset source_material 引用的精確 keys，包括邏輯刪除資產，不掃 MinIO 全桶。一般瀏覽器 API 不回傳原始儲存 keys。
+- 未採用的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳、mask、原始影片等依原政策清理。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 124 欄。
+
+三輪設計核對：① 最小資料粒度與欄位互斥，僅一個 tagged JSONB；② 儲存失敗、回調重送及 GC 的原子性/精確 key 保護；③ 向前相容、隊伍權限與隱私，不改外部協議、不曝光 object key，舊圖像缺失明確記錄。以上為設計核對，實際 migration、真 PG/MinIO 與回調壓測以測試報告為準。

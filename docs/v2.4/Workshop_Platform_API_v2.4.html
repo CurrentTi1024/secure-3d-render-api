@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>Workbench Internal API</title><style>body{font-family:Arial,Microsoft JhengHei,sans-serif;max-width:1200px;margin:32px auto;color:#17324d}pre{white-space:pre-wrap;line-height:1.65}</style><pre># Robotic 3D Workbench V2.4 — 內部 API
 
-唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 123 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。同事 Image2CAD／Text2CAD API 定義不修改；歷史外部文件內的 Workbench 示例以本稿為準。
+唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 124 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。同事 Image2CAD／Text2CAD API 定義不修改；歷史外部文件內的 Workbench 示例以本稿為準。
 
 - 業務 POST /api/workbench/v1/{feature}/{function}；僅私網探針 GET /health/live、/health/ready。Bearer 由官網權威驗證，X-Team-Id 為官方原始 ID，X-Expected-Team-Id 防止 scope 競態。Admin 跨隊需明確選擇；role="admin" 為管理員角色名稱；priority=0 超級管理員、1 普通管理員；無角色記錄的普通使用者 role/priority 均為 null。正式報名作品凍結，不代報名。業務錯誤 HTTP200 code/message/data，HTTP 錯誤由 transport 層處理。
 - Image/Video FE 直連分割服務；按生成才上傳媒體及選區。Text job/text-create 支援兩互斥形態：{conversationId,requestId,name,messages,locale?} 無狀態品質檢查，奇數交替訊息且結尾 user，≤129 項、合計≤32000 字；返回 {stage:question|confirm|passed,passed,feedback:string}。{requestId,name,prompt,options?:{format:urdf|glb},locale?} 最終提交。前端保存對話，不落庫；品質檢查產品引導，不是安全授權。

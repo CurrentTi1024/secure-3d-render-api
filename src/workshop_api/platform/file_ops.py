@@ -37,6 +37,13 @@ def manifest_keys(value):
     return keys
 
 
+def source_material_keys(value):
+    if not isinstance(value, dict) or value.get("type") != "image":
+        return set()
+    return {item["key"] for item in value.get("files", [])
+            if isinstance(item, dict) and isinstance(item.get("key"), str)}
+
+
 async def existing_op(s, *, target_type, target_id, actor, request_id, fingerprint):
     op = (
         (
@@ -148,12 +155,15 @@ async def register_key(db, op, key=None):
 
 
 async def commit(s, op, *, previous=None, current):
+    await commit_keys(s, op, previous_keys=manifest_keys(previous), current_keys=manifest_keys(current))
+
+
+async def commit_keys(s, op, *, previous_keys=None, current_keys):
     row = await assert_writing(s, op)
     planned = set(row["cleanup_keys"])
-    current_keys = manifest_keys(current)
     if not current_keys or not current_keys.issubset(planned):
         raise ValueError("Manifest was not fully registered.")
-    retired = (manifest_keys(previous) | planned) - current_keys
+    retired = ((previous_keys or set()) | planned) - current_keys
     await s.execute(
         text("""
         UPDATE workbench.file_ops SET state='committed',cleanup_keys=CAST(:keys AS jsonb),

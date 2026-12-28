@@ -1,6 +1,6 @@
 # Workbench 0014 migration and cutover gate
 
-Authoritative Workbench schema: 10 tables, 123 columns. Baseline 0014_workbench_schema_v24 follows unchanged historical 0013. Migration head 0016_media_limits adds four DBA-managed numeric media policies to common_configs; 0015_links_nt_lookup adds DBA-managed public Robot Library links and seeds existing directory. Neither adds columns; ordinary NT canonical constraints and indexes are unchanged.
+Authoritative Workbench schema: 10 tables, 124 columns. Baseline 0014_workbench_schema_v24 follows unchanged historical 0013. Migration 0016_media_limits adds four DBA-managed numeric media policies to common_configs; 0015_links_nt_lookup adds DBA-managed public Robot Library links and seeds existing directory. Neither adds columns; ordinary NT canonical constraints and indexes are unchanged. Migration head `0017_asset_source_material` adds the nullable, constrained JSONB `assets.source_material` with a PostgreSQL COMMENT; it backfills valid final text prompts for saved/pending-review AI assets only. Historical original photos already collected by GC remain NULL. No object-store mutation runs in the migration. Before activating the new callback/GC workers, drain old writers and verify the new runtime recognizes the immutable source references. The 123-column checks below are historical verification of the 0014 baseline; current head expects 124.
 
 ## Before cutover
 

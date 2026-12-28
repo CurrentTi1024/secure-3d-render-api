@@ -32,6 +32,7 @@ NEEDED = (
 TESTS = (
     "tests/test_workbench_schema_migration.py",
     "tests/test_workbench_dec29_http.py",
+    "tests/test_asset_source_provenance_pg.py",
     "tests/test_multi_image_generation.py",
     "tests/test_workbench_schema122_http.py",
     "tests/test_generation_schema122_pg.py",

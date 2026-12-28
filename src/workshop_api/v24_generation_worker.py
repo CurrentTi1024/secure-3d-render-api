@@ -190,12 +190,11 @@ class GenerationV24Worker(CallbackWorkerBase):
                     if terminal is None:
                         raise InvalidDelivery("Missing terminal manifest.")
                     manifest = await self.verify_manifest(claim, terminal)
+                    await self.finish(claim, manifest)
                 except InvalidDelivery:
                     await self.fail_delivery(
                         claim, "Generated files failed integrity validation."
                     )
-                else:
-                    await self.finish(claim, manifest)
             elif claim.values["execution_id"] is not None:
                 try:
                     stored = await self.storage.get(

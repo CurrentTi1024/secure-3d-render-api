@@ -14,6 +14,7 @@ from sqlalchemy import text
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
 from .media_policy import read_media_policy
+from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
 from .preview_views import PREVIEW_VIEWS, available_views
@@ -55,6 +56,8 @@ class GenerationStorage(Protocol):
         self, bucket: str, key: str, sha256: str, size: int, content_type: str
     ) -> str: ...
     async def get(self, bucket: str, key: str, max_bytes: int) -> ObjectData: ...
+    async def open_verified_file(self, bucket: str, key: str, sha256: str, size: int,
+                                 content_type: str) -> BinaryIO: ...
     async def delete(self, bucket: str, key: str) -> None: ...
 
 
@@ -1169,9 +1172,11 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
                 keys = [out["modelKey"], *out["views"].values()]
                 await schedule(c, "job_output", e["id"], "discarded", out["bucket"], keys)
                 if a is not None:
+                    await schedule(c, "asset", a["id"], "discarded-source", a["bucket"],
+                                   source_material_keys(a["source_material"]))
                     await run(
                         c,
-                        "UPDATE workbench.assets SET file_manifest=NULL WHERE id=:id",
+                        "UPDATE workbench.assets SET file_manifest=NULL,source_material=NULL WHERE id=:id",
                         id=a["id"],
                     )
                 ledger["outputRetired"] = True

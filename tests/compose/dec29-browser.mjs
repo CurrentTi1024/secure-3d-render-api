@@ -79,14 +79,14 @@ async function read(response,name){
 }
 async function go(page,route){currentPage=page;await page.goto(new URL(route+(route.includes("?")?"&":"?")+"lang=zh-TW",origin).href,{waitUntil:"domcontentloaded"});}
 async function shot(page,name){await page.screenshot({path:path.join(evidenceDir,name+".png"),fullPage:true});}
-async function jobReady(session,jobId){
+async function jobReady(session,jobId,expectedAttemptNo=1){
   const end=Date.now()+180_000;
   let job;
   while(Date.now()<end){
     job=await call(session,"job/detail",{jobId});
     if(job.phase==="pending_review"){
       assert.deepEqual(job.availableViews,viewOrder);
-      assert.equal(job.attemptNo,1);
+      assert.equal(job.attemptNo,expectedAttemptNo);
       return job;
     }
     assert.notEqual(job.phase,"failed",JSON.stringify(job));
@@ -235,10 +235,10 @@ try{
       const scan=(value)=>{
         if(Array.isArray(value))value.forEach(scan);
         else if(value&&typeof value==="object")for(const [key,v] of Object.entries(value)){
-          if(/^(bucket|modelKey|mediaKey|fileManifest|presignedUrl|signedUrl|renderGlb|meshBytes|objectKey|modelBytes)$/i.test(key))
+          if(/^(bucket|modelKey|mediaKey|fileManifest|sourceMaterial|source_material|presignedUrl|signedUrl|renderGlb|meshBytes|objectKey|modelBytes)$/i.test(key))
             evidence.rawModelLeaks.push(u.pathname+":"+key);
           scan(v);
-        } else if(typeof value==="string"&&/(?:[?&]X-Amz-(?:Signature|Credential)=|^data:model\/|^data:application\/octet-stream)/i.test(value))
+        } else if(typeof value==="string"&&/(?:[?&]X-Amz-(?:Signature|Credential)=|^data:model\/|^data:application\/octet-stream|^robotic_workshop\/)/i.test(value))
           evidence.rawModelLeaks.push(u.pathname+":raw-model URL");
       };
       scan(doc);
@@ -297,7 +297,8 @@ try{
   const singleResponse=post(p,"job/create");
   await p.locator(".generation-submit").click({timeout});
   const singleReceipt=await read(singleResponse,"single photo job");
-  await jobSaveAndOpen(member,await jobReady(member,singleReceipt.jobId),"Single image");
+  const singleId=await jobSaveAndOpen(member,await jobReady(member,singleReceipt.jobId),"Single image");
+  assert.equal(sql(`SELECT source_material->'files'->0->>'sha256' FROM workbench.assets WHERE id='${singleId}'`),crypto(photos[0].buffer));
 
   await go(p,"/generate/image");
   const beforeMultiCalls=calls.filter(c=>c.path.endsWith("/job/create")).length;
@@ -385,6 +386,8 @@ try{
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Multi",page:1,pageSize:9})).total,1);
   assert.equal(calls.filter(c=>c.path.endsWith("/job/create")).length,beforeMultiCalls+1);
   const multiId=await jobSaveAndOpen(member,multiJob,"Multi-image");
+  assert.equal(sql(`SELECT source_material->'files'->0->>'sha256' FROM workbench.assets WHERE id='${multiId}'`),crypto(photos[1].buffer));
+  assert.equal(sql(`SELECT source_material->'files'->1->>'sha256' FROM workbench.assets WHERE id='${multiId}'`),crypto(photos[2].buffer));
   await call(member,"asset/download",{assetId:multiId,source:"workspace",expectedRevision:0},403);
   const viewToggle=p.getByTestId("view-picker-toggle");
   await viewToggle.click({timeout});
@@ -453,8 +456,74 @@ try{
   const vReceipt=await read(videoResponse,"video confirmed submit");
   const vJob=await jobReady(member,vReceipt.jobId);
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Video",page:1,pageSize:9})).total,1);
-  await jobSaveAndOpen(member,vJob,"Video");
+  const vId=await jobSaveAndOpen(member,vJob,"Video");
+  assert.equal(sql(`SELECT source_material IS NULL FROM workbench.assets WHERE id='${vId}'`),"t");
   record("Video separation, verified mask and real MP4 playback before one callback job",{frames:video.frameCount,played});
+
+  await go(p,"/generate/text");
+  await p.locator(".model-name-control input").fill(prefix+"-Text");
+  await p.locator(".generation-panel textarea").fill("Needs multi: Robot gripper with one actuated hinge, base dimension 100 mm");
+  const answer=p.getByTestId("prompt-answer"),send=p.getByTestId("prompt-send");
+  let conversation,history=[];
+  async function textTurn(action,stage){
+    const pending=post(p,"job/text-create");
+    await action();
+    const res=await pending,rq=res.request().postDataJSON(),data=await read(res,"prompt interview "+stage);
+    assert.equal(data.stage,stage);assert.equal(data.passed,stage==="passed");
+    if(conversation){assert.equal(rq.conversationId,conversation);assert.deepEqual(rq.messages.slice(0,-1),history);}
+    else conversation=rq.conversationId;
+    history=[...rq.messages];
+    if(stage!=="passed"){assert(!data.job);history.push({role:"assistant",content:data.feedback});}
+    return {rq,data};
+  }
+  await textTurn(()=>p.locator(".generation-submit").click(),"question");
+  await textTurn(async()=>{await p.getByText("Revolute joint",{exact:false}).first().click();await send.click();},"question");
+  await textTurn(async()=>{await p.getByText("Flexible surface",{exact:false}).first().click();await p.getByText("Adjustable opening",{exact:false}).first().click();await answer.fill("Cleanroom-compatible");await send.click();},"question");
+  await textTurn(async()=>{await answer.fill("Flange diameter 80 mm");await send.click();},"confirm");
+  assert.equal((await call(member,"job/list",{keyword:prefix+"-Text",page:1,pageSize:9})).total,0);
+  await p.getByTestId("prompt-adjust").click();
+  const confirmed=await textTurn(async()=>{await answer.fill("Keep the flange clear");await send.click();},"confirm");
+  assert.match(confirmed.rq.messages.at(-1).content,/^n\n/u);
+  await shot(p,"real-text-prompt-confirmation");
+  const passed=await textTurn(()=>p.getByTestId("prompt-confirm").click(),"passed");
+  assert.equal(passed.rq.messages.at(-1).content,"y");
+  assert.equal(passed.data.feedback,"");assert(passed.data.job?.jobId);
+  const textJob=await jobReady(member,passed.data.job.jobId);
+  assert.equal((await call(member,"job/text-create",passed.rq)).job.jobId,textJob.jobId);
+  assert.equal((await call(member,"job/list",{keyword:prefix+"-Text",page:1,pageSize:9})).total,1);
+  const textId=await jobSaveAndOpen(member,textJob,"Text");
+  assert.equal(sql(`SELECT a.source_material->>'prompt'=j.input_payload->>'prompt' AND (a.source_material-ARRAY['type','prompt'])='{}'::jsonb FROM workbench.assets a JOIN workbench.job_execute_log e ON e.id=a.attempt_id JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE a.id='${textId}'`),"t");
+  record("Real multi-turn Text interview, custom/single/multi answers, revise/confirm, one URDF callback job and immutable final PG prompt");
+
+  const retryInput={conversationId:randomUUID(),requestId:randomUUID(),name:prefix+"-Retry",messages:[{role:"user",content:"Synthetic fail once:"+prefix}],locale:"zh-TW"};
+  const retryConfirm=await call(member,"job/text-create",retryInput);assert.equal(retryConfirm.stage,"confirm");
+  const retryAccepted=await call(member,"job/text-create",{...retryInput,requestId:randomUUID(),messages:[...retryInput.messages,{role:"assistant",content:retryConfirm.feedback},{role:"user",content:"y"}]});
+  const failId=retryAccepted.job.jobId;let failed;
+  for(let end=Date.now()+180000;Date.now()<end;){
+    const status=await call(member,"job/detail",{jobId:failId});
+    if(status.phase==="failed"){failed=status;break;}
+    assert.notEqual(status.phase,"pending_review","synthetic provider fail-once must fail first attempt");
+    await new Promise(r=>setTimeout(r,1000));
+  }
+  assert(failed?.canRetry);
+  await go(p,"/tasks/"+failId);
+  const retryButton=p.locator(".queue-status-modal .queue-retry-button");
+  await retryButton.waitFor({timeout});
+  const retryEvent=post(p,"job/retry");await retryButton.click({timeout});
+  const rr=await retryEvent, retryBody=rr.request().postDataJSON(),retried=await read(rr,"actual queue retry");
+  assert.equal(retried.jobId,failId);assert.equal(retried.attemptNo,2);
+  assert.equal((await call(member,"job/retry",retryBody)).attemptNo,2);
+  const retryReady=await jobReady(member,failId,2);
+  assert.equal(sql(`SELECT count(*) FROM workbench.job_execute_log WHERE job_id='${failId}'`),"2");
+  await go(p,"/tasks/"+retryReady.jobId);
+  const discardButton=p.locator(".asset-six-modal button.stage-discard");await discardButton.click({timeout});
+  await p.locator("dialog.queue-discard-modal [data-modal-cancel]").click({timeout});
+  assert.equal((await call(member,"job/detail",{jobId:failId})).phase,"pending_review");
+  await discardButton.click({timeout});await shot(p,"real-queue-discard-confirm");
+  const discardEvent=post(p,"job/decide");await p.getByTestId("queue-discard-confirm").click({timeout});
+  const discarded=await read(discardEvent,"actual retry result discard");assert.equal(discarded.state,"discarded");
+  assert.equal(sql(`SELECT state FROM workbench.assets WHERE id='${discarded.assetId}'`),"discarded");
+  record("Real provider fail-once, queue retry UI, same-job exact replay with two PG attempts, discard cancel/confirm and retained state");
 
   const ext=await importBox(member,true,prefix+"-Extended");
   const dimension=p.locator(".stage-assembly-editor .axes input").first();
@@ -506,6 +575,15 @@ try{
   await readyEditor(p);
   const outline=p.locator('[data-frame-layer="current"] [data-frame-bitmap="outline"]');
   await outline.waitFor({timeout});
+  // Initial imported fixtures overlap at world origin. Move the smaller
+  // selected rectangular model outside the 220mm cube first; otherwise a
+  // valid rotation changes its outline but is completely occluded in PNG.
+  const posX=p.locator("fieldset.stage-axis-fieldset").filter({hasText:"位置 · mm"}).locator("input").first();
+  const arranged=await frameAfter(p,async()=>{await posX.fill("260");await posX.press("Tab");},
+    rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.positionMm[0]===260));
+  const selectedId=arranged.request.scene.instances.find(x=>x.positionMm[0]===260).id;
+  const selectedPos=rq=>rq.scene.instances.find(x=>x.id===selectedId).positionMm;
+  const baseline=selectedPos(arranged.request);
   await p.getByRole("button",{name:"移動",exact:true}).click({timeout});
   const framesBeforeDrag=calls.filter(c=>c.path.endsWith("/editor/frame")).length;
   const moved=await frameAfter(p,()=>dragFromImage(p,40,20,{during:async()=>{
@@ -514,18 +592,19 @@ try{
     assert.match(await layer.getAttribute("style"),/translate/);
     assert.equal(calls.filter(c=>c.path.endsWith("/editor/frame")).length,framesBeforeDrag);
     await shot(p,"selection-layer-during-drag");
-  }}),rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
-  assert(moved.request.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
+  }}),rq=>rq.points.length===0&&JSON.stringify(selectedPos(rq))!==JSON.stringify(baseline));
+  assert.notEqual(moved.hash,arranged.hash);
   await shot(p,"selection-layer-after-release");
   await frameAfter(p,()=>p.getByRole("button",{name:"復原",exact:true}).click({timeout}),
-    rq=>rq.points.length===0&&rq.scene.instances.every(x=>x.positionMm.every(n=>n===0)));
+    rq=>rq.points.length===0&&JSON.stringify(selectedPos(rq))===JSON.stringify(baseline));
   const movedAgain=await frameAfter(p,()=>p.getByRole("button",{name:"重做",exact:true}).click({timeout}),
-    rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.positionMm.some(n=>n!==0)));
+    rq=>rq.points.length===0&&JSON.stringify(selectedPos(rq))===JSON.stringify(selectedPos(moved.request)));
   assert.equal(movedAgain.hash,moved.hash);
   await p.getByRole("button",{name:"旋轉",exact:true}).click({timeout});
   const rotated=await frameAfter(p,()=>dragFromImage(p,32,18),
-    rq=>rq.points.length===0&&rq.scene.instances.some(x=>x.rotationDeg.some(n=>n!==0)));
+    rq=>rq.points.length===0&&rq.scene.instances.find(x=>x.id===selectedId).rotationDeg.some(n=>n!==0));
   assert.notEqual(rotated.hash,moved.hash);
+  if(rotated.data.layerBase64&&moved.data.layerBase64)assert.notEqual(rotated.data.layerBase64,moved.data.layerBase64);
   await shot(p,"assembly-rotation");
   const saveAssembly=p.locator(".stage-editor-footer button").last();
   const countSaveBefore=calls.filter(c=>c.path.endsWith("/editor/save")).length;
@@ -660,6 +739,54 @@ try{
   assert(Math.abs(Number(await slider.inputValue()))>.1);
   record("Actual articulated URDF with GLB/STL joint slider, FK raster change, save and reopen",{assetId:articulated.id});
 
+  // Use the actual workspace catalog action dialogs on a retained generated model.
+  await go(p,"/models");
+  const ownCard=p.locator(".library-result-list li").filter({hasText:prefix+"-Single"});
+  await ownCard.waitFor({timeout});
+  await ownCard.getByRole("button",{name:"重命名",exact:true}).click({timeout});
+  const rename=p.locator("dialog.workspace-model-action-modal");
+  await rename.locator("input").fill(prefix+"-Renamed");
+  const renamePending=post(p,"asset/rename");
+  await rename.getByRole("button",{name:"儲存",exact:true}).click({timeout});
+  const renamed=await read(renamePending,"actual workspace rename");
+  assert.equal(renamed.id,singleId);
+  const renamedCard=p.locator(".library-result-list li").filter({hasText:prefix+"-Renamed"});
+  await renamedCard.waitFor({timeout});
+  await renamedCard.locator(".stage-card-delete").click({timeout});
+  await p.locator("dialog.workspace-model-delete-modal").getByRole("button",{name:"取消",exact:true}).click({timeout});
+  await renamedCard.locator(".stage-card-delete").click({timeout});
+  const deleteOwn=post(p,"asset/delete");
+  await p.getByTestId("workspace-asset-delete-confirm").click({timeout});
+  assert.equal((await read(deleteOwn,"actual workspace soft-delete")).deleted,true);
+  await renamedCard.waitFor({state:"detached",timeout});
+  assert.equal(sql(`SELECT is_deleted AND file_manifest IS NOT NULL AND source_material IS NOT NULL FROM workbench.assets WHERE id='${singleId}'`),"t");
+  record("Workspace rename, delete cancel/confirm and preserved actual soft-deleted model/source records");
+
+  const ineligible=await login("local-fixture-ineligible@example.test");
+  const noTeamContext=await call(ineligible,"access/context");
+  assert.equal(noTeamContext.activeTeamId,null);assert.equal(noTeamContext.permissions.canRead,false);
+  for(const path of ["/library","/editor/new","/generate/image","/generate/text","/tasks"]){
+    await go(ineligible.page,path);
+    await ineligible.page.getByTestId("workspace-eligibility-page").waitFor({timeout});
+    assert.equal(await ineligible.page.getByTestId("workspace-rail-identity").count(),0);
+  }
+  await call(ineligible,"asset/list",{scope:"single",page:1,pageSize:9},403);
+  await call(ineligible,"job/list",{page:1,pageSize:9},403);
+  await shot(ineligible.page,"real-ineligible-standalone");
+  const multiple=await login("local-fixture-multiteam@example.test");
+  const multiContext=await call(multiple,"access/context");
+  assert.equal(multiContext.activeTeamId,"local-oauth-team-a");
+  assert.equal(multiContext.workspaces.length,2);
+  const teamTrigger=multiple.page.getByTestId("workspace-team-trigger");
+  await teamTrigger.click({timeout});
+  assert.equal(await multiple.page.getByRole("option",{name:"Alpha Test Team"}).getAttribute("aria-selected"),"true");
+  await multiple.page.getByRole("option",{name:"Zulu Test Team"}).click({timeout});
+  await multiple.page.waitForFunction(()=>document.querySelector('[data-testid="workspace-team-trigger"]')?.getAttribute("data-workspace-id")==="local-oauth-team-z",undefined,{timeout});
+  await shot(multiple.page,"real-multi-team-active");
+  const cross=await multiple.ctx.request.post(new URL("/api/workbench/v1/asset/list",origin).href,{data:{scope:"single",page:1,pageSize:9},headers:{"X-Team-Id":who.activeTeamId},timeout});
+  assert.equal((await cross.json()).code,403);
+  record("Signed ineligible deep links/API denied; multi-team stable default/switch and cross-team data denied");
+
   // Genuine role boundary, without editing public production configuration.
   const admin=await login(adminEmail);
   const auth=await call(admin,"access/context");
@@ -735,6 +862,49 @@ try{
   const removed=await read(deletion,"administrator library soft delete");
   assert.equal(removed.deleted,true);
   record("Actual signed admin/member library controls, case-insensitive NT search, DB link read and ISO-first gallery");
+  assert.equal(auth.priority,1);assert.equal(auth.isSuperAdmin,false);
+  await call(admin,"role/list",{},403);
+  const memberTeam=roster.items.find(r=>r.teamId===who.activeTeamId);assert(memberTeam);
+  const teamRows=await call(admin,"team/list",{keyword:memberTeam.teamId,page:1,pageSize:9});
+  assert.equal(teamRows.total,1);
+  await go(admin.page,"/manage/teams");
+  const toggle=admin.page.getByRole("switch",{name:"唯讀模式 "+memberTeam.teamName,exact:true});
+  await toggle.waitFor({timeout});assert.equal(await toggle.getAttribute("aria-checked"),"false");
+  const frozenEvent=post(admin.page,"team/set-readonly");await toggle.click({timeout});
+  const frozen=await read(frozenEvent,"actual admin team read-only toggle");assert.equal(frozen.readOnly,true);
+  assert.equal(sql(`SELECT read_only FROM workbench.team_workspaces WHERE team_id='${who.activeTeamId}'`),"t");
+  await go(p,"/");await p.getByTestId("workspace-readonly-badge").waitFor({timeout});
+  const readonly=await call(member,"access/context");assert.equal(readonly.permissions.canRead,true);assert.equal(readonly.permissions.canEdit,false);
+  const previousRevision=sql(`SELECT revision FROM workbench.assets WHERE id='${multiId}'`);
+  await call(member,"asset/rename",{assetId:multiId,expectedRevision:Number(previousRevision),requestId:randomUUID(),name:prefix+"-ReadOnly-Denied"},403);
+  assert.equal(sql(`SELECT revision FROM workbench.assets WHERE id='${multiId}'`),previousRevision);
+  const adminScope=await admin.ctx.request.post(new URL("/api/workbench/v1/access/context",origin).href,{data:{},headers:{"X-Team-Id":who.activeTeamId},timeout});
+  assert.equal((await adminScope.json()).data.permissions.canEdit,true);
+  await shot(p,"real-readonly-workbench");
+  const unfreezeEvent=post(admin.page,"team/set-readonly");await toggle.click({timeout});
+  assert.equal((await read(unfreezeEvent,"actual team restore")).readOnly,false);
+  // Super-admin bootstrap is DBA-only by design; isolated fixture promotion
+  // then exercises the real normal-admin grant/revoke management controls.
+  sql("UPDATE workbench.user_roles SET priority=0 WHERE nt='local-fixture-admin'");
+  await go(admin.page,"/manage/administrators");
+  const superContext=await call(admin,"access/context");assert.equal(superContext.isSuperAdmin,true);
+  const add=admin.page.locator(".management-page header .management-primary");
+  await add.click({timeout});
+  await admin.page.locator(".management-add input").fill("LOCAL-FIXTURE-MULTITEAM");
+  const grant=post(admin.page,"role/create");await admin.page.locator(".management-add .management-primary").click({timeout});
+  const granted=await read(grant,"actual super-admin role grant");assert.equal(granted.priority,1);
+  assert.equal(sql("SELECT priority FROM workbench.user_roles WHERE nt='local-fixture-multiteam'"),"1");
+  assert.equal((await call(multiple,"access/context")).isSuperAdmin,false);
+  await call(multiple,"role/list",{},403);
+  await shot(admin.page,"real-super-admin-role-management");
+  const roles=await call(admin,"role/list",{});
+  const superRole=roles.items.find(r=>r.priority===0);assert(superRole);
+  await call(admin,"role/delete",{nt:superRole.nt,expectedCreatedAt:superRole.createdAt},403);
+  await admin.page.getByRole("button",{name:"刪除 "+granted.nt,exact:true}).click({timeout});
+  const revoke=post(admin.page,"role/delete");await admin.page.locator(".management-confirm .management-danger").click({timeout});
+  assert.equal((await read(revoke,"actual super-admin role revoke")).deleted,true);
+  assert.equal(sql("SELECT count(*) FROM workbench.user_roles WHERE nt='local-fixture-multiteam'"),"0");
+  record("Actual signed normal admin/team readonly UI and persisted state, member denied with no revision mutation, admin bypass, super-admin grant/deny-self-delete/revoke");
   await Promise.all(bodyAudit);
   assert.deepEqual(evidence.errors,[]);
   assert.deepEqual(evidence.rawModelLeaks,[]);

@@ -20,7 +20,9 @@ from .generated_delivery import InvalidDelivery, _glb, _urdf_package
 from .generation_input import strict_json
 from .generation_service import MIME, job_policy, jsonstr, row, run
 from .internal_auth import configured_key, validate_key
+from .platform.file_ops import commit_keys, fail, source_material_keys
 from .protected_png import validate_provider_preview
+from .source_material import prepare_source
 
 
 class Provider(Protocol):
@@ -483,44 +485,38 @@ class CallbackWorkerBase:
         return manifest
 
     async def finish(self, claim, manifest):
-        async with self.db.transaction() as c:
-            await row(
-                c,
-                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
-                id=claim.values["job_id"],
-            )
-            current = await row(
-                c,
-                """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
-                AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""",
-                id=claim.id,
-                token=claim.fence,
-            )
-            if not current:
-                return False
-            nested = {
-                "model": manifest["model"],
-                "views": {k: v for k, v in manifest.items() if k != "model"},
-                "extras": [],
-                "dependencies": [],
-            }
-            a = await run(
-                c,
-                """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
-                state='pending_review',updated_at=clock_timestamp(),updated_by='worker'
-                WHERE attempt_id=:id AND state='staging'""",
-                id=claim.id,
-                manifest=jsonstr(nested),
-            )
-            if a.rowcount != 1:
-                raise RuntimeError("Missing staging asset.")
-            await run(
-                c,
-                """UPDATE workbench.job_execute_log SET state='succeeded',error_code=NULL,error_message=NULL,
-                lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
-                id=claim.id,
-            )
+        material, op = await prepare_source(self.db, self.storage, claim)
+        if claim.values["source_type"] == "image" and op is None:
+            return False
+        committed = False
+        try:
+            async with self.db.transaction() as c:
+                await row(c, "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE", id=claim.values["job_id"])
+                current = await row(c, """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
+                    AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""", id=claim.id, token=claim.fence)
+                if not current:
+                    return False
+                nested = {"model": manifest["model"], "views": {k: v for k, v in manifest.items() if k != "model"},
+                          "extras": [], "dependencies": []}
+                a = await run(c, """UPDATE workbench.assets SET file_manifest=CAST(:manifest AS jsonb),
+                    source_material=CAST(:material AS jsonb),state='pending_review',updated_at=clock_timestamp(),updated_by='worker'
+                    WHERE attempt_id=:id AND state='staging'""", id=claim.id, manifest=jsonstr(nested),
+                    material=jsonstr(material) if material is not None else None)
+                if a.rowcount != 1:
+                    raise RuntimeError("Missing staging asset.")
+                if op is not None:
+                    await commit_keys(c, op, current_keys=source_material_keys(material))
+                await run(c, """UPDATE workbench.job_execute_log SET state='succeeded',error_code=NULL,error_message=NULL,
+                    lease_token=NULL,lease_until=NULL,due_at=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""", id=claim.id)
+            committed = True
             return True
+        finally:
+            if op is not None and not committed:
+                # If COMMIT was uncertain, fail only a still-writing op.
+                try:
+                    await fail(self.db, op, code="SOURCE_PUBLICATION_FAILED", message="Original source publication did not complete.")
+                except Exception:
+                    pass
 
     async def tick(self):
         raise RuntimeError("Use the V2.4 callback worker.")

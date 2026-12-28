@@ -1,6 +1,6 @@
 # Robotic 3D Workbench — 8 AP 架構與技術重點
 
-**2026-12-28｜V2.4 callback 模式，現行分支源碼核對；10 表 / 123 欄新 PG 設計實作中。**
+**2026-12-28｜V2.4 callback 模式，現行分支源碼核對；10 表 / 124 欄 PG 設計（0017）。**
 現行 hotfix：API `d8c8a9d892b4900cc8a5ba96871725fd3777ca0b`、Render `ea447ef52a19a201ba2b34ae6f48c1d282c83092`；FE 基線 `3a7f5eb136d3d459bdb868298d336db0089a0735`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
 
 ## 核心痛點及設計
@@ -9,7 +9,7 @@
 |---|---|---|
 | 原始幾何不可暴露 | 私有 MinIO + Backend 讀檔 + Render CPU offscreen + Canvas 2D PNG | 瀏覽器不取得原始 GLB／URDF |
 | AI 生成耗時、Pod 動態變化 | Worker PG 原子占額、claim epoch、異步 callback、例外對帳 | 不長掛生成 HTTP；Image 每 Pod 一任務，Text 只控來源總併發 |
-| 多人共用隊伍與多檔保存 | 10 表／123 欄新 ERD，team_assets、revision CAS、候選→原子 pointer swap | 無半套檔案；資產邏輯刪除不 purge，GC 僅回收未採納或退休中間檔 |
+| 多人共用隊伍與多檔保存 | 10 表／124 欄 ERD，team_assets、revision CAS、候選→原子 pointer swap | 無半套檔案；資產邏輯刪除不 purge，GC 僅回收未採納或退休中間檔 |
 | 場景面數及載入相容性 | URDF 原生 FK、靜態 GLB LOD、有限解壓與 mesh 解碼 | 原模型保留，顯示按場景預算；拒絕無法安全載入的格式 |
 
 ## Mermaid 8 AP
@@ -71,10 +71,12 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 
 - 匯入 hotfix 在原分支，Render 354 通過、8 套既有 vendor URDF fixture 可解析；合法 optional 材質擴充 fallback 保留核心幾何/貼圖與原始檔，特殊 extension shading 不保證等效。
 - API 真 HTTP + VTK 驗證 GLB 及 URDF ZIP/7z（GLB visual＋STL collision）七圖與拒絕危險輸入；真 PostgreSQL 16.2 + Alembic + Moto S3-compatible HTTP + VTK 持久化案例通過。此非原生 MinIO 或公司實際失敗檔案的驗證。
-- 10 表／123 欄新 schema 正在整合；此圖中的新 schema 是目標不是已上線實績。公司原生 MinIO、正式 SSO/AI 接口與完整回歸仍須驗收。所有新代碼最終推既有 `feat/workbench-20261227-ap-prefix-rbac`，不新增對外交付分支、不合 main。
+- 10 表／124 欄現行 schema 需部署驗證；此圖中的新 schema 是目標不是已上線實績。公司原生 MinIO、正式 SSO/AI 接口與完整回歸仍須驗收。所有新代碼最終推既有 `feat/workbench-20261227-ap-prefix-rbac`，不新增對外交付分支、不合 main。
 
 ### 來源
 - [V2.4 系統架構與 PG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_V2.4_Architecture_and_PG.md)
 - [Workbench API](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_Platform_API_v2.4.md)
 - [Image2CAD V2.4](Image2CAD_API_v2.4.md)
 - [Text2CAD V2.4](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Text2CAD_API_v2.4.md)
+
+0017 增量：資產 `source_material` 保存正式生成最終文字或原始圖片（資產私有 MinIO 指標）；模型覆寫與軟刪不修改來源，未採用資產依既有政策清理。外部 Provider 契約不變。
