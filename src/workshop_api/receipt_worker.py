@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import io
+import logging
 import re
 import ssl
 from dataclasses import dataclass
@@ -251,7 +252,6 @@ class CallbackWorkerBase:
                 dispatch_grant_window_seconds=45,
                 execute_deadline_seconds=40,
             )
-            cfg.update(await job_policy(c))
             # Upgrade only in-flight legacy records, using original PG clocks.
             # A prior delivering event may have scheduled an unnecessary 15min
             # wait; bring its due_at forward on the first new worker scan.
@@ -273,7 +273,7 @@ class CallbackWorkerBase:
                     due=end,ledger=jsonstr(ledger),id=old["id"])
             selected = await row(
                 c,
-                """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
+                """SELECT e.id,e.execution_id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
                 WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                 AND e.state IN ('dispatching','running','verifying') AND e.due_at<=clock_timestamp()
                 AND (e.lease_until IS NULL OR e.lease_until<=clock_timestamp()
@@ -282,6 +282,13 @@ class CallbackWorkerBase:
                 scope=self.scope,
             )
             if selected:
+                # Granted recovery/verification does not depend on mutable
+                # dispatch retry policy; a bad DBA setting must not strand it.
+                if selected["execution_id"] is None:
+                    try:
+                        cfg.update(await job_policy(c))
+                    except HTTPException:
+                        cfg["invalid_dispatch_policy"] = True
                 result = await run(
                     c,
                     """UPDATE workbench.job_execute_log SET lease_token=:token,
@@ -295,6 +302,11 @@ class CallbackWorkerBase:
                 if result.rowcount != 1:
                     return None
             else:
+                try:
+                    cfg.update(await job_policy(c))
+                except HTTPException:
+                    logging.getLogger(__name__).warning("Invalid generation dispatch policy. Admission paused.")
+                    return None
                 now = (await row(c, "SELECT clock_timestamp() now"))["now"]
                 if any(
                     not r["admission_open"]

@@ -111,6 +111,28 @@ def test_dispatch_callback_retry_schema122():
                     {k: v for k, v in payload.items() if k != "dispatchId"}
                 ),
             }
+            # Reservation does not grant permission after a workspace freeze,
+            # global freeze or roster change; Admin remains exempt.
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.team_workspaces SET read_only=true WHERE team_id=:team",team=team)
+            with pytest.raises(HTTPException) as frozen:
+                await apply_callback(db,data,source_scope="text")
+            assert frozen.value.status_code == 409
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.team_workspaces SET read_only=false WHERE team_id=:team",team=team)
+                await run(c,"UPDATE workbench.common_configs SET config_value='true'::jsonb WHERE config_group='workbench_policy' AND config_key='global_read_only'")
+            with pytest.raises(HTTPException) as frozen:
+                await apply_callback(db,data,source_scope="text")
+            assert frozen.value.status_code == 409
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='false'::jsonb WHERE config_group='workbench_policy' AND config_key='global_read_only'")
+                await run(c,"UPDATE workbench.team_workspaces SET members='[]'::jsonb WHERE team_id=:team",team=team)
+            with pytest.raises(HTTPException) as removed:
+                await apply_callback(db,data,source_scope="text")
+            assert removed.value.status_code == 409
+            async with db.transaction() as c:
+                await run(c,"INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES(:actor,'admin',1,:actor)",actor=actor)
+                await run(c,"UPDATE workbench.team_workspaces SET read_only=true WHERE team_id=:team",team=team)
             # Race two distinct execution IDs for the same dispatch. Exactly one
             # may hold the grant, and a same-instance retransmission returns the
             # original grant without consuming another permit.
@@ -146,8 +168,17 @@ def test_dispatch_callback_retry_schema122():
                 "errorCode": "GENERATION_FAILED",
                 "errorMessage": "Failed.",
             }
+            # A current grant remains authorized after admin revocation and
+            # freeze; even a bad mutable backoff setting cannot reject terminal.
+            async with db.transaction() as c:
+                await run(c,"DELETE FROM workbench.user_roles WHERE nt=:actor",actor=actor)
+                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
             ack = await apply_callback(db, event, source_scope="text")
             assert ack == await apply_callback(db, event, source_scope="text")
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='30'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
+                await run(c,"""UPDATE workbench.team_workspaces SET read_only=false,
+                    members='[{"nt":"test_nt","username":"Test"}]'::jsonb WHERE team_id=:team""",team=team)
             assert (await service.detail(scope, jid))["phase"] == "failed"
             retry = uuid4()
             second = await service.retry(scope, jid, retry, 1)
@@ -472,7 +503,7 @@ def test_image_multipart_busy_success_gc_schema122():
     not os.getenv("WORKBENCH_122_TEST_DSN"), reason="isolated migrated PostgreSQL required"
 )
 @pytest.mark.parametrize("source_scope", ["text", "image_video"])
-@pytest.mark.parametrize("failure", ["busy", "ungranted_timeout"])
+@pytest.mark.parametrize("failure", ["busy", "ungranted_timeout", "busy_longer"])
 def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
     from types import SimpleNamespace
 
@@ -494,7 +525,7 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
                 if failure == "ungranted_timeout":
                     raise ProviderUnavailable("Timed out before claim.")
                 return {"requestId": payload["requestId"], "dispatchId": payload["dispatchId"],
-                        "state": "busy", "retryAfterSeconds": 1}
+                        "state": "busy", "retryAfterSeconds": 60 if failure == "busy_longer" else 1}
 
         async def principal(_):
             return SimpleNamespace(team_id=team, nt=actor, can_read=True, can_edit=True,
@@ -537,6 +568,8 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
                   VALUES(:t,:t,'[{"nt":"test_nt","username":"Test"}]'::jsonb,:actor)""",t=team,actor=actor)
                 await run(c, "UPDATE workbench.job_runtime_config SET max_active=4,admission_open=true,cooldown_until=NULL")
                 assert (await job_policy(c))["max_dispatch_retries"] == 3
+                assert (await job_policy(c))["busy_base_seconds"] == 30
+                assert (await job_policy(c))["busy_max_seconds"] == 90
             first = await create("busy-first")
             second = await create("next-user")
             attempt = await get_attempt(first)
@@ -556,6 +589,8 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             assert first_row["state"] == "queued"
             assert first_row["dispatch_retry_count"] == 1
             assert first_row["admitted_at"] is None
+            expected = [60 if failure == "busy_longer" else 30, 60, 90]
+            assert (first_row["due_at"] - first_row["updated_at"]).total_seconds() == pytest.approx(expected[0], abs=0.1)
             # Fresh work can be dispatched while the first is backing off.
             second_row = await get_attempt(second)
             await due_now(second_row["id"])
@@ -574,6 +609,8 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
                     assert await worker.tick()
                 current = await get_attempt(first)
                 assert current["state"] == ("failed" if index == 2 else "queued")
+                if index < 2:
+                    assert (current["due_at"] - current["updated_at"]).total_seconds() == pytest.approx(expected[index + 1], abs=0.1)
             sent = [p for p in calls if p["requestId"] == str(attempt["id"])]
             assert len(sent) == 4
             assert len({p["dispatchId"] for p in sent}) == 4
@@ -724,7 +761,13 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             # Replacement worker resumes from PG; no repeated execute.
             await expire_budget(61)
             worker = GenerationV24Worker(svc,provider,scope=source_scope)
+            # Invalid mutable backoff must not strand already-granted timeout
+            # recovery or logical capacity. Restore config before new dispatch.
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
             assert await worker.tick()
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='30'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
             assert len(calls) == before
             stopped = await get_attempt(timeout_job)
             assert stopped["state"]=="failed" and stopped["released_at"] is not None
@@ -786,6 +829,74 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             assert await worker.tick()
             assert (await get_attempt(timeout_job))["error_code"]=="DELIVERY_TIMEOUT"
             assert (await svc.detail(scope,timeout_job))["phase"]=="failed"
+            # Race an expired first grant against the Workbench revoke. A
+            # claim past the PG 45s grant window must lose in either ordering.
+            expired_job = await create("expired-claim-race")
+            expired_row = await get_attempt(expired_job)
+            await due_now(expired_row["id"])
+            expired_claim = await worker.claim()
+            eb = worker.payload(expired_claim)
+            assert expired_claim.id == expired_row["id"] and await worker.mark_sent(expired_claim,eb)
+            old_ids = {"requestId":eb["requestId"],"dispatchId":eb["dispatchId"],"executionId":str(uuid4())}
+            await due_now(expired_claim.id,expired=True)
+            claim_event={**old_ids,"event":"claim","requestSha256":digest({k:v for k,v in eb.items() if k!="dispatchId"})}
+            expired_results=await asyncio.gather(apply_callback(db,claim_event,source_scope=source_scope),
+                worker.defer_or_revoke(expired_claim),return_exceptions=True)
+            assert isinstance(expired_results[0],HTTPException) and expired_results[0].status_code==409
+            assert expired_results[1] is None
+            revoked=await get_attempt(expired_job)
+            assert revoked["state"]=="queued" and revoked["execution_id"] is None and revoked["admitted_at"] is None
+            assert revoked["dispatch_retry_count"]==1 and revoked["dispatch_id"] is None
+            # Leave this queued job in its new future retry window.
+            # Race final timeout settlement against a valid provider callback.
+            # The PG job/attempt lock is the single linearization point: either
+            # provider fails first, or platform revokes first (409); never revive.
+            race_job = await create("race-terminal")
+            race_row = await get_attempt(race_job)
+            await due_now(race_row["id"])
+            race_claim = await worker.claim()
+            rb = worker.payload(race_claim)
+            assert race_claim.id == race_row["id"] and await worker.mark_sent(race_claim,rb)
+            rids = {"requestId":rb["requestId"],"dispatchId":rb["dispatchId"],"executionId":str(uuid4())}
+            await apply_callback(db,{**rids,"event":"claim","requestSha256":digest({k:v for k,v in rb.items() if k!="dispatchId"})},source_scope=source_scope)
+            async with db.transaction() as c:
+                await run(c,"""UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
+                  callback_receipt=jsonb_set(callback_receipt,'{timing,deadlineAt}',to_jsonb(clock_timestamp()-interval '61 seconds')) WHERE id=:id""",id=race_claim.id)
+            recovery = await worker.claim()
+            assert recovery.id == race_claim.id
+            terminal_event = {**rids,"event":"failed","errorCode":"GENERATION_FAILED","errorMessage":"Provider stopped."}
+            outcomes = await asyncio.gather(worker.defer_or_revoke(recovery),
+                apply_callback(db,terminal_event,source_scope=source_scope),return_exceptions=True)
+            state = await get_attempt(race_job)
+            assert state["state"]=="failed" and state["released_at"] is not None and state["due_at"] is None
+            assert outcomes[0] is None
+            if isinstance(outcomes[1],HTTPException):
+                assert outcomes[1].status_code==409 and state["callback_receipt"]["platformTimeout"]
+            else:
+                assert outcomes[1]["applied"] and state["error_code"]=="GENERATION_FAILED"
+                assert not state["callback_receipt"].get("platformTimeout")
+            # An invalid hot policy pauses admission rather than killing the
+            # worker; a reserved but unsent epoch settles without calling AI.
+            bad_job = await create("invalid-runtime-policy")
+            bad_row = await get_attempt(bad_job)
+            await due_now(bad_row["id"])
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
+            assert await worker.claim() is None
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='30'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
+            reserved = await worker.claim()
+            assert reserved.id == bad_row["id"]
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
+                # Force takeover of the unsent reservation after worker crash.
+                await run(c,"UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",id=reserved.id)
+            before = len(calls)
+            assert await GenerationV24Worker(svc,provider,scope=source_scope).tick()
+            assert len(calls) == before
+            assert (await get_attempt(bad_job))["error_code"] == "DISPATCH_POLICY_INVALID"
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.common_configs SET config_value='30'::jsonb WHERE config_group='job_policy' AND config_key='busy_base_seconds'")
         finally:
             # Isolate shared release-test database without erasing other test data.
             async with db.transaction() as c:

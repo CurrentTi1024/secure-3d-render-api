@@ -119,10 +119,6 @@ def test_cross_source_callback_cannot_reach_update(monkeypatch):
     async def forbidden(*_args, **_kwargs):
         pytest.fail("Cross-source callback must not mutate PG.")
 
-    async def policy(_):
-        return {}
-
-    monkeypatch.setattr(v24_callback, "job_policy", policy)
     monkeypatch.setattr(v24_callback, "row", fake_row)
     monkeypatch.setattr(v24_callback, "run", forbidden)
     with pytest.raises(HTTPException) as exc:

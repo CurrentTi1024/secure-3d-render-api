@@ -79,11 +79,11 @@ sequenceDiagram
  A->>P: source and pin authorization/revision
  A->>M: verified assets, deduplicate aliases
  A->>R: POST frame (multipart exact assets and opts)
- R->>R: validate, native resolve; display LOD or exact pick
+ R->>R: validate, native resolve； display LOD or exact pick
  R-->>A: PNG/layers or exact measurement
  A->>P: final authorization/revision check
  A-->>F: frameSeq + protected raster/measurement
- F->>F: accept latest response; draw blue overlay and distance
+ F->>F: accept latest response； draw blue overlay and distance
  F->>A: POST editor/save (requestId,expectedRevision,scene)
  A->>R: preview-views + exact optional export if safe
  A->>M: candidate immutable complete manifest/pins

@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import random
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -75,7 +74,6 @@ class GenerationV24Worker(CallbackWorkerBase):
                 "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
-            cfg = await job_policy(c)
             current = await row(
                 c,
                 """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_token=:fence
@@ -86,20 +84,30 @@ class GenerationV24Worker(CallbackWorkerBase):
             if not current:
                 return
             now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
-            limit = cfg["max_dispatch_retries"]
+            # The policy only governs an ungranted dispatch. Granted expiry
+            # must still settle even when a DBA configured invalid backoff.
+            cfg = None
+            invalid_policy = False
+            if current["execution_id"] is None:
+                try:
+                    cfg = await job_policy(c)
+                except HTTPException:
+                    invalid_policy = True
+            limit = cfg["max_dispatch_retries"] if cfg is not None else 0
             retries = current["dispatch_retry_count"]
             unsent = current["callback_receipt"].get("sentDispatchId") != str(
                 current["dispatch_id"]
             )
             revoke = current["execution_id"] is None and (
                 busy is not None or rejected or current["dispatch_deadline"] <= now
-                or (retries > limit and unsent)
+                or ((invalid_policy or retries > limit) and unsent)
             )
             if revoke:
                 # This transaction also locks the claim path. No execution was
                 # authorized; delayed claim requests cannot start after failure.
-                if rejected or retries >= limit:
-                    code = "DISPATCH_REJECTED" if rejected else "DISPATCH_RETRY_EXHAUSTED"
+                if rejected or invalid_policy or retries >= limit:
+                    code = ("DISPATCH_REJECTED" if rejected else "DISPATCH_POLICY_INVALID"
+                            if invalid_policy else "DISPATCH_RETRY_EXHAUSTED")
                     message = (
                         "Generation request was rejected. Please contact support or retry after correction."
                         if rejected else "Generation could not be started. Please retry later."
@@ -124,13 +132,10 @@ class GenerationV24Worker(CallbackWorkerBase):
                     LOG.warning("generation_dispatch_terminal scope=%s request_id=%s retries=%s code=%s", self.scope, claim.id, retries, code)
                     return
                 count = retries + 1
-                floor = min(
-                    cfg["busy_max_seconds"], cfg["busy_base_seconds"] * 2 ** min(count - 1, 12)
-                )
-                delay = max(
-                    busy or 0,
-                    min(cfg["busy_max_seconds"], round(floor * (1 + random.uniform(0, 0.2)))),
-                )
+                # Linear formal dispatch retry: 30, 60, 90 seconds by default.
+                # The provider may request a longer wait than the local delay.
+                floor = min(cfg["busy_max_seconds"], cfg["busy_base_seconds"] * count)
+                delay = max(busy or 0, floor)
                 since = current["busy_since"] or now
                 await run(
                     c,
@@ -327,7 +332,8 @@ class GenerationV24Worker(CallbackWorkerBase):
                     await self.defer_or_revoke(claim)
             elif claim.values["source_type"] == "video" and claim.values["input_payload"].get("mediaContentType") != "application/zip":
                 await self.reject_legacy_video(claim)
-            elif claim.values["dispatch_retry_count"] > claim.runtime["max_dispatch_retries"]:
+            elif (claim.runtime.get("invalid_dispatch_policy")
+                  or claim.values["dispatch_retry_count"] > claim.runtime["max_dispatch_retries"]):
                 # A legacy exhausted queued attempt or a lowered live limit
                 # must not cause another execute request.
                 await self.defer_or_revoke(claim)

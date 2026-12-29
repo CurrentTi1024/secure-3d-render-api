@@ -9,8 +9,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 
+from .access_policy import global_read_only
 from .generation_input import digest
-from .generation_service import job_policy, jsonstr, reschedule_late_timeout_cleanup, row, run
+from .generation_service import jsonstr, reschedule_late_timeout_cleanup, row, run
 from .image_cad_timeout import as_time, attempt_timing, close_at, delivery_timing
 from .internal_auth import matches_key, validate_key
 
@@ -161,6 +162,8 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
     )
     fingerprint = callback_fingerprint(data)
     async with db.transaction() as c:
+        # Follow the same policy / quota / job lock order as worker admission.
+        site_frozen = await global_read_only(c, lock=True) if event == "claim" else False
         await row(
             c, "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE"
         )
@@ -171,10 +174,9 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         )
         if not cfg:
             conflict()
-        cfg.update(await job_policy(c))
         job = await row(
             c,
-            """SELECT j.id FROM workbench.generation_jobs j JOIN workbench.job_execute_log e ON e.job_id=j.id
+            """SELECT j.id,j.team_id FROM workbench.generation_jobs j JOIN workbench.job_execute_log e ON e.job_id=j.id
              WHERE e.id=:id AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:source FOR UPDATE OF j""",
             id=request_id,
             source=source_scope,
@@ -235,6 +237,19 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                 or ledger.get("sentDispatchId") != str(dispatch_id)
                 or latest["state"] not in {"dispatching"}
             ):
+                conflict()
+            # A reservation is not yet permission to start provider work.
+            # Recheck the current workspace/role in the same transaction as
+            # the first grant; already-granted retransmissions remain valid.
+            workspace = await row(c, """SELECT read_only, members FROM workbench.team_workspaces
+                WHERE team_id=:team FOR SHARE""", team=job["team_id"])
+            admin = await row(c, """SELECT nt FROM workbench.user_roles
+                WHERE nt=lower(:actor) AND role='admin' AND priority IN (0,1) FOR SHARE""",
+                actor=latest["created_by"])
+            member = workspace is not None and any(
+                item["nt"].lower() == latest["created_by"].lower() for item in workspace["members"]
+            )
+            if not workspace or (not admin and (site_frozen or workspace["read_only"] or not member)):
                 conflict()
             if await row(
                 c,

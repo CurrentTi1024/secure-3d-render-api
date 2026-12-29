@@ -3,7 +3,7 @@
 
 **2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
-**2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+**2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（`job_policy/busy_base_seconds=30`、`busy_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1 个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
 
@@ -98,14 +98,16 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 | 情況 | 前端處理 |
 |---|---|
-| 第一次 → BUSY | 保留原請求完整快照及原 requestId（如接口具有），保持既有處理中動畫；1 秒 + 0–250ms 隨機 jitter 後發第一次重試 |
-| 重試1 → BUSY | 2 秒 + 0–250ms jitter 後重試2 |
-| 重試2 → BUSY | 4 秒 + 0–250ms jitter 後重試3 |
+| 第一次 → BUSY | 保留原請求完整快照及原 requestId（如接口具有），保持既有處理中動畫；10 秒 + 0–250ms 隨機 jitter 後發第一次重試 |
+| 重試1 → BUSY | 20 秒 + 0–250ms jitter 後重試2 |
+| 重試2 → BUSY | 30 秒 + 0–250ms jitter 後重試3 |
 | 重試3 → BUSY | 停止，不再自動發送，解除 loading；只顯示一次本地語言 warning「目前服務忙碌，請稍後再試。」；保留素材／點選，使用者可手動再試 |
 | 任一次成功 | 立即停止退避，按原流程顯示結果；無 BUSY warning |
 | 任一次其他錯誤 | 立即停止；HTTP 非200 / timeout / 斷線使用原 error，其他業務 code 或非精確 BUSY 訊號使用原 warning，不自行重試 |
 
-最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立 jitter，共等待約 7–7.75 秒，另計實際請求耗時。不得在 Axios 通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及 AbortSignal 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變 file/points/prompts/videoId/propagationId 及 requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment 無 requestId 的純計算依既有契約重送相同快照。
+最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立 jitter，預設共等待約 60–60.75 秒，另計實際請求耗時。不得在 Axios 通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及 AbortSignal 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變 file/points/prompts/videoId/propagationId 及 requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment 無 requestId 的純計算依既有契約重送相同快照。
+
+互動退避設定由前端 runtime `IMAGE_CAD_INTERACTIVE_RETRY_BASE_SECONDS`（整數秒1..30，預設10，啟動時驗證）控制，線性 base × 重試次數，保留 0–250ms jitter；不是 PG job_policy。
 
 `video/upload`、`job/create`、其他 Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY 流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY 不建立任務、無 PG 寫入、不加入自動 Job 重試。模型端應將互動與生成的容量限制分開並在共享 GPU 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。
 
@@ -127,7 +129,7 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 | 图片／影片分割 | Image2CAD 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
 | 影片传播 | 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
 | GLB 生成 | 单图、多图、影片影格共用 **600s（10min）**；`IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600`，从 claim 正向授权后启动处理计时，排队／BUSY／分发等待不计；非同步 execute HTTP 仍是短请求 |
-| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求当前整体 40s、connect 5s，PG 分发授权窗口 45s；busy 默认 5/10/20s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（Image2CAD 默认授权后 10min，Text 沿用 15min；每 60s），未知已授权任務只在固定期限與寬限內保留平台名額。详细配置及边界见第6节 |
+| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求当前整体 40s、connect 5s，PG 分发授权窗口 45s；busy 默认 30/60/90s 线性退避（无 jitter）；Worker lease 240s／heartbeat30s；仅异常回执对账（Image2CAD 默认授权后 10min，Text 沿用 15min；每 60s），未知已授权任務只在固定期限與寬限內保留平台名額。详细配置及边界见第6节 |
 | 用户轮询 | 任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI |
 
 **處理與傳輸分開計時（2026-12-29）：** 三項秒數皆為 Image2CAD Service 部署設定，分割含單圖／多圖每張／影片焦點幀。互動操作無服務端排隊；容量不足先回精確 BUSY，前端最多退避重試三次，不扣處理時間。受理開始以單調時鐘控制牆鐘期限，超限停止計算／清理 request-local session，不發布部分結果；HTTP 200 `{"code":504,"message":"Image2CAD processing timed out.","data":null}`，不再自動重送。前端部署同名分割／傳播環境值（Vite 開發用 VITE_ 前綴）＋45s 傳輸裕量；正式 OAuth2 Gateway 至少處理值＋35s，獨立 upload/preview 不改。隔離 fixture Gateway 共用路由取 max(180s, 兩者處理值＋35s)。處理期限1–900s，生成期限1–3600s。GLB 生成期限由實際 Image2CAD Provider 在取得 claim 授權後控制；達600s 必須確認推理及後續寫入已停止，再走既有 failed callback/terminal receipt，errorCode=GENERATION_TIMEOUT。GLB 生成停止後的七視角／上傳交付與驗證有獨立既有資源及時限，不計入 GLB 處理。Workbench API/Worker 使用相同生成配置，首輪對帳到期時間不超過該期限（Worker 依輪詢間隔處理），running callback 不重設時鐘；超時但未取得權威終態仍保留占用，不能直接標 failed、釋放名額或重派，避免舊 Pod 尚在算而超賣。待有效 failed callback 或權威對帳後才顯示失敗並允許既有重試。公司實際模型端必須同步落實這三個硬截止，不新增接口或 PG 欄位。
@@ -263,17 +265,17 @@ sequenceDiagram
     W->>S: POST reconstruction/execute (requestId,dispatchId)
     alt local generation slot unavailable
         S-->>W: code0 state=busy (no claim/no work)
-        W->>DB: CAS close ungranted dispatch, backoff queued
+        W->>DB: CAS close ungranted dispatch, 30/60/90s backoff or fail (max 3 retries)
     else local slot available
         S->>P: POST job/callback event=claim
-        P->>DB: atomic grant current dispatch to one executionId
+        P->>DB: atomic grant current dispatch and set 600s deadline
         P-->>S: committed grant ACK
         S-->>W: accepted (quick, no wait for generation)
-        Note over S: start exactly once after grant; background GPU work
+        Note over S: start exactly once after grant； background GPU work
         S->>M: read verified input, run reconstruction
         opt actual GPU computation finished before delivery
             S->>P: callback delivering
-            P->>DB: release logical AI permit exactly once
+            P->>DB: release logical permit, bound remaining delivery to 120s
         end
         S->>M: write GLB + seven PNG to assigned keys
         S->>M: final receipt.json conditional create
@@ -300,15 +302,29 @@ sequenceDiagram
     S->>M: immutable terminal receipt.json
     S-xP: callback lost or ACK lost
     S->>P: retry same event and IDs with backoff
-    opt abnormal no terminal in PG after threshold
+    opt no terminal in PG at generation or delivery deadline
         W->>DB: select due unresolved granted attempt
         W->>M: GET exact assigned receiptKey (not ListBucket)
         alt valid terminal receipt
             W->>DB: same idempotent transition as callback
-            W->>M: verify seven outputs if succeeded
+            W->>M: verify eight outputs if succeeded
         else missing/corrupt/unavailable
-            W->>DB: keep permit until fixed final cutoff; then fail/release
+            Note over W,DB: wait until fixed deadline + 60s (not a new generation deadline)
+            W->>M: GET same exact receiptKey once more
+            alt valid terminal receipt
+                W->>DB: same idempotent terminal transition
+                W->>M: verify eight outputs if succeeded
+            else still missing or invalid
+                W->>DB: atomic failed, revoke grant, release logical permit
+                Note over S,DB: remote physical computation may still be running
+            end
         end
+    end
+    opt late terminal callback after platform timeout
+        S->>P: callback for old execution IDs
+        P->>DB: reject stale transition, keep failed state
+        P->>M: delete exact old output keys within 5s budget
+        Note over P,M: daily GC retries incomplete cleanup
     end
 ```
 
@@ -320,23 +336,17 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> queued
     queued --> dispatching: atomic reserve dispatchId
-    dispatching --> queued: BUSY or revoke ungranted epoch
-    dispatching --> granted: callback claim CAS
-    dispatching --> reconciling: ACK unknown
-    reconciling --> queued: atomic fence proves no grant
-    reconciling --> granted: grant already exists
-    granted --> running: start exactly once
-    granted --> failed: confirmed no start or stopped
-    running --> delivering: actual GPU released
-    running --> succeeded: compute and delivery done
-    running --> failed: authoritative stop
-    delivering --> succeeded
-    delivering --> failed
-    succeeded --> verifying
-    verifying --> pending_review: all 8 verified
-    verifying --> failed: confirmed invalid delivery
-    pending_review --> saved
-    pending_review --> discarded
+    dispatching --> dispatching: ACK unknown, wait grant deadline
+    dispatching --> queued: retryable BUSY or ungranted revoke, 30/60/90s
+    dispatching --> failed: retry exhausted or permanent rejection
+    dispatching --> running: first grant CAS
+    running --> running: delivering releases logical permit
+    running --> verifying: terminal succeeded
+    running --> failed: terminal failed or platform cutoff
+    verifying --> succeeded: all 8 verified, asset pending_review
+    verifying --> failed: invalid delivery or verification timeout
+    succeeded --> [*]
+    failed --> [*]
 ```
 
 | 内部状态 / 事件 | AI 占用 | 定义和处理 |
@@ -362,10 +372,10 @@ stateDiagram-v2
 | queued | ≥1 | 未开始分发；明确 BUSY 或已撤销未授权分发后的重排 |
 | running | ≥1 | 正在分发、已授权运行、未知对账、交付或平台核验 |
 | pending_review | ≥1 | 八件对象实际完整通过验证后 |
-| failed | ≥1 | 权威执行失败或已确认的交付失败；不能仅凭网络超时 |
+| failed | ≥1 | 权威执行或交付失败，或平台固定截止对账后失败；单次 HTTP 超时本身不代表物理停止 |
 | saved / discarded | ≥1 | 用户审核决定，原有幂等及不可逆规则 |
 
-**准确定义：** AI 活跃名额 = `job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL`。包含 dispatching、granted、running、未确认是否受理/结束的对账，**不是 COUNT(status='running')**；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别／单 Worker 配额和速率窗口，再 `FOR UPDATE SKIP LOCKED` 领取到期 queued，写当前 attempt 的分发 epoch、稳定不可变 execute_fingerprint，并追加配置窗口中的分发时间。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。
+**准确定义：** AI 活跃名额 = `job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL`。包含 dispatching、granted、running、未确认是否受理/结束的对账，**不是 COUNT(status='running')**；delivering 或有效终态已释放，UI 仍可显示 running。Worker 领取在 PG 短事务中锁全域→类别配置，检查全域／类别及 Image Worker 配额、admission_open 和 cooldown，再 `FOR UPDATE SKIP LOCKED` 领取到期 queued，写当前 attempt 的分发 epoch、稳定不可变 execute_fingerprint。不可在 DB transaction 内调用 HTTP/MinIO。已取得 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域 cap。第6节详述实现。
 
 ### 2.4 MinIO 协议：模型团队只使用平台指定的完整键
 
@@ -1936,35 +1946,31 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | runtime 配置 | 范围／语义 | 推荐初始值（仅示例，非固定） |
 |---|---|---|
 | maxActive | global、image_video、text 独立上限 | global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准 |
-| workerMaxActive | 每 Worker 进程当前保留的名额上限 | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
-| maxStarts / windowSeconds | global 和各 source 的**分发预占频率窗口**，包括 BUSY/未授权撤销；防止风暴 | 2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取 |
-| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | 类别运行配置，退避与异常告警及冷却 | 5 / 60 / 300 / 60；預設三次退避 5/10/20 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
-| executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 15s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
+| workerMaxActive | Image/Video 每 Worker 进程当前保留的名额上限，不适用于 Text | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
+| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | common_configs.job_policy：平台共用退避与异常告警及冷却 | 30 / 90 / 300 / 60；預設三次退避 30/60/90 秒，无 jitter；max(服务 retryAfterSeconds，min(base×次数, max))，服务较长值优先 |
+| executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 40s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
 | AP generation timeout / reconcile grace | 已授权但无进展的异常补偿 | Image 600s、Text 900s；最終60s 寬限；截止後平台撤銷邏輯授權 |
 | leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
 
-全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text2CAD adapter 仍独立协商，其旧模式也消耗同一 global 名额及类别资源，不自动切换外部 API。
+全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text 使用同一 global 名额及自己的类别资源；当前两类均采用 callback_v24。
 
-### 6.2 PG 设计：继续9张 domain 表，不新增分发表
+### 6.2 PG 设计：现行10张业务表，不新增分发表
 
-**基线**：V2.3 main API f6fc63e，`generation_jobs`（任务）、`job_execute_log`（每个实际生成 attempt 一行、用户安全重试新一行）、`job_runtime_config`（global、image_video、text 行），余六张沿用。现有 `job_execute_log` 的 id 是执行 requestId；浏览器 job/create request_id 不相同。一次 preaccept BUSY 重新分发仍为同一 execution log，避免被用户误认为一次新生成。原有 job/attempt unique、资源、角色、lease/fence、asset 的 CAS 保持。
+以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0019，10 表 / 124 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
 
-| 表 | V2.4 变更建议（命名为数据库 snake_case） |
+| 表 | 现行责任 |
 |---|---|
-| generation_jobs | 不新建状态表；原 task 与 actor/workspace、输入证据和审核规则保持。 |
-| job_execute_log | 保留 admitted_at、released_at、admission_worker、sent_at、lease/fence、due_at、execute_fingerprint 等。新增当前 dispatch_id UUID（唯一，nullable）、dispatch_deadline timestamptz、execution_id UUID（claim 后不可任意替换）、claimed_at timestamptz、dispatch_retry_count int、busy_since / last_busy_at（nullable）、callback_state JSONB（一次 claim/running/delivering/terminal 各规范摘要及稳定 ACK，终态不可覆盖）、receipt_key（固定在 attempt 专属私有目录）。已有 due_at 用于重排及异常对账；不用新的 dispatchSeq。SQL 继续使用已有 attempt state CHECK：submitting 对应逻辑 dispatching，running 记录 claim/granted 或 delivering 的 provider_state，成功回调后 verifying→succeeded，失败按既有 failed；不新建内部枚举列。增加有界 dispatch_history JSONB 保留最近32次分发的时间/原因/ID和累计计数，旧明细按留存规则裁剪，不作为配额数据源；完整长期运营日志由现有结构化日志系统保留。清理不能影响未结算 permit。 |
-| job_runtime_config | 原 global/source 及 per-worker caps/窗口保留。增加上述退避/授权窗口/补偿配置；每个 global/source 行保存 rolling admission_timestamps JSONB（数据库 UTC 时间序列），每预占一次原子追加 UTC epoch 微秒整数，不因 BUSY/撤销清空，按 (now-window,now] 计算；数据库时钟倒退时保留未来时间戳、保守限流直至窗口恢复；另存 scope cooldown_until（BUSY）和 rate_paused_until（窗口扩大/协议切换屏障，以 PG 时间持久化，进程重启不跳过）；image_video 行存 admission_open（新建/重试入口持久开关，已持有效 owner 的上传收尾不受影响；到期后重新认领上传视为新 admission）及 provider_protocol 保证当前协议。PG CHECK 及管理接口共同限制 maxStarts≤1000、busyBase≤busyMax≤60 秒、executeDeadline<grantWindow、2×heartbeat<lease、reconcile 间隔为正；各窗口设置合理最大窗口；迁移需要核对旧配置，超出由运维明确调整，禁止无声裁切。 |
+| generation_jobs | team_id、source_type、input_payload、提交去重、真实输入生命周期。 |
+| job_execute_log | attempt_no、state、admission_worker_id、admitted_at/released_at、lease_token/lease_until、dispatch_id/dispatch_deadline、execution_id/claimed_at、dispatch_retry_count、busy_since/last_busy_at、execute_fingerprint、callback_receipt、reserved_output_keys、due_at。callback_receipt 保存事件 digest/ack、终态 payload 和固定 deadline 快照，不新建历史日志表。 |
+| job_runtime_config | global/image_video/text 行；max_active、worker_max_active（仅 Image/Video）、admission_open、cooldown_until。现行无滚动分发窗口栏位或 provider_protocol。 |
+| common_configs | job_policy 的最大自动重派次数、线性退避、BUSY 告警及 cooldown；与前端互动重试分离。 |
+| assets / team_assets / file_ops | staging、pending_review、saved/discarded；独立 owner 关系，经过八对象实际验证才发布。清理仅 exact keys，保护已保存资产及新 attempt。 |
 
-**准确计量与 rate：** 活跃名额仍由 job_execute_log 的 admitted_at 有值且 released_at 为空统一计算。配置行中的 timestamp 队列只统计分发速率，绝不作为实际 Running 数。所有协议及来源必须统一该计量，包括暂留 V2.3 receipt 的 Text2CAD、切换前 Image2CAD；不得混用旧 COUNT(admitted_at) 和新窗口队列。旧版不理解新持久开关与窗口，因此首次引入滚动限流必须维护时段先停所有旧 API 新写入和旧 Worker 新 admission（已运行的旧任务先排空或仅允许不产生新 admission 的恢复）。扩展 migration 后按 PG 时间给 global/source 完整窗口设 rate_paused_until，或从经验证的旧历史重建；只有兼容二进制恢复写入和分发，禁止旧 COUNT 与新窗口同时发任务。协议回退仅在兼容二进制之间进行，产生 callback/rate 历史后禁止旧二进制回退。global、source 配置行使用同一事务锁定、删除窗口外时间、检查计数不足、追加 DB 时间；即使该次明确 BUSY 也不能删除其计数。maxStarts 降低时保留窗口内历史；windowSeconds 扩大可能失去旧窗口外数据，持久化 rate_paused_until，保守暂停新分发一个新的窗口周期（或显式重建完整历史后再启用），保持已有执行不受影响；change 必须可审计。运行期间 timestamp append、cooldown、暂停截止时间等状态更新不得递增管理员乐观配置版本；仅管理员配置修改增加 revision。队列只保留窗口内最多1000有效记录与必要迁移保护；设计约束来自本赛事规模而非副本数量。回调摘要与有限历史不可成为无限增长的原始日志。需要完整不可裁剪的永久分发流水时另行批准运营表，不为本次默认新增表。
+事务锁顺序为全域只读配置（首次 claim/admission）→ global runtime → source runtime → Job → 当前 attempt；必要时重验 team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 claim 时重派；已授权任务按 Image 600s／Text 900s 生成期限、最多 120s（不延長原期限）的交付、最终 60s 对账宽限及成功 callback 后 120s 验证期限处理。两个 receipt 精确读取均失败时，PG 原子终止并释放逻辑名额，不能视为物理算力停止。回调与 timeout 同一 PG 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API 与消息格式不变。
 
-**并发事务顺序**（所有 dispatch、grant、BUSY、回调释放及 runtime/update、retry、清理遵守相同锁顺序；不允许已经持 job/attempt 锁后再取 config 锁，避免死锁）：
-1. 锁 global config → source config → task/job → attempt（按固定顺序）；计算 active 及 per-worker active，窗口、rate_paused_until 与 cooldown 均满足，再选到期 queued（FOR UPDATE OF job SKIP LOCKED，随后锁当前 attempt），原子更新 admitted_at/dispatch_id/dispatch_deadline、state=submitting（逻辑 dispatching）、窗口队列并提交。
-2. 持久 sent_at 和稳定 execute_fingerprint（在同一 dispatch 预占或发送前事务）后发 HTTP；任何外部 I/O 在事务外。grant callback 在同一配置与 attempt 锁下先核对 dispatch_id、execute_fingerprint、未释放。已持久授权且同 execution_id/完全相同 claim 的活动重放优先返回 grant，不受原 deadline 影响；从未授予的新 claim 才检查 sent_at 及 deadline。delivering/released/terminal 不返回 grant；不同执行实例拒绝。
-3. **明确 BUSY**：同一当前 dispatchId 且 execution_id 未授予才通过 CAS 关闭旧 epoch、释放暂时名额、记录历史、清理当前预占字段（admission_worker/admitted_at/released_at/sent_at/provider_state/lease/当前 dispatch 字段归空，符合 queued CHECK）并设置 queued、due_at；不保留 released_at 到 queued，不删除窗口记录；保留 execute_fingerprint、稳定 requestId/输出键以及 rate timestamps。旧 BUSY 或错误 IDs ACK 不影响已授权/新 epoch。重新领取后才生成新 dispatchId，绝不在同一循环即时重试。
-4. **超时/ACK 丢失**：转内部 reconciling；到 grant window 后，PG 原子检查该 epoch 是否未曾授予。未授权可明确撤销旧 dispatchId、释放预占、重排同 attempt；迟到的 claim 会被 PostgreSQL 拒绝。若曾授予则继续占用等真实事件／异常回执，不因短 Worker lease 到期、HTTP 断线或旧 Pod 不健康自动释放。
-5. **delivering / 终态回调**：验证当前 attempt/dispatch/execution、规范事件摘要、允许状态迁移后，在同一事务 update released_at where null（一次）；worker lease/fence 仅用于 Worker 接管与旧写入防护，不作为已授予模型回调的身份。回调可先于 execute ACK 成立；旧 Worker 不能把终态写回 running。
-6. 经可信来源且当前授权身份匹配、结构合法的终态事件先提交真实停止证据并一次释放（不把文件验收与计算释放混为一谈）、安排有界 verify 任务，再 ACK；不可信身份拒绝且不释放。严格 wire schema（字段、MIME 枚举、文件个数/声明体积上限、SHA 格式、相同项重复等）不合格返回业务422且不释放，按4.2.7处理；通过 wire schema 但分配的路径/角色不匹配、重复 key 不同元数据、实际对象 MIME/大小/hash/内容不匹配是语义核验失败，先持久真实停止证据并释放，再标记 DELIVERY_INVALID，禁止读取任何非分配对象，且不发布交付；复用现有 verify_manifest（增加 iso）与 finish 原子资产切换。只发布八件完整实际对象校验合格的 pending_review，失败核验是交付失败，不复占 GPU。不允许前端获取原始模型或私有 receipt。对账事件调用同一事务规则。
-7. 失败或未知不能盲目清理输入/输出；延续 V2.3 input owner＋fence和活动引用保护。终态交付不合格（即使 provider_state=succeeded）且无后续写入时可清理精确分配的 6 或 7 张视图及模型键，须终态/无引用/清理安全期满足；receipt_key 单独保留，不与输出一起删除。历史回执/最终事件至少保留30天且覆盖最长离线恢复窗口；不可清除仍待对账记录。模型终态后不再写结果键。
+无效 job_policy 暂停新派送；未送出的 reservation 或已过授权窗口且未 claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID 终止。已授权任务的 callback、对账和固定截止终止不依赖该退避配置。
+
+当前模型端 `claim` 及终态必须严格匹配 source、requestId、dispatchId、executionId；同事件、同 digest 重放原 ACK，不同内容或旧 epoch 拒绝。Worker lease token 仅管理本平台处理所有权，不表示 provider 物理停止。`due_at` 是最早工作时点，现行空闲扫查 60s，实际派发可因轮询与配额稍后；无固定等待下一分钟的额外规则。
 
 ### 6.3 Workshop Worker / Backend 异常处理
 
@@ -1972,7 +1978,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 |---|---|
 | PG 没名额 | 不调 execute；現行無任務時每60秒輪詢，释放后主动竞争 |
 | 模型明确 busy | 未耗盡重試額度時原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo |
-| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；同 attempt 達重試上限後失敗、釋放暫佔名額，使用者可手動重試 |
+| 持续 BUSY | per-job 線性退避，預設30／60／90秒（無 jitter），尊重較長的 provider retryAfterSeconds；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；同 attempt 達重試上限後失敗、釋放暫佔名額，使用者可手動重試 |
 | execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→独立于旧 Worker lease 原子撤销旧 epoch 并使 fence 失效、释放和重排；晚到旧 claim 拒绝 |
 | execute ACK 丢失，已授权 | 真实执行可能已经开始，固定截止前保留名额，严禁重派 |
 | Callback ACK 丢失 | 模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产 |
@@ -2041,7 +2047,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 | 08 | claim ACK 丢失、execute ACK 丢失、callback 早于 ACK | PG 真相优先，不重复执行/回退 |
 | 09 | grant 与撤销未授权 dispatch 竞争两种时序 | 原子互斥：grant 先→保留许可；撤销先→迟到 claim 拒绝 |
 | 10 | BUSY 清晰/迟到/混合 HTTP503 | 仅当前未授予明确 busy 重排，同 attempt、新 dispatchId、退避；未知不可直接释放 |
-| 11 | 所有 Pod busy、持续5分钟、频率窗口及配置热调 | 不无限快速循环，窗口不因重排清除，限流、cooldown、告警，逾重試上限明確失敗；正常排隊不計 |
+| 11 | 所有 Pod busy、持续5分钟及配置热调 | 不无限快速循环，有界退避、cooldown、告警，逾重試上限明確失敗；正常排隊不計 |
 | 12 | Worker/POD 重启，已授权没回调、receipt缺失 | 保留许可，异常对账/人工确证，无假释放 |
 | 13 | Callback重放/同事件不同内容/先 terminal 后 delivering | 一次且仅一次推进/释放；迟到无回归，矛盾 409 告警 |
 | 14 | GPU计算结束但上传慢，前端仍 running | delivering 正确释放实际名额；尚未计算结束不得提前释放 |

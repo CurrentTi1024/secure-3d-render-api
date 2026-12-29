@@ -14,6 +14,7 @@ from sqlalchemy import text
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
 from .media_policy import read_media_policy
+from .job_policy_defaults import busy_intervals
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
@@ -114,8 +115,7 @@ async def verified_same(old, reauthorize, *, write=False):
 async def job_policy(conn):
     defaults = {
         "max_dispatch_retries": 3,
-        "busy_base_seconds": 5,
-        "busy_max_seconds": 60,
+        **busy_intervals({}),
         "busy_alert_seconds": 300,
         "busy_cooldown_seconds": 60,
     }
@@ -123,6 +123,7 @@ async def job_policy(conn):
         conn,
         "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active",
     )
+    busy_overrides = {}
     for item in configs:
         k = item["config_key"]
         value = item["config_value"]
@@ -131,6 +132,9 @@ async def job_policy(conn):
             if type(value) is not int or not low <= value <= high:
                 raise err(503, "Generation policy is invalid.")
             defaults[k] = value
+            if k in ("busy_base_seconds", "busy_max_seconds"):
+                busy_overrides[k] = value
+    defaults.update(busy_intervals(busy_overrides))
     if defaults["busy_base_seconds"] > defaults["busy_max_seconds"]:
         raise err(503, "Generation policy is invalid.")
     return defaults

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from .workbench_schema import WORKBENCH_COLUMNS
 
 PHASE1_REVISION = "0002_workshop_expand"
-WORKBENCH_REVISION = "0018_multi_image_count"
+WORKBENCH_REVISION = "0019_dispatch_backoff"
 WORKBENCH_SCHEMA_TABLES = frozenset(WORKBENCH_COLUMNS)
 
 
