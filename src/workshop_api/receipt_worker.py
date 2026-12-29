@@ -33,6 +33,13 @@ class ProviderUnavailable(OSError):
     pass
 
 
+class ProviderRejected(ProviderUnavailable):
+    """Explicit non-transient client/contract rejection (never proof of stop)."""
+
+
+PERMANENT_REJECTION_CODES = {400, 401, 403, 404, 405, 413, 415, 422}
+
+
 class CallbackHTTPProvider:
     """Private origin, no browser Authorization; Text2CAD is a separate injected provider."""
 
@@ -118,6 +125,8 @@ class CallbackHTTPProvider:
                     request, stream=True, auth=None, follow_redirects=False
                 )
                 try:
+                    if response.status_code in PERMANENT_REJECTION_CODES:
+                        raise ProviderRejected("Provider rejected the request.")
                     types = response.headers.get_list("content-type")
                     lengths = response.headers.get_list("content-length")
                     if (
@@ -147,6 +156,12 @@ class CallbackHTTPProvider:
                 finally:
                     await response.aclose()
             if (
+                isinstance(result, dict)
+                and type(result.get("code")) is int
+                and result["code"] in PERMANENT_REJECTION_CODES
+            ):
+                raise ProviderRejected("Provider rejected the request.")
+            if (
                 not isinstance(result, dict)
                 or set(result) != {"code", "message", "data"}
                 or type(result["code"]) is not int
@@ -156,6 +171,8 @@ class CallbackHTTPProvider:
             ):
                 raise ProviderUnavailable()
             return result["data"]
+        except ProviderRejected:
+            raise
         except (
             httpx.HTTPError,
             HTTPException,

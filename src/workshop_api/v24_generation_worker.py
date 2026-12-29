@@ -11,7 +11,12 @@ from .generated_delivery import InvalidDelivery
 from .generation_input import digest, strict_json
 from .generation_service import job_policy, row, run
 from .image_cad_timeout import configured_image_generation_timeout
-from .receipt_worker import CallbackHTTPProvider, CallbackWorkerBase, ProviderUnavailable
+from .receipt_worker import (
+    CallbackHTTPProvider,
+    CallbackWorkerBase,
+    ProviderRejected,
+    ProviderUnavailable,
+)
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
 LOG = logging.getLogger(__name__)
@@ -54,7 +59,7 @@ class GenerationV24Worker(CallbackWorkerBase):
             )
             return current is not None
 
-    async def defer_or_revoke(self, claim, busy=None):
+    async def defer_or_revoke(self, claim, busy=None, *, rejected=False):
         async with self.db.transaction() as c:
             await row(
                 c,
@@ -81,11 +86,44 @@ class GenerationV24Worker(CallbackWorkerBase):
             if not current:
                 return
             now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+            limit = cfg["max_dispatch_retries"]
+            retries = current["dispatch_retry_count"]
+            unsent = current["callback_receipt"].get("sentDispatchId") != str(
+                current["dispatch_id"]
+            )
             revoke = current["execution_id"] is None and (
-                busy is not None or current["dispatch_deadline"] <= now
+                busy is not None or rejected or current["dispatch_deadline"] <= now
+                or (retries > limit and unsent)
             )
             if revoke:
-                count = min(2147483647, current["dispatch_retry_count"] + 1)
+                # This transaction also locks the claim path. No execution was
+                # authorized; delayed claim requests cannot start after failure.
+                if rejected or retries >= limit:
+                    code = "DISPATCH_REJECTED" if rejected else "DISPATCH_RETRY_EXHAUSTED"
+                    message = (
+                        "Generation request was rejected. Please contact support or retry after correction."
+                        if rejected else "Generation could not be started. Please retry later."
+                    )
+                    await run(
+                        c,
+                        """UPDATE workbench.job_execute_log SET state='failed',
+                        error_code=:code,error_message=:message,
+                        released_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,due_at=NULL,
+                        updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
+                        id=claim.id,
+                        code=code,
+                        message=message,
+                    )
+                    await run(
+                        c,
+                        """UPDATE workbench.assets SET state='discarded',
+                        updated_at=clock_timestamp(),updated_by='worker'
+                        WHERE attempt_id=:id AND state='staging'""",
+                        id=claim.id,
+                    )
+                    LOG.warning("generation_dispatch_terminal scope=%s request_id=%s retries=%s code=%s", self.scope, claim.id, retries, code)
+                    return
+                count = retries + 1
                 floor = min(
                     cfg["busy_max_seconds"], cfg["busy_base_seconds"] * 2 ** min(count - 1, 12)
                 )
@@ -249,6 +287,10 @@ class GenerationV24Worker(CallbackWorkerBase):
                     await self.defer_or_revoke(claim)
             elif claim.values["source_type"] == "video" and claim.values["input_payload"].get("mediaContentType") != "application/zip":
                 await self.reject_legacy_video(claim)
+            elif claim.values["dispatch_retry_count"] > claim.runtime["max_dispatch_retries"]:
+                # A legacy exhausted queued attempt or a lowered live limit
+                # must not cause another execute request.
+                await self.defer_or_revoke(claim)
             elif self.multi_image_paused(claim):
                 # A deployment rollback must not send a new unsupported ZIP.
                 # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.
@@ -282,6 +324,8 @@ class GenerationV24Worker(CallbackWorkerBase):
                     await self.defer_or_revoke(claim)
             else:
                 await self.defer_or_revoke(claim)
+        except ProviderRejected:
+            await self.defer_or_revoke(claim, rejected=True)
         except (OSError, TimeoutError):
             await self.defer_or_revoke(claim)
         finally:

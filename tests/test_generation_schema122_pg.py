@@ -457,3 +457,241 @@ def test_image_multipart_busy_success_gc_schema122():
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(
+    not os.getenv("WORKBENCH_122_TEST_DSN"), reason="isolated migrated PostgreSQL required"
+)
+@pytest.mark.parametrize("source_scope", ["text", "image_video"])
+@pytest.mark.parametrize("failure", ["busy", "ungranted_timeout"])
+def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
+    from types import SimpleNamespace
+
+    from workshop_api.generation_service import job_policy
+    from workshop_api.receipt_worker import ProviderRejected, ProviderUnavailable
+
+    async def scenario():
+        db = WorkbenchDatabase(os.environ["WORKBENCH_122_TEST_DSN"], allow_local_plaintext=True)
+        team = "budget_" + uuid4().hex
+        actor = "test_nt"
+        scope = Scope(actor, team, True, member_verified=True)
+        svc = GenerationService(db, MemoryStore(), text_enabled=True,
+                                text_callback_enabled=True, callback_enabled=True)
+        calls = []
+
+        class FakeProvider:
+            async def execute(self, payload, _source_type):
+                calls.append(payload.copy())
+                if failure == "ungranted_timeout":
+                    raise ProviderUnavailable("Timed out before claim.")
+                return {"requestId": payload["requestId"], "dispatchId": payload["dispatchId"],
+                        "state": "busy", "retryAfterSeconds": 1}
+
+        async def principal(_):
+            return SimpleNamespace(team_id=team, nt=actor, can_read=True, can_edit=True,
+                                   is_admin=False, explicit_workspace=False, owns_active_team=True,
+                                   admin_role_create_time=None, actor_user_id="1")
+
+        async def create(name, source=source_scope):
+            if source == "text":
+                data = await svc.create_text(scope, uuid4(), name, "A small fixture", {"format":"urdf"})
+            else:
+                app = FastAPI()
+                app.include_router(generation_router(svc, principal))
+                raw = png((2, 2), "RGB")
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    response = await client.post("/api/workbench/v1/job/create", files=[
+                        ("requestId", (None,str(uuid4()))), ("name", (None,name)), ("sourceType", (None,"image")),
+                        ("mediaSha256", (None,hashlib.sha256(raw).hexdigest())),
+                        ("selection", (None,json.dumps({"width":2,"height":2,"maskBase64":base64.b64encode(png((2,2),"L")).decode()}),"application/json")),
+                        ("file", ("source.png",raw,"image/png")),
+                    ])
+                assert response.status_code == 200, response.text
+                data = response.json()["data"]
+            return UUID(data["jobId"])
+
+        async def get_attempt(jid):
+            async with db.transaction() as c:
+                return await row(c, "SELECT * FROM workbench.job_execute_log WHERE job_id=:j ORDER BY attempt_no DESC LIMIT 1", j=jid)
+
+        async def due_now(eid, *, expired=False):
+            async with db.transaction() as c:
+                # Accelerate real persisted deadlines, not the production code.
+                await run(c, """UPDATE workbench.job_execute_log SET due_at=clock_timestamp()-interval '2 days'
+                  WHERE id=:id""", id=eid)
+                if expired:
+                    await run(c, "UPDATE workbench.job_execute_log SET dispatch_deadline=clock_timestamp()-interval '1 second' WHERE id=:id", id=eid)
+
+        try:
+            async with db.transaction() as c:
+                await run(c, """INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
+                  VALUES(:t,:t,'[{"nt":"test_nt","username":"Test"}]'::jsonb,:actor)""",t=team,actor=actor)
+                await run(c, "UPDATE workbench.job_runtime_config SET max_active=4,admission_open=true,cooldown_until=NULL")
+                assert (await job_policy(c))["max_dispatch_retries"] == 3
+            first = await create("busy-first")
+            second = await create("next-user")
+            attempt = await get_attempt(first)
+            await due_now(attempt["id"])
+            provider = FakeProvider()
+            worker = GenerationV24Worker(svc, provider, scope=source_scope)
+            assert await worker.tick()
+            assert len(calls) == 1
+            assert calls[0]["requestId"] == str(attempt["id"])
+            if failure == "ungranted_timeout":
+                assert (await get_attempt(first))["state"] == "dispatching"
+                await due_now(attempt["id"],expired=True)
+                # No repeated HTTP on expiry; just atomically revoke.
+                assert await worker.tick()
+                assert len(calls) == 1
+            first_row = await get_attempt(first)
+            assert first_row["state"] == "queued"
+            assert first_row["dispatch_retry_count"] == 1
+            assert first_row["admitted_at"] is None
+            # Fresh work can be dispatched while the first is backing off.
+            second_row = await get_attempt(second)
+            await due_now(second_row["id"])
+            assert await worker.tick()
+            assert calls[-1]["requestId"] == str(second_row["id"])
+            if failure == "ungranted_timeout":
+                await due_now(second_row["id"],expired=True)
+                assert await worker.tick()
+            # Simulate different Worker instances/restarts at every retry.
+            for index in range(3):
+                await due_now(attempt["id"])
+                worker = GenerationV24Worker(svc, provider, scope=source_scope)
+                assert await worker.tick()
+                if failure == "ungranted_timeout":
+                    await due_now(attempt["id"],expired=True)
+                    assert await worker.tick()
+                current = await get_attempt(first)
+                assert current["state"] == ("failed" if index == 2 else "queued")
+            sent = [p for p in calls if p["requestId"] == str(attempt["id"])]
+            assert len(sent) == 4
+            assert len({p["dispatchId"] for p in sent}) == 4
+            end = await get_attempt(first)
+            assert end["error_code"] == "DISPATCH_RETRY_EXHAUSTED"
+            assert end["dispatch_retry_count"] == 3
+            assert end["due_at"] is None and end["released_at"] is not None
+            assert end["execution_id"] is None
+            detail = await svc.detail(scope, first)
+            assert detail["phase"] == "failed" and detail["canRetry"] is True
+            async with db.transaction() as c:
+                asset = await row(c, "SELECT state FROM workbench.assets WHERE attempt_id=:id", id=attempt["id"])
+                assert asset["state"] == "discarded"
+            # The final, delayed claim must never revive the failed attempt.
+            from workshop_api.generation_input import digest
+            late = {"requestId":sent[-1]["requestId"],"dispatchId":sent[-1]["dispatchId"],
+                    "executionId":str(uuid4()),"event":"claim",
+                    "requestSha256":digest({k:v for k,v in sent[-1].items() if k!="dispatchId"})}
+            with pytest.raises(HTTPException) as exc:
+                await apply_callback(db,late,source_scope=source_scope)
+            assert exc.value.status_code == 409
+            retry_id = uuid4()
+            result = await svc.retry(scope,first,retry_id,1)
+            assert result["attemptNo"] == 2
+            assert (await get_attempt(first))["dispatch_retry_count"] == 0
+            # Simulate pre-fix persisted high count; unsafe re-dispatch is blocked.
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.job_execute_log SET dispatch_retry_count=100 WHERE id=:id",id=retry_id)
+            await due_now(retry_id)
+            before = len(calls)
+            assert await worker.tick()
+            assert len(calls) == before
+            assert (await get_attempt(first))["state"] == "failed"
+            # Non-transient HTTP/business rejection is terminal on first
+            # ungranted request, not an automatic retry.
+            class RejectingProvider:
+                async def execute(self, payload, _source_type):
+                    calls.append(payload.copy())
+                    raise ProviderRejected("422")
+
+            rejected = await create("bad-contract")
+            reject_attempt = await get_attempt(rejected)
+            await due_now(reject_attempt["id"])
+            assert await GenerationV24Worker(svc,RejectingProvider(),scope=source_scope).tick()
+            result = await get_attempt(rejected)
+            assert result["state"] == "failed" and result["error_code"] == "DISPATCH_REJECTED"
+            assert result["dispatch_retry_count"] == 0 and result["released_at"] is not None
+            # The configurable limit is read from the existing table, even 0.
+            zero = await create("no-retry")
+            zero_attempt = await get_attempt(zero)
+            async with db.transaction() as c:
+                await run(c, """INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)
+                    VALUES(gen_random_uuid(),'job_policy','max_dispatch_retries','0'::jsonb,'test')
+                    ON CONFLICT(config_group,config_key) DO UPDATE SET config_value='0'::jsonb,is_active=true,updated_at=clock_timestamp()""")
+                assert (await job_policy(c))["max_dispatch_retries"] == 0
+            await due_now(zero_attempt["id"])
+            assert await worker.tick()
+            if failure == "ungranted_timeout":
+                await due_now(zero_attempt["id"],expired=True)
+                assert await worker.tick()
+            assert (await get_attempt(zero))["state"] == "failed"
+            assert (await get_attempt(zero))["dispatch_retry_count"] == 0
+            async with db.transaction() as c:
+                await run(c,"DELETE FROM workbench.common_configs WHERE config_group='job_policy' AND config_key='max_dispatch_retries'")
+            # Competing Image and Text Workers share one global permit.
+            other_scope = "image_video" if source_scope == "text" else "text"
+            other = await create("other-source", other_scope)
+            opposite = await get_attempt(other)
+            await due_now(second_row["id"])
+            await due_now(opposite["id"])
+            async with db.transaction() as c:
+                await run(c, "UPDATE workbench.job_runtime_config SET max_active=1")
+            candidates = [
+                GenerationV24Worker(svc, provider, scope=source_scope),
+                GenerationV24Worker(svc, provider, scope=other_scope),
+            ]
+            claims = await asyncio.gather(*(candidate.claim() for candidate in candidates))
+            assert sum(c is not None for c in claims) == 1
+            winner_index = next(i for i, c in enumerate(claims) if c is not None)
+            winner, waiting = candidates[winner_index], candidates[1-winner_index]
+            won = claims[winner_index]
+            body = winner.payload(won)
+            assert await winner.mark_sent(won,body)
+            ids = {"requestId":body["requestId"],"dispatchId":body["dispatchId"],"executionId":str(uuid4())}
+            await apply_callback(db,{**ids,"event":"claim","requestSha256":digest({k:v for k,v in body.items() if k!="dispatchId"})},source_scope=winner.scope)
+            # After claim, an absent terminal receipt and restart must not execute
+            # again or release an uncertain permit.
+            before = len(calls)
+            await due_now(won.id)
+            assert await GenerationV24Worker(svc,provider,scope=winner.scope).tick()
+            assert len(calls) == before
+            assert await waiting.claim() is None
+            await apply_callback(db,{**ids,"event":"failed","errorCode":"GENERATION_FAILED","errorMessage":"Provider stopped."},source_scope=winner.scope)
+            next_claim = await waiting.claim()
+            assert next_claim is not None
+            # Complete the never-granted remaining work without leaving permits.
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.job_execute_log SET dispatch_retry_count=100 WHERE id=:id",id=next_claim.id)
+            await waiting.defer_or_revoke(next_claim)
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.job_runtime_config SET max_active=4")
+        finally:
+            # Isolate shared release-test database without erasing other test data.
+            async with db.transaction() as c:
+                await run(c,"""UPDATE workbench.job_execute_log SET due_at=clock_timestamp()+interval '1 day'
+                  WHERE state='queued' AND job_id IN (SELECT id FROM workbench.generation_jobs WHERE team_id=:team)""",team=team)
+            await db.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("http,code", [(422,None),(200,422),(403,None),(200,503),(429,None)])
+def test_dispatch_http_error_classification(http,code):
+    from workshop_api.receipt_worker import (
+        CallbackHTTPProvider,
+        ProviderRejected,
+        ProviderUnavailable,
+    )
+
+    async def scenario():
+        def response(request):
+            return httpx.Response(http,json={"code":code,"message":"Error","data":None})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
+            provider = CallbackHTTPProvider("https://provider.invalid", api_key="test-internal",client=client)
+            expected = ProviderRejected if (http in {422,403} or code==422) else ProviderUnavailable
+            with pytest.raises(expected) as exc:
+                await provider.execute({}, "image")
+            assert type(exc.value) is expected
+
+    asyncio.run(scenario())

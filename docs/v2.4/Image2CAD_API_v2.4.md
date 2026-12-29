@@ -1,6 +1,8 @@
 # Image2CAD 开发接口规范 · V2.4
 2026-12-29 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
+**2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1 个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
 
 ## 0. V2.3 → V2.4 变更总览
@@ -123,7 +125,7 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 | 图片／影片分割 | Image2CAD 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
 | 影片传播 | 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
 | GLB 生成 | 单图、多图、影片影格共用 **600s（10min）**；`IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600`，从 claim 正向授权后启动处理计时，排队／BUSY／分发等待不计；非同步 execute HTTP 仍是短请求 |
-| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（Image2CAD 默认授权后 10min，Text 沿用 15min；每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
+| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求当前整体 40s、connect 5s，PG 分发授权窗口 45s；busy 默认 5/10/20s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（Image2CAD 默认授权后 10min，Text 沿用 15min；每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
 | 用户轮询 | 任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI |
 
 **處理與傳輸分開計時（2026-12-29）：** 三項秒數皆為 Image2CAD Service 部署設定，分割含單圖／多圖每張／影片焦點幀。互動操作無服務端排隊；容量不足先回精確 BUSY，前端最多退避重試三次，不扣處理時間。受理開始以單調時鐘控制牆鐘期限，超限停止計算／清理 request-local session，不發布部分結果；HTTP 200 `{"code":504,"message":"Image2CAD processing timed out.","data":null}`，不再自動重送。前端部署同名分割／傳播環境值（Vite 開發用 VITE_ 前綴）＋45s 傳輸裕量；正式 OAuth2 Gateway 至少處理值＋35s，獨立 upload/preview 不改。隔離 fixture Gateway 共用路由取 max(180s, 兩者處理值＋35s)。處理期限1–900s，生成期限1–3600s。GLB 生成期限由實際 Image2CAD Provider 在取得 claim 授權後控制；達600s 必須確認推理及後續寫入已停止，再走既有 failed callback/terminal receipt，errorCode=GENERATION_TIMEOUT。GLB 生成停止後的七視角／上傳交付與驗證有獨立既有資源及時限，不計入 GLB 處理。Workbench API/Worker 使用相同生成配置，首輪對帳到期時間不超過該期限（Worker 依輪詢間隔處理），running callback 不重設時鐘；超時但未取得權威終態仍保留占用，不能直接標 failed、釋放名額或重派，避免舊 Pod 尚在算而超賣。待有效 failed callback 或權威對帳後才顯示失敗並允許既有重試。公司實際模型端必須同步落實這三個硬截止，不新增接口或 PG 欄位。
@@ -1934,7 +1936,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | maxActive | global、image_video、text 独立上限 | global=4、两类各2可沿用V2.3；若 AI 有4个可用生成 Pod 且专供 image，则可调 image=4；以实际容量为准 |
 | workerMaxActive | 每 Worker 进程当前保留的名额上限 | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
 | maxStarts / windowSeconds | global 和各 source 的**分发预占频率窗口**，包括 BUSY/未授权撤销；防止风暴 | 2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取 |
-| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | 类别运行配置，退避与异常告警及冷却 | 5 / 60 / 300 / 60；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
+| busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | 类别运行配置，退避与异常告警及冷却 | 5 / 60 / 300 / 60；預設三次退避 5/10/20 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
 | executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 15s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
 | reconcileAfterSeconds / reconcileIntervalSeconds | 已授权但无进展的异常补偿 | Image2CAD 首次 min(600s, reconcileAfterSeconds=900s)，Text 900s；后续60s；无回调不等于失败 |
 | leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
@@ -1966,9 +1968,9 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 
 | 情景 | 正确行为 |
 |---|---|
-| PG 没名额 | 不调 execute；空闲短轮询（建议1秒带 jitter）或现有 DB 通知加速，释放后主动竞争 |
-| 模型明确 busy | 原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo |
-| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；仍保留排队，不自动判用户失败 |
+| PG 没名额 | 不调 execute；現行無任務時每60秒輪詢，释放后主动竞争 |
+| 模型明确 busy | 未耗盡重試額度時原子回 queued、释放临时名额、同 requestId + 新 dispatchId 在到期后领；不增加正式 attemptNo |
+| 持续 BUSY | per-job 退避加随机抖动，上限60秒；超过5分钟告警，类别持续观测到 BUSY 且同一观察窗口无成功授权时可原子设置短 cooldown（busyCooldownSeconds 初始60秒），不能仅因一个任务碰巧连续 BUSY 推定所有 Pod 都忙；用 PG 存储的近期 claimed_at 和 BUSY 观测判断，成功授权复位冷却；同 attempt 達重試上限後失敗、釋放暫佔名額，使用者可手動重試 |
 | execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→独立于旧 Worker lease 原子撤销旧 epoch 并使 fence 失效、释放和重排；晚到旧 claim 拒绝 |
 | execute ACK 丢失，已授权 | 真实执行可能已经开始，保留名额，严禁重派 |
 | Callback ACK 丢失 | 模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产 |
@@ -2037,7 +2039,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 | 08 | claim ACK 丢失、execute ACK 丢失、callback 早于 ACK | PG 真相优先，不重复执行/回退 |
 | 09 | grant 与撤销未授权 dispatch 竞争两种时序 | 原子互斥：grant 先→保留许可；撤销先→迟到 claim 拒绝 |
 | 10 | BUSY 清晰/迟到/混合 HTTP503 | 仅当前未授予明确 busy 重排，同 attempt、新 dispatchId、退避；未知不可直接释放 |
-| 11 | 所有 Pod busy、持续5分钟、频率窗口及配置热调 | 不无限快速循环，窗口不因重排清除，限流、cooldown、告警，无 user 假失败 |
+| 11 | 所有 Pod busy、持续5分钟、频率窗口及配置热调 | 不无限快速循环，窗口不因重排清除，限流、cooldown、告警，逾重試上限明確失敗；正常排隊不計 |
 | 12 | Worker/POD 重启，已授权没回调、receipt缺失 | 保留许可，异常对账/人工确证，无假释放 |
 | 13 | Callback重放/同事件不同内容/先 terminal 后 delivering | 一次且仅一次推进/释放；迟到无回归，矛盾 409 告警 |
 | 14 | GPU计算结束但上传慢，前端仍 running | delivering 正确释放实际名额；尚未计算结束不得提前释放 |

@@ -58,7 +58,7 @@ Inject the first two settings into Web and the generation setting into Workbench
 
 ## Recovery
 
-- On explicit BUSY or safely revoked ungranted dispatch: same requestId, new dispatchId next eligible admission; rolling starts remain counted.
+- On explicit BUSY or safely revoked ungranted dispatch: same requestId, new dispatchId at next eligible admission, only within the persisted retry budget.
 - Once authorization committed, no automatic release on connection/PG outage, lease expiry or Pod health changes. The actual source must prove it stopped compute. At the overdue threshold, read only its exact assigned receipt. Missing/invalid/unauthorized receipt retains unresolved state.
 - If the provider cannot send a terminal event and operations independently establishes that compute **and every final write** stopped, use the restricted deployment operations CLI, with a verified operator identity and incident evidence ID:
   python -m workshop_api.v24_reconcile --source-scope image_video --request-id <attempt-uuid> --dispatch-id <dispatch-uuid> --execution-id <execution-uuid> --operator <verified-id> --evidence-id <incident-reference> --confirmed-compute-and-writes-stopped
@@ -75,3 +75,18 @@ For independent Text callback rollout, also read Text2CAD_V24_Deployment_Runbook
 
 - Confirm behavior on cancelled or abandoned browser drafts: before job/create no Workbench PG/MinIO changes; original video + provider published results/preview are temporary under one fixed expiresAt (60 min, no close/renewal). Confirm re-upload warning, active request not interrupted solely by browser countdown, expired incomplete preview cannot submit, and fully acquired validated frame/mask pairs plus playable preview still submit after Provider expiry.
 - Only successful candidate assets get exact final image/mask pairs saved to asset-owned keys and same-transaction descriptor; Text retains final prompt only. Validate immutable source hash/format and mask hash/format, same ordinal/candidate path, no raw video or tracking preview or intermediate masks. After formal submission browser abandonment never cancels the job. Keep pending_review result/model/previews/source indefinitely until explicit save/discard; no auto-discard TTL. Once source snapshot atomically commits, intermediate input ZIP/selection may enter existing daily GC after safety checks; protect inputs during retry eligibility. Explicit discard retention and existing fenced exact-key GC must preserve accepted/soft-deleted asset references; crash/replay must not publish partial pairs, delete live inputs or revive expired source; cover orphan candidate reclamation. No additional routes or PG tables. Historical missing mask/photo remains missing. This is a gate, not proof of current production integration.
+
+
+### 生成派送上限與卡住任務的安全處理（2026-12-29）
+
+正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+
+查看真實 DB：
+
+```sql
+SELECT scope,max_active,worker_max_active,admission_open,cooldown_until FROM workbench.job_runtime_config;
+SELECT config_key,config_value,is_active FROM workbench.common_configs WHERE config_group='job_policy';
+SELECT j.source_type,e.id AS request_id,e.job_id,e.state,e.dispatch_retry_count,e.dispatch_id,e.execution_id,e.claimed_at,e.released_at,e.due_at FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE e.state IN ('queued','dispatching','running','verifying') ORDER BY e.due_at;
+```
+
+緊急止血：授權運維透過現有 runtime/update 將受影響來源的 admissionOpen=false，停止新任務領取（既有已預佔的 dispatch 最遲依 45 秒窗口收斂；已 claim 任務不中斷）；檢查並修正上游後恢復。不可直接 UPDATE running=failed 或清除 execution_id；已授權者確認同一 execution 的推理與寫入都停止、檢查 receipt 後使用既有 v24_reconcile。配額下調只停止新 admission，不取消在途。

@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Text2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 Text2CAD：9 POST；固定 URDF ZIP 新任务、多輪需求引導與可信確認、共享 PG 回呼／并发、七张实际 PNG；历史 GLB 兼容。正式上游门槛未完成前不得绕过品质检查。 Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials."
+    "description": "V2.4 Text2CAD：9 POST；固定 URDF ZIP 新任务、多輪需求引導與可信確認、共享 PG 回呼／并发、七张实际 PNG；历史 GLB 兼容。正式上游门槛未完成前不得绕过品质检查。 Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Workbench dispatch (Image/Video/Text): max_dispatch_retries=3 by default (0..10); one initial plus three retries for ungranted BUSY/expired dispatch; DISPATCH_RETRY_EXHAUSTED on exhaustion, DISPATCH_REJECTED for explicit permanent ungranted rejection. Granted jobs never redispatch; manual retry creates a new attempt. No wire field changes."
   },
   "servers": [
     {

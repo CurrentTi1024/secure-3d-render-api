@@ -262,7 +262,7 @@ erDiagram
 | `dispatch_deadline` | timestamptz NULL | 否 | 派送時 PG clock + 45 秒；只限制尚未授權的新 claim，並非整個任務到期日 | `2026-12-28T00:00:45+00:00` | 未授權 epoch 撤銷窗口，不等於 lease |
 | `execution_id` | uuid NULL | 否 | AI 端 uuid4() 生成真正獲准執行的實例 ID；claim 確認後不可任意換 | `00000000-0000-4000-8000-000000000012` | AI 授權實例 ID，與派送 ID 不同 |
 | `claimed_at` | timestamptz NULL | 否 | AI claim 時間；判斷失聯及近期待執行占用 | `2026-12-28T00:00:03+00:00` | 成功授權、失聯對帳和近期 grant 判斷 |
-| `dispatch_retry_count` | integer DEFAULT 0 | 是 | 自動重派次數；退避計算，不是正式 attempt_no | `2` | 退避重派次數；不混正式 attempt_no |
+| `dispatch_retry_count` | integer DEFAULT 0 | 是 | 自動重派次數；達 max_dispatch_retries 後失敗，不是正式 attempt_no | `2` | 退避重派次數；不混正式 attempt_no |
 | `busy_since` | timestamptz NULL | 否 | 連續 Busy 的第一時間，判斷是否開來源冷卻 | `2026-12-28T00:00:01+00:00` | 連續 Busy 時長；超觀察窗重置 |
 | `last_busy_at` | timestamptz NULL | 否 | 上次 Busy，判斷是否同一連續區間 | `2026-12-28T00:03:01+00:00` | 近期跨 Job Busy 證據；不同於起始時間 |
 | `execute_fingerprint` | text NULL | 否 | 既有 provider claim requestSha256；發送前持久化，獨立於前端 fingerprint | `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb` | 外部 claim requestSha256 比對，非前端 fingerprint |
@@ -719,12 +719,13 @@ stateDiagram-v2
 | lease_seconds | 240 秒 | AP env JOB_WORKER_LEASE_SECONDS |
 | heartbeat_seconds | 30 秒 | AP env JOB_WORKER_HEARTBEAT_SECONDS |
 | dispatch_grant_window_seconds | 45 秒 | AP env JOB_DISPATCH_GRANT_WINDOW_SECONDS |
-| execute_deadline_seconds | 15 秒 | AP env JOB_EXECUTE_DEADLINE_SECONDS |
+| execute_deadline_seconds | 40 秒 | Worker 現行固定值 |
+| max_dispatch_retries | 3 次（0–10） | common_configs.job_policy；不包含首次派送 |
 | busy_base_seconds / busy_max_seconds | 5 / 60 秒 | common_configs.job_policy |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
 | reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒；Image2CAD 初次對帳 min(900, IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600)，從 claimed_at 起，不含排隊；Text 不變 | common_configs.job_policy + AP env |
 
-環境變數名為新版實施建議；現行皆由 job_runtime_config 行提供。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
+目前 lease/heartbeat/grant/execute/poll 固定於 Worker；併發與 admissionOpen 由 job_runtime_config，退避與重試政策由 common_configs。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 
 既有不可變 execute 摘要：僅 requestId/sourceType/input/output，排除 dispatchId；UTF-8 遞迴 key 排序、無多餘空白、ensure_ascii=false、禁止 NaN，SHA256 小寫 hex。後端發送前持久化；AI 收到同 body 自算 requestSha256 並於 claim 回傳。新派送 epoch 開始時清空 execute_fingerprint，再於發送前持久化；同一 attempt 不變輸入得到相同結果，但不能拿舊 epoch 非空摘要冒充已發送。既有 schema 不改。實施須驗證新 sent marker 等價於歷史 sent_at guard。
 
@@ -764,6 +765,7 @@ PG bucket、key 仍分開，不改既有 V2.4。每個指標包含最新完整 v
 | maintenance | discarded_retention_days | 90；未曾保存且已廢棄的生成輸出保留；禁止作用於邏輯刪除的已保存資產 |
 | maintenance | job_input_retry_hours | 24；失敗 Job 暫留輸入供使用者 retry；不是檔案寫入 expires_at |
 | maintenance | gc_last_success_date | 系統寫入成功日期；不新增 scheduler table |
+| job_policy | max_dispatch_retries | 3；0–10；只計未授權自動重派，不計正常排隊 |
 | job_policy | busy_base_seconds / busy_max_seconds | 5 / 60；指數+抖動退避起始與上限，建議值 |
 | job_policy | reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒，沿用 V2.4 已授權無進展異常對帳預設 |
 | job_policy | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒，沿用現行 V2.4 規格預設；部署前依 AI capacity & 延遲測試調整 |

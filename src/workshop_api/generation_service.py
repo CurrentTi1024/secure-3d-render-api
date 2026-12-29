@@ -113,6 +113,7 @@ async def verified_same(old, reauthorize, *, write=False):
 
 async def job_policy(conn):
     defaults = {
+        "max_dispatch_retries": 3,
         "busy_base_seconds": 5,
         "busy_max_seconds": 60,
         "busy_alert_seconds": 300,
@@ -128,7 +129,8 @@ async def job_policy(conn):
         k = item["config_key"]
         value = item["config_value"]
         if k in defaults:
-            if type(value) is not int or not 1 <= value <= 86400:
+            low, high = (0, 10) if k == "max_dispatch_retries" else (1, 86400)
+            if type(value) is not int or not low <= value <= high:
                 raise err(503, "Generation policy is invalid.")
             defaults[k] = value
     if defaults["busy_base_seconds"] > defaults["busy_max_seconds"]:

@@ -359,6 +359,10 @@ def validate_config_value(group, key, value):
         else:
             failure(422, "Unknown or system-managed maintenance setting.")
     elif group == "job_policy":
+        if key == "max_dispatch_retries":
+            if type(value) is not int or not 0 <= value <= 10:
+                failure(422, "Invalid dispatch retry limit.")
+            return value
         if (
             key
             not in {

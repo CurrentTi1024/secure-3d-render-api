@@ -1,6 +1,8 @@
 # Text2CAD 开发接口规范 · V2.4
 2026-12-26 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）
 
+**2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+
 **结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。** 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，多輪需求引導後明確確認才建立 Job。Text2CAD 無資料庫要求；平台保存最小可信對話狀態，不新增隊列或獨立分發服務。
 
 ## 0. V2.3 → V2.4 变更总览
@@ -1251,10 +1253,10 @@ flowchart LR
 ### 6.3 Workshop Worker / Backend 异常
 | 情景 | 正确处理 |
 |---|---|
-| Text/global 配额不足 | 不调用 provider，短 jitter 空闲轮询；释放后主动竞争 |
-| 明确未受理 busy（包括 key 暂无容量） | 未授权 CAS 退回 queued，同 requestId/新 dispatchId；有界退避；窗口计数保留 |
+| Text/global 配额不足 | 不调用 provider，無任務時每60秒輪詢；释放后主动竞争 |
+| 明确未受理 busy（包括 key 暂无容量） | 未授权 CAS 退回 queued，同 requestId/新 dispatchId；最多三次自動重派；耗盡即失敗並釋放暫佔名額 |
 | API key 请求 429/耗尽 | provider 内部处理/真实失败后 callback，已授权则 Workshop 不重复派发 |
-| ACK 丢失 | PG grant 权威：未授权过窗口撤销，已授权保留 |
+| ACK 丢失 | PG grant 权威：未授权过窗口撤销且依重試上限決定重排或失敗，已授权保留 |
 | 进程 crash、callback 失联 | 对账精确 receiptKey；存在有效标记走同一事务；缺失/损坏 unknown；禁止推断失败 |
 | 真实 failed | 停止 provider 全部实际生成与未来写入、一次释放；保留 PG 输入，用户可明确重试 |
 | 文件验证失败 | 真实终态 permit 已释放；DELIVERY_INVALID，不发布，按安全条件后清理 |
