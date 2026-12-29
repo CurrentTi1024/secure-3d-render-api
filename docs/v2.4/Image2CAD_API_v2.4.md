@@ -73,6 +73,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 | 业务 409 | 版本/状态/幂等冲突 | warning，刷新详情，不用新 requestId 自动重试 |
 | 业务 410 | 来源或原输入已过期 | 退出不可恢复阶段或重新选择素材 |
 | 业务 422 | 参数、输入、模型、Mask 无效 | 修正后发起合适的新操作 |
+| 业务 504 | 已受理的互动处理逾时 | warning，停止 loading 并保留原输入供手动重试；不自动重送 |
 | 业务 429/503 | 暂不可用 | 只有 §1.4.1 所定義的互動 BUSY envelope 可由前端自動重試；其他顯示原英文 warning，不自動重送 |
 
 Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP response.message，否则 Axios error.message；HTTP 200 JSON code != 0 → warning，展示后端英文 message，不二次翻译（§1.4.1 的精確互動 BUSY 退避耗盡時例外，顯示一次本地語言提示）；code=0 → 解包 data。业务 403/404 不揭露对象是否存在，统一授权 scope 内查询。所有 A/B/C/D 响应 no-store；禁止 HTML、未知 MIME 或 200 非法 envelope 当作成功。preview 请求 responseType=blob，若 Content-Type=application/json 先解 Blob 再走同一规则，不能把错误 JSON 当 PNG 或 MP4。成功 PNG 或 MP4 加 Cache-Control: private, no-store、nosniff；创建/替换 Blob URL 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出 requestId、jobId、状态、时延/大小及错误码，不输出 Token、模型、点集或原片。
@@ -119,9 +120,13 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 | 输出 GLB | 生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制 |
 | 七视角 PNG | 每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型 |
 | 视频來源 | 固定 60 min 可配置有效期（以 expiresAt 爲準）；不續期、不設公開 close；到期後安全延遲清理；活躍來源／操作量嚴格有界 |
-| 分割/传播 | 初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确 connect/read/overall timeout、按真实体验调整 |
-| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认 15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
+| 图片／影片分割 | Image2CAD 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
+| 影片传播 | 已受理后的实际处理上限 **120s（2min）**；`IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120`，Gateway 至少155s、前端默认165s |
+| GLB 生成 | 单图、多图、影片影格共用 **600s（10min）**；`IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600`，从 claim 正向授权后启动处理计时，排队／BUSY／分发等待不计；非同步 execute HTTP 仍是短请求 |
+| Worker | 全域、类别、每 Worker 活跃名额以及分发速率按 PG runtime config 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（Image2CAD 默认授权后 10min，Text 沿用 15min；每 60s），未知已授权任务保留名额。详细配置及边界见第6节 |
 | 用户轮询 | 任务中心有活动任务时每60s；详情5s（需要时）；离页、不可见、请求仍在途或全部终态时停止/降频。只查 PG，不触发 AI |
+
+**處理與傳輸分開計時（2026-12-29）：** 三項秒數皆為 Image2CAD Service 部署設定，分割含單圖／多圖每張／影片焦點幀。互動操作無服務端排隊；容量不足先回精確 BUSY，前端最多退避重試三次，不扣處理時間。受理開始以單調時鐘控制牆鐘期限，超限停止計算／清理 request-local session，不發布部分結果；HTTP 200 `{"code":504,"message":"Image2CAD processing timed out.","data":null}`，不再自動重送。前端部署同名分割／傳播環境值（Vite 開發用 VITE_ 前綴）＋45s 傳輸裕量；正式 OAuth2 Gateway 至少處理值＋35s，獨立 upload/preview 不改。隔離 fixture Gateway 共用路由取 max(180s, 兩者處理值＋35s)。處理期限1–900s，生成期限1–3600s。GLB 生成期限由實際 Image2CAD Provider 在取得 claim 授權後控制；達600s 必須確認推理及後續寫入已停止，再走既有 failed callback/terminal receipt，errorCode=GENERATION_TIMEOUT。GLB 生成停止後的七視角／上傳交付與驗證有獨立既有資源及時限，不計入 GLB 處理。Workbench API/Worker 使用相同生成配置，首輪對帳到期時間不超過該期限（Worker 依輪詢間隔處理），running callback 不重設時鐘；超時但未取得權威終態仍保留占用，不能直接標 failed、釋放名額或重派，避免舊 Pod 尚在算而超賣。待有效 failed callback 或權威對帳後才顯示失敗並允許既有重試。公司實際模型端必須同步落實這三個硬截止，不新增接口或 PG 欄位。
 
 ### 1.6 上传缓冲、部署资源与发布前验收
 
@@ -174,7 +179,7 @@ sequenceDiagram
 - upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes 重播，異內容 409，已過期410。segment 直接使用來源與完整快照，無 requestId／objectId／revision，計算失敗重做即可。propagate 以 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest 才是唯一公開結果。先寫唯一候選目錄（例如隨機 runId），完整核驗輸出後用條件 create (`If-None-Match: *`) 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16 selected 實際影格及 mask 的有界不可變資料／失敗 reason、MP4 key/大小/完整性摘要。競爭者讀唯一已提交 manifest：同內容回原結果、不同內容409；ACK 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱 exactly-once inference。
 - 實際部署 MinIO 須驗證 `If-None-Match: *` 條件建立、同 key 競爭只有一方成功、跨 Pod read-after-create、ACK 遺失及暫時斷線。不得以 HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 create 機制再上線，不使用 sticky routing 或 Pod local authority。源影片、結果、receipt 一概不可覆寫。metadata 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與 manifest 讀取須按 videoId+owner+propagationId 綁定。
 - 前端保存完整 `prompts`：最多 64 個幀，依 frameIndex 升序且唯一，每幀 1–64 點且含正點；同幀修改完整取代，清除某幀便從下一快照移除；segment 焦點必在快照。按本地編輯序號及 AbortSignal 丟棄遲到結果。修改點集、來源或關閉頁面使舊 selection 不可提交；模型端無需刪改其他不可變結果。現在的各幀點選均要求至少一正點，與 UI 一致。
-- 任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM3 推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉 SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止 pickle／CUDA context 或 GPU tensor 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY 訊號自動退避；逾時只提示使用者，手動重試沿用同一 requestId，已發布結果直接返回；不新增 polling API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner 操作配額。
+- 任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM3 推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉 SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止 pickle／CUDA context 或 GPU tensor 序列化；磁碟只作有界快取。預算內同步返回 propagate（服務120s、Gateway 至少155s、前端165s），繁忙依 §1.4.1 精確 BUSY 訊號自動退避；逾時只提示使用者，手動重試沿用同一 requestId，已發布結果直接返回；不新增 polling API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner 操作配額。
 - 追蹤按真實 PTS 逐幀產生疊加 MP4（顯示可降解析度，選定原尺寸不變），不保留所有逐幀 PNG。成功只發布有界可播放 MP4 ＋16 組選定實際解碼來源影格（8-bit RGB PNG 或 3-channel JPEG，無疊加、無 alpha/透明色/動畫 PNG，校正方向，≤2MiB/張，合計≤32MiB）及原尺寸8-bit灰度二值非空 mask（每張≤2MiB，合計≤32MiB）。JPEG 可壓縮但不可任意縮放；超上限無法輸出時明確失敗。每圖尺寸各軸≤8192且像素≤16,777,216，完整原影片 frameCount × width × height ≤12,000,000,000 解碼像素安全限額，逐張驗證、限並發；JSON 含64MiB二進位資料的 Base64 上限及 metadata 為 96MiB；MP4 ≤32MiB，禁止整包掃描、無界 append 或所有幀塞入 JSON。`canGenerate=false` 仍須有預覽 MP4，但 selected=[]、reasonCode 必填；真正推理／編碼／存儲失敗回非零，不發布結果。容量未受理回 BUSY，儲存故障503，超硬上限422。
 - 固定有效期60 min（返回 expiresAt），不以任意 keepalive 延長、不設公開 close。到期邏輯上立即不可讀；剩餘期限不足當次操作的硬上限時拒絕新計算，長作業發布及返回前重新檢查 owner、expiry。到期後等待大於最大操作期限的安全期才回收（MinIO lifecycle 日級物理解刪可接受）；不可再次發布過期來源；短期去重 receipts 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle 保底。絕不可刪除 Workbench 正式生成資料。
 - 正式 job/create 的 VideoSelection 為 `{propagationId,width,height,frameCount,views:[{frameIndex,ptsUs,mediaSha256,maskBase64}]}`，無頂層 mediaSha256；正好16個重複 `file` parts，順序對應 views，每張實際來源影格 bytes 直接提交；不使用瀏覽器截圖、疊加畫面、客戶端 ZIP 或 MP4。檔案 JPEG/PNG 各≤2MiB、合計≤32MiB，逐張真實解碼；每一 view SHA、尺寸、非空二值 PNG mask、frameIndex/PTS 與嚴格升序、範圍均驗證。不同時間的畫面可偶然有相同像素（不同幀序／PTS），不是多照片模式的重複圖拒絕規則。重新讀取目前 DB 政策，驗證最後選定 PTS 不超過 video_max_seconds；完整原片的大小、總時長與真實 PTS 由 Provider upload/track 及前端預檢，Workbench 不再重解碼 MP4。Backend 服務端產生固定次序 ZIP_STORED `source.zip`，選區持久 JSON 的 views 各新增 fileName；B execute、D callback 外層不變，Worker 只傳新 ZIP/selection 的 MinIO keys 及 SHA。不查 Provider 暫存；不新增 PG 表／欄位，video 不依賴多照片能力 flag。上線前協調排空舊 video uploads、queued、running、verification，Provider/API/Web 同版切換；新 job 拒絕舊 MP4／masks selection，歷史不改寫，舊 MP4 不得派送至新執行器或重新提交。
@@ -1931,7 +1936,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | maxStarts / windowSeconds | global 和各 source 的**分发预占频率窗口**，包括 BUSY/未授权撤销；防止风暴 | 2/60s 可沿用V2.3初始值；按联调提高，不是任务必须等60s才能领取 |
 | busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | 类别运行配置，退避与异常告警及冷却 | 5 / 60 / 300 / 60；退避 5/10/20/40/60 + 0–20% jitter，最终按 max(服务 retryAfterSeconds，退避) 并 clamp≤60s |
 | executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 15s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
-| reconcileAfterSeconds / reconcileIntervalSeconds | 已授权但无进展的异常补偿 | 900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败 |
+| reconcileAfterSeconds / reconcileIntervalSeconds | 已授权但无进展的异常补偿 | Image2CAD 首次 min(600s, reconcileAfterSeconds=900s)，Text 900s；后续60s；无回调不等于失败 |
 | leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
 
 全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text2CAD adapter 仍独立协商，其旧模式也消耗同一 global 名额及类别资源，不自动切换外部 API。

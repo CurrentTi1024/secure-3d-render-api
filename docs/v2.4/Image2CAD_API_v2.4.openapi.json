@@ -30,7 +30,7 @@
           "Segmentation"
         ],
         "summary": "图片点选及修正",
-        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY. 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
+        "description": "每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与 Mask，不返回画像、objectId、revision、帧号或置信度。 Browser sends dedicated public X-API-Key (IMAGE_CAD_BROWSER_API_KEY, production runtime window.workshopDeployment.imageCadBrowserApiKey; VITE_IMAGE_CAD_BROWSER_API_KEY development only); company OAuth2 Proxy routes directly to provider A, no Workshop relay. Provider A ignores forwarded Authorization and Cookie; must not use, log or forward them. Never use the shared private key. Explicit development browser key: test-browser; production 32..512 URL-safe ASCII and distinct from WORKSHOP_INTERNAL_API_KEY. 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。 Provider admitted processing deadline: IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120 seconds; excludes pre-admission BUSY/backoff. On processing timeout stop and clean up, no partial publication, HTTP 200 business code 504 with data null; no automatic retry. Gateway at least processing+35s, frontend processing+45s.",
         "security": [
           {
             "ImageBrowserApiKey": []
@@ -119,6 +119,13 @@
                     "value": {
                       "code": 429,
                       "message": "Image2CAD busy.",
+                      "data": null
+                    }
+                  },
+                  "processingTimeout": {
+                    "value": {
+                      "code": 504,
+                      "message": "Image2CAD processing timed out.",
                       "data": null
                     }
                   }
@@ -348,7 +355,7 @@
           "Segmentation"
         ],
         "summary": "视频关键帧点选及修正",
-        "description": "純計算：送出完整 prompts 和焦點 frameIndex；至少一個正點／每幀，最多64個關鍵幀、每幀64點，幀號唯一、升序且焦點必在其中。讀共享原片，重建 request-local SAM3 session 並於 finally 釋放，返回該幀 mask。無 requestId、revision、objectId 或 provider 側可變選取狀態，前端丟棄過時回應。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
+        "description": "純計算：送出完整 prompts 和焦點 frameIndex；至少一個正點／每幀，最多64個關鍵幀、每幀64點，幀號唯一、升序且焦點必在其中。讀共享原片，重建 request-local SAM3 session 並於 finally 釋放，返回該幀 mask。無 requestId、revision、objectId 或 provider 側可變選取狀態，前端丟棄過時回應。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。 Provider admitted processing deadline: IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120 seconds; excludes pre-admission BUSY/backoff. On processing timeout stop and clean up, no partial publication, HTTP 200 business code 504 with data null; no automatic retry. Gateway at least processing+35s, frontend processing+45s.",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -455,6 +462,13 @@
                       "message": "Image2CAD busy.",
                       "data": null
                     }
+                  },
+                  "processingTimeout": {
+                    "value": {
+                      "code": 504,
+                      "message": "Image2CAD processing timed out.",
+                      "data": null
+                    }
                   }
                 }
               }
@@ -521,7 +535,7 @@
           "Segmentation"
         ],
         "summary": "双向传播及自动选择16帧",
-        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍有 MP4 預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。 Selected entries include actual decoded RGB JPEG/PNG source frame bytes (not overlay) in imageBase64/imageContentType. Entire response <=96 MiB; no partial success if any valid image/mask pair missing.",
+        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍有 MP4 預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。 Selected entries include actual decoded RGB JPEG/PNG source frame bytes (not overlay) in imageBase64/imageContentType. Entire response <=96 MiB; no partial success if any valid image/mask pair missing. Provider admitted processing deadline: IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120 seconds; excludes pre-admission BUSY/backoff. On processing timeout stop and clean up, no partial publication, HTTP 200 business code 504 with data null; no automatic retry. Gateway at least processing+35s, frontend processing+45s.",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -739,6 +753,13 @@
                       "message": "Image2CAD busy.",
                       "data": null
                     }
+                  },
+                  "processingTimeout": {
+                    "value": {
+                      "code": 504,
+                      "message": "Image2CAD processing timed out.",
+                      "data": null
+                    }
                   }
                 }
               }
@@ -938,7 +959,7 @@
           "Reconstruction"
         ],
         "summary": "执行一次模型重建",
-        "description": "Short execute admission decision, actual GPU may start only after Workshop callback claim grant; busy is a confirmed preclaim rejection. All subsequent state events use private D callback. Never infer result from ACK; errors/timeout require PG reconciliation.",
+        "description": "Short execute admission decision, actual GPU may start only after Workshop callback claim grant; busy is a confirmed preclaim rejection. All subsequent state events use private D callback. Never infer result from ACK; errors/timeout require PG reconciliation. GLB processing default IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600; starts after positive claim grant and excludes queue, BUSY and dispatch/ack waiting, not the execute HTTP timeout. Provider stops compute and writes before failed terminal callback with GENERATION_TIMEOUT; unknown timeout cannot release a permit.",
         "security": [
           {
             "ImageApiKey": []
@@ -4572,7 +4593,8 @@
               410,
               422,
               429,
-              503
+              503,
+              504
             ]
           },
           "message": {

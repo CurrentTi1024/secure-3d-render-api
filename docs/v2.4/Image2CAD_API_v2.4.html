@@ -308,7 +308,7 @@ HTTP 200 理解为生成成功。</p>
 <td>修正后发起合适的新操作</td>
 </tr>
 <tr class="even">
-<td>业务 429/503</td>
+<td>業務 504</td><td>已受理的互動處理逾時</td><td>警告，停止 loading，保留原輸入供手動重試；不得自動重送</td></tr><tr><td>业务 429/503</td>
 <td>暂不可用</td>
 <td>只有 §1.4.1 所定義的互動 BUSY envelope
 可由前端自動重試；其他顯示原英文 warning，不自動重送</td>
@@ -472,9 +472,9 @@ PNG；更改须双方统一部署配置并以该分辨率验收，必须完整�
 close；到期後安全延遲清理；活躍來源／操作量嚴格有界</td>
 </tr>
 <tr class="even">
-<td>分割/传播</td>
-<td>初始传播服务处理 120s / 网关 155s / 前端 165s；其他同步调用设明确
-connect/read/overall timeout、按真实体验调整</td>
+<td>圖片／影片分割</td><td>已受理處理上限 <strong>120s（2min）</strong>；<code>IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120</code>，Gateway 至少155s、前端165s</td></tr>
+<tr><td>影片傳播</td><td>已受理處理上限 <strong>120s（2min）</strong>；<code>IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120</code>，Gateway 至少155s、前端165s</td></tr>
+<tr><td>GLB 生成</td><td>單圖、多圖、影片影格 <strong>600s（10min）</strong>；<code>IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600</code>，claim 授權後開始，排隊／BUSY／分發等待不計；execute 仍為短請求</td>
 </tr>
 <tr class="odd">
 <td>Worker</td>
@@ -482,7 +482,7 @@ connect/read/overall timeout、按真实体验调整</td>
 热调；4 Pod/4 并发与 V2.3 默认种子只是示例，并非部署约束。execute
 短请求初始整体 15s、connect 5s，PG 分发授权窗口 45s；busy 5/10/20/40/60s
 退避加 jitter；Worker lease 240s／heartbeat30s；仅异常回执对账（默认
-15min 后，每 60s），未知已授权任务保留名额。详细配置及边界见第6节</td>
+Image2CAD 授權後 10min、Text 15min，每60s），未知已授权任务保留名额。详细配置及边界见第6节</td>
 </tr>
 <tr class="even">
 <td>用户轮询</td>
@@ -491,6 +491,7 @@ PG，不触发 AI</td>
 </tr>
 </tbody>
 </table>
+<p><strong>處理與傳輸分開計時（2026-12-29）：</strong> 三項秒數皆為 Image2CAD Service 部署設定，分割含單圖／多圖每張／影片焦點幀。互動操作無服務端排隊；容量不足先回精確 BUSY，前端最多退避重試三次，不扣處理時間。受理開始以單調時鐘控制牆鐘期限，超限停止計算／清理 request-local session，不發布部分結果；HTTP 200 <code>{&quot;code&quot;:504,&quot;message&quot;:&quot;Image2CAD processing timed out.&quot;,&quot;data&quot;:null}</code>，不再自動重送。前端部署同名分割／傳播環境值（Vite 開發用 VITE_ 前綴）＋45s 傳輸裕量；正式 OAuth2 Gateway 至少處理值＋35s，獨立 upload/preview 不改。隔離 fixture Gateway 共用路由取 max(180s, 兩者處理值＋35s)。處理期限1–900s，生成期限1–3600s。GLB 生成期限由實際 Image2CAD Provider 在取得 claim 授權後控制；達600s 必須確認推理及後續寫入已停止，再走既有 failed callback/terminal receipt，errorCode=GENERATION_TIMEOUT。GLB 生成停止後的七視角／上傳交付與驗證有獨立既有資源及時限，不計入 GLB 處理。Workbench API/Worker 使用相同生成配置，首輪對帳到期時間不超過該期限（Worker 依輪詢間隔處理），running callback 不重設時鐘；超時但未取得權威終態仍保留占用，不能直接標 failed、釋放名額或重派，避免舊 Pod 尚在算而超賣。待有效 failed callback 或權威對帳後才顯示失敗並允許既有重試。公司實際模型端必須同步落實這三個硬截止，不新增接口或 PG 欄位。</p>
 <h3 id="16-上传缓冲部署资源与发布前验收">1.6
 上传缓冲、部署资源与发布前验收</h3>
 <p>每请求原件/结构化 selection 与 HTTP multipart parser
@@ -639,8 +640,7 @@ UI 一致。</li>
 推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉
 SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止
 pickle／CUDA context 或 GPU tensor
-序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s
-gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY
+序列化；磁碟只作有界快取。預算內同步返回 propagate（服務120s、Gateway 至少155s、前端165s），繁忙依 §1.4.1 精確 BUSY
 訊號自動退避；逾時只提示使用者，手動重試沿用同一
 requestId，已發布結果直接返回；不新增 polling
 API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner
@@ -4150,7 +4150,7 @@ max(服务 retryAfterSeconds，退避) 并 clamp≤60s</td>
 <tr class="even">
 <td>reconcileAfterSeconds / reconcileIntervalSeconds</td>
 <td>已授权但无进展的异常补偿</td>
-<td>900s / 60s（生成实际P99、传输预算验证后调参）；无回调不等于失败</td>
+<td>Image2CAD 首次 min(600s, reconcileAfterSeconds=900s)，Text 900s；後續60s；無回調不等於失敗</td>
 </tr>
 <tr class="odd">
 <td>leaseSeconds / heartbeatSeconds</td>

@@ -398,6 +398,24 @@ def test_image_multipart_busy_success_gc_schema122():
                     source_scope="image_video",
                 )
             )["granted"]
+            # A queued job has no execution clock. The first claim starts the
+            # 600s budget; a later running callback cannot restart that clock.
+            async with db.transaction() as c:
+                timing = await row(c, "SELECT claimed_at,due_at FROM workbench.job_execute_log WHERE id=:id", id=second.id)
+            assert 0 < (timing["due_at"] - timing["claimed_at"]).total_seconds() <= 600.1
+            await apply_callback(db, {**ids, "event": "running"}, source_scope="image_video")
+            async with db.transaction() as c:
+                running = await row(c, "SELECT claimed_at,due_at FROM workbench.job_execute_log WHERE id=:id", id=second.id)
+                assert running["claimed_at"] == timing["claimed_at"]
+                assert running["due_at"] <= timing["due_at"]
+                # Simulate expiry without sleeping; no receipt proves no stop.
+                await run(c, "UPDATE workbench.job_execute_log SET claimed_at=clock_timestamp()-interval '601 seconds',due_at=clock_timestamp() WHERE id=:id", id=second.id)
+            assert await worker.tick()
+            async with db.transaction() as c:
+                unresolved = await row(c, "SELECT state,released_at,execution_id FROM workbench.job_execute_log WHERE id=:id", id=second.id)
+                assert unresolved["state"] == "running" and unresolved["released_at"] is None
+                assert str(unresolved["execution_id"]) == ids["executionId"]
+            # A valid delayed delivery still settles the same execution.
             files = []
             for key, mime, value in [
                 (payload["output"]["modelKey"], "model/gltf-binary", glb())

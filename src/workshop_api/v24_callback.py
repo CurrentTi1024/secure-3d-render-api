@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .generation_input import digest
 from .generation_service import job_policy, jsonstr, row, run
+from .image_cad_timeout import first_reconcile_seconds
 from .internal_auth import matches_key, validate_key
 
 PATH = "/api/workbench/v1/internal/job-callback"
@@ -244,7 +245,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
               callback_receipt=CAST(:ledger AS jsonb),busy_since=NULL,last_busy_at=NULL,updated_at=clock_timestamp(),updated_by='worker'
               WHERE id=:id""",
                 owner=execution_id,
-                delay=cfg["reconcile_after_seconds"],
+                delay=first_reconcile_seconds(source_scope, cfg),
                 ledger=jsonstr(ledger),
                 id=request_id,
             )
@@ -291,14 +292,19 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             c,
             """UPDATE workbench.job_execute_log SET state=:state,
           released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
-          due_at=CASE WHEN :failed THEN NULL WHEN :success THEN clock_timestamp() ELSE clock_timestamp()+make_interval(secs=>:delay) END,
+          due_at=CASE WHEN :failed THEN NULL WHEN :success THEN clock_timestamp()
+            WHEN :keep_due THEN least(due_at,claimed_at+make_interval(secs=>:delay))
+            ELSE clock_timestamp()+make_interval(secs=>:delay) END,
           lease_token=NULL,lease_until=NULL,callback_receipt=CAST(:ledger AS jsonb),
           error_code=:code,error_message=:message,
           updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
             state=next_state,
             release=release,
             success=event == "succeeded",
-            delay=cfg["reconcile_after_seconds"],
+            keep_due=source_scope == "image_video" and event == "running",
+            delay=first_reconcile_seconds(source_scope, cfg)
+            if source_scope == "image_video" and event == "running"
+            else cfg["reconcile_after_seconds"],
             ledger=jsonstr(ledger),
             code=data.get("errorCode"),
             message=data.get("errorMessage"),

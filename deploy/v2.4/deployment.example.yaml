@@ -33,6 +33,7 @@ spec:
         - name: WORKSHOP_INTERNAL_API_KEY
           valueFrom:
             secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
+        - {name: IMAGE_CAD_GENERATION_TIMEOUT_SECONDS, value: "600"}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "4"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "2"}
         envFrom:
@@ -73,6 +74,7 @@ spec:
         - name: WORKSHOP_INTERNAL_API_KEY
           valueFrom:
             secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
+        - {name: IMAGE_CAD_GENERATION_TIMEOUT_SECONDS, value: "600"}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:

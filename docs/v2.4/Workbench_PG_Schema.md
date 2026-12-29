@@ -722,7 +722,7 @@ stateDiagram-v2
 | execute_deadline_seconds | 15 秒 | AP env JOB_EXECUTE_DEADLINE_SECONDS |
 | busy_base_seconds / busy_max_seconds | 5 / 60 秒 | common_configs.job_policy |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
-| reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒 | common_configs.job_policy |
+| reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒；Image2CAD 初次對帳 min(900, IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600)，從 claimed_at 起，不含排隊；Text 不變 | common_configs.job_policy + AP env |
 
 環境變數名為新版實施建議；現行皆由 job_runtime_config 行提供。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 

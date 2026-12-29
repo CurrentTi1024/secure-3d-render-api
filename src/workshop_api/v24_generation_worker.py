@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from .generated_delivery import InvalidDelivery
 from .generation_input import digest, strict_json
 from .generation_service import job_policy, row, run
+from .image_cad_timeout import configured_image_generation_timeout
 from .receipt_worker import CallbackHTTPProvider, CallbackWorkerBase, ProviderUnavailable
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
@@ -146,6 +147,16 @@ class GenerationV24Worker(CallbackWorkerBase):
             else:
                 if current["execution_id"] is None and busy is None:
                     LOG.info("generation_dispatch_unconfirmed")
+                if (
+                    self.scope == "image_video"
+                    and current["claimed_at"] is not None
+                    and current["released_at"] is None
+                    and (now - current["claimed_at"]).total_seconds()
+                    >= configured_image_generation_timeout()
+                ):
+                    LOG.warning("image2cad_generation_deadline_unresolved request_id=%s", claim.id)
+                # Only provider-confirmed terminal events or verified manual
+                # resolution may release a claim; the deadline is not proof of stop.
                 delay = cfg["reconcile_interval_seconds"]
                 await run(
                     c,

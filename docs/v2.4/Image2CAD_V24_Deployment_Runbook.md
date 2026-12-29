@@ -46,6 +46,16 @@ Image/video segment, video propagate and video preview must return exactly HTTP 
 - Images use existing `image/segment` per photo; BUSY still exact HTTP200 business429, no new job per image. Browser independently confirms each segmentation, commits ordered repeated files plus per-view digest/size/mask in one `job/create`. Validate count/order/duplicate source SHA, all media, mask dimensions and contents, and aggregate bounds before queueing once. No client ZIP; Workbench creates deterministic ZIP_STORED and persists ordered `selection.views` with server-assigned `fileName` and actual file SHA. Worker existing `sourceType=image` execute/callback contract reads `source.zip` and `selection.json` with actual object checksums.
 - Synthetic provider verifies multiple original PNG/JPEG images and every mask without attempting real fusion. Real model colleague must validate genuine multi-view fusion, no silent first-image-only fallback, actual differing views/occlusion/scale/coordinate accuracy and output GLB+7 PNG; also validate limits, malicious inputs, exact replay, upload failure/expiry/candidate cleanup. Only then set both API and Image Worker gates to1; feature flags are not provider discovery. Switch back by disabling new jobs, draining already accepted work with compatible provider, never dispatch queued multi-image inputs to old provider while feature disabled; accepted grant/callback reconciliation follows existing fenced state machine. No new database table or column; migration 0016 only seeds/validates these policy values.
 
+## Processing timeout configuration (2026-12-29)
+
+| Service setting (seconds) | Default | Enforcement |
+|---|---:|---|
+| IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS | 120 | Provider, single photo / each multi-photo / video focus frame, after accept |
+| IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS | 120 | Provider, accepted video tracking |
+| IMAGE_CAD_GENERATION_TIMEOUT_SECONDS | 600 | Provider, after positive execution claim, before queue-independent GLB computation ends |
+
+Inject the first two settings into Web and the generation setting into Workbench API/Image Worker, and set the same values in the separately deployed Image2CAD pods. Browser adds 45s to the interactive processing budget, OAuth2 Proxy/Ingress must allow at least budget+35s (fixture shared read timeout max(180s, budgets+35s)). Valid interactive setting 1–900s, generation 1–3600s. Do not lower upload/preview or change Text2CAD/PromptCheck. Interactive timeout stops processing and returns business 504, never BUSY. GLB timeout is a provider-authoritative failed event (GENERATION_TIMEOUT) only after compute and writes stop. Workbench schedules the first receipt check at the earlier of the configured reconcile window and 600s after claim (worker poll cadence applies); running does not extend this first deadline; missing receipt logs unresolved, retains permit, never redispatches. No DB migration or new API. Verify actual provider with deliberately slow input and cancellation/resource-stop evidence. Runbook definition does not claim real provider implementation.
+
 ## Recovery
 
 - On explicit BUSY or safely revoked ungranted dispatch: same requestId, new dispatchId next eligible admission; rolling starts remain counted.
