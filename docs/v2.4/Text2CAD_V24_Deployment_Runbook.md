@@ -15,7 +15,7 @@ Use the same nine Workshop PG domain tables as Image2CAD V2.4. Migration 0006_te
 
 New Text jobs generate actual standard URDF ZIP (no format selector) and seven valid PNG previews; historical saved/retried GLB jobs retain their allocated format. The terminal receipt is stored separately in MinIO; Workbench accepts no raw XML advertised as ZIP and never rewrites verified bytes. Text source and Image source callbacks are distinct wire schemas: only Text supports application/zip, and even Text must match the PG allocated model type. A structurally invalid callback cannot release a permit; a confirmed terminal but semantic artifact mismatch releases the compute permit and becomes DELIVERY_INVALID. No output reaches review until the independent exact-key integrity/format/decode checks pass.
 
-Persist every accepted prompt/options in PG and retain for authorized retry; no media expiry applies to Text. Source callback retries use exact event identity; unknown granted jobs retain quota. On prolonged callback loss, the Text worker reads only the assigned receipt. Authorized operations recovery (verified stop of compute AND all writes, receipt first):
+Persist every accepted prompt/options in PG and retain for authorized retry; no media expiry applies to Text. Source callback retries use exact event identity; unknown granted jobs retain quota only through the fixed final cutoff. On prolonged callback loss, the Text worker reads only the assigned receipt. Authorized operations recovery (verified stop of compute AND all writes, receipt first):
 python -m workshop_api.v24_reconcile --source-scope text --request-id <attempt-uuid> --dispatch-id <dispatch-uuid> --execution-id <execution-uuid> --operator <verified-id> --evidence-id <incident-reference> --confirmed-compute-and-writes-stopped
 
 Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existing Image shutdown, monitoring, protected preview deployment order, and external production security gates remain applicable.
@@ -35,3 +35,23 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 在 Compose 的 `.env` 可只修改第一個值，另外兩個留空自動派生；`docker compose up -d --force-recreate api web` 讓更新值生效。公司 K8s 須同步變更 API/Web 環境變數及該路由外部 Ingress 等待設定，逐步排空現行請求再重啟。網站自行整合前端可使用 `VITE_WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS`（Vite build/dev fallback），正式 runtime config 優先。無全域放寬其他 route 的 HTTP deadline。等待中顯示不可重新整理或離開的提醒，並在瀏覽器 reload/close 前顯示原生離開確認，期間無 DB 連線或生成 permit 等待；超時仍 fail closed，不建立生成 job。
 
 API 的 Docker `WORKSHOP_API_STOP_GRACE_PERIOD` 預設 `420s`；K8s 範例 `terminationGracePeriodSeconds: 420`。如調高 300s provider deadline，請同步保留 API 關機緩衝，且先停止接新請求再 drain；意外斷線仍只能以同 requestId 重試或查既有 Job，不可繞過 Prompt Check。
+
+
+### 生成派送上限與卡住任務的安全處理（2026-12-29）
+
+正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（線性、無抖動，尊重較長的 retryAfterSeconds），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+
+查看真實 DB：
+
+```sql
+SELECT scope,max_active,worker_max_active,admission_open,cooldown_until FROM workbench.job_runtime_config;
+SELECT config_key,config_value,is_active FROM workbench.common_configs WHERE config_group='job_policy';
+SELECT j.source_type,e.id AS request_id,e.job_id,e.state,e.dispatch_retry_count,e.dispatch_id,e.execution_id,e.claimed_at,e.released_at,e.due_at FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE e.state IN ('queued','dispatching','running','verifying') ORDER BY e.due_at;
+```
+
+緊急止血：授權運維透過現有 runtime/update 將受影響來源的 admissionOpen=false，停止新任務領取（既有已預佔的 dispatch 最遲依 45 秒窗口收斂；已 claim 任務不中斷）；檢查並修正上游後恢復。不可直接 UPDATE running=failed 或清除 execution_id；已授權者確認同一 execution 的推理與寫入都停止、檢查 receipt 後使用既有 v24_reconcile。配額下調只停止新 admission，不取消在途。
+
+
+### 2026-12-30 平台逾時兜底
+
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。

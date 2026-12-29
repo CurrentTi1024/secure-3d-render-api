@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
+from .job_policy_defaults import busy_intervals
 from .media_policy import read_media_policy
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
@@ -113,24 +114,27 @@ async def verified_same(old, reauthorize, *, write=False):
 
 async def job_policy(conn):
     defaults = {
-        "busy_base_seconds": 5,
-        "busy_max_seconds": 60,
+        "max_dispatch_retries": 3,
+        **busy_intervals({}),
         "busy_alert_seconds": 300,
         "busy_cooldown_seconds": 60,
-        "reconcile_after_seconds": 900,
-        "reconcile_interval_seconds": 60,
     }
     configs = await rows(
         conn,
         "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active",
     )
+    busy_overrides = {}
     for item in configs:
         k = item["config_key"]
         value = item["config_value"]
         if k in defaults:
-            if type(value) is not int or not 1 <= value <= 86400:
+            low, high = (0, 10) if k == "max_dispatch_retries" else (1, 86400)
+            if type(value) is not int or not low <= value <= high:
                 raise err(503, "Generation policy is invalid.")
             defaults[k] = value
+            if k in ("busy_base_seconds", "busy_max_seconds"):
+                busy_overrides[k] = value
+    defaults.update(busy_intervals(busy_overrides))
     if defaults["busy_base_seconds"] > defaults["busy_max_seconds"]:
         raise err(503, "Generation policy is invalid.")
     return defaults
@@ -1041,6 +1045,48 @@ class GenerationService:
         return stored.data
 
 
+async def schedule_timeout_output_cleanup(c, attempt, *, include_receipt=False):
+    """Same durable GC record, exact revoked output keys, no bucket scan."""
+    from uuid import NAMESPACE_URL, uuid5
+
+    out = attempt["reserved_output_keys"]
+    keys = [out["modelKey"], *out["views"].values()]
+    if include_receipt:
+        keys.append(out["receiptKey"])
+    oid = uuid5(NAMESPACE_URL, f"workbench:job_output:{attempt['id']}:platform-timeout")
+    # Do not refresh updated_at during routine rechecks; otherwise the normal
+    # orphan grace would never elapse. Union pending keys from partial GC.
+    await run(c, """INSERT INTO workbench.file_ops(id,target_type,target_id,requested_by,
+        state,bucket,cleanup_keys,updated_by) VALUES(:id,'job_output',:target,'gc',
+        'committed',:bucket,CAST(:keys AS jsonb),'gc')
+        ON CONFLICT(id) DO UPDATE SET cleanup_keys=(
+            SELECT coalesce(jsonb_agg(DISTINCT value),'[]'::jsonb)
+            FROM jsonb_array_elements(workbench.file_ops.cleanup_keys || EXCLUDED.cleanup_keys)
+        ) WHERE workbench.file_ops.state='committed' AND workbench.file_ops.bucket=EXCLUDED.bucket""",
+        id=oid,target=attempt["id"],bucket=out["bucket"],keys=jsonstr(sorted(set(keys))))
+    return {"id":oid,"target_type":"job_output","target_id":attempt["id"],
+            "bucket":out["bucket"],"state":"committed","candidate_prefix":None,"cleanup_keys":keys}
+
+
+async def reschedule_late_timeout_cleanup(db, data, source_scope):
+    # Only a validated exact stale execution may refresh its own reserved
+    # keys. Never trust object paths supplied by a rejected callback.
+    if data["event"] not in {"succeeded","failed"}:
+        return None
+    async with db.transaction() as c:
+        job = await row(c, """SELECT j.id FROM workbench.generation_jobs j
+          JOIN workbench.job_execute_log e ON e.job_id=j.id WHERE e.id=:id
+          AND (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope FOR UPDATE OF j""",
+          id=UUID(data["requestId"]),scope=source_scope)
+        if not job:
+            return
+        current = await row(c,"""SELECT * FROM workbench.job_execute_log WHERE id=:id
+          AND state='failed' AND dispatch_id=:dispatch AND execution_id=:execution FOR UPDATE""",
+          id=UUID(data["requestId"]),dispatch=UUID(data["dispatchId"]),execution=UUID(data["executionId"]))
+        if current and current["callback_receipt"].get("platformTimeout") and current["reserved_output_keys"]:
+            return await schedule_timeout_output_cleanup(c,current,include_receipt=bool(current["callback_receipt"].get("receiptRetired")))
+
+
 async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_days):
     """Retire only exact generation object keys under authoritative job/attempt locks."""
     from uuid import NAMESPACE_URL, uuid5
@@ -1113,8 +1159,12 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
             """SELECT e.id,e.job_id FROM workbench.job_execute_log e
             LEFT JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.state IN ('succeeded','failed')
             AND e.released_at IS NOT NULL AND e.reserved_output_keys IS NOT NULL
-            AND (e.updated_at<=clock_timestamp()-make_interval(days=>:receipt)
-                 OR a.state='discarded' AND a.updated_at<=clock_timestamp()-make_interval(days=>:discarded))""",
+            AND ((e.updated_at<=clock_timestamp()-make_interval(days=>:receipt)
+                    AND (NOT (e.callback_receipt ? 'receiptRetired')
+                        OR (a.id IS NULL AND e.state='failed' AND NOT (e.callback_receipt ? 'outputRetired'))))
+                 OR (a.state='discarded' AND a.updated_at<=clock_timestamp()-make_interval(days=>:discarded)
+                     AND NOT (e.callback_receipt ? 'outputRetired'))
+                 OR (e.callback_receipt ? 'platformTimeout' AND (NOT (e.callback_receipt ? 'receiptRetired') OR e.updated_at>clock_timestamp()-make_interval(days=>:receipt))))""",
             receipt=receipt_days,
             discarded=discarded_days,
         )
@@ -1143,6 +1193,15 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
                 continue
             ledger = e["callback_receipt"]
             out = e["reserved_output_keys"]
+            if ledger.get("platformTimeout"):
+                # Recheck the same bounded set of old keys once per daily GC
+                # during receipt retention; a late callback can also re-arm
+                # the same record after the window. No full MinIO scan.
+                if not e["old"] or not ledger.get("receiptRetired"):
+                    await schedule_timeout_output_cleanup(c,e,include_receipt=e["old"])
+                if e["old"]:
+                    ledger["receiptRetired"] = True
+                    ledger["outputRetired"] = True
             if e["old"] and not ledger.get("receiptRetired"):
                 await schedule(
                     c, "job_output", e["id"], "receipt", out["bucket"], [out["receiptKey"]]

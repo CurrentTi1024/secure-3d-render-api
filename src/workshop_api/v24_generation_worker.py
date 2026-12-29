@@ -2,15 +2,20 @@
 
 import asyncio
 import logging
-import random
 from uuid import UUID
 
 from fastapi import HTTPException
 
 from .generated_delivery import InvalidDelivery
 from .generation_input import digest, strict_json
-from .generation_service import job_policy, row, run
-from .receipt_worker import CallbackHTTPProvider, CallbackWorkerBase, ProviderUnavailable
+from .generation_service import job_policy, jsonstr, row, run, schedule_timeout_output_cleanup
+from .image_cad_timeout import as_time, attempt_timing, close_at, verify_deadline
+from .receipt_worker import (
+    CallbackHTTPProvider,
+    CallbackWorkerBase,
+    ProviderRejected,
+    ProviderUnavailable,
+)
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
 LOG = logging.getLogger(__name__)
@@ -53,7 +58,7 @@ class GenerationV24Worker(CallbackWorkerBase):
             )
             return current is not None
 
-    async def defer_or_revoke(self, claim, busy=None):
+    async def defer_or_revoke(self, claim, busy=None, *, rejected=False):
         async with self.db.transaction() as c:
             await row(
                 c,
@@ -69,7 +74,6 @@ class GenerationV24Worker(CallbackWorkerBase):
                 "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=claim.values["job_id"],
             )
-            cfg = await job_policy(c)
             current = await row(
                 c,
                 """SELECT * FROM workbench.job_execute_log WHERE id=:id AND lease_token=:fence
@@ -80,18 +84,58 @@ class GenerationV24Worker(CallbackWorkerBase):
             if not current:
                 return
             now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+            # The policy only governs an ungranted dispatch. Granted expiry
+            # must still settle even when a DBA configured invalid backoff.
+            cfg = None
+            invalid_policy = False
+            if current["execution_id"] is None:
+                try:
+                    cfg = await job_policy(c)
+                except HTTPException:
+                    invalid_policy = True
+            limit = cfg["max_dispatch_retries"] if cfg is not None else 0
+            retries = current["dispatch_retry_count"]
+            unsent = current["callback_receipt"].get("sentDispatchId") != str(
+                current["dispatch_id"]
+            )
             revoke = current["execution_id"] is None and (
-                busy is not None or current["dispatch_deadline"] <= now
+                busy is not None or rejected or current["dispatch_deadline"] <= now
+                or ((invalid_policy or retries > limit) and unsent)
             )
             if revoke:
-                count = min(2147483647, current["dispatch_retry_count"] + 1)
-                floor = min(
-                    cfg["busy_max_seconds"], cfg["busy_base_seconds"] * 2 ** min(count - 1, 12)
-                )
-                delay = max(
-                    busy or 0,
-                    min(cfg["busy_max_seconds"], round(floor * (1 + random.uniform(0, 0.2)))),
-                )
+                # This transaction also locks the claim path. No execution was
+                # authorized; delayed claim requests cannot start after failure.
+                if rejected or invalid_policy or retries >= limit:
+                    code = ("DISPATCH_REJECTED" if rejected else "DISPATCH_POLICY_INVALID"
+                            if invalid_policy else "DISPATCH_RETRY_EXHAUSTED")
+                    message = (
+                        "Generation request was rejected. Please contact support or retry after correction."
+                        if rejected else "Generation could not be started. Please retry later."
+                    )
+                    await run(
+                        c,
+                        """UPDATE workbench.job_execute_log SET state='failed',
+                        error_code=:code,error_message=:message,
+                        released_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,due_at=NULL,
+                        updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
+                        id=claim.id,
+                        code=code,
+                        message=message,
+                    )
+                    await run(
+                        c,
+                        """UPDATE workbench.assets SET state='discarded',
+                        updated_at=clock_timestamp(),updated_by='worker'
+                        WHERE attempt_id=:id AND state='staging'""",
+                        id=claim.id,
+                    )
+                    LOG.warning("generation_dispatch_terminal scope=%s request_id=%s retries=%s code=%s", self.scope, claim.id, retries, code)
+                    return
+                count = retries + 1
+                # Linear formal dispatch retry: 30, 60, 90 seconds by default.
+                # The provider may request a longer wait than the local delay.
+                floor = min(cfg["busy_max_seconds"], cfg["busy_base_seconds"] * count)
+                delay = max(busy or 0, floor)
                 since = current["busy_since"] or now
                 await run(
                     c,
@@ -146,16 +190,55 @@ class GenerationV24Worker(CallbackWorkerBase):
             else:
                 if current["execution_id"] is None and busy is None:
                     LOG.info("generation_dispatch_unconfirmed")
-                delay = cfg["reconcile_interval_seconds"]
+                ledger = dict(current["callback_receipt"])
+                if current["execution_id"] is None:
+                    due = max(now, current["dispatch_deadline"])
+                else:
+                    timing = attempt_timing(current, self.scope)
+                    verifying = current["state"] == "verifying"
+                    if verifying:
+                        # Legacy rows without the new snapshot use original
+                        # release time; do not extend their lifetime on retries.
+                        verify_end = verify_deadline(timing, current["released_at"] or current["claimed_at"])
+                        timing["verifyDeadlineAt"] = verify_end.isoformat()
+                        cutoff = verify_end
+                    else:
+                        cutoff = close_at(timing)
+                    if now >= cutoff:
+                        code = "DELIVERY_TIMEOUT" if current["released_at"] is not None else "GENERATION_TIMEOUT"
+                        ledger["timing"] = timing
+                        ledger["platformTimeout"] = {"at": now.isoformat(), "errorCode": code}
+                        await run(
+                            c,
+                            """UPDATE workbench.job_execute_log SET state='failed',error_code=:code,
+                            error_message='Generation or delivery exceeded the allowed time. Please retry.',
+                            released_at=coalesce(released_at,clock_timestamp()),due_at=NULL,
+                            lease_token=NULL,lease_until=NULL,callback_receipt=CAST(:ledger AS jsonb),
+                            updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
+                            id=claim.id, code=code, ledger=jsonstr(ledger),
+                        )
+                        await run(c, """UPDATE workbench.assets SET state='discarded',
+                            updated_at=clock_timestamp(),updated_by='worker'
+                            WHERE attempt_id=:id AND state='staging'""", id=claim.id)
+                        await schedule_timeout_output_cleanup(c,current)
+                        LOG.warning("generation_platform_timeout scope=%s request_id=%s code=%s", self.scope, claim.id, code)
+                        return
+                    if verifying:
+                        due = cutoff  # final verification attempt at its fixed deadline
+                    else:
+                        deadline = as_time(timing["deadlineAt"])
+                        if now < deadline:
+                            due = deadline
+                        else:
+                            timing["reconcileChecked"] = True
+                            due = cutoff
+                    ledger["timing"] = timing
                 await run(
                     c,
-                    """UPDATE workbench.job_execute_log SET state=CASE WHEN state='verifying' THEN state
-                   WHEN execution_id IS NULL THEN 'dispatching' ELSE state END,
-                   due_at=CASE WHEN execution_id IS NULL THEN greatest(clock_timestamp(),dispatch_deadline)
-                     ELSE clock_timestamp()+make_interval(secs=>:delay) END,
+                    """UPDATE workbench.job_execute_log SET
+                   due_at=:due,callback_receipt=CAST(:ledger AS jsonb),
                    lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
-                    id=claim.id,
-                    delay=delay,
+                    id=claim.id, due=due, ledger=jsonstr(ledger),
                 )
 
     def inspect_ack(self, claim, data):
@@ -207,17 +290,28 @@ class GenerationV24Worker(CallbackWorkerBase):
                 try:
                     if terminal is None:
                         raise InvalidDelivery("Missing terminal manifest.")
-                    manifest = await self.verify_manifest(claim, terminal)
-                    await self.finish(claim, manifest)
+                    timing = attempt_timing(claim.values,self.scope)
+                    end = verify_deadline(timing,claim.values["released_at"] or claim.values["claimed_at"])
+                    async with self.db.transaction() as c:
+                        now = (await row(c,"SELECT clock_timestamp() AS now"))["now"]
+                    remaining = (end-now).total_seconds()
+                    if remaining <= 0:
+                        await self.defer_or_revoke(claim)
+                    else:
+                        async with asyncio.timeout(remaining):
+                            manifest = await self.verify_manifest(claim, terminal)
+                            if not await self.finish(claim, manifest):
+                                await self.defer_or_revoke(claim)
                 except InvalidDelivery:
                     await self.fail_delivery(
                         claim, "Generated files failed integrity validation."
                     )
             elif claim.values["execution_id"] is not None:
                 try:
-                    stored = await self.storage.get(
-                        claim.values["bucket"], claim.values["receipt_key"], 64 * 1024
-                    )
+                    async with asyncio.timeout(10):
+                        stored = await self.storage.get(
+                            claim.values["bucket"], claim.values["receipt_key"], 64 * 1024
+                        )
                     if not stored.etag or stored.content_type != "application/json":
                         raise ValueError("Invalid receipt metadata.")
                     data = strict_json(stored.data)
@@ -233,11 +327,16 @@ class GenerationV24Worker(CallbackWorkerBase):
                     ):
                         raise ValueError("Invalid receipt identity.")
                     await apply_callback(self.db, data, source_scope=self.scope)
-                except (FileNotFoundError, ValueError, HTTPException, OSError):
+                except (FileNotFoundError, ValueError, HTTPException, OSError, TimeoutError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
             elif claim.values["source_type"] == "video" and claim.values["input_payload"].get("mediaContentType") != "application/zip":
                 await self.reject_legacy_video(claim)
+            elif (claim.runtime.get("invalid_dispatch_policy")
+                  or claim.values["dispatch_retry_count"] > claim.runtime["max_dispatch_retries"]):
+                # A legacy exhausted queued attempt or a lowered live limit
+                # must not cause another execute request.
+                await self.defer_or_revoke(claim)
             elif self.multi_image_paused(claim):
                 # A deployment rollback must not send a new unsupported ZIP.
                 # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.
@@ -271,6 +370,8 @@ class GenerationV24Worker(CallbackWorkerBase):
                     await self.defer_or_revoke(claim)
             else:
                 await self.defer_or_revoke(claim)
+        except ProviderRejected:
+            await self.defer_or_revoke(claim, rejected=True)
         except (OSError, TimeoutError):
             await self.defer_or_revoke(claim)
         finally:

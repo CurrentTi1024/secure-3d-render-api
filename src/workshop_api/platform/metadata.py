@@ -35,6 +35,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..access_policy import POLICY_GROUP
+from ..job_policy_defaults import busy_intervals
 from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
@@ -359,6 +360,10 @@ def validate_config_value(group, key, value):
         else:
             failure(422, "Unknown or system-managed maintenance setting.")
     elif group == "job_policy":
+        if key == "max_dispatch_retries":
+            if type(value) is not int or not 0 <= value <= 10:
+                failure(422, "Invalid dispatch retry limit.")
+            return value
         if (
             key
             not in {
@@ -366,8 +371,6 @@ def validate_config_value(group, key, value):
                 "busy_max_seconds",
                 "busy_alert_seconds",
                 "busy_cooldown_seconds",
-                "reconcile_after_seconds",
-                "reconcile_interval_seconds",
             }
             or type(value) is not int
             or not 1 <= value <= 86400
@@ -954,7 +957,8 @@ def create_metadata_router(
                 ident = body.requestId
             value = validate_config_value(body.group, key, body.value)
             if body.group == "job_policy":
-                effective = {"busy_base_seconds": 5, "busy_max_seconds": 60}
+                interval_keys = {"busy_base_seconds", "busy_max_seconds"}
+                overrides = {}
                 current = (
                     (
                         await tx.execute(
@@ -967,12 +971,14 @@ def create_metadata_router(
                     .all()
                 )
                 for item in current:
-                    if item["config_key"] in effective:
-                        effective[item["config_key"]] = item["config_value"]
-                if key in effective:
-                    effective[key] = (
-                        value if body.active else (5 if key == "busy_base_seconds" else 60)
-                    )
+                    if item["config_key"] in interval_keys:
+                        overrides[item["config_key"]] = item["config_value"]
+                if key in interval_keys:
+                    if body.active:
+                        overrides[key] = value
+                    else:
+                        overrides.pop(key, None)
+                effective = busy_intervals(overrides)
                 if (
                     any(type(v) is not int for v in effective.values())
                     or effective["busy_base_seconds"] > effective["busy_max_seconds"]

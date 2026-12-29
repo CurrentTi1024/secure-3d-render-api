@@ -262,7 +262,7 @@ erDiagram
 | `dispatch_deadline` | timestamptz NULL | 否 | 派送時 PG clock + 45 秒；只限制尚未授權的新 claim，並非整個任務到期日 | `2026-12-28T00:00:45+00:00` | 未授權 epoch 撤銷窗口，不等於 lease |
 | `execution_id` | uuid NULL | 否 | AI 端 uuid4() 生成真正獲准執行的實例 ID；claim 確認後不可任意換 | `00000000-0000-4000-8000-000000000012` | AI 授權實例 ID，與派送 ID 不同 |
 | `claimed_at` | timestamptz NULL | 否 | AI claim 時間；判斷失聯及近期待執行占用 | `2026-12-28T00:00:03+00:00` | 成功授權、失聯對帳和近期 grant 判斷 |
-| `dispatch_retry_count` | integer DEFAULT 0 | 是 | 自動重派次數；退避計算，不是正式 attempt_no | `2` | 退避重派次數；不混正式 attempt_no |
+| `dispatch_retry_count` | integer DEFAULT 0 | 是 | 自動重派次數；達 max_dispatch_retries 後失敗，不是正式 attempt_no | `2` | 退避重派次數；不混正式 attempt_no |
 | `busy_since` | timestamptz NULL | 否 | 連續 Busy 的第一時間，判斷是否開來源冷卻 | `2026-12-28T00:00:01+00:00` | 連續 Busy 時長；超觀察窗重置 |
 | `last_busy_at` | timestamptz NULL | 否 | 上次 Busy，判斷是否同一連續區間 | `2026-12-28T00:03:01+00:00` | 近期跨 Job Busy 證據；不同於起始時間 |
 | `execute_fingerprint` | text NULL | 否 | 既有 provider claim requestSha256；發送前持久化，獨立於前端 fingerprint | `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb` | 外部 claim requestSha256 比對，非前端 fingerprint |
@@ -696,9 +696,9 @@ stateDiagram-v2
   dispatching --> running: claim 成功
   running --> running: delivering，只釋放 AI 額度
   running --> verifying: 成功 callback，立即排驗證
-  running --> failed: 上游權威失敗
+  running --> failed: 上游權威失敗或平台固定最終截止
   verifying --> succeeded: 模型＋真實視角驗證 & PG 交易
-  verifying --> failed: 交付確認無效
+  verifying --> failed: 交付確認無效或固定驗證期限
   dispatching --> failed: 已證明未啟動之不可重試失敗
   succeeded --> [*]
   failed --> [*]
@@ -707,7 +707,7 @@ stateDiagram-v2
 - accepted/delivering 是外部事件，不必各建內部狀態；原上游協議照收照回，權威 provider event、digest、ack、terminal payload 用有界 callback_receipt ledger 表達（非任意狀態歷史）。running 的 optional progress 照接受驗證不保存、不依賴；UI 顯示真實六個業務階段、非假進度百分比。保留 late duplicate / invalid epoch 驗證；同 event/同 digest 回覆原 ack；相同 event 不同內容拒絕；running 不得覆蓋 delivering/終態；外部 success 在 verifying 後才成功。
 - `due_at` 是單一下一次工作時點，首次 now；Busy 退避、receipt 核對時更新；終態 NULL。沒有「任務固定等待 60 秒」設計。Worker 有空名額優先領 due now、空時短輪詢/喚醒，退避時間取 common_configs 動態項。Worker crash/短 lease 過期只代表本平台工作可重領，不代表 AI 已停止。
 - readonly：普通成員未派送 queued 保留，當前 readonly 使 admission 不符合、UI 顯示暫停（衍生）。不加額外 paused 旗標；解除後再排。已保留但未 claim 的 dispatch 且 role/team 變更，claim 時重驗，禁止新啟動並由安全撤銷流程釋放；已 claim 則正常完成和 callback，禁止提前 release。Admin 即時查目前角色，移除 readonly_bypass_role_create_time；管理員撤權後不得享有未開始任務的例外。
-- global/source runtime 鎖固定順序，短交易核對角色、隊伍、Job、狀態與 quota；SKIP LOCKED 分派。有效生成數 = COUNT(admitted_at IS NOT NULL AND released_at IS NULL)，全局與 source 分別限流，Image 個別 worker（用實際實例 ID）的 quota；Text 僅 source/global 不需 per-Pod 上限。config 降低時不搶佔已運行；無新名額直至自然 release。釋放單次：權威 delivering（算力已真正完成）或權威失敗／成功；未知保留額度，禁止因 deadline 一律釋放。provider claim 應按原 API 拒絕 stale epoch，透過 lease_token CAS 阻擋舊 worker；busy/reconciliation 守住邊界。外部調用／MinIO／渲染期間不占 PG transaction/row lock。
+- global/source runtime 鎖固定順序，短交易核對角色、隊伍、Job、狀態與 quota；SKIP LOCKED 分派。有效生成數 = COUNT(admitted_at IS NOT NULL AND released_at IS NULL)，全局與 source 分別限流，Image 個別 worker（用實際實例 ID）的 quota；Text 僅 source/global 不需 per-Pod 上限。config 降低時不搶佔已運行；無新名額直至自然 release。釋放單次：權威 delivering（算力已真正完成）或權威失敗／成功；未知僅保留至固定 generation/delivery deadline＋60s grace，最終精確 receipt 無效或不存在時 PG 交易標失敗、撤銷授權並釋放平台邏輯額度；不代表 provider 實際算力停止。provider claim 應按原 API 拒絕 stale epoch，透過 lease_token CAS 阻擋舊 worker；busy/reconciliation 守住邊界。外部調用／MinIO／渲染期間不占 PG transaction/row lock。
 - 既有 callback-only 兼容舊版移除之前，preflight 確認沒有 legacy 執行尚未處理；不得擅改 AI 的 claim、callback、receipt 格式。現行 provider_state 有事件順序語義，轉換至 callback_receipt 必須完整保留權威水位，而非憑內部 state 猜測。
 
 ### 5.3 Job 欄位時序、配置來源與 callback 去重
@@ -719,12 +719,13 @@ stateDiagram-v2
 | lease_seconds | 240 秒 | AP env JOB_WORKER_LEASE_SECONDS |
 | heartbeat_seconds | 30 秒 | AP env JOB_WORKER_HEARTBEAT_SECONDS |
 | dispatch_grant_window_seconds | 45 秒 | AP env JOB_DISPATCH_GRANT_WINDOW_SECONDS |
-| execute_deadline_seconds | 15 秒 | AP env JOB_EXECUTE_DEADLINE_SECONDS |
-| busy_base_seconds / busy_max_seconds | 5 / 60 秒 | common_configs.job_policy |
+| execute_deadline_seconds | 40 秒 | Worker 現行固定值 |
+| max_dispatch_retries | 3 次（0–10） | common_configs.job_policy；不包含首次派送 |
+| busy_base_seconds / busy_max_seconds | 30 / 90 秒 | common_configs.job_policy |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
-| reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒 | common_configs.job_policy |
+| 正式生成／交付／確認寬限 | Image 600s / Text 900s / 交付120s / 寬限60s，claim 時快照 | IMAGE_CAD_GENERATION_TIMEOUT_SECONDS / TEXT_CAD_GENERATION_TIMEOUT_SECONDS / GENERATION_DELIVERY_TIMEOUT_SECONDS / GENERATION_RECONCILE_GRACE_SECONDS |
 
-環境變數名為新版實施建議；現行皆由 job_runtime_config 行提供。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
+目前 lease/heartbeat/grant/execute/poll 固定於 Worker；併發與 admissionOpen 由 job_runtime_config，退避與重試政策由 common_configs。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 
 既有不可變 execute 摘要：僅 requestId/sourceType/input/output，排除 dispatchId；UTF-8 遞迴 key 排序、無多餘空白、ensure_ascii=false、禁止 NaN，SHA256 小寫 hex。後端發送前持久化；AI 收到同 body 自算 requestSha256 並於 claim 回傳。新派送 epoch 開始時清空 execute_fingerprint，再於發送前持久化；同一 attempt 不變輸入得到相同結果，但不能拿舊 epoch 非空摘要冒充已發送。既有 schema 不改。實施須驗證新 sent marker 等價於歷史 sent_at guard。
 
@@ -764,8 +765,9 @@ PG bucket、key 仍分開，不改既有 V2.4。每個指標包含最新完整 v
 | maintenance | discarded_retention_days | 90；未曾保存且已廢棄的生成輸出保留；禁止作用於邏輯刪除的已保存資產 |
 | maintenance | job_input_retry_hours | 24；失敗 Job 暫留輸入供使用者 retry；不是檔案寫入 expires_at |
 | maintenance | gc_last_success_date | 系統寫入成功日期；不新增 scheduler table |
-| job_policy | busy_base_seconds / busy_max_seconds | 5 / 60；指數+抖動退避起始與上限，建議值 |
-| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒，沿用 V2.4 已授權無進展異常對帳預設 |
+| job_policy | max_dispatch_retries | 3；0–10；只計未授權自動重派，不計正常排隊 |
+| job_policy | busy_base_seconds / busy_max_seconds | 30 / 90；線性、無抖動退避起始與上限，預設值；較長的服務 retryAfterSeconds 優先 |
+| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 舊設定，不再用於新固定兜底期限；由 AP timeout env 取代 |
 | job_policy | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒，沿用現行 V2.4 規格預設；部署前依 AI capacity & 延遲測試調整 |
 | workbench_policy | global_read_only | false；普通使用者是否允許寫入 |
 | vendor / category | 實際 slug | config_value 字典資料；不加每個配置欄位 |
@@ -809,7 +811,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 |---|---|---|
 | 1 資料模型與范式 | 雙 ID、重複外鍵、1:1 無意義拆表、欄位數 KPI | 同一 team ID 去除 workspace UUID；attempt 只存 job_id；team_asset 關聯留擴展性但用 UNIQUE 保持單 owner。成員、manifest、model_properties 是原子 aggregate，具體 schema 而非藏冗餘，FK typed generated 是有完整性價值的例外。 |
 | 2 語義、欄位、狀態 | editable/is_active/visible、publish/update、finished/updated、deadline 重複及通用配置加欄 | single read_only、single is_competition_registered、資產 state/status 與 is_deleted 正交且無 deleted 枚舉、六 job state；統一三 audit 欄；取消 progress 持久化、prompt conversation、cut intent、role snapshot、GC 日期欄。common config key/value row；runtime hot quota 專表，admission_open 有保留上限停開的獨立用途。 |
-| 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 只有真正釋放才 release，source/global row locks。Readonly 於 claim 重驗；未知保持額度。 |
+| 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 由權威終態／delivering 或平台固定兜底終止交易單次 release；source/global row locks。Readonly 及當前角色／成員於首次 claim 重驗；未知在固定最終截止前保留邏輯額度，不代表實際算力停止。 |
 | 4 交易、MinIO 保存與清理 | 重複 bucket 語義、草稿、GC full scan、過期欄、人為清理後更新时间被污染 | bucket/key 不改外約；candidate+atomic pointer swap；cleanup_keys exact；無 expires_at/gc_after，daily once、orphan grace 共用；不刪 active 及任何邏輯刪除已保存資產、typed indexed owner join；partial delete retry，stdout log，不落 GC stats。 |
 | 5 安全及業務相容 | admin 例外可能越權、跨隊 FK 消失、報名 freeze 假成功、PromptCheck 混安全功能 | Team_asset owner 唯一、同交易授權；管理員即時重驗，已報名不可改，官網正式結果需 CAS/補償；PromptCheck 不落 PG，明確產品前端 gate；provider API 及 format allowlist 不改，真實舊六視角保留。 |
 | 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 124 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
@@ -868,4 +870,13 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 
 ### 0018 — 多視角照片 16 張與生成來源配對
 
-現行 head `0018_multi_image_count`：不增加欄位或資料表；擴大 common_configs 數量與 assets.source_material 的原始圖 descriptor 上限，將舊值8升至16（無法辨識曾手動設定的8與舊預設，依本次要求同步提升），保留 DBA 更低的設定。單圖原件與總量安全上限、總解碼像素預算不變，避免將 16 張上限誤解為可上傳 160 MB。正式資產保存最終使用的圖片／mask（含影片16幀）與最終 prompt，既有 source_material JSONB 支援巢狀 mask descriptor。歷史缺 mask 僅保留現有資料，無回填臆造。
+Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common_configs 數量與 assets.source_material 的原始圖 descriptor 上限，將舊值8升至16（無法辨識曾手動設定的8與舊預設，依本次要求同步提升），保留 DBA 更低的設定。單圖原件與總量安全上限、總解碼像素預算不變，避免將 16 張上限誤解為可上傳 160 MB。正式資產保存最終使用的圖片／mask（含影片16幀）與最終 prompt，既有 source_material JSONB 支援巢狀 mask descriptor。歷史缺 mask 僅保留現有資料，無回填臆造。
+
+
+### 12/30 平台期限快照
+
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+
+### 0019 — 正式生成派送線性退避
+
+現行 head `0019_dispatch_backoff` 不增加表或欄位。將有效舊預設組合 5/60 更新為 30/90；非舊預設組合維持原值。正式任務首次後三次重派，退避 `max(retryAfterSeconds, min(base × dispatch_retry_count, max))`，無 jitter。若 base 缺少或停用且 DBA 自訂 max 小於預設 base，僅調低預設 base，不改明確配置。前置互動 API 與 callback 重送策略不受影響。無效 job_policy 暫停新派送；未送出或授權窗已到期證明未 claim 可安全以 DISPATCH_POLICY_INVALID 終止；既有已授權的終態 callback 與超時回復不依賴此配置。
