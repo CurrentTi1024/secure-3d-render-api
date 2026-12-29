@@ -1,10 +1,10 @@
-> **歷史基準（2026-12-26）**：現行日期分支 0012 與 API 短 prefix 的驗收請見 [Workbench AP/RBAC 2026-12-27](Workbench_AP_RBAC_20261227_Verification.md)。以下是原始基準證據，未改寫歷史實驗。
+> **歷史基準（2026-12-26）**：12/27 當時日期分支 0012 與 API 短 prefix 的驗收請見 [Workbench AP/RBAC 2026-12-27](Workbench_AP_RBAC_20261227_Verification.md)。以下是原始基準證據，未改寫歷史實驗。
 
 # V2.4 後端釋出稽核（2026-12-26）
 
-> 歷史驗收記錄（0011），不再是現行 Workbench 資料庫或內部 API 規格。現行 0014／10 表／123 欄以 [PG Schema](Workbench_PG_Schema.md)、[Platform API](Workshop_Platform_API_v2.4.md) 和 [五輪需求稽核](Workbench_Requirements_Traceability_20261228.md) 為準；外部 Image2CAD、Text2CAD V2.4 契約未改。
+> 歷史驗收記錄（0011），不再是現行 Workbench 資料庫或內部 API 規格。現行 0018／10 表／124 欄以 [PG Schema](Workbench_PG_Schema.md)、[Platform API](Workshop_Platform_API_v2.4.md) 和 [五輪需求稽核](Workbench_Requirements_Traceability_20261228.md) 為準；截至 12/29 08:21，Image2CAD 影片契約已改、Text2CAD 未因本次改動變更；詳見 [Image2CAD](Image2CAD_API_v2.4.md) 與 [最新驗收記錄](../verification/Workbench_20261229_Acceptance.md)。下方 12/26 的舊欄位、路由、方案與測試均是歷史記錄，不代表新實作。
 
-本檔是目前規格與程式的驗收索引，不另建立一套設計。適用 API 程式基準 `b6ff5d0251924711c3f7516161257f4b3d5b2c5a`；正式契約仍為 [Platform](Workshop_Platform_API_v2.4.md)、[Image2CAD](Image2CAD_API_v2.4.md)、[Text2CAD](Text2CAD_API_v2.4.md)、[Render](Render_Service_API_v2.4.md)、[Architecture/PG](Workshop_V2.4_Architecture_and_PG.md) 與 [部署指南](../../deploy/v2.4/README.md)。Markdown 是權威來源，配套 HTML 自同一版本重新產生。ERD [Mermaid](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.mmd)／[SVG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.svg)／[PNG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.png) 同步至 migration 0011。
+本檔是當時規格與程式的歷史驗收索引，不另建立一套設計。適用 API 程式基準 `b6ff5d0251924711c3f7516161257f4b3d5b2c5a`；正式契約仍為 [Platform](Workshop_Platform_API_v2.4.md)、[Image2CAD](Image2CAD_API_v2.4.md)、[Text2CAD](Text2CAD_API_v2.4.md)、[Render](Render_Service_API_v2.4.md)、[Architecture/PG](Workshop_V2.4_Architecture_and_PG.md) 與 [部署指南](../../deploy/v2.4/README.md)。Markdown 是權威來源，配套 HTML 自同一版本重新產生。ERD [Mermaid](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.mmd)／[SVG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.svg)／[PNG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/workshop-pg-v2.4-erd.png) 同步至 migration 0011。
 
 ## 一、可驗證的釋出門檻
 
@@ -17,7 +17,7 @@
 | 全鏈路歷史實驗 | [Final_Integration_20261226.json](Final_Integration_20261226.json) 134 次 browser requests、35.376s；[PromptCheck_Auth_Integration_20261226.json](PromptCheck_Auth_Integration_20261226.json) 118 次、34.334s，另 295s / 310s upstream 等待界線；皆 synthetic upstream/identity。前者的「Admin 受全站唯讀」是 0010 歷史規則，**已由上述最新實測取代** | 版本限定，最終整合依最新 root gate |
 | 正式公司環境 | 公司 OAuth2 Proxy claim/header 實際設定、授權名單來源、正式 Image/Text producer、私有 PG/MinIO/TLS/IAM/limits、正式 K8s 容量與長穩測試仍需公司部署驗收 | 尚未通過，不宣稱 PROD |
 
-## 二、需求 → 現行實作 → 可重現驗收
+## 二、需求 → 當時實作 → 可重現歷史驗收
 
 | 需求及邊界 | 實作／設計核對 | 驗收來源及實際限制 |
 |---|---|---|

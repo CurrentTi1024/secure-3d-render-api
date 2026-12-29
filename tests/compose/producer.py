@@ -41,7 +41,9 @@ MAX_PHOTO_BYTES = 20_000_000  # Provider absolute safety; Workbench DB business 
 MAX_MULTI_PHOTO_BYTES = 100 * 1024**2
 # Bounded ZIP envelope overhead differs from aggregate original media bytes.
 MAX_MULTI_FIXTURE_BYTES = MAX_MULTI_PHOTO_BYTES + 64 * 1024
-MAX_MULTI_SELECTION_FIXTURE_BYTES = 32 * 1024**2
+MAX_MULTI_SELECTION_FIXTURE_BYTES = 48 * 1024**2
+MAX_VIDEO_FRAME_BUNDLE = 32 * 1024**2
+MAX_VIDEO_PROPAGATION_RESPONSE = 96 * 1024**2
 MAX_IMAGE_SELECTION_FIXTURE_BYTES = 4 * 1024**2
 MAX_EXECUTIONS = 512
 SOURCE_TTL = timedelta(minutes=60)
@@ -179,50 +181,65 @@ def robot_zip():
     return out.getvalue()
 
 
-def validate_multi_image_fixture(archive, selection):
+def validate_multi_image_fixture(archive, selection, *, video=False):
     """Validate Workbench-owned bundle; a synthetic fixture, never SAM3D fusion."""
     from workshop_api.generation_input import strict_json
 
     meta = strict_json(selection)
-    if not isinstance(meta, dict) or set(meta) != {"views"} or not isinstance(meta["views"], list):
+    required = {"propagationId", "width", "height", "frameCount", "views"} if video else {"views"}
+    if not isinstance(meta, dict) or set(meta) != required or not isinstance(meta["views"], list):
         raise ValueError("Invalid fixture multi-image metadata")
     views = meta["views"]
-    if not 2 <= len(views) <= 8:
+    if not (len(views) == 16 if video else 2 <= len(views) <= 16):
         raise ValueError("Invalid fixture view count")
+    if video and (not uuid_ok(meta["propagationId"]) or type(meta["frameCount"]) is not int
+                  or not 16 <= meta["frameCount"] <= 18000
+                  or any(type(meta[k]) is not int or not 1 <= meta[k] <= 512 for k in ("width", "height"))):
+        raise ValueError("Invalid fixture video frame metadata")
     seen = set()
+    previous = (-1, -1)
     total = pixels = 0
     with ZipFile(io.BytesIO(archive)) as z:
         entries = z.infolist()
         if len(entries) != len(views) or z.comment:
             raise ValueError("Invalid fixture archive members")
         for index, (entry, view) in enumerate(zip(entries, views)):
-            if not isinstance(view, dict) or set(view) != {"fileName", "mediaSha256", "width", "height", "maskBase64"}:
+            required_view = {"fileName", "mediaSha256", "maskBase64"} | ({"frameIndex", "ptsUs"} if video else {"width", "height"})
+            if not isinstance(view, dict) or set(view) != required_view:
                 raise ValueError("Invalid fixture view")
+            if video:
+                if (type(view["frameIndex"]) is not int or not previous[0] < view["frameIndex"] < meta["frameCount"]
+                    or type(view["ptsUs"]) is not int or not previous[1] < view["ptsUs"] <= 180_000_000):
+                    raise ValueError("Invalid fixture selected frame")
+                previous = (view["frameIndex"], view["ptsUs"])
+                view = {**view, "width":meta["width"], "height":meta["height"]}
             if (entry.filename != view["fileName"] or entry.filename not in (f"{index:03}.jpg", f"{index:03}.png")
                     or entry.compress_type != ZIP_STORED or entry.flag_bits & 1
-                    or not 0 < entry.file_size <= MAX_PHOTO_BYTES or entry.compress_size != entry.file_size):
+                    or not 0 < entry.file_size <= (MAX_FIXTURE_BYTES if video else MAX_PHOTO_BYTES) or entry.compress_size != entry.file_size):
                 raise ValueError("Invalid fixture entry")
             total += entry.file_size
             raw = z.read(entry)
             sha = digest(raw)
-            if total > MAX_MULTI_PHOTO_BYTES or sha != view["mediaSha256"] or sha in seen:
+            if total > (MAX_VIDEO_FRAME_BUNDLE if video else MAX_MULTI_PHOTO_BYTES) or sha != view["mediaSha256"] or (not video and sha in seen):
                 raise ValueError("Invalid fixture image digest")
             seen.add(sha)
             with Image.open(io.BytesIO(raw)) as im:
                 expected_format = "JPEG" if entry.filename.endswith(".jpg") else "PNG"
-                if im.format != expected_format or getattr(im, "is_animated", False):
+                if im.format != expected_format or getattr(im, "is_animated", False) or (video and im.mode != "RGB"):
                     raise ValueError("Invalid fixture image format")
                 if not 1 <= im.width <= 512 or not 1 <= im.height <= 512:
                     raise ValueError("Fixture image dimensions exceed bounds")
                 im.verify()
             with Image.open(io.BytesIO(raw)) as im:
+                if video and im.getexif().get(274,1) != 1:
+                    raise ValueError("Unexpected fixture frame orientation")
                 corrected = ImageOps.exif_transpose(im)
                 corrected.load()
                 if (type(view["width"]) is not int or type(view["height"]) is not int
                         or corrected.size != (view["width"], view["height"])):
                     raise ValueError("Invalid fixture dimensions")
                 pixels += corrected.width * corrected.height
-                if pixels > 8 * 512**2:
+                if pixels > 16 * 512**2:
                     raise ValueError("Fixture image pixel budget exceeded")
             if not isinstance(view["maskBase64"], str) or len(view["maskBase64"]) > 2796204:
                 raise ValueError("Invalid fixture mask size")
@@ -349,16 +366,16 @@ def make_app(scope):
                 raise RuntimeError("Callback running rejected")
             if scope == "image":
                 inp = body["input"]
-                multi = body["sourceType"] == "image" and inp["mediaKey"].endswith(".zip")
+                video = body["sourceType"] == "video"
+                multi = inp["mediaKey"].endswith(".zip")
+                if video and not multi:
+                    raise ValueError("Legacy original movie input unsupported")
                 fetched = {}
                 for role in ("media", "selection"):
                     if multi:
-                        limit = MAX_MULTI_FIXTURE_BYTES if role == "media" else MAX_MULTI_SELECTION_FIXTURE_BYTES
+                        limit = ((MAX_VIDEO_FRAME_BUNDLE + 64 * 1024 if video else MAX_MULTI_FIXTURE_BYTES) if role == "media" else MAX_MULTI_SELECTION_FIXTURE_BYTES)
                     elif body["sourceType"] == "image":
                         limit = MAX_PHOTO_BYTES if role == "media" else MAX_IMAGE_SELECTION_FIXTURE_BYTES
-                    else:
-                        # Keep the deliberately small isolated video fixture's existing bounds.
-                        limit = MAX_FIXTURE_BYTES
                     response = s3.get_object(Bucket=bucket, Key=inp[role + "Key"])
                     with response["Body"] as stream:
                         raw = stream.read(limit + 1)
@@ -366,7 +383,7 @@ def make_app(scope):
                         raise RuntimeError("Fixture input digest mismatch")
                     fetched[role] = raw
                 if multi:
-                    validate_multi_image_fixture(fetched["media"], fetched["selection"])
+                    validate_multi_image_fixture(fetched["media"], fetched["selection"], video=video)
             if scope == "text" and re.fullmatch(
                 r"Synthetic fail once(?::[a-zA-Z0-9-]{1,64})?", body["input"]["prompt"]
             ):
@@ -974,7 +991,7 @@ def make_app(scope):
             if receipt["promptSha256"] != fingerprint:
                 raise VideoError(409, "Synthetic propagation request changed.")
             published = get_json(base + "results/" + receipt["propagationId"] + ".json",
-                                 limit=8 * 1024**2)
+                                 limit=MAX_VIDEO_PROPAGATION_RESPONSE)
             if published is None or published["requestId"] != rid:
                 raise VideoError(503, "Synthetic propagation result unavailable.")
             video_source(owner, video_id)
@@ -995,9 +1012,7 @@ def make_app(scope):
             "frameCount": count,
             "validFrameCount": count,
             "canGenerate": count >= 16,
-            "selected": [
-                frame(data, i * (count - 1) // 15, mask_base64) for i in range(16)
-            ] if count >= 16 else [],
+            "selected": [],
         }
         if count < 16:
             result["reasonCode"] = "INSUFFICIENT_VALID_FRAMES"
@@ -1007,6 +1022,39 @@ def make_app(scope):
             source = Path(directory) / "source.mp4"
             movie = Path(directory) / "preview.mp4"
             source.write_bytes(raw)
+            if count >= 16:
+                # Decode only the selected source frames, not the colored
+                # preview. Original corrected RGB pixels and PTS stay paired.
+                indices = [i * (count - 1) // 15 for i in range(16)]
+                expr = "+".join(f"eq(n\\,{i})" for i in indices)
+                w, h = data["width"], data["height"]
+                frame_bytes = w*h*3
+                try:
+                    decoded = subprocess.check_output([
+                        "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                        "-f", "mov", "-enable_drefs", "0", "-i", str(source),
+                        "-map", "0:v:0", "-an", "-vf", f"select={expr}",
+                        "-frames:v", "16", "-fps_mode", "passthrough", "-pix_fmt", "rgb24",
+                        "-threads", "1", "-f", "rawvideo", "pipe:1",
+                    ], timeout=30)
+                    if len(decoded) != frame_bytes*16:
+                        raise ValueError("Invalid extracted RGB frames")
+                    total = 0
+                    for n, index in enumerate(indices):
+                        rgb = Image.frombytes("RGB",(w,h),decoded[n*frame_bytes:(n+1)*frame_bytes])
+                        out = io.BytesIO()
+                        rgb.save(out,format="PNG")
+                        image = out.getvalue()
+                        total += len(image)
+                        if not 0 < len(image) <= MAX_FIXTURE_BYTES or total > MAX_VIDEO_FRAME_BUNDLE:
+                            raise ValueError("Frame image exceeds size budget")
+                        result["selected"].append({
+                            **frame(data,index,mask_base64),
+                            "imageBase64":base64.b64encode(image).decode(),
+                            "imageContentType":"image/png",
+                        })
+                except (OSError,ValueError,subprocess.SubprocessError):
+                    raise VideoError(503,"Synthetic frame extraction failed.") from None
             pad = max(0, min(data["width"], data["height"]) // 8)
             try:
                 subprocess.run([
@@ -1031,6 +1079,8 @@ def make_app(scope):
         if not create(base + "previews/" + propagation_id + ".mp4", encoded, "video/mp4"):
             raise VideoError(503, "Synthetic preview allocation conflict.")
         published = {"requestId": rid, "result": result, "previewBytes": len(encoded), "previewSha256": digest(encoded)}
+        if len(json_bytes(published)) > MAX_VIDEO_PROPAGATION_RESPONSE:
+            raise VideoError(422, "Synthetic frame response exceeds limit.")
         if not create(base + "results/" + propagation_id + ".json", json_bytes(published)):
             raise VideoError(503, "Synthetic result allocation conflict.")
         video_source(owner, video_id)
@@ -1047,7 +1097,7 @@ def make_app(scope):
         video_id, propagation_id = body["videoId"], body["propagationId"]
         video_source(owner, video_id)
         base = prefix(video_id)
-        published = get_json(base + "results/" + propagation_id + ".json", limit=8 * 1024**2)
+        published = get_json(base + "results/" + propagation_id + ".json", limit=MAX_VIDEO_PROPAGATION_RESPONSE)
         if published is None:
             raise VideoError(404, "Synthetic propagation result not found.")
         receipt = get_json(base + "requests/" + published["requestId"] + ".json")

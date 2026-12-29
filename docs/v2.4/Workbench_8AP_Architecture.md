@@ -1,6 +1,6 @@
 # Robotic 3D Workbench — 8 AP 架構與技術重點
 
-**2026-12-28｜V2.4 callback 模式，現行分支源碼核對；10 表 / 124 欄 PG 設計（0017）。**
+**2026-12-28｜V2.4 callback 模式，現行分支源碼核對；10 表 / 124 欄 PG 設計（0018）。**
 現行 hotfix：API `d8c8a9d892b4900cc8a5ba96871725fd3777ca0b`、Render `ea447ef52a19a201ba2b34ae6f48c1d282c83092`；FE 基線 `3a7f5eb136d3d459bdb868298d336db0089a0735`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
 
 ## 核心痛點及設計
@@ -79,4 +79,6 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 - [Image2CAD V2.4](Image2CAD_API_v2.4.md)
 - [Text2CAD V2.4](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Text2CAD_API_v2.4.md)
 
-0017 增量：資產 `source_material` 保存正式生成最終文字或原始圖片（資產私有 MinIO 指標）；模型覆寫與軟刪不修改來源，未採用資產依既有政策清理。外部 Provider 契約不變。
+0017／0018 增量：資產 `source_material` 保存正式生成最終文字或實際使用的 Image/Video 圖片（Video 16張影格）與配對最終 mask（資產私有 MinIO 指標）；模型覆寫與軟刪不修改來源，待檢視候選保留至明確決定；明確廢棄依既有政策清理。影片原片僅 Provider 暫存；四個互動路由不變，propagate 回16組，正式 Worker 讀 ZIP/selection 而非 MP4，外部 execute/回調外層不變。
+
+0018：多照片上限 16，沿用既有資料模型與 API，保留獨立總量與像素安全預算。0017 結構圖與 ERD 欄位未改動。

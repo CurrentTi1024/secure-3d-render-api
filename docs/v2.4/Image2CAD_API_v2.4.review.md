@@ -13,7 +13,7 @@
 
 **设计 GO，生产发布 NO-GO（待代码及真实联调验收）**。正式服务需具备单 Pod 真实计算名额、独立分割能力、多 Pod session 共享 MinIO、真实内部身份授权、MinIO 条件写和 TLS IAM、官网权限、混合协议迁移、故障注入和 CPU/GPU/内存/延迟测试。七视角以不对称已知几何标定。尚未取得这些生产证据，不能宣称已无风险。
 
-## 2026-12-28 視頻無狀態契約重新審查
+## 2026-12-28 視頻無狀態契約重新審查（歷史方案，已被下方 12/29 08:21 定案取代）
 
 | 審查面向 | 改善點 |
 |---|---|
@@ -33,7 +33,7 @@
 - 真實公司模型服務的容量門檻、快拒絕、多 Pod 與 GPU/CPU 共享壓力驗收仍待 provider；不把合成 fixture 誤列為正式上游實測。
 
 
-## 2026-12-29 無狀態影片精簡（實作前獨立三輪審查）
+## 2026-12-29 無狀態影片精簡（歷史審查；最終正式輸入以 08:21 新章為準）
 
 | 輪次 | 發現 | 定案與驗收 |
 |---|---|---|
@@ -46,7 +46,7 @@
 參考：[SAM3 官方實作](https://github.com/facebookresearch/sam3/blob/main/sam3/model/sam3_base_predictor.py)、[SAM3D Objects](https://github.com/facebookresearch/sam-3d-objects)。
 
 
-## 2026-12-29 #11 多圖片設計（實作前三輪審查）
+## 2026-12-29 #11 多圖片設計（歷史審查；8 張上限及舊影片格式已被 08:21 定案取代）
 
 | 輪次 | 發現及改善 |
 |---|---|
@@ -55,3 +55,13 @@
 | 3 資源／部署 | 2–8 張、DB `image_max_mb=10`／`video_max_mb=200`／`video_max_seconds=180`／`multi_image_max_count=8`，十進位 MB；硬上限 photo20MB、video200MB、aggregate100MiB、解碼像素總預算；多張必須順序處理、各圖片分割仍用 BUSY 三次退避，避免大量並行、Multipart 及 ZIP 暫存有界。`access/context` 明示能力。配合同版本 provider，預設關閉；回退時阻止新接入/派送並按舊機制排空已授權執行，避免舊服務把 ZIP 當單圖；追加 0016 共用配置 migration（只 seed 四個 business 配置、不新增表）。 |
 
 實作驗證：新版 schema 的單／多混合、過少/過多、非法欄位、傳錯型別、重複 view 等拒絕；合成 Provider 真實 JPEG+PNG 壓縮包、各圖 SHA／尺寸／binary mask、錯順序、缺檔、重複 SHA、壓縮變體、錯名、錯 SHA 或 mask、同 execution replay 及既有 callback 路徑；不證明真實模型融合。正式 provider、K8s 與真實多張圖片物件重建屬發布阻擋門檻。
+
+## 2026-12-29 08:21 正式影片 16 組來源與資產保留（最新，取代上方舊版影片與 8 張定案）
+
+| 審查輪次 | 問題與改善 | 結論及不可省略的驗收 |
+|---|---|---|
+| 1 · API / wire / 容量 | 正式生成仍傳原 MP4，讓前端二次傳檔、Workbench 再解碼，卻不具模型必要性；把所有幀塞 JSON 又失去資源界線。 | 原片只在 Provider 完成前置 SAM3；成功 propagate 回恰16組原尺寸實際解碼 RGB frame（PNG/JPEG，單張2MiB、合計32MiB）＋mask（同上），JSON≤96MiB。逐幀 hash/尺寸/格式、二值非空 mask、幀序及 PTS 嚴格升序；靜止畫面可重複位元組。正式 job/create 為16個 ordered files，server 自建 ZIP＋selection（fileName），無新 Provider 路由、無原影片、無額外輸入欄位／表。Workbench 不假稱重驗原片全時間軸／來源證明；實際 SAM3D 16 幀融合待上游驗證。 |
+| 2 · 生命週期 / 故障與清理 | 無狀態不等於永久暫存，切換、過期和在途回應可能覆寫新草稿；完成資產若依賴 Provider TTL 或 Job 中間檔會被 GC 中斷。 | 同一 Provider 60min expiry，不追加 close/renew；任何 Pod 不共享推理狀態；前端過期提示、不任意中止在途請求，未完整重準備、完整 pairs＋可播放 preview 即獨立不再有 TTL。切換確認與取消舊回應；未提交無 Workbench PG/MinIO，已提交關頁不取消。驗證成功與來源保存同交易後，候選 pending_review 保留供續用、不隨時間廢棄；日級 GC 才能清理過期中間輸入，失敗可重試期間保護。明確 discarded 依既有90日及安全期。 |
+| 3 · 資產粒度 / 安全／跨版本 | 舊資產只留圖，不足復現正式分割，卻不該囤原片、全時序 masks 或問答；PG/MinIO 不可假稱同一 transaction。 | 既有 assets.source_material tagged JSONB：image/video 精確有序來源圖片與最終 mask（巢狀 descriptor），text 最終 prompt。圖與 mask 私有、同序同候選位置，hash/型別/大小/etag 核對；所有新來源成對，歷史僅圖可讀不補造。保留源於 file_ops 既有 fence + pointer atomic publish，故障不發布部分資料；GC 精確 source keys 引用保護含邏輯刪除；無新表、無前端原模型或 MinIO key。切換時排空舊 MP4 任務，拒絕舊 queued/retry，保留歷史可讀。 |
+
+以上是設計審查，並非將歷史綠燈冒稱新驗收。新實作的真實 PG/MinIO/Browser、跨 Pod 及合成 provider 的現行測試數據以最新 CI 及驗收記錄為準；公司實際 SAM3/SAM3D Objects、原始影片 PTS/方向、多視角重建品質、資源與代理尺寸上限尚未實際聯調，均須通過才正式切換。

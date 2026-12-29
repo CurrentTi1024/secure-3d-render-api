@@ -1,12 +1,12 @@
 """Asset provenance through real PG generation, callback, retention and exact-key GC."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
 import os
-import shutil
-import subprocess
+import zipfile
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -22,7 +22,7 @@ from workbench_fixtures import dsn as dsn
 
 from workshop_api.app import create_workbench_app, identity_dependency
 from workshop_api.db import WorkbenchDatabase
-from workshop_api.generation_input import FFprobeDecoder, MultiImageLimits, digest
+from workshop_api.generation_input import MultiImageLimits, digest
 from workshop_api.generation_routes import generation_router
 from workshop_api.generation_service import (
     GenerationService,
@@ -95,12 +95,11 @@ async def storage(kind):
         client.remove_bucket(bucket)
 
 
-def media_parts(kind, tmp_path, name):
+def media_parts(kind, tmp_path, name, *, count=2):
     if kind == "multi":
-        fields = parts(name=name)
-        return fields, [
-            (field[1][1], mime) for field, mime in zip(fields[-2:], ("image/png", "image/jpeg"))
-        ]
+        fields = parts(name=name, count=count)
+        mimes = ["image/png", "image/jpeg"] + ["image/png"] * (count-2)
+        return fields, [(field[1][1], mime) for field, mime in zip(fields[-count:], mimes, strict=True)]
     if kind == "single":
         raw = image("PNG", (3, 2), (20, 40, 90))
         selection = {"width": 3, "height": 2, "maskBase64": mask((3, 2))}
@@ -108,63 +107,14 @@ def media_parts(kind, tmp_path, name):
         mime, suffix = "image/png", "png"
     else:
         assert kind == "video"
-        ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
-        assert ffmpeg and ffprobe, "FFmpeg/ffprobe runtime required."
-        target = tmp_path / "source.mp4"
-        subprocess.run(
-            [
-                ffmpeg,
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=64x64:rate=16",
-                "-t",
-                "2",
-                "-threads",
-                "1",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-bf",
-                "0",
-                str(target),
-            ],
-            check=True,
-        )
-        frames = json.loads(
-            subprocess.check_output(
-                [
-                    ffprobe,
-                    "-v",
-                    "error",
-                    "-select_streams",
-                    "v:0",
-                    "-show_frames",
-                    "-show_entries",
-                    "frame=best_effort_timestamp_time",
-                    "-of",
-                    "json",
-                    str(target),
-                ]
-            )
-        )["frames"]
-        pts = [round(float(f["best_effort_timestamp_time"]) * 1_000_000) for f in frames]
-        selection = {
-            "propagationId": str(uuid4()),
-            "width": 64,
-            "height": 64,
-            "frameCount": len(pts),
-            "masks": [
-                {"frameIndex": i, "ptsUs": pts[i] - pts[0], "maskBase64": mask((64, 64))}
-                for i in range(16)
-            ],
-        }
-        raw = target.read_bytes()
-        original = []
-        mime, suffix = "video/mp4", "mp4"
+        originals=[(image("PNG",(3,2),(i,41,91)),"image/png") for i in range(16)]
+        selection={"propagationId":str(uuid4()),"width":3,"height":2,"frameCount":40,
+                   "views":[{"frameIndex":i*2,"ptsUs":i*40_000,"mediaSha256":hashlib.sha256(raw).hexdigest(),
+                             "maskBase64":mask((3,2))} for i,(raw,_) in enumerate(originals)]}
+        fields=[("requestId",(None,str(uuid4()))),("name",(None,name)),("sourceType",(None,"video")),
+                ("selection",(None,json.dumps(selection),"application/json"))]
+        fields.extend(("file",(f"{i:03d}.png",raw,mime)) for i,(raw,mime) in enumerate(originals))
+        return fields,originals
     return [
         ("requestId", (None, str(uuid4()))),
         ("name", (None, name)),
@@ -239,11 +189,12 @@ async def collect_now(db, store, *, discard=False):
 
 
 @pytest.mark.parametrize("backend", ["memory", "s3"])
-@pytest.mark.parametrize("kind", ["text", "single", "multi", "video", "multi-discard"])
+@pytest.mark.parametrize("kind", ["text", "single", "multi", "multi-16", "video", "multi-discard"])
 def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
     alembic(dsn, "upgrade", "head")
     discard = kind == "multi-discard"
-    kind = "multi" if discard else kind
+    count = 16 if kind == "multi-16" else 2
+    kind = "multi" if discard or kind == "multi-16" else kind
 
     async def scenario():
         db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
@@ -254,7 +205,6 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
             svc = GenerationService(
                 db,
                 store,
-                video_decoder=FFprobeDecoder(shutil.which("ffprobe")),
                 callback_enabled=True,
                 text_enabled=True,
                 text_callback_enabled=True,
@@ -263,7 +213,7 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
             worker = GenerationV24Worker(svc, object(), scope=source)
             if discard:
                 # A provider success can be accepted before a photo copy faults.
-                # Interrupt the second image PUT once; the first must not become visible or leak.
+                # Interrupt the second mask PUT once; the first must not become visible or leak.
                 class FaultOnce:
                     def __init__(self, inner):
                         self.inner = inner
@@ -273,9 +223,9 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                         return getattr(self.inner, name)
 
                     async def put_file(self, bucket, key, file, content_type, sha256, size):
-                        if not self.failed and key.endswith("/source/001.jpg"):
+                        if not self.failed and key.endswith("/source/001.mask.png"):
                             self.failed = True
-                            raise OSError("Fixture interrupted second photo copy.")
+                            raise OSError("Fixture interrupted second paired mask copy.")
                         return await self.inner.put_file(
                             bucket, key, file, content_type, sha256, size
                         )
@@ -320,7 +270,7 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                         )
                         originals = []
                     else:
-                        fields, originals = media_parts(kind, tmp_path, "Provenance")
+                        fields, originals = media_parts(kind, tmp_path, "Provenance", count=count)
                         response = await client.post(
                             "/api/workbench/v1/job/create", files=fields
                         )
@@ -369,7 +319,7 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                                 id=partial["id"],
                             )
                             abandoned = set(failed_copy["cleanup_keys"])
-                            assert len(abandoned) == 2
+                            assert len(abandoned) == 4
                             await run(
                                 c,
                                 "UPDATE workbench.job_execute_log SET due_at=clock_timestamp() WHERE id=:id",
@@ -381,8 +331,6 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                     snapshot = saved["source_material"]
                     if kind == "text":
                         assert snapshot == {"type": "text", "prompt": prompt}
-                    elif kind == "video":
-                        assert snapshot is None
                     else:
                         assert (
                             set(snapshot) == {"type", "files"} and snapshot["type"] == "image"
@@ -395,6 +343,7 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                                 "sha256",
                                 "contentType",
                                 "etag",
+                                "mask",
                             }
                             assert f"/assets/{saved['id']}/candidate/" in desc["key"]
                             assert "/source/" in desc["key"]
@@ -404,6 +353,13 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                             assert (
                                 await store.get(store.bucket, desc["key"], len(original))
                             ).data == original
+                            nested=desc["mask"]
+                            mask_bytes=base64.b64decode(mask((3,2)))
+                            assert set(nested)=={"key","bytes","sha256","contentType","etag"}
+                            assert nested["key"]==desc["key"].rsplit(".",1)[0]+".mask.png"
+                            assert nested["contentType"]=="image/png" and nested["sha256"]==hashlib.sha256(mask_bytes).hexdigest()
+                            assert nested["bytes"]==len(mask_bytes)
+                            assert (await store.get(store.bucket,nested["key"],nested["bytes"])).data==mask_bytes
                     assert await apply_callback(db, terminal, source_scope=source) == ack
                     assert (await asset_record(db, current.id))["source_material"] == snapshot
                     await svc.decide(scope, jid, 2, uuid4(), "discard" if discard else "save")
@@ -413,6 +369,15 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                             "SELECT input_payload FROM workbench.generation_jobs WHERE id=:id",
                             id=jid,
                         )
+                    if kind == "video":
+                        payload=job["input_payload"]
+                        assert payload["mediaContentType"]=="application/zip" and payload["mediaKey"].endswith("/source.zip")
+                        assert payload["selectionKey"].endswith("/selection.json")
+                        with zipfile.ZipFile(io.BytesIO((await store.get(store.bucket,payload["mediaKey"],1024**2)).data)) as z:
+                            assert z.namelist()==[f"{i:03d}.png" for i in range(16)]
+                            assert [z.read(n) for n in z.namelist()]==[raw for raw,_ in originals]
+                        data=json.loads((await store.get(store.bucket,payload["selectionKey"],1024**2)).data)
+                        assert len(data["views"])==16 and "masks" not in data
                     await collect_now(db, store, discard=discard)
                     if kind != "text":
                         for field in ("mediaKey", "selectionKey"):
@@ -430,9 +395,10 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                             )["input_state"] == "deleted"
                     if discard:
                         for desc in snapshot["files"]:
-                            assert desc["key"] not in abandoned
-                            with pytest.raises(FileNotFoundError):
-                                await store.get(store.bucket, desc["key"], desc["bytes"])
+                            for item in (desc,desc["mask"]):
+                                assert item["key"] not in abandoned
+                                with pytest.raises(FileNotFoundError):
+                                    await store.get(store.bucket,item["key"],item["bytes"])
                         for key in abandoned:
                             with pytest.raises(FileNotFoundError):
                                 await store.get(store.bucket, key, 1024**2)
@@ -493,11 +459,13 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                     await collect_now(db, store, discard=True)
                     after = await asset_record(db, current.id)
                     assert after["is_deleted"] and after["source_material"] == snapshot
-                    if kind in {"single", "multi"}:
+                    if kind in {"single", "multi", "video"}:
                         for desc, (raw, _) in zip(snapshot["files"], originals):
                             assert (
                                 await store.get(store.bucket, desc["key"], len(raw))
                             ).data == raw
+                            nested=desc["mask"]
+                            assert (await store.get(store.bucket,nested["key"],nested["bytes"])).data==base64.b64decode(mask((3,2)))
             finally:
                 await db.dispose()
 
@@ -573,7 +541,17 @@ def test_source_material_migration_backfill_and_constraints(dsn):
         descriptor_bad = descriptor(
             f"/another/assets/{uuid4()}/candidate/{uuid4()}/source/000.png", "image/png"
         )
+        candidate=root+f"/candidate/{uuid4()}/source/"
+        paired=descriptor(candidate+"000.png","image/png")
+        paired["mask"]=descriptor(candidate+"000.mask.png","image/png")
+        assert conn.execute("SELECT workbench.valid_source_material(%s::jsonb,%s)",
+                            (json.dumps({"type":"image","files":[paired]}),aid)).fetchone()[0]
+        wrong_pair={**paired,"mask":{**paired["mask"],"key":candidate+"001.mask.png"}}
+        second=descriptor(candidate+"001.png","image/png")
         malformed = [
+            {"type":"image","files":[wrong_pair]},
+            {"type":"image","files":[paired,second]},
+            {"type":"image","files":[{**paired,"mask":{**paired["mask"],"bytes":2097153}}]},
             {"type": "text", "prompt": ""},
             {"type": "text", "prompt": "ok", "messages": []},
             {"type": "text", "prompt": None},
@@ -602,3 +580,103 @@ def test_source_material_migration_backfill_and_constraints(dsn):
                 "UPDATE workbench.assets SET source_material=%s::jsonb WHERE id=%s",
                 (json.dumps({"type": "text", "prompt": "manual"}), other),
             )
+
+
+def test_video_pair_formal_job_independent_of_multi_photo_flag_and_rejects_legacy(dsn,tmp_path):
+    alembic(dsn,"upgrade","head")
+
+    async def scenario():
+        db=WorkbenchDatabase(dsn,allow_local_plaintext=True)
+        store=FixtureStore()
+        svc=GenerationService(db,store,callback_enabled=True)
+        scope=Scope("member","TEAM",True,member_verified=True)
+        async def verify(token):
+            return OfficialClaims("member","fixture-user") if token=="token" else None
+        identity=OfficialIdentityAdapter(db,verify)
+        app=create_workbench_app(db,origin="https://workbench.invalid",identity=identity,
+            routers=[generation_router(svc,identity_dependency(identity))])
+        try:
+            async with db.transaction() as c:
+                await run(c,"INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by) "
+                           "VALUES('TEAM','Team','[{\"nt\":\"member\",\"username\":\"Member\"}]','member')")
+                await run(c,"UPDATE workbench.job_runtime_config SET max_active=4,admission_open=true")
+            def request(name):
+                return media_parts("video",tmp_path,name)[0]
+            def modify(fields,change):
+                data=json.loads(fields[3][1][1])
+                change(data)
+                fields[3]=("selection",(None,json.dumps(data),"application/json"))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="https://workbench.invalid",
+                    headers={"Authorization":"Bearer token"}) as client:
+                endpoint="/api/workbench/v1/job/create"
+                for name,change in [
+                    ("15 frames",lambda v:v["views"].pop()),
+                    ("17 frames",lambda v:v["views"].append(v["views"][-1])),
+                    ("Bad PTS",lambda v:v["views"][1].update(ptsUs=0)),
+                    ("Out of range",lambda v:v["views"][-1].update(frameIndex=40)),
+                    ("Bad mask",lambda v:v["views"][0].update(maskBase64=mask((3,2),0))),
+                    ("Bad dimensions",lambda v:v.update(width=4)),
+                    ("Wrong SHA",lambda v:v["views"][0].update(mediaSha256="a"*64)),
+                ]:
+                    fields=request(name)
+                    modify(fields,change)
+                    response=await client.post(endpoint,files=fields)
+                    assert response.json()["code"]==422,response.text
+                fields=request("Legacy MP4")
+                fields=[*fields[:3],("mediaSha256",(None,"a"*64)),("selection",(None,json.dumps({"masks":[]}))),("file",("old.mp4",b"movie","video/mp4"))]
+                assert (await client.post(endpoint,files=fields)).json()["code"]==422
+                fields=request("Large frame")
+                huge=b"a"*(2097152+1)
+                fields[4]=("file",("large.png",huge,"image/png"))
+                modify(fields,lambda v:v["views"][0].update(mediaSha256=hashlib.sha256(huge).hexdigest()))
+                assert (await client.post(endpoint,files=fields)).json()["code"]==413
+                async with db.transaction() as c:
+                    await run(c,"UPDATE workbench.common_configs SET config_value='2'::jsonb WHERE config_key='multi_image_max_count'")
+                    await run(c,"UPDATE workbench.common_configs SET config_value='1'::jsonb WHERE config_key='video_max_seconds'")
+                fields=request("Duration limit")
+                modify(fields,lambda v:v["views"][-1].update(ptsUs=1000001))
+                assert (await client.post(endpoint,files=fields)).json()["code"]==422
+                # Even when photo feature is disabled and the DBA count is 2,
+                # video uses the independent exactly-16 selected frame contract.
+                good=(await client.post(endpoint,files=request("Valid video"))).json()
+                assert good["code"]==0,good
+                jid=UUID(good["data"]["jobId"])
+            async with db.transaction() as c:
+                job=await row(c,"SELECT * FROM workbench.generation_jobs WHERE id=:id",id=jid)
+                assert job["source_type"]=="video" and job["input_payload"]["mediaContentType"]=="application/zip"
+                assert (await row(c,"SELECT count(*) n FROM workbench.job_execute_log"))["n"]==1
+                # Simulate historical persisted MP4 after rollout. Runtime must
+                # never dispatch it, nor allow a user retry.
+                await run(c,"UPDATE workbench.generation_jobs SET input_payload=jsonb_set(input_payload,'{mediaContentType}','\"video/mp4\"') WHERE id=:id",id=jid)
+            class NoProvider:
+                async def execute(self,*_):
+                    raise AssertionError("Legacy movie was dispatched.")
+            worker=GenerationV24Worker(svc,NoProvider())
+            assert await worker.tick()
+            async with db.transaction() as c:
+                latest=await row(c,"SELECT state,released_at FROM workbench.job_execute_log WHERE job_id=:id",id=jid)
+                assert latest["state"]=="failed" and latest["released_at"] is not None
+            detail=await svc.detail(scope,jid)
+            assert detail["phase"]=="failed" and not detail["canRetry"]
+            with pytest.raises(HTTPException) as error:
+                await svc.retry(scope,jid,uuid4(),1)
+            assert error.value.status_code==410
+        finally:
+            await db.dispose()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("source,payload", [("image",{"mediaContentType":"image/png"}),
+    ("video",{"mediaContentType":"application/zip"})])
+def test_source_publication_requires_current_fence(monkeypatch,source,payload):
+    from types import SimpleNamespace
+
+    async def lost(*_):
+        return None,None
+
+    monkeypatch.setattr("workshop_api.receipt_worker.prepare_source",lost)
+    worker=GenerationV24Worker(GenerationService(object(),FixtureStore(),callback_enabled=True),object())
+    # No database methods available: an expired source-op fence must return
+    # immediately instead of attempting an asset/attempt success transaction.
+    claim=SimpleNamespace(values={"source_type":source,"input_payload":payload})
+    assert asyncio.run(worker.finish(claim,{})) is False

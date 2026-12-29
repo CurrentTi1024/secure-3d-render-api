@@ -122,3 +122,10 @@
 - 上線前多照片預設關閉；切換 gate 透過共同 ConfigMap，API/Worker 使用相同配置，先確認所有 Image2CAD Pod 支援 ZIP 再開啟，rollback 先停送並 drain 已授權生成。
 
 - 最終本機 API 全套：533 passed、4 subtests、1 optional legacy demo smoke skipped，116.32s。真實隔離 PG + strict Render HTTP + S3 emulator；未假稱實際 MinIO 或有限 cgroup 裁切 apply 驗證。CI 仍必須實跑實際 MinIO、有限 cgroup Render 與七視角裁切。
+
+## 2026-12-29 08:21 來源保留與 16 幀正式生成（最新）
+
+- **界線更新：** 此前 2–8 張、影片 MP4 正式上傳與舊 migration／測試數字是歷史證據；當前多照 DB count=16，影片固定16組來源幀＋mask；不將原影片提交 Workbench。四支影片前置 API 保持無狀態，propagate response 新增實際 frame bytes / MIME。
+- **UX 和清理：** 同一固定60min 影片暫存；未完整/未取得可播放 preview 過期重準備；資料完整後可離線於該頁續用（正式提交仍需 Workbench 網路）。切換模式確認和取消舊請求，未提交無 PG 草稿；已正式提交關頁不取消。成功 pending_review 不擅自廢棄，保留候選與來源；保存/軟刪長期保留，明確廢棄依既有90日。中間輸入於成功完整資產快照或失敗重試期過後進既有每日 GC。
+- **資產來源：** 同一 source_material JSONB 保存 image/video 精確投料圖、最終 paired mask descriptors；Text 最終 prompt。原片、全時序 mask／預覽、未確認 mask、對話均不進永久資產。0018 舊資料可讀，不造 mask；新版不加表／欄位。三輪設計審查見 Image2CAD review 最新章。
+- **驗收門檻：** 真實公司 provider 與 K8s/MinIO multi-pod/size/memory 未驗，不以合成 fixture、舊 release 的綠燈代替；新版本實測證據由最新 CI／驗收記錄提供。

@@ -75,3 +75,23 @@
 現場實際 screenshot 例證（artifact 中可直接查看）：`assembly-rotation.png`、`selection-layer-during-drag.png`、`real-measure-and-hover-visible.png`、`real-ellipse-cut-preview.png`、`real-irregular-polygon-cut-preview.png`、`real-surface-cut-preview.png`、`real-urdf-forward-kinematics.png`、`real-readonly-workbench.png`、`real-super-admin-role-management.png`、`real-multi-team-active.png`、`real-ineligible-standalone.png`、`real-text-prompt-confirmation.png`、`video-actual-masked-playback.png`、`multi-photo-carousel-scroll.png`、`library-member-iso.png`。所有身份與 asset 為隔離 fixture；不是公司真實資料。抽查實際旋轉／量測／不規則裁切／管理員截圖確認 CJK、模型顯示、控制、距離及角色對齊；短距離標籤可覆蓋部分極短線段，不等於模型消失。
 
 先前舊 oracle 失敗紀錄保留於 run `52356244232`（旋轉遮擋）及 `52360795449`（Text 合併 response 期望）；已修 fixture 並用上述同版本實測全通過。此文件變更為記錄證據，不改產品 code／schema／provider 契約；main 合併由整合負責人操作並確認 ancestry/main CI，不能用歷史綠燈直接宣告正式公司上線。
+
+> 12/29 後續配置調整：多圖上限 16 張，DB 0018 及契約同步；本表上述 2–8 張與 0017 記錄是原發布證據，不能誤作 16 張驗收。
+
+16 張後續局部實測（Dot Linux／隔離 PG16、合成 Provider）：77 passed、6 S3 cases skipped（本機無 MinIO），包含 16 張 HTTP 上傳、17 張拒絕、100 MiB 邊界和溢出 1 byte、DB 8→16/4 保留、DB constraint、16 張來源保留及 retry/GC。兩份 OpenAPI contract scripts 與 Ruff 通過。完整 MinIO／遠端 CI 仍須驗證；真正 SAM3D 多視角能力仍需模型端確認。
+
+## 08:21 來源留存／正式影片輸入 — 新增驗收矩陣
+
+上列歷史版本 CI 不證明新的 video wire、mask 資產保存、清理與 TTL 已驗收。以下為新 release 必驗條件，待最新測試記錄附證據，不預先宣告全部通過。
+
+| 面向 | 檢查與期待 |
+|---|---|
+| 影片 wire | 實際 frame JPEG/PNG 16組、PTS/順序/尺寸/SHA/二值非空 mask；同 bytes 不同 PTS 可接受；15/17張、錯序、錯 digest、超2MiB、超 aggregate、非 RGB、超96MiB 回應、假圖或只傳 MP4 均拒絕；正式來源 ZIP/selection 無原片。 |
+| Provider UX／中斷 | 四路由跨 Pod；提取／傳播／預覽均只在同一60min expiry；BUSY 三次退避；過期在途、late response、取消/切換、只有 masks 未有 playable preview、insufficient、編碼/儲存失敗、全部取得後到期仍提交；真正 masked MP4 播放核對。 |
+| Job 與 PG/MinIO | 未提交無 PG/MinIO 工作台草稿；完整 submit 只建立既有 Job/文件 key，關頁不取消；exact source pairs 在 verified pending_review 同 transaction 發布；候選失敗、重送、並發、GC/回調 race 不發布半件。 |
+| 資產和 GC | 單圖、16 多圖、影片16幀、Text 最終 prompt；原圖+final masks 真實 bytes/descriptor；未決定 pending_review 長期保留（不自動廢棄），正式採用/覆寫/軟刪來源不變；明確廢棄/失敗/過期 input 既有精確日級 GC，舊 maskless descriptor 可讀、無原片或全時序 mask/PromptCheck 對話。 |
+| 版本與權限 | 精確 scope/角色/來源所有者；前端看不到私有 object keys；舊 MP4 queued/retry 阻斷，歷史可讀；DBA 業務限制更新；公司 provider 實際 SAM3D 16 幀能力、跨 Pod、原片 decode/PTS/VFR、proxy 上限、GPU/CPU/RAM/MinIO 壓測是發布 gate。 |
+
+三輪設計審查已記錄於 Image2CAD_API_v2.4.review.md；不等同公司實際模型服務驗收。
+
+後續本機實測：對應新影片／配對留存契約的隔離 PostgreSQL 針對性 36 通過（6 實體 MinIO 案例本機未提供 S3，未列為通過）；擴展回歸 51 通過、1 基礎環境 skip、6 S3 未選。OpenAPI 校驗 13 POST／44 schemas／48 examples／37 negative；平台 37 public POST／private callback／two private GET parity；文件 16 組實際 RGB 圖 + binary mask decode/PTS/SHA 配對通過。前端 pin 103724fc9b69d1b58ae992f977924daea9447cc2：97 單元全通過、TypeScript/Prettier/build；實際 Chromium 16 圖提交/17 拒絕、影片新 frame-only multipart、expiry active/warning/expired/ready 各狀態與對比度/無溢出、BUSY；競賽四階段 18/18 動態操作、舊 V2 工業機台/手臂、頂部分層與 emoji、桌機/390px、子路徑、角色隔離、無真實 business API 或模型下載。遠端完整 PG/MinIO/Render/SSO gate 由本次 CI 產生，不以舊 artifact 代替；公司真實 Provider 仍必須聯調。

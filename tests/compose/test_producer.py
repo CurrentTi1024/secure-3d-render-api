@@ -4,6 +4,7 @@ No network, no real credentials, no Docker services: MinIO and callback are test
 Full Compose acceptance separately exercises the concrete services.
 """
 
+import base64
 import io
 import json
 import os
@@ -30,7 +31,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from workshop_api.generation_input import FFprobeDecoder, MultipartInput
+from workshop_api.generation_input import MultipartInput, pack_multi_image
 
 ENV = {
     "WORKSHOP_COMPOSE_FIXTURE": "1",
@@ -320,6 +321,18 @@ class ProducerTests(unittest.TestCase):
             producer.validate_multi_image_fixture(archive(entries, compress), producer.json_bytes(metadata))
 
         validate(files, {"views": views})
+        many = []
+        many_views = []
+        for i in range(17):
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 24), (i, 80, 120)).save(buf, format="PNG")
+            raw, name = buf.getvalue(), f"{i:03d}.png"
+            many.append((name, raw))
+            many_views.append({"fileName":name,"mediaSha256":producer.digest(raw),
+                               "width":32,"height":24,"maskBase64":producer.mask(32,24)})
+        validate(many[:16], {"views":many_views[:16]})
+        with self.assertRaises(ValueError):
+            validate(many, {"views":many_views})
         wrong_sha = deepcopy(views)
         wrong_sha[0]["mediaSha256"] = "a" * 64
         wrong_name = deepcopy(views)
@@ -780,36 +793,52 @@ class ProducerTests(unittest.TestCase):
             self.assertEqual(post(clients[1], "preview", preview_body)["code"], 410)
             self.assertEqual(post(clients[1], "segment", segment)["code"], 410)
             self.assertEqual(post(clients[2], "propagate", track)["code"], 410)
-        # Workbench stores a frozen selection with the original media. The
-        # parser and actual FFprobe decoder must not look up provider session state.
-        selection = {
-            "propagationId": output["data"]["propagationId"],
-            "width": data["width"], "height": data["height"], "frameCount": data["frameCount"],
-            "masks": output["data"]["selected"],
-        }
+        selected=output["data"]["selected"]
+        frames=[base64.b64decode(v["imageBase64"],validate=True) for v in selected]
+        self.assertTrue(all(v["imageContentType"]=="image/png" for v in selected))
+        # Real selected RGB content, independently decoded from the source, not overlay.
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"clip.mp4"
+            source.write_bytes(video)
+            decoded=subprocess.check_output(["ffmpeg","-v","error","-i",str(source),
+                "-map","0:v:0","-pix_fmt","rgb24","-threads","1","-f","rawvideo","pipe:1"],timeout=20)
+        size=data["width"]*data["height"]*3
+        for v,raw_frame in zip(selected,frames,strict=True):
+            with Image.open(io.BytesIO(raw_frame)) as im:
+                self.assertEqual(im.size,(data["width"],data["height"]))
+                self.assertEqual(im.tobytes(),decoded[v["frameIndex"]*size:(v["frameIndex"]+1)*size])
+        selection = {"propagationId": output["data"]["propagationId"],
+                     "width": data["width"], "height": data["height"], "frameCount": data["frameCount"],
+                     "views":[{"frameIndex":v["frameIndex"],"ptsUs":v["ptsUs"],"maskBase64":v["maskBase64"],
+                               "mediaSha256":producer.digest(raw)} for v,raw in zip(selected,frames,strict=True)]}
         def formal_generation(sel):
-            body = httpx.Request("POST", "https://example.invalid/api/workbench/v1/job/create", files=[
-                ("requestId", (None, str(uuid4()))), ("name", (None, "Synthetic")),
-                ("sourceType", (None, "video")), ("mediaSha256", (None, producer.digest(video))),
-                ("selection", ("blob", json.dumps(sel), "application/json")),
-                ("file", ("clip.mp4", video, "video/mp4")),
-            ])
-            raw = body.read()
-            parser = MultipartInput(body.headers["Content-Type"])
+            fields=[("requestId",(None,str(uuid4()))),("name",(None,"Synthetic")),("sourceType",(None,"video")),
+                    ("selection",("blob",json.dumps(sel),"application/json"))]
+            fields.extend(("file",(f"{i}.png",raw,"image/png")) for i,raw in enumerate(frames))
+            body=httpx.Request("POST","https://example.invalid/api/workbench/v1/job/create",files=fields)
+            raw=body.read()
+            parser=MultipartInput(body.headers["Content-Type"])
             try:
-                for i in range(0, len(raw), 113):
-                    parser.feed(raw[i:i + 113])
+                for i in range(0,len(raw),113):
+                    parser.feed(raw[i:i+113])
                 parser.finish()
-                return FFprobeDecoder(shutil.which("ffprobe"))(parser.file, parser.meta.selection)
+                packed,_,meta=pack_multi_image(parser.meta,parser.files,None)
+                try:
+                    producer.validate_multi_image_fixture(packed.read(),meta.selection_raw,video=True)
+                    packed.seek(0)
+                    with ZipFile(packed) as archive:
+                        self.assertEqual([archive.read(n) for n in archive.namelist()],frames)
+                finally:
+                    packed.close()
+                return True
             finally:
                 parser.close()
-
-        self.assertEqual(formal_generation(selection), ("mp4", "video/mp4"))
-        tampered = deepcopy(selection)
-        tampered["masks"][1]["ptsUs"] += 1
+        self.assertTrue(formal_generation(selection))
+        tampered=deepcopy(selection)
+        tampered["views"][1]["ptsUs"]=tampered["views"][0]["ptsUs"]
         with self.assertRaises(HTTPException) as error:
             formal_generation(tampered)
-        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(error.exception.status_code,422)
         # Simulate an independently advanced wall clock without editing stored artifacts.
         class Later(datetime):
             @classmethod

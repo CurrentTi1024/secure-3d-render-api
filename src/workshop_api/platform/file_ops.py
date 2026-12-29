@@ -40,8 +40,15 @@ def manifest_keys(value):
 def source_material_keys(value):
     if not isinstance(value, dict) or value.get("type") != "image":
         return set()
-    return {item["key"] for item in value.get("files", [])
-            if isinstance(item, dict) and isinstance(item.get("key"), str)}
+    keys=set()
+    for item in value.get("files",[]):
+        if isinstance(item,dict):
+            if isinstance(item.get("key"),str):
+                keys.add(item["key"])
+            mask=item.get("mask")
+            if isinstance(mask,dict) and isinstance(mask.get("key"),str):
+                keys.add(mask["key"])
+    return keys
 
 
 async def existing_op(s, *, target_type, target_id, actor, request_id, fingerprint):

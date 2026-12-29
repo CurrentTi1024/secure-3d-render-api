@@ -178,6 +178,24 @@ class GenerationV24Worker(CallbackWorkerBase):
                 pass
         raise ProviderUnavailable("Unconfirmed acknowledgement.")
 
+    async def reject_legacy_video(self, claim):
+        # Before provider cutover all old jobs must drain. Fail closed if an
+        # unexpected old MP4 still reaches admission; never release a granted
+        # model execution or race a concurrent provider claim.
+        async with self.db.transaction() as c:
+            await row(c, "SELECT scope FROM workbench.job_runtime_config WHERE scope='global' FOR UPDATE")
+            await row(c, "SELECT scope FROM workbench.job_runtime_config WHERE scope=:scope FOR UPDATE", scope=self.scope)
+            await row(c, "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE", id=claim.values["job_id"])
+            result = await run(c, """UPDATE workbench.job_execute_log SET state='failed',
+              error_code='GENERATION_FAILED',error_message='Legacy video input; select frames again.',
+              released_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,due_at=NULL,
+              updated_at=clock_timestamp(),updated_by='worker'
+              WHERE id=:id AND state='dispatching' AND execution_id IS NULL AND lease_token=:fence
+                AND lease_until>clock_timestamp()""", id=claim.id, fence=claim.fence)
+            if result.rowcount:
+                await run(c, """UPDATE workbench.assets SET state='discarded',
+                 updated_at=clock_timestamp(),updated_by='worker' WHERE attempt_id=:id AND state='staging'""", id=claim.id)
+
     async def tick(self):
         claim = await self.claim()
         if not claim:
@@ -218,6 +236,8 @@ class GenerationV24Worker(CallbackWorkerBase):
                 except (FileNotFoundError, ValueError, HTTPException, OSError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
+            elif claim.values["source_type"] == "video" and claim.values["input_payload"].get("mediaContentType") != "application/zip":
+                await self.reject_legacy_video(claim)
             elif self.multi_image_paused(claim):
                 # A deployment rollback must not send a new unsupported ZIP.
                 # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.

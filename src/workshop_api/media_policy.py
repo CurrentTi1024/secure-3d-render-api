@@ -10,6 +10,9 @@ from .generation_input import (
     MAX_MULTI_BYTES,
     MAX_MULTI_IMAGES,
     MAX_VIDEO,
+    MAX_VIDEO_FRAME_BUNDLE,
+    MAX_VIDEO_FRAME_BYTES,
+    VIDEO_FRAME_COUNT,
     MultiImageLimits,
 )
 
@@ -36,6 +39,16 @@ class MediaPolicy:
         )
 
     def check_upload(self, source, sizes, *, multi=False, enabled=False, duration_us=None):
+        if source == "video":
+            if len(sizes) != VIDEO_FRAME_COUNT:
+                raise HTTPException(422, "Exactly 16 extracted video frames are required.")
+            if any(type(n) is not int or not 0 < n <= MAX_VIDEO_FRAME_BYTES for n in sizes) or sum(sizes) > MAX_VIDEO_FRAME_BUNDLE:
+                raise HTTPException(413, "Video frame bundle exceeds the upload limit.")
+            # Only reported selected PTS can be checked here; the actual video upload
+            # and decoded duration/size limits are enforced by the A provider.
+            if duration_us is None or not 0 < duration_us <= self.video_max_seconds*1_000_000:
+                raise HTTPException(422, "Video frame timestamps exceed the current duration limit.")
+            return
         if multi:
             limits = self.multi_limits(enabled)
             if limits is None or not 2 <= len(sizes) <= limits.max_images:
@@ -44,11 +57,9 @@ class MediaPolicy:
                 raise HTTPException(413, "Multi-image media exceeds the current upload limit.")
         elif len(sizes) != 1:
             raise HTTPException(422, "Exactly one media file is required.")
-        cap = self.video_max_bytes if source == "video" else self.image_max_bytes
+        cap = self.image_max_bytes
         if any(type(n) is not int or not 0 < n <= cap for n in sizes):
             raise HTTPException(413, "Media exceeds the current upload limit.")
-        if source == "video" and duration_us is not None and not 0 < duration_us <= self.video_max_seconds*1_000_000:
-            raise HTTPException(422, "Video exceeds the current duration limit.")
 
 
 async def read_media_policy(conn, *, lock=False):

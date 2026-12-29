@@ -13,14 +13,13 @@ import argparse
 import asyncio
 import importlib
 import os
-import shutil
 import signal
 
 import httpx
 
 from .app import create_workbench_app, identity_dependency
 from .db import WorkbenchDatabase, configured_database_profile
-from .generation_input import FFprobeDecoder, configured_multi_image_limits
+from .generation_input import configured_multi_image_limits
 from .generation_routes import generation_router
 from .generation_service import GenerationService
 from .internal_auth import configured_key
@@ -144,16 +143,10 @@ async def assert_image_protocol(db):
 
 
 def make_generation(db, objects, *, prompt_checker=None):
-    ffprobe = required("FFPROBE_PATH")
-    executable = shutil.which(ffprobe)
-    if not executable:
-        raise RuntimeError("FFPROBE_PATH does not resolve to an installed ffprobe.")
     spool_dir = os.getenv("WORKSHOP_SPOOL_DIR") or None
-    decoder = FFprobeDecoder(executable, spool_dir=spool_dir)
     return GenerationService(
         db,
         objects,
-        video_decoder=decoder,
         spool_dir=spool_dir,
         text_enabled=True,
         text_callback_enabled=True,

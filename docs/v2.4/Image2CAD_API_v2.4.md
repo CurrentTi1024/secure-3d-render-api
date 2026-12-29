@@ -110,10 +110,10 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 | 对象 | 初始上限/行为 |
 |---|---|
-| 图片 | JPEG/PNG；Workbench 目前 DB 業務上限預設每張 10 MB（10,000,000 bytes，單圖與多圖），Image2CAD A 直連及後端固定安全上限20 MB（20,000,000 bytes）；校正後寬高各≤8192、每張≤16,777,216 pixels；多圖預設 2–8 張、合計80,000,000 bytes，絕對 aggregate 原件100 MiB（104,857,600 bytes）；metadata、mask 及 ZIP 包裝開銷獨立 |
-| 视频 | MP4/WebM，Workbench DB 預設200 MB（200,000,000 bytes），可下調；Provider A/後端固定安全上限200,000,000 bytes；DB `video_max_seconds` 預設180，可下調；Provider A/後端實際解碼及最後 PTS 的安全上限180s，不能依賴前端 metadata；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
+| 图片 | JPEG/PNG；Workbench 目前 DB 業務上限預設每張 10 MB（10,000,000 bytes，單圖與多圖），Image2CAD A 直連及後端固定安全上限20 MB（20,000,000 bytes）；校正後寬高各≤8192、每張≤16,777,216 pixels；多圖預設 2–16 張、合計104,857,600 bytes，絕對 aggregate 原件100 MiB（104,857,600 bytes）；metadata、mask 及 ZIP 包裝開銷獨立 |
+| 视频 | MP4/WebM，Workbench DB 預設200 MB（200,000,000 bytes），可下調；Provider A 固定安全上限200,000,000 bytes；DB `video_max_seconds` 預設180，可下調；Provider A 實際解碼及最後 PTS 的安全上限180s，不能依賴前端 metadata；拒绝不可解码、实际帧无稳定尺寸/单调时间轴；初始最多 18,000 显示帧、总时长≤180s、所有帧累计解码面积≤12,000,000,000 像素（稳定尺寸 width×height×实际帧数）；upload 元数据 JSON 总量≤1 MiB；可按环境下调。逐帧预算、墙钟超时与同步解码并发/内存上限独立设置，任何上限触达即终止；禁止把所有帧解码到 heap |
 | 单 Mask | 原尺寸 8-bit 灰度 PNG，解码 PNG 文件≤2 MiB；标准 Base64 最大 2,796,204 chars |
-| 视频传播 | 16 个 selected，JSON 响应≤48 MiB；无法满足时业务 422，不能默默只返回部分 |
+| 视频传播 | 完整 16 組 selected 原尺寸影格＋mask；單張影格 JPEG/PNG ≤2 MiB、合計影格 ≤32 MiB；每個 mask ≤2 MiB、合計 mask ≤32 MiB；JSON 含 Base64/metadata 上限96 MiB。失敗不得部分提交；不足有效幀返回 canGenerate=false，超硬上限業務422 |
 | 影片預覽 | H.264/yuv420p MP4，≤1280×720 且保持寬高比，≤180s、≤32 MiB；降解析度僅影響預覽 |
 | job/create multipart | 整体≤250,000,000 bytes；先验元数据、后流式接收 file，禁止堆积到 Python heap。初始 API 每 Pod 同时最多2个上传处理，拒绝排满时 HTTP429/503；实际容量测试后调参 |
 | 输出 GLB | 生产候选保持 32 MiB。2026-12-23 实测静态 GLB 原始 150 万面在互动画面可安全降至 100 万面预算内；AI 返回 GLB 校验最多 150 万三角面、单 accessor 450 万、合计 700 万、纹理像素 3200 万。原始模型保留；精确单模型上限仍 100 万面，精确场景 150 万面。约 40 MB 单例诊断不构成 48 MiB 正式放行，禁止盲目提高限制 |
@@ -131,7 +131,7 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 图片方向经 EXIF 校正；归一化 x/y 基于校正后有效像素矩形，原点左上，0≤x,y≤1，至少一个正点，完整点集。二值 mask 背景 0、目标 255，不含原图内容。实际 PNG 完整解码并验证像素值及尺寸，生成 mask 必须非空，预览追踪丢失允许全黑。
 
-视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。后端正向核对原媒体 SHA、实际 frameCount、所有 frameIndex 的真实 PTS、校正宽高、16 个独立非空 mask，并禁止重复帧号。选定 mask 和原文件在前端按最新 prompt 快照及 propagationId 原子冻结；用户换素材/修改后不得提交旧结果。提交不依赖视频來源有效期。后台可验证文件对应性与数据结构，但在未要求签名证明的契约下，不宣称可以从 mask 本身证明目标语义或模型生成来源。按本契约后台只验证合法二值 Mask 及其结构对应性；不得用该内容证明模型可信来源。若另要求模型签发的 provenance，则为新增安全契约，本版不假装已有此能力。
+视频使用同一确定的显示顺序及相对首帧的 PTS 微秒，VFR 不依赖 FPS。服务端与浏览器以同一可见视频轨、应用容器 edit list/方向之后的真实展示顺序为准，减去双方首个实际展示样本 PTS；浏览器 seek 后需等待实际帧展示并以时间轴映射，不能用 seek 请求时间冒充显示时间。正式联调必须覆盖文件非零起始 PTS、edit list、VFR、浏览器与解码器视图方向一致。Provider 驗證原片真實解碼、方向、全部時間軸及 16 個選定來源幀（非疊加畫面）；前端須將每幀影像與 mask、時間戳按當前 prompt 快照及 propagationId 一起凍結，並比對 upload 回傳的尺寸及 PTS。正式 Workbench 不接收原影片，僅對每個實際影格位元組 SHA、圖像格式、尺寸、非空二值 mask、數量、嚴格升序 frameIndex 與 PTS 驗證，並依當前 DBA 秒數核對最後選定 PTS；不可宣稱重驗原片實際總時長／完整時間軸或模型語義來源。propagationId 僅識別結果，不是簽署來源證明。用戶換素材或改點須使舊結果失效。完整 16 組影格與 mask 已收齊且相應帶遮罩 MP4 預覽可播放、使用者確認後，正式提交不再依賴 Provider 暫存有效期。
 
 **視頻互動跨 Pod（2026-12-29，現行設計；正式模型端尚未聯調）：** K8s Service 普通分流可能讓任何 Pod 處理每次 API。直接把完整 prompt 快照交給當次執行者，Provider 只保留不可變原片及不可變傳播結果，不維護最新 revision、可變選取狀態、跨請求 GPU session 或跨 Pod 鎖。影片只需四個 POST；內部推理 session 在每個請求的 finally 關閉。
 
@@ -141,7 +141,7 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 |---|---|---|
 | upload | Pod A 驗證登入、串流解碼 | 不可變來源、PTS／尺寸／模型配置，返回 videoId 與固定 expiresAt |
 | segment | Pod B 讀 videoId＋完整 prompts＋焦點 | 純計算、返回單幀 mask，無狀態寫入 |
-| propagate | Pod C 讀同一來源及完整 prompts | 重建追蹤器、雙向傳播、編碼疊加 MP4；完整結果後發布 propagationId 和 selected |
+| propagate | Pod C 讀同一來源及完整 prompts | 重建追蹤器、雙向傳播、編碼疊加 MP4；選出實際解碼來源影格（不含疊加）配對 mask；完整結果後發布 propagationId 和 selected |
 | preview | Pod D 讀 videoId＋propagationId | 唯讀已發布 MP4，不再次推理；使用者直接播放確認 |
 
 ```mermaid
@@ -159,49 +159,63 @@ sequenceDiagram
     B->>M: 取原片
     B-->>F: 焦點幀 mask
     F->>C: propagate (videoId, prompts, requestId)
-    C->>M: 取原片、寫 MP4、條件發布結果
-    C-->>F: propagationId + 16 selected / reason
+    C->>M: 取原片、寫 MP4 及16組影格/遮罩、條件發布結果
+    C-->>F: propagationId + 16 frame/mask pairs / reason
     F->>D: preview (videoId, propagationId)
     D->>M: 精確讀取已發布 MP4
     D-->>F: video/mp4
-    Note over F: 觀看確認後才可正式生成
+    Note over F: 完整影格/遮罩+預覽可播放、使用者確認後才可正式生成
 ```
 
 #### 1.7.2 共用資料、登入與不可變發布
 
-- 模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如 `video-sources/{videoId}/source`，不可變 source manifest 含 owner（已驗證 issuer + sub）、原片 key、真實 PTS、尺寸、固定到期 UTC、解碼／模型配置版本及必要的媒體摘要。來源 ID 不含使用者資料；不向瀏覽器暴露 bucket/key、連線憑證和 presigned URL。原片不經 Workbench，只有正式生成時由前端傳送原片與 16 張 mask。
+- 模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如 `video-sources/{videoId}/source`，不可變 source manifest 含 owner（已驗證 issuer + sub）、原片 key、真實 PTS、尺寸、固定到期 UTC、解碼／模型配置版本及必要的媒體摘要。來源 ID 不含使用者資料；不向瀏覽器暴露 bucket/key、連線憑證和 presigned URL。原片僅用於 SAM3 前置分割／傳播，從不經 Workbench；正式生成使用已取得的 16 組原尺寸實際影格（JPEG/PNG）及 mask，不傳整段影片。
 - 所有 video 路徑須驗證代理注入的簽署 ID token（issuer、audience、signature、exp、sub），在每次讀寫核對 source owner；OAuth2 Proxy 必須剝除瀏覽器自帶身份標頭、覆寫代理 token，私網 provider 不對外開放。公開 A-only key 不是身分。跨 owner 不揭露資源存在。圖片分割無持久來源，保持原 A 規則。缺失／不合法身分回 HTTP403；token 不記錄、不轉發。
-- upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes 重播，異內容 409，已過期410。segment 直接使用來源與完整快照，無 requestId／objectId／revision，計算失敗重做即可。propagate 以 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest 才是唯一公開結果。先寫唯一候選目錄（例如隨機 runId），完整核驗輸出後用條件 create (`If-None-Match: *`) 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16 selected/失敗 reason、MP4 key/大小/完整性摘要。競爭者讀唯一已提交 manifest：同內容回原結果、不同內容409；ACK 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱 exactly-once inference。
+- upload 的 owner+requestId 對映以條件 create 發布；同 ID 同 bytes 重播，異內容 409，已過期410。segment 直接使用來源與完整快照，無 requestId／objectId／revision，計算失敗重做即可。propagate 以 owner+videoId+requestId 去重，快照內容固定，完整結果 manifest 才是唯一公開結果。先寫唯一候選目錄（例如隨機 runId），完整核驗輸出後用條件 create (`If-None-Match: *`) 發布不可變 manifest，含 propagationId、原片綁定、規範 prompts 摘要、16 selected 實際影格及 mask 的有界不可變資料／失敗 reason、MP4 key/大小/完整性摘要。競爭者讀唯一已提交 manifest：同內容回原結果、不同內容409；ACK 遺失重試不再重算成功結果。無需可變 state、lease、fence 或跨 Pod latest revision。重複未發布的純計算可在故障時發生，須受資源限制，不能假稱 exactly-once inference。
 - 實際部署 MinIO 須驗證 `If-None-Match: *` 條件建立、同 key 競爭只有一方成功、跨 Pod read-after-create、ACK 遺失及暫時斷線。不得以 HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 create 機制再上線，不使用 sticky routing 或 Pod local authority。源影片、結果、receipt 一概不可覆寫。metadata 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與 manifest 讀取須按 videoId+owner+propagationId 綁定。
 - 前端保存完整 `prompts`：最多 64 個幀，依 frameIndex 升序且唯一，每幀 1–64 點且含正點；同幀修改完整取代，清除某幀便從下一快照移除；segment 焦點必在快照。按本地編輯序號及 AbortSignal 丟棄遲到結果。修改點集、來源或關閉頁面使舊 selection 不可提交；模型端無需刪改其他不可變結果。現在的各幀點選均要求至少一正點，與 UI 一致。
 - 任一 Pod 以原片＋完整提示按 source 固定模型／解碼版本重建 SAM3 推理狀態，request-local 初始化、按固定順序重播 prompts、在 finally 關閉 SAM3 內部 session，不再依賴上一次 segment 的 Python GPU predictor。禁止 pickle／CUDA context 或 GPU tensor 序列化；磁碟只作有界快取。預算內同步返回 propagate（原 120s 服務、155s gateway、165s 前端建議），繁忙依 §1.4.1 精確 BUSY 訊號自動退避；逾時只提示使用者，手動重試沿用同一 requestId，已發布結果直接返回；不新增 polling API。模型推理不能超出操作期限，並限制每 Pod 並發、總儲存及每 owner 操作配額。
-- 追蹤按真實 PTS 逐幀產生疊加 MP4（顯示可降解析度，原尺寸選定 Mask 不變），不保留所有逐幀 PNG。只發布有界、可播放 MP4 ＋正式選定 16 張原尺寸 PNG 或失敗 reason。`canGenerate=false` 仍必須有預覽 MP4；真正推理／編碼／存儲失敗回非零且不可發布結果。單 mask ≤2 MiB，MP4 ≤32 MiB，禁止整包掃描、無界 append 或所有 PNG 塞入 JSON；容量未受理回 BUSY，其他儲存故障 503，超硬上限 422。
-- 固定有效期初始 60 min（部署可調，返回 expiresAt），不以任意 keepalive 延長、不設公開 close。到期邏輯上立即不可讀；剩餘期限不足當次操作的硬上限時拒絕新計算，長作業發布及返回前重新檢查 owner、expiry。到期後等待大於最大操作期限的安全期才回收（MinIO lifecycle 日級物理解刪可接受）；不可再次發布過期來源；短期去重 receipts 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle 保底。絕不可刪除 Workbench 正式生成資料。
-- 正式 job/create 的 VideoSelection 改用 propagationId + width,height,frameCount,masks；仍傳原片與全部 16 mask。Workbench 後端只核對真實原片、PTS、尺寸、二值非空 PNG 與順序；propagationId 是結果標識而非簽署來源證明。B execute、D callback 外層不變；模型正式生成讀 Workbench 自有 input.selectionKey 中新版 JSON。不查 provider 暫存；不新增 PG 表／欄位。上線前協調排空舊視頻任務並完成 provider、API、Web 同版切換；新 job 拒絕舊 objectId/revision selection，不改寫在途／歷史物件。
+- 追蹤按真實 PTS 逐幀產生疊加 MP4（顯示可降解析度，選定原尺寸不變），不保留所有逐幀 PNG。成功只發布有界可播放 MP4 ＋16 組選定實際解碼來源影格（8-bit RGB PNG 或 3-channel JPEG，無疊加、無 alpha/透明色/動畫 PNG，校正方向，≤2MiB/張，合計≤32MiB）及原尺寸8-bit灰度二值非空 mask（每張≤2MiB，合計≤32MiB）。JPEG 可壓縮但不可任意縮放；超上限無法輸出時明確失敗。每圖尺寸各軸≤8192且像素≤16,777,216，完整原影片 frameCount × width × height ≤12,000,000,000 解碼像素安全限額，逐張驗證、限並發；JSON 含64MiB二進位資料的 Base64 上限及 metadata 為 96MiB；MP4 ≤32MiB，禁止整包掃描、無界 append 或所有幀塞入 JSON。`canGenerate=false` 仍須有預覽 MP4，但 selected=[]、reasonCode 必填；真正推理／編碼／存儲失敗回非零，不發布結果。容量未受理回 BUSY，儲存故障503，超硬上限422。
+- 固定有效期60 min（返回 expiresAt），不以任意 keepalive 延長、不設公開 close。到期邏輯上立即不可讀；剩餘期限不足當次操作的硬上限時拒絕新計算，長作業發布及返回前重新檢查 owner、expiry。到期後等待大於最大操作期限的安全期才回收（MinIO lifecycle 日級物理解刪可接受）；不可再次發布過期來源；短期去重 receipts 覆蓋約定重試窗口，清理失敗／孤兒候選由私有 bucket lifecycle 保底。絕不可刪除 Workbench 正式生成資料。
+- 正式 job/create 的 VideoSelection 為 `{propagationId,width,height,frameCount,views:[{frameIndex,ptsUs,mediaSha256,maskBase64}]}`，無頂層 mediaSha256；正好16個重複 `file` parts，順序對應 views，每張實際來源影格 bytes 直接提交；不使用瀏覽器截圖、疊加畫面、客戶端 ZIP 或 MP4。檔案 JPEG/PNG 各≤2MiB、合計≤32MiB，逐張真實解碼；每一 view SHA、尺寸、非空二值 PNG mask、frameIndex/PTS 與嚴格升序、範圍均驗證。不同時間的畫面可偶然有相同像素（不同幀序／PTS），不是多照片模式的重複圖拒絕規則。重新讀取目前 DB 政策，驗證最後選定 PTS 不超過 video_max_seconds；完整原片的大小、總時長與真實 PTS 由 Provider upload/track 及前端預檢，Workbench 不再重解碼 MP4。Backend 服務端產生固定次序 ZIP_STORED `source.zip`，選區持久 JSON 的 views 各新增 fileName；B execute、D callback 外層不變，Worker 只傳新 ZIP/selection 的 MinIO keys 及 SHA。不查 Provider 暫存；不新增 PG 表／欄位，video 不依賴多照片能力 flag。上線前協調排空舊 video uploads、queued、running、verification，Provider/API/Web 同版切換；新 job 拒絕舊 MP4／masks selection，歷史不改寫，舊 MP4 不得派送至新執行器或重新提交。
+- UI 保留：選圖、打點、圖分割只存瀏覽器；影片 source 於 upload 成功起有同一固定60min（以 expiresAt），分割、傳播、預覽取得前均顯示餘時，瀏覽器倒數為提示不會中止正在進行的請求。過期且尚未取得完整資料提示使用原片重新準備，服務端410為權威；取得全部16組配對並播放/確認預覽後停止倒數，正式提交不需 Provider 暫存，無第二次 TTL。切換模式有確認提示，不確認不得清除；確認/離頁/重整取消在途請求、清除草稿及 revoke URL。未正式提交無 Workbench 持久資料。
+- 正式 job/create 後持久來源 ZIP 及 mask selection 只作工作輸入，依現行 GC；成功候選資產保存實際投入生成的圖片及最終 mask 配對，關頁不取消已送出任務；成功未決定採納／廢棄的 pending_review 持續保存候選模型、七視角及完整來源，供下次續用，不自動廢棄。資產來源獨立提交後，正式 job 輸入 ZIP／selection 依既有每日 GC 安全期清理；失敗仍可重試期間保留必要輸入。採納後長期保存，明確廢棄依既有 retention，邏輯刪除保留。詳見 PG J5A；不保存原影片、全時序 mask、未確認 mask、傳播預覽或 PromptCheck 對話。
+
+#### 各階段離開／中斷與資產保留
+
+| 使用者停止階段 | 資料留存／清理 | 使用者提示與續用 |
+|---|---|---|
+| Image 選圖、打點、已分割／多圖尚未確認 | 只在目前頁面記憶；無 Workbench PG/MinIO 草稿，無待清理 Job | 離頁／切換會失去未提交內容；切換先確認，留在本頁仍可續用 |
+| Video 選片尚未 upload | 本地草稿，無 Provider 或 Workbench 持久資料 | 同上 |
+| Video upload、segment、propagate 在途／失敗／結果未完整或預覽不可播放 | Provider 原片、已發布結果、預覽在同一 expiresAt（60 分鐘），失敗孤兒於安全期後清理；Workbench 無草稿 | 倒數提示剩餘可用時間；精確 BUSY 三次退避，逾時仍可同 requestId 重試；410 或已過期且不完整則重新準備 |
+| Video 完整16組已接收且可播放遮罩預覽／確認中 | 前端本頁獨立資料；Provider 即使原片到期也不影響已完整資料 | 不再有第二個一小時限額，確認後可直接送出；離頁草稿不保留 |
+| 任何正式生成已入隊、執行中 | Workbench PG Job＋正式輸入，關頁不取消；依狀態／安全期限保護必要 keys，不依 Provider TTL | Job 列表可回來查進度、失敗可在既有窗口重試 |
+| 成功待檢視 pending_review（尚未按保存／廢棄） | 候選模型、預覽及精確來源配對持續保留；來源原子確認後中間 job 輸入可依既有每日 GC 清理 | 可回到任務繼續檢視／保存，不新增自動棄置 TTL |
+| 正式採納保存／邏輯刪除；或明確廢棄 | 已保存（含軟刪）來源／模型／預覽長期保留；明確 discarded 候選按既有90日與安全期、失敗／中間物件按既有政策清除 | 已採納不因清理失去原始來源；一般使用者仍遵循邏輯刪除與隊伍權限 |
 
 #### 1.7.3 真實部署必驗
 
 1. upload A、segment B、propagate C、preview D；停止或重啟 A 或 B 不影響其他 Pod；切換 model/decode 版本須支援 source 所記版本或在升級前排空／過期。
 2. 在 upload／propagate 物件寫入前後、manifest 提交前後故障；同 requestId 同內容返回同一結果，異內容 409；同 key 並發只有一份可讀結果；未提交候選不可讀；存儲暫時不可用 503。
 3. 多組不同 prompts 同時傳播，各 propagationId 不可變、互不覆蓋；前端快速修改／清除／切換素材後丟棄遲到回應；cross-owner、偽造身份、缺 token 與錯 ID 都不得讀取他人來源。
-4. 固定 expire 與在途推理競爭、回收失敗／重啟：不可讓已過期來源復活；已確認的正式 job/Create 不依賴互動暫存，16 張 mask 及原片校驗照常。
+4. 固定 expire 與在途推理競爭、回收失敗／重啟：不可讓已過期來源復活；已確認的正式 job/Create 不依賴互動暫存，16 張實際影格與配對 mask 校驗照常；不需 Provider 連線。
 5. 真實 VFR、非零起始 PTS、edit list、方向、長片、不同解析度、追蹤丟失、MP4 解碼／大小／時間軸／編碼失敗、selected 不足及資源壓力。實測各 Pod CPU/GPU/Memory/MinIO 容量、延遲；此文件與合成測試不代表真實模型服務已驗證。
 
 
 #### 1.7.4 同一物體、多張圖片（2026-12-29；上游模型驗證前預設關閉）
 
-使用者可選 2–8 張同一物體不同角度的 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有 `image/segment`，傳該圖片、完整正負點及自己的 requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask 結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除／重排重新確定順序；不存 provider GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式 `job/create`、一筆 `sourceType=image` 的 Job。不能用少數已完成結果靜默提交。
+使用者可選 2–16 張同一物體不同角度的 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有 `image/segment`，傳該圖片、完整正負點及自己的 requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask 結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除／重排重新確定順序；不存 provider GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式 `job/create`、一筆 `sourceType=image` 的 Job。不能用少數已完成結果靜默提交。
 
-- 單圖模式完全沿用 `file`、scalar `mediaSha256`、`selection={width,height,maskBase64}`；影片亦保持不變。多圖模式改為 `selection={views:[{mediaSha256,width,height,maskBase64},...]}` 及重複 `file` multipart part，metadata 在所有 file 前，**無頂層 mediaSha256**；其順序必須相符，2–8 張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際 SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。
-- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=8`（2–8）；MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖8張/合計80,000,000 bytes；前端在呼叫 A 之前讀最新 context 政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 則在 Workbench 重新讀取目前 DB，真實 FFprobe 解碼、實際 duration 與最後 PTS 必須符合目前政策，不能信任瀏覽器舊快照。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
-- DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式 job/create 依現行 DB 值。`0016` 種子和 DB 約束保護範圍；政策缺列、停用或異常型別時 fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB 整數（非字串），不要改 group/key 或停用。
+- 單圖模式完全沿用 `file`、scalar `mediaSha256`、`selection={width,height,maskBase64}`。影片改為 §1.7.2 的 16 組影格／mask；多圖模式改為 `selection={views:[{mediaSha256,width,height,maskBase64},...]}` 及重複 `file` multipart part，metadata 在所有 file 前，**無頂層 mediaSha256**；其順序必須相符，2–16 張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際 SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。
+- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=16`（2–16）；MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖16張/合計104,857,600 bytes（不可同時使用16張10MB）；前端在呼叫 A 之前讀最新 context 政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 在 Workbench 重新讀取目前 DB；圖照依圖照業務上限，影片影格依獨立硬上限與最後選定 PTS 核對 video_max_seconds；原片實際大小／時長由前置 Provider 與瀏覽器檢查，Workbench 不接收原片。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
+- DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式 job/create 依現行 DB 值。`0016` 種子與 `0018` DB 約束保護範圍；政策缺列、停用或異常型別時 fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB 整數（非字串），不要改 group/key 或停用。
 
 ```sql
 UPDATE workbench.common_configs
 SET config_value = '10'::jsonb,
     updated_at = clock_timestamp(), updated_by = '<operator_nt>'
 WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
--- 同樣方式設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=8。
+-- 同樣方式設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=16。
 ```
 
 - Workbench 於同一 upload owner/fence 操作內建立**服務端生成、固定順序、固定時間戳、ZIP_STORED** 的乾淨 `source.zip`，成員按零基索引命名 `000.jpg` / `001.png` 等（由實際 JPEG/PNG 格式決定，不依賴客戶端文件名）且只包含原始圖片 bytes，不轉碼或漏掉原件；禁止額外檔案、路徑、重名、壓縮 bomb。保存 `selection.json` 中每個 views 元素新增 `fileName`，單項示意 `{"fileName":"000.jpg","mediaSha256":"…","width":1024,"height":768,"maskBase64":"…"}`。每張實測 SHA 與檔名、mask 綁定，順序固定。`input.mediaKey` 指向完整私有 ZIP，`input.mediaSha256` 為實際 ZIP bytes SHA-256；`selectionSha256` 仍是實際持久 JSON bytes SHA-256。既有 execute/callback outer wire、attempt、output keys、七視角及 job 狀態不變。不加 PG 表、不建立子任務或 per-photo attempt。
@@ -227,12 +241,12 @@ sequenceDiagram
         F->>S: POST video/upload
         F->>S: POST video/segment
         F->>S: POST video/propagate
-        S-->>F: propagationId selected 16 or reason
+        S-->>F: propagationId selected 16 frame/mask pairs or reason
         F->>S: POST video/preview
         S-->>F: video/mp4 binary
         Note over F: 播放核對並由使用者確認；不足16幀不可送出
     end
-    F->>P: POST job/create (file + selection)
+    F->>P: POST job/create (source image(s)/16 frames + selection)
     P->>M: verified source and selection
     P->>DB: queued, attempt 1
     P-->>F: JobResult queued
@@ -258,7 +272,7 @@ sequenceDiagram
         P->>DB: commit terminal event/release if still held
         P-->>S: committed ACK
         W->>M: verify eight original objects
-        W->>DB: pending_review only after all verified
+        W->>DB: pending_review only after output and asset-owned source pairs verified
     end
     F->>P: POST job/list/detail (read PG)
     F->>P: POST job/preview
@@ -368,7 +382,7 @@ stateDiagram-v2
 | 3.2.1 | `/api/image2cad/v1/image/segment` | A | 图片点选及修正 |
 | 3.2.2 | `/api/image2cad/v1/video/upload` | A | 视频上传与初始化 |
 | 3.2.3 | `/api/image2cad/v1/video/segment` | A | 视频关键帧点选及修正 |
-| 3.2.4 | `/api/image2cad/v1/video/propagate` | A | 双向传播及自动选择16帧 |
+| 3.2.4 | `/api/image2cad/v1/video/propagate` | A | 双向传播及自动选择16組影格／mask |
 | 3.2.5 | `/api/image2cad/v1/video/preview` | A | 播放 Mask 疊加 MP4 |
 | 3.2.6 | `/api/image2cad/v1/reconstruction/execute` | B | 快速受理；原 receipt 移除 |
 
@@ -617,7 +631,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證 ID token ＋公開 A-only X-API-Key**
 
-提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整疊加 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍可預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。
+提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整疊加 MP4、16 組原尺寸實際影格＋對應 mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個有效影格＋非空 mask selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍可預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。
 
 **互動 BUSY：** 尚未受理時可回 §1.4.1 固定 HTTP 200 envelope；本接口由前端自動退避最多三次，不送入 Job。
 
@@ -658,7 +672,7 @@ stateDiagram-v2
 | `frameCount` | integer | 是 | ≥1；≤18000 |
 | `validFrameCount` | integer | 是 | ≥0；≤18000 |
 | `canGenerate` | boolean | 是 |  |
-| `selected` | FrameMask[] | 是 | 項數≥0；項數≤16 |
+| `selected` | SelectedVideoFrame[] | 是 | canGenerate=true 恰16組，依 frameIndex、ptsUs 升序；false 恰0組 |
 | `reasonCode` | string | 條件／可選 | 最后一项仅在模型团队具有可靠判定能力后启用；INSUFFICIENT_VALID_FRAMES / TRACKING_LOST / INSUFFICIENT_VIEW_COVERAGE |
 
 ```json
@@ -674,82 +688,114 @@ stateDiagram-v2
       {
         "frameIndex": 0,
         "ptsUs": 0,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgiJoGQhAKABf2A8Hd4bVRAAAAAElFTkSuQmCC",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 1,
         "ptsUs": 40000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgjJoGRAwQCgAYFgPFG8F23AAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 2,
         "ptsUs": 80000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgipoGRAwQCgAYNgPJxQfZ9wAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 3,
         "ptsUs": 120000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgjpoGRAwQCgAYVgPNibvtsQAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 4,
         "ptsUs": 160000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgiZoGRAwQCgAYdgPR0W8ekQAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 5,
         "ptsUs": 200000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgjZoGRAwQCgAYlgPVfOYxVwAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 6,
         "ptsUs": 240000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgi5oGRAwQCgAYtgPZoiCefAAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 7,
         "ptsUs": 280000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgj5oGRAwQCgAY1gPd7pyqOgAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 8,
         "ptsUs": 320000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgiJoGRAwQCgAY9gPhLUxcxQAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 9,
         "ptsUs": 360000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgjJoGRAwQCgAZFgPlOHkUZgAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 10,
         "ptsUs": 400000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgipoGRAwQCgAZNgPp5r+7TQAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 11,
         "ptsUs": 440000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgjpoGRAwQCgAZVgPtqgOPCwAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 12,
         "ptsUs": 480000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgiZoGRAwQCgAZdgPx8td8KwAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 13,
         "ptsUs": 520000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgjZoGRAwQCgAZlgP1X15T7QAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 14,
         "ptsUs": 560000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgi5oGRAwQCgAZtgP5gZj8xgAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       },
       {
         "frameIndex": 15,
         "ptsUs": 600000,
-        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+        "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+        "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPgj5oGRAwQCgAZ1gP9zSTIgAAAAABJRU5ErkJggg==",
+        "imageContentType": "image/png"
       }
     ]
   }
@@ -771,7 +817,7 @@ stateDiagram-v2
 
 **通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證 ID token ＋公開 A-only X-API-Key**
 
-按 `videoId`、`propagationId` 精確查詢 owner 綁定且已完整發布的不可變 MP4，任意 Pod 可讀，無推理、不重新編碼。不提供 GET、外部 URL 或 presigned URL。`canGenerate=false` 但傳播成功仍須有可播放預覽，方便確認追蹤失敗。真正推理／編碼／寫入錯誤不能回傳成功結果。成功只回 HTTP 200 `video/mp4` 原始二進位（非 JSON、非 Base64），H.264/yuv420p、原始顯示相對時間軸、≤1280×720（建議 480p 或 720p，保證寬高比）、≤180s、≤32 MiB；顯示透明色 Mask 疊加，追蹤丟失幀無疊加。模型端從私有 MinIO 有界串流，失敗在送出首個位元組前返回 HTTP 200 JSON 業務 envelope；傳輸途中故障必須中止連線，前端不得把不完整 Blob 當作成功。`Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`。客戶端驗證 MIME、大小及播放器可解碼，再播放 Blob URL；切換素材或提示、離頁時取消舊請求並 revoke URL。正式生成必須經使用者確認同一不可變預覽、`canGenerate=true`、16 張原始二值 Mask，不以低解析度影片截圖替代。
+按 `videoId`、`propagationId` 精確查詢 owner 綁定且已完整發布的不可變 MP4，任意 Pod 可讀，無推理、不重新編碼。不提供 GET、外部 URL 或 presigned URL。`canGenerate=false` 但傳播成功仍須有可播放預覽，方便確認追蹤失敗。真正推理／編碼／寫入錯誤不能回傳成功結果。成功只回 HTTP 200 `video/mp4` 原始二進位（非 JSON、非 Base64），H.264/yuv420p、原始顯示相對時間軸、≤1280×720（建議 480p 或 720p，保證寬高比）、≤180s、≤32 MiB；顯示透明色 Mask 疊加，追蹤丟失幀無疊加。模型端從私有 MinIO 有界串流，失敗在送出首個位元組前返回 HTTP 200 JSON 業務 envelope；傳輸途中故障必須中止連線，前端不得把不完整 Blob 當作成功。`Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`。客戶端驗證 MIME、大小及播放器可解碼，再播放 Blob URL；切換素材或提示、離頁時取消舊請求並 revoke URL。正式生成必須經使用者確認同一不可變預覽、`canGenerate=true`、16 組實際原尺寸影格及二值 Mask；不以低解析度影片截圖替代。
 
 **請求欄位**
 
@@ -808,7 +854,7 @@ stateDiagram-v2
 1. Worker 先在 PG 原子预占名额，分配唯一 dispatchId (UUIDv4)，再发短时请求。requestId 是生成 attempt 的不变 UUID（不是浏览器 job/create 的 requestId）。用户安全重试产生新 attempt、requestId 和输出键；BUSY/未授权重分发只换 dispatchId，不换 attempt/输入输出键。
 2. 模型端检查 schema，再以非阻塞原子锁申请本地生成执行槽。没有本地槽且本次未申请 claim、未计算，返回明确 state=busy；不得 accepted 后丢弃。HTTP 429/503、超时/断线或格式错误不等价于 BUSY。
 3. 有槽时创建独一 executionId（单个本地任务实例，重启不得重用），POST Workshop callback event=claim。只有收到身份匹配且有效的 granted:true ACK 后才能启动推理。模型登记并持有这个任务实例，再快速返回 accepted；计算后台进行，不维持数分钟 HTTP 连接。accepted 回覆本身不授予执行权：若 PG 没有匹配的 executionId，记录协议异常，保留预占至安全撤销检查。claim/ACK 失联不得猜测授权；存活的同一实例可重送同一 claim。若决定不能运行，确认已授予后报告权威失败且不启动计算。
-4. 大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。
+4. 大文件仍由模型读 MinIO；先核对 input 两个 SHA、掩膜和结构，再推理。影片正式來源是16個實際影格的 source.zip ＋ selection.json；不再下載 MP4，不接受舊 masks selection。请求 ACK 不是最终状态，Callback 甚至可能先于 execute ACK 到达。
 5. 回调 Origin 为部署固定配置，不允许请求注入任意 callback URL。V2.4 删除旧 POST reconstruction/receipt。
 
 **请求字段**
@@ -829,7 +875,7 @@ stateDiagram-v2
   "sourceType": "video",
   "input": {
     "bucket": "workshop-private",
-    "mediaKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/source.mp4",
+    "mediaKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/source.zip",
     "selectionKey": "robotic_workshop/3d_workbench/T001/2026/12/23/jobs/J001/input/1-4b5bf115-1f2d-48a5-af3e-613bfdc4108a/selection.json",
     "mediaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "selectionSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -928,7 +974,7 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 
 **通道 C | multipart/form-data | 通道 C 要求 Authorization: Bearer token**
 
-同一 requestId＋actor/workspace/规范化元数据及 mediaSha256（多圖片使用 ordered views SHA）绑定一个 Job。正式接入 Workbench 每次重新讀取 `workbench_policy` 目前 DB 媒體限額；成功/在途原 requestId 仍依既有冪等語義，不能以舊前端快照或 UI 控制取代後端驗證。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
+同一 requestId＋actor/workspace/规范化元数据及 mediaSha256（多圖片、影片影格使用 ordered views SHA）绑定一个 Job。正式接入 Workbench 每次重新讀取 `workbench_policy` 目前 DB 媒體限額；成功/在途原 requestId 仍依既有冪等語義，不能以舊前端快照或 UI 控制取代後端驗證。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。
 
 
 **请求字段**
@@ -950,10 +996,10 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 | `requestId` | string (uuid) | 是 | 與單圖相同冪等語義 |
 | `name` | string | 是 | 同 ImageGenerateRequest |
 | `sourceType` | image | 是 | 不新增 sourceType 或子任務 |
-| `selection` | MultiImageSelection | 是 | `views` 有序，2–8 個，每項對應一個 file |
+| `selection` | MultiImageSelection | 是 | `views` 有序，2–16 個，每項對應一個 file |
 | `file` | binary[] | 是 | 有序重複同名 multipart file 分段，不是 JSON 或 ZIP |
 
-頂層禁止 `mediaSha256`；每張 SHA 在 views 元素中。單圖及影片仍必須頂層 scalar SHA；單圖與多圖共用 DB 動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單 mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，舊單圖／影片 wire 不變。
+頂層禁止 `mediaSha256`；每張 SHA 在 views 元素中。僅單圖必須頂層 scalar SHA；單圖與多圖共用 DB 動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單 mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，單圖 wire 不變；影片按下方新契約，不受該開關限制。
 
 **VideoGenerateRequest**
 
@@ -961,10 +1007,11 @@ code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前 dis
 |---|---|---|---|
 | `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
 | `name` | string | 是 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
-| `sourceType` | video | 是 | 见业务规则 |
-| `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
-| `selection` | VideoSelection | 是 | 见业务规则 |
-| `file` | binary | 是 | 文件分段；示例 @xx 是文档表示，不是实际字符串 |
+| `sourceType` | video | 是 | 保留來源型別，不依賴多圖 flag |
+| `selection` | VideoSelection | 是 | 16 個有序 views，metadata 必須在 file 前 |
+| `file` | binary[] | 是 | 恰16個重複同名 multipart parts，每個為實際來源影格 JPEG/PNG（非 MP4／ZIP） |
+
+禁止頂層 mediaSha256；每個 view 含其實際檔案 SHA。每張≤2MiB、圖片合計≤32MiB，對應 mask 各≤2MiB。
 
 **请求示例**
 
@@ -1027,96 +1074,128 @@ curl -X POST "$ORIGIN/api/workbench/v1/job/create" \
   "requestId": "e1d63076-5221-435e-8d44-883340712345",
   "name": "Wafer Gripper",
   "sourceType": "video",
-  "mediaSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "selection": {
     "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
     "width": 2,
     "height": 2,
     "frameCount": 16,
-    "masks": [
+    "views": [
       {
         "frameIndex": 0,
         "ptsUs": 0,
+        "mediaSha256": "349f81b488664b63620d3c26071741a9669921ce609e666ea5bb3037f7a4da26",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 1,
         "ptsUs": 40000,
+        "mediaSha256": "2483c59f82e1121eeb4622ea6edf9ca207d69ea3f2fc85f093814b9197aa50c1",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 2,
         "ptsUs": 80000,
+        "mediaSha256": "610401280d629285d7d9b4e502ef4fb8d0de5bcc99dcf86d564c5da570ea32cc",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 3,
         "ptsUs": 120000,
+        "mediaSha256": "f9970512a5d3c14bb6753fc9946e4ace6f6cb3ba01c8380beed8b4f0dd21d770",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 4,
         "ptsUs": 160000,
+        "mediaSha256": "4ea298d592400e85fdb6a9e3bca3948bd0c826c6255a1ec51abdbbffe265c86d",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 5,
         "ptsUs": 200000,
+        "mediaSha256": "0ed30093aa97a2c4249156a2b25115b847554f4010a621ca7a451adcd59d9c16",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 6,
         "ptsUs": 240000,
+        "mediaSha256": "cfc5ebcaf7e8165539d418f2e51dbdbd2e65396d9ef2012b1d60ac89555a47a0",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 7,
         "ptsUs": 280000,
+        "mediaSha256": "76b914eaeb0060ca669bd5e2bf93706060b35d4f9b196a39903e83d3aea16255",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 8,
         "ptsUs": 320000,
+        "mediaSha256": "d5057bd4d342b200da2c32ff36baa213bca5f4f377fbf5d54c56b894b889585a",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 9,
         "ptsUs": 360000,
+        "mediaSha256": "3fcba026f6aeca8569030cc5fa71e51c71e7948fa09db76908ddd43905e194d2",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 10,
         "ptsUs": 400000,
+        "mediaSha256": "765b702929719ff0b5c71323aec7630c9bfa0d79fded44fb346ad788cf0e2dbf",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 11,
         "ptsUs": 440000,
+        "mediaSha256": "378e0221f09b6b7e9cd7308c001f05e864bf28465cf13349bba8b2c8fc2430c1",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 12,
         "ptsUs": 480000,
+        "mediaSha256": "8c99fd3fda2ede93534500d9aa04de0b39456f22009ef18bbde48ddc5fa1fa84",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 13,
         "ptsUs": 520000,
+        "mediaSha256": "9fb722a5ee56df02e6d5e045de9d0021d545e350b13480b4f21cea59d8ff4c87",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 14,
         "ptsUs": 560000,
+        "mediaSha256": "bf384342ff9b3b2a652b2b5acdc464e78adc1eecd3fb07d9ff1cc53dc7b1a4f3",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       },
       {
         "frameIndex": 15,
         "ptsUs": 600000,
+        "mediaSha256": "851c27ed549173b4eb038ee320b2735f768e8f9f37939eae8a679ccd28237184",
         "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
       }
     ]
   },
-  "file": "@clip.mp4"
+  "file": [
+    "@frame-00.png",
+    "@frame-01.png",
+    "@frame-02.png",
+    "@frame-03.png",
+    "@frame-04.png",
+    "@frame-05.png",
+    "@frame-06.png",
+    "@frame-07.png",
+    "@frame-08.png",
+    "@frame-09.png",
+    "@frame-10.png",
+    "@frame-11.png",
+    "@frame-12.png",
+    "@frame-13.png",
+    "@frame-14.png",
+    "@frame-15.png"
+  ]
 }
 ```
 
@@ -1713,6 +1792,14 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 | `ptsUs` | integer | 是 | 相对首个显示帧 PTS，微秒（整数）；≥0；≤9007199254740991 |
 | `maskBase64` | string | 是 | 标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB；长度≥12；长度≤2796204 |
 
+### SelectedVideoFrame（僅 propagate 回應）
+
+| 欄位 | 類型 | 必填 | 約束與說明 |
+|---|---|---|---|
+| `frameIndex,ptsUs,maskBase64` | FrameMask | 是 | 原始顯示幀與相對首個 PTS；二值非空對應 mask |
+| `imageBase64` | string | 是 | 實際解碼來源幀校正方向與原尺寸；標準 Base64，非 data URI，解碼 ≤2MiB；長度≤2796204 |
+| `imageContentType` | image/jpeg / image/png | 是 | 應與真實圖像位元組一致；不可包含預覽疊加 |
+
 ### ImageSelection
 
 | 字段 | 类型 | 必填 | 约束与说明 |
@@ -1725,7 +1812,7 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 
 | 欄位 | 類型 | 必填 | 約束與說明 |
 |---|---|---|---|
-| `views` | MultiImageView[] | 是 | 2–8 張有效同一目標的分割結果；與同名 file parts 順序一致；不同內容 SHA |
+| `views` | MultiImageView[] | 是 | 2–16 張有效同一目標的分割結果；與同名 file parts 順序一致；不同內容 SHA |
 | `views[].mediaSha256` | string | 是 | 該圖片實際 bytes SHA-256（64 位小寫十六進制） |
 | `views[].width,height,maskBase64` | ImageSelection | 是 | 該張圖片校正尺寸與完整原尺寸二值 mask |
 
@@ -1739,14 +1826,18 @@ claim ACK 若丢失，只有原存活实例重送同一请求；本地必须确�
 | `width` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
 | `height` | integer | 是 | 校正方向后的原尺寸，px；总像素不超过 16,777,216；≥1；≤8192 |
 | `frameCount` | integer | 是 | ≥16；≤18000 |
-| `masks` | FrameMask[] | 是 | 項數≥16；項數≤16 |
+| `views` | VideoFrameView[] | 是 | 恰16組，與重複 file parts 順序一致 |
+| `views[].frameIndex,ptsUs,maskBase64` | FrameMask | 是 | 幀序、PTS 皆嚴格升序，mask 與實際影格尺寸一致 |
+| `views[].mediaSha256` | string | 是 | 該 JPEG/PNG 實際 bytes SHA-256，64 位小寫十六進制 |
+
+服務端持久格式每個 view 唯一新增 fileName（ZIP 內實際 `000.jpg`／`001.png` 等），不能由 Web 輸入；無頂層 mediaSha256。
 
 ### Input
 
 | 字段 | 类型 | 必填 | 约束与说明 |
 |---|---|---|---|
 | `bucket` | string | 是 | 部署配置的私有 bucket；长度≥3；长度≤63 |
-| `mediaKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
+| `mediaKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；單圖原件或多圖／影片 16 幀 source.zip；长度≥1；长度≤1024 |
 | `selectionKey` | string | 是 | 平台指定完整私有 S3 对象键，不是 URL；长度≥1；长度≤1024 |
 | `mediaSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
 | `selectionSha256` | string | 是 | 实际内容 SHA-256 小写十六进制 |
