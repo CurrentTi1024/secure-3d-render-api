@@ -370,8 +370,6 @@ def validate_config_value(group, key, value):
                 "busy_max_seconds",
                 "busy_alert_seconds",
                 "busy_cooldown_seconds",
-                "reconcile_after_seconds",
-                "reconcile_interval_seconds",
             }
             or type(value) is not int
             or not 1 <= value <= 86400

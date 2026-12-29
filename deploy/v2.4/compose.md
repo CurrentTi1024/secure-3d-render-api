@@ -104,7 +104,7 @@ docker compose down
 
 ### Image2CAD 處理與傳輸逾時
 
-`IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120`、`IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120`、`IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600`；由 Image2CAD Provider 執行硬期限，排隊／BUSY 不計。Web 前兩項加45s 傳輸裕量，API/Image Worker 後一項供首次回執對帳與日誌，不能單靠逾時釋放已授權名額。正式 OAuth2 Gateway 允許前兩項至少+35s，實際 Provider 需同步部署。
+`IMAGE_CAD_SEGMENT_TIMEOUT_SECONDS=120`、`IMAGE_CAD_PROPAGATE_TIMEOUT_SECONDS=120`、`IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600`；由 Image2CAD Provider 執行硬期限，排隊／BUSY 不計。Web 前兩項加45s 傳輸裕量，API／Workers 後一項供平台固定 deadline，並配置 TEXT_CAD_GENERATION_TIMEOUT_SECONDS=900、GENERATION_DELIVERY_TIMEOUT_SECONDS=120、GENERATION_RECONCILE_GRACE_SECONDS=60。最後一次對帳無有效結果即撤銷 Workbench 邏輯名額，不假設遠端算力已停止。正式 OAuth2 Gateway 允許前兩項至少+35s，實際 Provider 需同步部署。
 
 ### Prompt Check 等待設定
 

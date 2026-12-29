@@ -36,6 +36,7 @@ TESTS = (
     "tests/test_multi_image_generation.py",
     "tests/test_workbench_schema122_http.py",
     "tests/test_generation_schema122_pg.py",
+    "tests/test_image_cad_timeout.py",
     "tests/test_metadata_schema122_pg.py",
     "tests/test_workbench_real_minio_pg.py",
     "tests/test_workbench_storage_contract.py",

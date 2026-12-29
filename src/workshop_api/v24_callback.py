@@ -1,15 +1,17 @@
 """Private V2.4 execution authority. No upstream status query."""
 
+import asyncio
 import logging
 import math
 import re
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 
 from .generation_input import digest
-from .generation_service import job_policy, jsonstr, row, run
-from .image_cad_timeout import first_reconcile_seconds
+from .generation_service import job_policy, jsonstr, reschedule_late_timeout_cleanup, row, run
+from .image_cad_timeout import as_time, attempt_timing, close_at, delivery_timing
 from .internal_auth import matches_key, validate_key
 
 PATH = "/api/workbench/v1/internal/job-callback"
@@ -193,6 +195,10 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         ):
             conflict()
         ledger = dict(latest["callback_receipt"])
+        # Platform timeout is an irreversible revocation, not a fake provider
+        # event. Late callback/claim must not revive even the same attempt.
+        if ledger.get("platformTimeout"):
+            conflict()
         if manual_audit is not None:
             if event != "failed" or latest["execution_id"] != execution_id:
                 conflict()
@@ -237,15 +243,18 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             ):
                 conflict()
             ledger["claim"] = {"digest": fingerprint, "ack": ack}
+            timing = attempt_timing({**latest, "claimed_at": now, "callback_receipt": ledger}, source_scope)
+            ledger["timing"] = timing
             await run(
                 c,
-                """UPDATE workbench.job_execute_log SET execution_id=:owner,claimed_at=clock_timestamp(),
+                """UPDATE workbench.job_execute_log SET execution_id=:owner,claimed_at=:now,
               
-              state='running',due_at=clock_timestamp()+make_interval(secs=>:delay),lease_token=NULL,lease_until=NULL,
+              state='running',due_at=:due,lease_token=NULL,lease_until=NULL,
               callback_receipt=CAST(:ledger AS jsonb),busy_since=NULL,last_busy_at=NULL,updated_at=clock_timestamp(),updated_by='worker'
               WHERE id=:id""",
                 owner=execution_id,
-                delay=first_reconcile_seconds(source_scope, cfg),
+                now=now,
+                due=as_time(timing["deadlineAt"]),
                 ledger=jsonstr(ledger),
                 id=request_id,
             )
@@ -280,6 +289,16 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                 id=request_id,
             )
             return ack
+        now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+        timing = attempt_timing(latest, source_scope)
+        due = latest["due_at"]
+        if event == "delivering":
+            timing = delivery_timing(timing, now)
+            due = min(due, close_at(timing) if timing.get("reconcileChecked") else as_time(timing["deadlineAt"]))
+        if event == "succeeded":
+            timing["verifyDeadlineAt"] = (now + timedelta(seconds=timing["deliverySeconds"])).isoformat()
+            due = now
+        ledger["timing"] = timing
         release = event in {"delivering", "succeeded", "failed"}
         next_state = (
             "verifying"
@@ -292,19 +311,13 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             c,
             """UPDATE workbench.job_execute_log SET state=:state,
           released_at=CASE WHEN :release THEN coalesce(released_at,clock_timestamp()) ELSE released_at END,
-          due_at=CASE WHEN :failed THEN NULL WHEN :success THEN clock_timestamp()
-            WHEN :keep_due THEN least(due_at,claimed_at+make_interval(secs=>:delay))
-            ELSE clock_timestamp()+make_interval(secs=>:delay) END,
+          due_at=CASE WHEN :failed THEN NULL ELSE CAST(:due AS timestamptz) END,
           lease_token=NULL,lease_until=NULL,callback_receipt=CAST(:ledger AS jsonb),
           error_code=:code,error_message=:message,
           updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
             state=next_state,
             release=release,
-            success=event == "succeeded",
-            keep_due=source_scope == "image_video" and event == "running",
-            delay=first_reconcile_seconds(source_scope, cfg)
-            if source_scope == "image_video" and event == "running"
-            else cfg["reconcile_after_seconds"],
+            due=due,
             ledger=jsonstr(ledger),
             code=data.get("errorCode"),
             message=data.get("errorMessage"),
@@ -320,6 +333,23 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
         return ack
 
 
+async def cleanup_late_timeout(db, storage, data, source_scope):
+    """Durable fallback is registered before any best-effort immediate delete."""
+    from .platform.garbage import _eligible, _finish_key
+
+    op = await reschedule_late_timeout_cleanup(db,data,source_scope)
+    if not op or op["bucket"] != storage.bucket:
+        return
+    try:
+        async with asyncio.timeout(5):
+            for key in op["cleanup_keys"]:
+                if await _eligible(db,op,key):
+                    await storage.delete(op["bucket"],key)
+                    await _finish_key(db,op,key)
+    except (OSError, TimeoutError):
+        LOG.warning("generation_late_cleanup_deferred request_id=%s",data["requestId"])
+
+
 def create_callback_router(service):
     router = APIRouter()
 
@@ -332,6 +362,15 @@ def create_callback_router(service):
         try:
             result = await apply_callback(service.db, data, source_scope=source_scope)
         except HTTPException as exc:
+            if exc.status_code == 409:
+                # The callback transaction has rolled back. Record only the
+                # exact revoked attempt's reserved keys in a new transaction.
+                try:
+                    await cleanup_late_timeout(service.db,service.storage,data,source_scope)
+                except Exception:
+                    # Best effort only; retain the original conflict and the
+                    # daily recovery path even if object storage/PG is down.
+                    LOG.warning("generation_late_cleanup_deferred")
             LOG.warning(
                 "generation_callback_rejected source=%s code=%s", source_scope, exc.status_code
             )

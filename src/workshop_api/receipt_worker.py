@@ -18,7 +18,8 @@ from sqlalchemy.exc import DBAPIError
 from .access_policy import global_read_only
 from .generated_delivery import InvalidDelivery, _glb, _urdf_package
 from .generation_input import strict_json
-from .generation_service import MIME, job_policy, jsonstr, row, run
+from .generation_service import MIME, job_policy, jsonstr, row, rows, run
+from .image_cad_timeout import as_time, attempt_timing, verify_deadline
 from .internal_auth import configured_key, validate_key
 from .platform.file_ops import commit_keys, fail, source_material_keys
 from .protected_png import validate_provider_preview
@@ -251,6 +252,25 @@ class CallbackWorkerBase:
                 execute_deadline_seconds=40,
             )
             cfg.update(await job_policy(c))
+            # Upgrade only in-flight legacy records, using original PG clocks.
+            # A prior delivering event may have scheduled an unnecessary 15min
+            # wait; bring its due_at forward on the first new worker scan.
+            legacy = await rows(c, """SELECT e.* FROM workbench.job_execute_log e
+                JOIN workbench.generation_jobs j ON j.id=e.job_id
+                WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
+                AND e.state IN ('running','verifying') AND e.execution_id IS NOT NULL
+                AND NOT (e.callback_receipt ? 'timing') FOR UPDATE OF j,e SKIP LOCKED""",scope=self.scope)
+            for old in legacy:
+                timing = attempt_timing(old,self.scope)
+                ledger = {**old["callback_receipt"],"timing":timing}
+                if old["state"] == "verifying":
+                    end = verify_deadline(timing,old["released_at"] or old["claimed_at"])
+                    timing["verifyDeadlineAt"] = end.isoformat()
+                else:
+                    end = as_time(timing["deadlineAt"])
+                await run(c, """UPDATE workbench.job_execute_log SET due_at=least(due_at,:due),
+                    callback_receipt=CAST(:ledger AS jsonb) WHERE id=:id""",
+                    due=end,ledger=jsonstr(ledger),id=old["id"])
             selected = await row(
                 c,
                 """SELECT e.id FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
@@ -510,9 +530,12 @@ class CallbackWorkerBase:
         try:
             async with self.db.transaction() as c:
                 await row(c, "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE", id=claim.values["job_id"])
-                current = await row(c, """SELECT id FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
+                current = await row(c, """SELECT *,clock_timestamp() AS now FROM workbench.job_execute_log WHERE id=:id AND state='verifying'
                     AND lease_token=:token AND lease_until>clock_timestamp() FOR UPDATE""", id=claim.id, token=claim.fence)
                 if not current:
+                    return False
+                timing = attempt_timing(current,self.scope)
+                if current["now"] >= verify_deadline(timing,current["released_at"] or current["claimed_at"]):
                     return False
                 nested = {"model": manifest["model"], "views": {k: v for k, v in manifest.items() if k != "model"},
                           "extras": [], "dependencies": []}

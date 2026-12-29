@@ -22,7 +22,7 @@ from .db import WorkbenchDatabase, configured_database_profile
 from .generation_input import configured_multi_image_limits
 from .generation_routes import generation_router
 from .generation_service import GenerationService
-from .image_cad_timeout import configured_image_generation_timeout
+from .image_cad_timeout import validate_generation_timeouts
 from .internal_auth import configured_key
 from .object_store import WorkbenchObjectStore
 from .platform.identity import OfficialIdentityAdapter
@@ -162,7 +162,7 @@ def create_app():
     from .platform.editor import create_editor_router
     from .platform.surface_cut import create_surface_cut_router
 
-    configured_image_generation_timeout()
+    validate_generation_timeouts()
     origin = required("WORKSHOP_ORIGIN")
     verifier = load_factory("WORKSHOP_IDENTITY_FACTORY")
     if not callable(verifier):
@@ -252,8 +252,7 @@ def create_app():
 
 
 async def run_worker(scope):
-    if scope == "image_video":
-        configured_image_generation_timeout()
+    validate_generation_timeouts()
     clear_marker(scope)
     db = database(worker=True)
     objects = storage()

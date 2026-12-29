@@ -408,8 +408,11 @@ def test_image_multipart_busy_success_gc_schema122():
                 running = await row(c, "SELECT claimed_at,due_at FROM workbench.job_execute_log WHERE id=:id", id=second.id)
                 assert running["claimed_at"] == timing["claimed_at"]
                 assert running["due_at"] <= timing["due_at"]
-                # Simulate expiry without sleeping; no receipt proves no stop.
-                await run(c, "UPDATE workbench.job_execute_log SET claimed_at=clock_timestamp()-interval '601 seconds',due_at=clock_timestamp() WHERE id=:id", id=second.id)
+                # Simulate first expiry without sleeping; absence is not
+                # terminal until the persisted confirmation grace closes.
+                await run(c, """UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
+                    callback_receipt=jsonb_set(callback_receipt,'{timing,deadlineAt}',
+                    to_jsonb(clock_timestamp()-interval '1 second')) WHERE id=:id""", id=second.id)
             assert await worker.tick()
             async with db.transaction() as c:
                 unresolved = await row(c, "SELECT state,released_at,execution_id FROM workbench.job_execute_log WHERE id=:id", id=second.id)
@@ -430,9 +433,15 @@ def test_image_multipart_busy_success_gc_schema122():
                 files.append(
                     {"key": key, "bytes": len(value), "sha256": sha, "contentType": mime}
                 )
-            await apply_callback(
-                db, {**ids, "event": "succeeded", "files": files}, source_scope="image_video"
-            )
+            # Provider completed all writes but callback was lost. Recover the
+            # same terminal event from the assigned receipt at the final check.
+            receipt = json.dumps({**ids,"event":"succeeded","files":files}).encode()
+            await store.put_file(store.bucket,payload["output"]["receiptKey"],io.BytesIO(receipt),
+                                 "application/json",hashlib.sha256(receipt).hexdigest(),len(receipt))
+            async with db.transaction() as c:
+                await run(c,"UPDATE workbench.job_execute_log SET due_at=clock_timestamp() WHERE id=:id",id=second.id)
+            assert await worker.tick()
+            assert (await svc.detail(scope,jid))["executionState"]=="verifying"
             assert await worker.tick()
             detail = await svc.detail(scope, jid)
             assert (
@@ -666,6 +675,117 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             await waiting.defer_or_revoke(next_claim)
             async with db.transaction() as c:
                 await run(c,"UPDATE workbench.job_runtime_config SET max_active=4")
+            # Platform fallback from a missing receipt, with or without a
+            # delivering event. No provider stop or callback is required.
+            timeout_job = await create("timeout-fallback")
+            timed = await get_attempt(timeout_job)
+            await due_now(timed["id"])
+            worker = GenerationV24Worker(svc,provider,scope=source_scope)
+            taken = await worker.claim()
+            assert taken.id == timed["id"]
+            body = worker.payload(taken)
+            assert await worker.mark_sent(taken,body)
+            tids = {"requestId":body["requestId"],"dispatchId":body["dispatchId"],"executionId":str(uuid4())}
+            await apply_callback(db,{**tids,"event":"claim","requestSha256":digest({k:v for k,v in body.items() if k!="dispatchId"})},source_scope=source_scope)
+            initial = await get_attempt(timeout_job)
+            assert (initial["due_at"]-initial["claimed_at"]).total_seconds() == (600 if source_scope=="image_video" else 900)
+            await apply_callback(db,{**tids,"event":"running"},source_scope=source_scope)
+            assert (await get_attempt(timeout_job))["due_at"] == initial["due_at"]
+            delivered = failure == "busy"
+            if delivered:
+                await apply_callback(db,{**tids,"event":"delivering"},source_scope=source_scope)
+                released = await get_attempt(timeout_job)
+                assert released["released_at"] is not None
+                assert 0 < (released["due_at"]-released["released_at"]).total_seconds() <= 120
+            # Move the persisted cutoff to just before now, preserving 60s grace.
+            async def expire_budget(seconds):
+                async with db.transaction() as c:
+                    await run(c,"""UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
+                    callback_receipt=jsonb_set(callback_receipt,'{timing,deadlineAt}',
+                    to_jsonb(clock_timestamp()-make_interval(secs=>:seconds))) WHERE id=:id""",
+                    id=taken.id,seconds=seconds)
+            before = len(calls)
+            if delivered:
+                # A pre-upgrade delivering record has no deadline snapshot and
+                # an obsolete 15min due time. A new worker must recover it now.
+                async with db.transaction() as c:
+                    await run(c,"""UPDATE workbench.job_execute_log SET
+                        admitted_at=clock_timestamp()-interval '122 seconds',
+                        claimed_at=clock_timestamp()-interval '122 seconds',
+                        released_at=clock_timestamp()-interval '121 seconds',
+                        due_at=clock_timestamp()+interval '15 minutes',
+                        callback_receipt=callback_receipt-'timing' WHERE id=:id""",id=taken.id)
+            else:
+                await expire_budget(1)
+            assert await worker.tick()
+            unknown = await get_attempt(timeout_job)
+            assert unknown["state"] == "running"
+            assert unknown["callback_receipt"]["timing"]["reconcileChecked"]
+            # Replacement worker resumes from PG; no repeated execute.
+            await expire_budget(61)
+            worker = GenerationV24Worker(svc,provider,scope=source_scope)
+            assert await worker.tick()
+            assert len(calls) == before
+            stopped = await get_attempt(timeout_job)
+            assert stopped["state"]=="failed" and stopped["released_at"] is not None
+            assert stopped["error_code"]==("DELIVERY_TIMEOUT" if delivered else "GENERATION_TIMEOUT")
+            assert stopped["due_at"] is None
+            assert (await svc.detail(scope,timeout_job))["canRetry"] is True
+            with pytest.raises(HTTPException) as late_before_retry:
+                await apply_callback(db,{**tids,"event":"failed","errorCode":"GENERATION_TIMEOUT","errorMessage":"Late."},source_scope=source_scope)
+            assert late_before_retry.value.status_code==409
+            # The old provider may still write, but those keys differ from
+            # the next manual attempt. Late callback cannot publish.
+            new_id = uuid4()
+            assert (await svc.retry(scope,timeout_job,new_id,1))["attemptNo"]==2
+            latest = await get_attempt(timeout_job)
+            old_key=body["output"]["modelKey"]
+            new_key=latest["reserved_output_keys"]["modelKey"]
+            assert old_key != new_key
+            from workshop_api.v24_callback import create_callback_router
+            raw = b"late-fixture"
+            for key in (old_key,new_key):
+                await svc.storage.put_file(svc.storage.bucket,key,io.BytesIO(raw),"application/octet-stream",hashlib.sha256(raw).hexdigest(),len(raw))
+            def result_files(out):
+                sha = hashlib.sha256(raw).hexdigest()
+                return [{"key":out["modelKey"],"bytes":len(raw),"sha256":sha,
+                         "contentType":"application/zip" if source_scope=="text" else "model/gltf-binary"}]+[
+                        {"key":k,"bytes":len(raw),"sha256":sha,"contentType":"image/png"} for k in out["views"].values()]
+            event = {**tids,"event":"succeeded","files":result_files(body["output"])} if delivered else {**tids,"event":"failed","errorCode":"GENERATION_TIMEOUT","errorMessage":"Late terminal."}
+            app = FastAPI()
+            @app.middleware("http")
+            async def source_header(request,call_next):
+                request.state.v24_callback_source=source_scope
+                return await call_next(request)
+            app.include_router(create_callback_router(svc))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+                result = await client.post("/api/workbench/v1/internal/job-callback",json=event)
+                assert result.status_code==409,result.text
+            assert old_key not in svc.storage.objects and new_key in svc.storage.objects
+            # A late write without a callback is removed at a later daily GC,
+            # even after an earlier collection emptied the same operation.
+            await svc.storage.put_file(svc.storage.bucket,old_key,io.BytesIO(raw),"application/octet-stream",hashlib.sha256(raw).hexdigest(),len(raw))
+            await schedule_generation_gc(db,retry_hours=24,receipt_days=30,discarded_days=90)
+            from workshop_api.platform.garbage import _collect
+            await _collect(db,svc.storage,0)
+            assert old_key not in svc.storage.objects and new_key in svc.storage.objects
+            # A provider success that never completes Workbench verification
+            # also settles to terminal delivery failure without publishing.
+            await due_now(new_id)
+            verifying = await worker.claim()
+            assert verifying.id == new_id
+            nv=worker.payload(verifying)
+            assert await worker.mark_sent(verifying,nv)
+            vids={"requestId":nv["requestId"],"dispatchId":nv["dispatchId"],"executionId":str(uuid4())}
+            await apply_callback(db,{**vids,"event":"claim","requestSha256":digest({k:v for k,v in nv.items() if k!="dispatchId"})},source_scope=source_scope)
+            await apply_callback(db,{**vids,"event":"succeeded","files":result_files(nv["output"])},source_scope=source_scope)
+            async with db.transaction() as c:
+                await run(c,"""UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
+                callback_receipt=jsonb_set(callback_receipt,'{timing,verifyDeadlineAt}',to_jsonb(clock_timestamp()-interval '1 second'))
+                WHERE id=:id""",id=new_id)
+            assert await worker.tick()
+            assert (await get_attempt(timeout_job))["error_code"]=="DELIVERY_TIMEOUT"
+            assert (await svc.detail(scope,timeout_job))["phase"]=="failed"
         finally:
             # Isolate shared release-test database without erasing other test data.
             async with db.transaction() as c:

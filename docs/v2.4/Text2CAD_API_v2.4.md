@@ -1,6 +1,8 @@
 # Text2CAD 开发接口规范 · V2.4
 2026-12-26 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）
 
+**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+
 **2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 **结论：Text2CAD 复用 Image2CAD V2.4 的 PG 任务、启动授权、异步回调及七视图交付机制，但不复制 GPU 每 Pod 单任务约束。** 文档包含九个 POST 路径：Text2CAD Service 两个私网入口（描述品质检查、生成分发），Workshop Backend 六个浏览器入口与一个内部公共 callback。新任务固定 URDF ZIP，多輪需求引導後明確確認才建立 Job。Text2CAD 無資料庫要求；平台保存最小可信對話狀態，不新增隊列或獨立分發服務。
@@ -118,7 +120,7 @@ sequenceDiagram
         end
     end
 ```
-模型服务可在 claim 前返回明确 busy（例如 API key 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK 后释放短 HTTP 请求，但 PG Text permit 保持到真实停止；不能因 accepted 即释放 API-key 对应的生成容量。
+模型服务可在 claim 前返回明确 busy（例如 API key 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK 后释放短 HTTP 请求，但 PG Text permit 保持到真实停止或平台固定兜底截止；不能因 accepted 即释放 API-key 对应的生成容量。
 
 ### 2.2 状态与并发
 ```mermaid
@@ -1232,7 +1234,7 @@ flowchart LR
 | global/text.max_starts & window_seconds | 统一 PG 持久分发频率防风暴 | 初始2/60s，可配置；预占包括失败前 BUSY |
 | worker_max_active | Image 兼容已有 Worker 上限；Text callback 不以它作为 provider 业务容量（legacy Text 保持兼容旧限制直到切换） | Text Worker HTTP I/O 有界技术 semaphore，不长期占用连接，不绑定 Pod |
 | execute_deadline/grant_window | 短分发&授权 | 15/45s，前者<后者 |
-| reconcile_after/interval | 已授权无终态的异常对账 | 900/60s，告警并保持未知名额 |
+| AP generation timeout / reconcile grace | 已授权无终态的异常对账 | Text 900s + 60s 寬限，最終逾時失敗並釋放平台名額 |
 | admission_open, provider_protocol | 新建/重试闸门及明确版本 | text 独立配置，默认 receipt_v23，联合联调后切 callback_v24 |
 
 用户下修总量时不终止在途任务，不超发新任务；提升不代表 provider key 能力提升，必须经其验证。按 PG 当前时刻、同 global/source 锁计量并共享持久滚动窗口，即使 Image 与 Text 暂时不同协议也不分开统计。窗口扩大持久暂停并完整观察，否则不能恢复已删除的历史。已知 429/busy 只有在**未 grant**时才可以释放预占并退回；若 claim 已成功后 LLM 429，由 provider 内部有界退避/降载、真正停止后权威 failed，不重复调用生成。Image2CAD 的 per-Pod slot=1 不适用于 Text2CAD，不依据 worker 个数推断 API key 容量。
@@ -1248,7 +1250,7 @@ flowchart LR
 | 其余五表 | 保持，不重构 unrelated 业务 |
 
 不会重复建立 dispatch 表或 execution log 表，不用 Redis 当作权威。事务固定 global config → 目标 source config → job → current attempt → asset（只读取必要键）。旧 Text 内部 legacy provider 继续使用统一窗口/配置 gate；Text create 在 global→text config 锁下检查新建闸门，retry 先读取实际来源再锁该来源 config、锁 job 后重新确认来源及权限；已持久精确重放不受 gate，新的 INSERT 严格受 gate。Text Worker 检查 PG text.provider_protocol，不读取 Image protocol 作为自己的模式，只有确认切换后新增 Text V2.4 callback attempts；新 callback router 按共同內部 X-API-Key 與明示來源列舉核驗，PG 再核对真实 task source，实例不得自报绕过。
-幂等：browser create/ retry 原请求与稳定响应；dispatch revive/revoke CAS；claim 同实例重放；callback 事件 ledger 原子提交；终态与资产验收分离；已授权 unknown 或 receipt 缺失不能当作失败/释放。Worker lease 仅允许恢复执行记录处理，不能终止 provider 实际计算。过期**未授权** epoch 有界接管后撤销、重排不增加正式 attemptNo。既有后台清理不得触碰未知执行或活动依赖；Text prompt 在 PG，failed callback 不设媒体 input_expires_at，JobDetail 不返回 inputExpiresAt，Text phase 不可能是 uploading/upload_failed，不误删为视频文件。
+幂等：browser create/ retry 原请求与稳定响应；dispatch revive/revoke CAS；claim 同实例重放；callback 事件 ledger 原子提交；终态与资产验收分离；已授权 unknown 在固定期限與寬限內不可提前釋放；最終平台逾時可撤銷邏輯授權。Worker lease 仅允许恢复执行记录处理，不能终止 provider 实际计算。过期**未授权** epoch 有界接管后撤销、重排不增加正式 attemptNo。既有后台清理不得触碰未知执行或活动依赖；Text prompt 在 PG，failed callback 不设媒体 input_expires_at，JobDetail 不返回 inputExpiresAt，Text phase 不可能是 uploading/upload_failed，不误删为视频文件。
 
 ### 6.3 Workshop Worker / Backend 异常
 | 情景 | 正确处理 |
@@ -1257,7 +1259,7 @@ flowchart LR
 | 明确未受理 busy（包括 key 暂无容量） | 未授权 CAS 退回 queued，同 requestId/新 dispatchId；最多三次自動重派；耗盡即失敗並釋放暫佔名額 |
 | API key 请求 429/耗尽 | provider 内部处理/真实失败后 callback，已授权则 Workshop 不重复派发 |
 | ACK 丢失 | PG grant 权威：未授权过窗口撤销且依重試上限決定重排或失敗，已授权保留 |
-| 进程 crash、callback 失联 | 对账精确 receiptKey；存在有效标记走同一事务；缺失/损坏 unknown；禁止推断失败 |
+| 进程 crash、callback 失联 | 对账精确 receiptKey；存在有效标记走同一事务；缺失/损坏 unknown；最終 cutoff 平台 failed/release，不聲稱 provider 真實停止 |
 | 真实 failed | 停止 provider 全部实际生成与未来写入、一次释放；保留 PG 输入，用户可明确重试 |
 | 文件验证失败 | 真实终态 permit 已释放；DELIVERY_INVALID，不发布，按安全条件后清理 |
 | 拒绝跨 source 或 stale | 可信来源 PG binding 拒绝；错误告警，不影响当前 attempt |

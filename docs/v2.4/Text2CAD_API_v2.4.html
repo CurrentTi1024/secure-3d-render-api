@@ -1,5 +1,6 @@
 <!DOCTYPE html><html lang="zh-Hant-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text2CAD API V2.4</title><style>:root{color-scheme:light;--ink:#162236;--muted:#52627b;--blue:#1d4d83;--pale:#eff5ff;--line:#dbe5f0;--red:#a62638}
 *{box-sizing:border-box}body{margin:0;font:16px/1.65 Arial,"Microsoft YaHei",sans-serif;background:#f3f6fa;color:var(--ink)}main{max-width:1120px;margin:auto;background:white;padding:40px 48px 64px;box-shadow:0 6px 40px #152e4810}h1{font-size:2.05rem;line-height:1.22;color:#143a68;border-bottom:3px solid #2765a7;padding-bottom:14px}h2{font-size:1.55rem;border-bottom:1px solid var(--line);padding:12px 0 8px;color:#143a68;scroll-margin-top:20px}h3{font-size:1.15rem;color:#204f87;margin-top:24px}h4{font-size:1.03rem;color:#26374c}p,li{max-width:none}a{color:#155aa1}code{background:#eef2f6;border-radius:4px;padding:1px 4px;font:0.9em Consolas,monospace;overflow-wrap:anywhere}pre{background:#142437;color:#ebf4ff;padding:14px 16px;border-radius:10px;overflow:auto;font-size:13px;line-height:1.5}pre code{background:transparent;padding:0;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;font-size:14px;margin:16px 0 22px;display:table;overflow-wrap:anywhere}th{background:#1e4c7c;color:white;text-align:left}td,th{padding:10px 12px;border:1px solid #dce6ef;vertical-align:top}tr:nth-child(even) td{background:#f7fafc}blockquote{border-left:4px solid #3d79b6;background:#f0f6ff;padding:10px 16px;margin:16px 0}nav{display:flex;gap:8px;flex-wrap:wrap;background:#eaf2fc;padding:12px;border-radius:12px;margin:12px 0}nav a{text-decoration:none;display:inline-block;padding:4px 9px;border-radius:6px;background:white;font-size:13px} .diagram{margin:16px 0 24px;background:#f8fbff;border:1px solid var(--line);overflow:auto;border-radius:10px;padding:10px}.diagram svg{width:100%;min-width:850px;height:auto;display:block}.diagram summary{font-size:13px;color:var(--muted);cursor:pointer} .banner{background:#eaf3fe;border:1px solid #c8dff7;border-radius:12px;padding:16px;color:#1a416f;margin:16px 0}.tag{font-weight:bold;color:#a62638} .small{font-size:13px;color:var(--muted)}@media(max-width:700px){main{padding:20px 15px}h1{font-size:1.55rem}h2{font-size:1.25rem}table{display:block;overflow-x:auto;max-width:100%}th,td{min-width:100px}pre{font-size:12px}.diagram svg{min-width:850px}}</style></head><body><main><h1 id="text2cad-开发接口规范--v24">Text2CAD 开发接口规范 · V2.4</h1>
+<p><strong>2026-12-30 平台兜底終止：</strong> 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。</p>
 <p><strong>2026-12-29 派送終止規則：</strong> 正式生成派送（Image/Video/Text 共用）：workbench.common_configs 的 job_policy/max_dispatch_retries 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 5/10/20 秒＋抖動並尊重 retryAfterSeconds，Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。</p>
 <p>2026-12-26 ｜ HTTP API v1 ｜
 平台联合开发契约候选（未切换正式服务）</p>
@@ -295,7 +296,7 @@ mimic
     end</code></pre>
 <p>模型服务可在 claim 前返回明确 busy（例如 API key
 已达预算或暂不可用）。claim 被拒绝则绝不开始计算。Worker 收到 ACK
-后释放短 HTTP 请求，但 PG Text permit 保持到真实停止；不能因 accepted
+后释放短 HTTP 请求，但 PG Text permit 保持到真实停止或平台固定兜底截止；不能因 accepted
 即释放 API-key 对应的生成容量。</p>
 <h3 id="22-状态与并发">2.2 状态与并发</h3>
 <pre class="mermaid"><code>stateDiagram-v2
@@ -2385,9 +2386,9 @@ Pod</td>
 <td>15/45s，前者&lt;后者</td>
 </tr>
 <tr class="even">
-<td>reconcile_after/interval</td>
+<td>AP generation timeout / reconcile grace</td>
 <td>已授权无终态的异常对账</td>
-<td>900/60s，告警并保持未知名额</td>
+<td>Text 900s + 60s 寬限，最終逾時失敗並釋放平台名額</td>
 </tr>
 <tr class="odd">
 <td>admission_open, provider_protocol</td>

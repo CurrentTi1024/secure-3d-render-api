@@ -723,7 +723,7 @@ stateDiagram-v2
 | max_dispatch_retries | 3 次（0–10） | common_configs.job_policy；不包含首次派送 |
 | busy_base_seconds / busy_max_seconds | 5 / 60 秒 | common_configs.job_policy |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
-| reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒；Image2CAD 初次對帳 min(900, IMAGE_CAD_GENERATION_TIMEOUT_SECONDS=600)，從 claimed_at 起，不含排隊；Text 不變 | common_configs.job_policy + AP env |
+| 正式生成／交付／確認寬限 | Image 600s / Text 900s / 交付120s / 寬限60s，claim 時快照 | IMAGE_CAD_GENERATION_TIMEOUT_SECONDS / TEXT_CAD_GENERATION_TIMEOUT_SECONDS / GENERATION_DELIVERY_TIMEOUT_SECONDS / GENERATION_RECONCILE_GRACE_SECONDS |
 
 目前 lease/heartbeat/grant/execute/poll 固定於 Worker；併發與 admissionOpen 由 job_runtime_config，退避與重試政策由 common_configs。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 
@@ -767,7 +767,7 @@ PG bucket、key 仍分開，不改既有 V2.4。每個指標包含最新完整 v
 | maintenance | gc_last_success_date | 系統寫入成功日期；不新增 scheduler table |
 | job_policy | max_dispatch_retries | 3；0–10；只計未授權自動重派，不計正常排隊 |
 | job_policy | busy_base_seconds / busy_max_seconds | 5 / 60；指數+抖動退避起始與上限，建議值 |
-| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 900 / 60 秒，沿用 V2.4 已授權無進展異常對帳預設 |
+| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 舊設定，不再用於新固定兜底期限；由 AP timeout env 取代 |
 | job_policy | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒，沿用現行 V2.4 規格預設；部署前依 AI capacity & 延遲測試調整 |
 | workbench_policy | global_read_only | false；普通使用者是否允許寫入 |
 | vendor / category | 實際 slug | config_value 字典資料；不加每個配置欄位 |
@@ -871,3 +871,8 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 ### 0018 — 多視角照片 16 張與生成來源配對
 
 現行 head `0018_multi_image_count`：不增加欄位或資料表；擴大 common_configs 數量與 assets.source_material 的原始圖 descriptor 上限，將舊值8升至16（無法辨識曾手動設定的8與舊預設，依本次要求同步提升），保留 DBA 更低的設定。單圖原件與總量安全上限、總解碼像素預算不變，避免將 16 張上限誤解為可上傳 160 MB。正式資產保存最終使用的圖片／mask（含影片16幀）與最終 prompt，既有 source_material JSONB 支援巢狀 mask descriptor。歷史缺 mask 僅保留現有資料，無回填臆造。
+
+
+### 12/30 平台期限快照
+
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。

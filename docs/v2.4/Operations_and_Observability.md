@@ -21,38 +21,39 @@ SELECT j.source_type, j.input_state, latest.state AS latest_attempt_state,
 FROM workbench.generation_jobs j
 LEFT JOIN LATERAL (
   SELECT id, state FROM workbench.job_execute_log e
-  WHERE (e.job_id,e.workspace_id)=(j.id,j.workspace_id)
+  WHERE e.job_id=j.id
   ORDER BY e.attempt_no DESC LIMIT 1
 ) latest ON true
-LEFT JOIN workbench.assets a ON (a.attempt_id,a.workspace_id)=(latest.id,j.workspace_id)
+LEFT JOIN workbench.assets a ON a.attempt_id=latest.id
 GROUP BY j.source_type,j.input_state,latest.state,a.state;
 
 SELECT j.source_type, e.state, count(*) AS attempts,
        count(*) FILTER (WHERE e.admitted_at IS NOT NULL AND e.released_at IS NULL) AS active_ai_permits,
-       count(*) FILTER (WHERE e.lease_until < clock_timestamp() AND e.finished_at IS NULL) AS expired_leases,
-       count(*) FILTER (WHERE e.observed_state IN ('unknown','transport_error') AND e.released_at IS NULL) AS unreconciled
+       count(*) FILTER (WHERE e.lease_until < clock_timestamp() AND e.state NOT IN ('succeeded','failed')) AS expired_leases,
+       count(*) FILTER (WHERE e.execution_id IS NOT NULL AND e.due_at<=clock_timestamp() AND e.state='running') AS unreconciled
 FROM workbench.job_execute_log e
-JOIN workbench.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
-WHERE e.finished_at IS NULL
+JOIN workbench.generation_jobs j ON j.id=e.job_id
+WHERE e.state NOT IN ('succeeded','failed')
 GROUP BY j.source_type,e.state;
 
 SELECT j.source_type, count(*) AS finished_attempts,
        count(*) FILTER (WHERE e.state='failed') AS failed_attempts,
-       percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM e.finished_at-e.admitted_at))
-         FILTER (WHERE e.admitted_at IS NOT NULL) AS p95_attempt_s
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM e.released_at-e.claimed_at))
+         FILTER (WHERE e.claimed_at IS NOT NULL AND e.released_at IS NOT NULL AND NOT (e.callback_receipt ? 'platformTimeout')) AS p95_confirmed_compute_s,
+       count(*) FILTER (WHERE e.callback_receipt ? 'platformTimeout') AS platform_timeouts
 FROM workbench.job_execute_log e
-JOIN workbench.generation_jobs j ON (j.id,j.workspace_id)=(e.job_id,e.workspace_id)
-WHERE e.finished_at >= clock_timestamp()-interval '1 hour'
+JOIN workbench.generation_jobs j ON j.id=e.job_id
+WHERE e.state IN ('succeeded','failed') AND e.updated_at >= clock_timestamp()-interval '1 hour'
 GROUP BY j.source_type;
 ```
 
-Use a dedicated monitoring database role with bounded query timeout; never let monitors alter queue state or application data. Monitor global/source permit configured values alongside live usage; PG transaction/connection-pool timeout and saturation, unknown submission age against runtime policy, input expiration/candidate cleanup errors, asset verification lag, worker restarts. Compare provider known duration (2–6 minutes is user planning assumption) with actual receipt timing; provider outage does not authorize permit release. The current 4 Pods × (API+two Worker pools) must fit corporate PG connection budget plus rollout surge. Alert on sustained queue age above agreed capacity, not on one ordinary six-minute task.
+Use a dedicated monitoring database role with bounded query timeout; never let monitors alter queue state or application data. Monitor global/source permit configured values alongside live usage; PG transaction/connection-pool timeout and saturation, unknown submission age against runtime policy, input expiration/candidate cleanup errors, asset verification lag, worker restarts. Compare provider known duration (2–6 minutes is user planning assumption) with actual receipt timing; provider outage does not authorize early release; platform final cutoff revokes logical authorization without assuming physical stop. The current 4 Pods × (API+two Worker pools) must fit corporate PG connection budget plus rollout surge. Alert on sustained queue age above agreed capacity, not on one ordinary six-minute task.
 
 Local TLS/HTTP synthetic integration and four-Pod render benchmark are documented separately. Actual central dashboards, enterprise alert routing, production ingress access-log policy, company PG roles and retention are release gates. No extra queue technology or observability service is required in the seven-AP architecture.
 
 ## Callback mode and Prompt Check
 
-The shared PG permit remains held for unknown granted compute. Aggregate replica
+The shared PG permit is held for unknown granted compute through the fixed final cutoff; thereafter logical authorization expires, not proof of physical stop. Aggregate replica
 snapshots using MAX (shared ledger), not SUM. Track source-scoped claim, BUSY, terminal
 callback and reconciliation outcomes; no request payloads, storage keys or IDs as
 metric labels. For safe recovery see the current Image2CAD and Text2CAD runbooks.
@@ -103,25 +104,34 @@ ON CONFLICT(config_group,config_key) DO NOTHING;
 | execute HTTP 整體期限 / claim 窗口 | 40 / 45 s | Worker runtime |
 | Worker lease / heartbeat | 240 / 30 s | Worker runtime |
 | 首次後最大重派數 | 3 | common_configs / job_policy.max_dispatch_retries |
-| 退避、異常對帳 | 5–60 s / 60 s | common_configs / job_policy |
+| 退避 | 5–60 s | common_configs / job_policy |
+| 生成／交付／確認寬限 | Image 600s / Text 900s / 120s / 60s | AP timeout env；claim 快照 |
 
 ```mermaid
 flowchart TD
     Q[queued：等待名額，不計重試] --> A[PG 原子領取並配置 dispatchId]
     A --> E[execute 短請求，供應商先 claim]
-    E -->|明確拒絕且未 claim| F[failed：釋放暫佔名額]
+    E -->|明確拒絕且未 claim| F[failed：釋放平台邏輯名額]
     E -->|BUSY 或過期未 claim| B{還有重派額度？}
     B -->|有| Q
     B -->|無| F
     E -->|PG 已授權| R[running：不再 execute]
     R -->|無有效 callback| C[只讀取精確 MinIO receipt，不重新推理]
-    C -->|仍不明| R
+    C -->|首次無結果| G[固定期限+60s 最後一次對帳]
+    G -->|仍無有效結果| F
+    G -->|有效成功| V
+    G -->|有效失敗| F
     R -->|終態 failed／確認停止| F
     R -->|succeeded| V[釋放算力名額，驗證交付]
     V -->|資料完整| P[pending_review]
-    V -->|不合法| F
+    V -->|不合法／120秒驗證逾時| F
     F -->|使用者手動重試| N[同 Job 新 attempt，重派計數歸零]
     N --> Q
 ```
 
 ID：job_id 對應使用者任務；job_execute_log.id 是供應商 requestId（手動重試才新增）；dispatch_id 每次派送更新；execution_id 由供應商申請 claim 時建立並固定；admission_worker_id 由 Worker 進程啟動時生成；lease_token 每次 PG 領取／接管生成，不傳給供應商。已授權的同 execution 未終止不能靠 Worker lease 恢復而重派。
+
+
+### 2026-12-30 平台逾時兜底
+
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。

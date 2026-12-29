@@ -9,8 +9,8 @@ from fastapi import HTTPException
 
 from .generated_delivery import InvalidDelivery
 from .generation_input import digest, strict_json
-from .generation_service import job_policy, row, run
-from .image_cad_timeout import configured_image_generation_timeout
+from .generation_service import job_policy, jsonstr, row, run, schedule_timeout_output_cleanup
+from .image_cad_timeout import as_time, attempt_timing, close_at, verify_deadline
 from .receipt_worker import (
     CallbackHTTPProvider,
     CallbackWorkerBase,
@@ -185,26 +185,55 @@ class GenerationV24Worker(CallbackWorkerBase):
             else:
                 if current["execution_id"] is None and busy is None:
                     LOG.info("generation_dispatch_unconfirmed")
-                if (
-                    self.scope == "image_video"
-                    and current["claimed_at"] is not None
-                    and current["released_at"] is None
-                    and (now - current["claimed_at"]).total_seconds()
-                    >= configured_image_generation_timeout()
-                ):
-                    LOG.warning("image2cad_generation_deadline_unresolved request_id=%s", claim.id)
-                # Only provider-confirmed terminal events or verified manual
-                # resolution may release a claim; the deadline is not proof of stop.
-                delay = cfg["reconcile_interval_seconds"]
+                ledger = dict(current["callback_receipt"])
+                if current["execution_id"] is None:
+                    due = max(now, current["dispatch_deadline"])
+                else:
+                    timing = attempt_timing(current, self.scope)
+                    verifying = current["state"] == "verifying"
+                    if verifying:
+                        # Legacy rows without the new snapshot use original
+                        # release time; do not extend their lifetime on retries.
+                        verify_end = verify_deadline(timing, current["released_at"] or current["claimed_at"])
+                        timing["verifyDeadlineAt"] = verify_end.isoformat()
+                        cutoff = verify_end
+                    else:
+                        cutoff = close_at(timing)
+                    if now >= cutoff:
+                        code = "DELIVERY_TIMEOUT" if current["released_at"] is not None else "GENERATION_TIMEOUT"
+                        ledger["timing"] = timing
+                        ledger["platformTimeout"] = {"at": now.isoformat(), "errorCode": code}
+                        await run(
+                            c,
+                            """UPDATE workbench.job_execute_log SET state='failed',error_code=:code,
+                            error_message='Generation or delivery exceeded the allowed time. Please retry.',
+                            released_at=coalesce(released_at,clock_timestamp()),due_at=NULL,
+                            lease_token=NULL,lease_until=NULL,callback_receipt=CAST(:ledger AS jsonb),
+                            updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
+                            id=claim.id, code=code, ledger=jsonstr(ledger),
+                        )
+                        await run(c, """UPDATE workbench.assets SET state='discarded',
+                            updated_at=clock_timestamp(),updated_by='worker'
+                            WHERE attempt_id=:id AND state='staging'""", id=claim.id)
+                        await schedule_timeout_output_cleanup(c,current)
+                        LOG.warning("generation_platform_timeout scope=%s request_id=%s code=%s", self.scope, claim.id, code)
+                        return
+                    if verifying:
+                        due = cutoff  # final verification attempt at its fixed deadline
+                    else:
+                        deadline = as_time(timing["deadlineAt"])
+                        if now < deadline:
+                            due = deadline
+                        else:
+                            timing["reconcileChecked"] = True
+                            due = cutoff
+                    ledger["timing"] = timing
                 await run(
                     c,
-                    """UPDATE workbench.job_execute_log SET state=CASE WHEN state='verifying' THEN state
-                   WHEN execution_id IS NULL THEN 'dispatching' ELSE state END,
-                   due_at=CASE WHEN execution_id IS NULL THEN greatest(clock_timestamp(),dispatch_deadline)
-                     ELSE clock_timestamp()+make_interval(secs=>:delay) END,
+                    """UPDATE workbench.job_execute_log SET
+                   due_at=:due,callback_receipt=CAST(:ledger AS jsonb),
                    lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp(),updated_by='worker' WHERE id=:id""",
-                    id=claim.id,
-                    delay=delay,
+                    id=claim.id, due=due, ledger=jsonstr(ledger),
                 )
 
     def inspect_ack(self, claim, data):
@@ -256,17 +285,28 @@ class GenerationV24Worker(CallbackWorkerBase):
                 try:
                     if terminal is None:
                         raise InvalidDelivery("Missing terminal manifest.")
-                    manifest = await self.verify_manifest(claim, terminal)
-                    await self.finish(claim, manifest)
+                    timing = attempt_timing(claim.values,self.scope)
+                    end = verify_deadline(timing,claim.values["released_at"] or claim.values["claimed_at"])
+                    async with self.db.transaction() as c:
+                        now = (await row(c,"SELECT clock_timestamp() AS now"))["now"]
+                    remaining = (end-now).total_seconds()
+                    if remaining <= 0:
+                        await self.defer_or_revoke(claim)
+                    else:
+                        async with asyncio.timeout(remaining):
+                            manifest = await self.verify_manifest(claim, terminal)
+                            if not await self.finish(claim, manifest):
+                                await self.defer_or_revoke(claim)
                 except InvalidDelivery:
                     await self.fail_delivery(
                         claim, "Generated files failed integrity validation."
                     )
             elif claim.values["execution_id"] is not None:
                 try:
-                    stored = await self.storage.get(
-                        claim.values["bucket"], claim.values["receipt_key"], 64 * 1024
-                    )
+                    async with asyncio.timeout(10):
+                        stored = await self.storage.get(
+                            claim.values["bucket"], claim.values["receipt_key"], 64 * 1024
+                        )
                     if not stored.etag or stored.content_type != "application/json":
                         raise ValueError("Invalid receipt metadata.")
                     data = strict_json(stored.data)
@@ -282,7 +322,7 @@ class GenerationV24Worker(CallbackWorkerBase):
                     ):
                         raise ValueError("Invalid receipt identity.")
                     await apply_callback(self.db, data, source_scope=self.scope)
-                except (FileNotFoundError, ValueError, HTTPException, OSError):
+                except (FileNotFoundError, ValueError, HTTPException, OSError, TimeoutError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)
             elif claim.values["source_type"] == "video" and claim.values["input_payload"].get("mediaContentType") != "application/zip":
