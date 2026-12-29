@@ -486,7 +486,8 @@ class CallbackWorkerBase:
 
     async def finish(self, claim, manifest):
         material, op = await prepare_source(self.db, self.storage, claim)
-        if claim.values["source_type"] == "image" and op is None:
+        if (claim.values["source_type"] == "image" or (claim.values["source_type"]=="video" and
+                claim.values["input_payload"].get("mediaContentType")=="application/zip")) and op is None:
             return False
         committed = False
         try:

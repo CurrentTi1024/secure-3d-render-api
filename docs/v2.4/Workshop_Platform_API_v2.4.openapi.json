@@ -2133,6 +2133,10 @@
               "encoding": {
                 "selection": {
                   "contentType": "application/json"
+                },
+                "file": {
+                  "style": "form",
+                  "explode": true
                 }
               }
             }
@@ -2192,7 +2196,7 @@
             }
           }
         ],
-        "description": "Single-image/video upload unchanged. Optional multi-image original files + per-file masks accepted only when access/context.features.multiImageGeneration=true; backend verifies all views before enqueue, stores deterministic ZIP and selection JSON in existing input keys."
+        "description": "Single image, repeated ordered multi-photo inputs, or exactly sixteen ordered video source RGB frame images plus final masks; formal video jobs no longer accept original MP4/WebM. Server-owned ZIP and selection JSON for bundled modes; no new route or worker/callback envelope."
       }
     },
     "/api/workbench/v1/job/list": {
@@ -4181,14 +4185,14 @@
               "multiImageMaxImages": {
                 "type": "integer",
                 "minimum": 2,
-                "maximum": 8,
-                "description": "DB workbench_policy.multi_image_max_count (default8)"
+                "maximum": 16,
+                "description": "DB workbench_policy.multi_image_max_count (default16)"
               },
               "multiImageMaxBytes": {
                 "type": "integer",
                 "minimum": 2000000,
                 "maximum": 104857600,
-                "description": "Derived min(DB imageMaxBytes × multiImageMaxImages, 104857600), default 80000000 bytes when enabled."
+                "description": "Derived min(DB imageMaxBytes × multiImageMaxImages, 104857600), default 104857600 bytes when enabled."
               }
             },
             "required": [
@@ -6306,14 +6310,15 @@
             "minimum": 16,
             "maximum": 18000
           },
-          "masks": {
+          "views": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Job_FrameMask"
+              "$ref": "#/components/schemas/Job_VideoFrameSelection"
             },
             "minItems": 16,
             "maxItems": 16,
-            "uniqueItems": true
+            "uniqueItems": true,
+            "description": "Exactly 16 ordered frame images with matching non-empty original-size binary masks. Strictly increasing frameIndex and ptsUs; actual full-video timeline verified by A provider, not formal job."
           }
         },
         "required": [
@@ -6321,7 +6326,7 @@
           "width",
           "height",
           "frameCount",
-          "masks"
+          "views"
         ],
         "additionalProperties": false
       },
@@ -6441,27 +6446,26 @@
           "sourceType": {
             "const": "video"
           },
-          "mediaSha256": {
-            "type": "string",
-            "description": "实际内容 SHA-256 小写十六进制",
-            "pattern": "^[0-9a-f]{64}$"
-          },
           "selection": {
             "$ref": "#/components/schemas/Job_VideoSelection"
           },
           "file": {
-            "type": "string",
-            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
-            "format": "binary",
-            "x-maxBytes": 200000000,
-            "x-maxSeconds": 180
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "x-maxBytes": 2097152
+            },
+            "minItems": 16,
+            "maxItems": 16,
+            "x-maxTotalBytes": 33554432,
+            "description": "Exactly 16 provider-selected source RGB PNG/JPEG frames (not original video or overlay); repeated files in selection.views order. Each <=2MiB and aggregate <=32MiB. No client ZIP."
           }
         },
         "required": [
           "requestId",
           "name",
           "sourceType",
-          "mediaSha256",
           "selection",
           "file"
         ],
@@ -10995,7 +10999,7 @@
               "$ref": "#/components/schemas/Job_MultiImageView"
             },
             "minItems": 2,
-            "maxItems": 8,
+            "maxItems": 16,
             "uniqueItems": true
           }
         },
@@ -11046,10 +11050,10 @@
               "x-defaultPolicyMaxBytes": 10000000
             },
             "minItems": 2,
-            "maxItems": 8,
-            "description": "Ordered repeated multipart field file; 2..8 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 80 MB total (decimal MB). No client ZIP.",
+            "maxItems": 16,
+            "description": "Ordered repeated multipart field file; 2..16 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 100 MiB total (104857600 bytes; decimal MB/image). No client ZIP.",
             "x-maxTotalBytes": 104857600,
-            "x-defaultPolicyMaxTotalBytes": 80000000
+            "x-defaultPolicyMaxTotalBytes": 104857600
           }
         },
         "required": [
@@ -11061,6 +11065,44 @@
         ],
         "additionalProperties": false,
         "description": "Optional multi-image variant, disabled until configured provider supports the deterministic backend ZIP contract. No top-level mediaSha256."
+      },
+      "Job_VideoFrameSelection": {
+        "type": "object",
+        "properties": {
+          "frameIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17999,
+            "description": "从 0 开始的实际显示帧序号；不超出实际 frameCount"
+          },
+          "ptsUs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 180000000,
+            "description": "相对首个显示帧 PTS，微秒（整数）"
+          },
+          "maskBase64": {
+            "type": "string",
+            "description": "标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "SHA-256 of exact decoded source RGB JPEG/PNG file bytes; same image bytes at distinct times permitted."
+          }
+        },
+        "required": [
+          "frameIndex",
+          "ptsUs",
+          "maskBase64",
+          "mediaSha256"
+        ],
+        "additionalProperties": false
       }
     }
   }

@@ -220,7 +220,8 @@ try{
   assert.equal(who.features.multiImageGeneration,true);
   assert.equal(who.features.surfaceCut,true);
   assert.deepEqual(who.mediaLimits,{imageMaxBytes:10000000,videoMaxBytes:200000000,videoMaxSeconds:180});
-  assert.equal(who.features.multiImageMaxBytes,80000000);
+  assert.equal(who.features.multiImageMaxImages,16);
+  assert.equal(who.features.multiImageMaxBytes,104857600);
   record("Signed OAuth session and real roster/capability lookup");
 
   const calls=[], bodyAudit=[];
@@ -291,7 +292,7 @@ try{
   await p.locator(".generation-photo").click({timeout});
   const singleSegment=post(p,"image/segment");
   await p.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
-  await read(singleSegment,"single photo segmentation");
+  const singleMask=await read(singleSegment,"single photo segmentation");
   await p.locator("canvas[role=img]").waitFor({timeout});
   await p.locator(".model-name-control input").fill(prefix+"-Single");
   const singleResponse=post(p,"job/create");
@@ -299,6 +300,7 @@ try{
   const singleReceipt=await read(singleResponse,"single photo job");
   const singleId=await jobSaveAndOpen(member,await jobReady(member,singleReceipt.jobId),"Single image");
   assert.equal(sql(`SELECT source_material->'files'->0->>'sha256' FROM workbench.assets WHERE id='${singleId}'`),crypto(photos[0].buffer));
+  assert.equal(sql(`SELECT source_material->'files'->0->'mask'->>'sha256' FROM workbench.assets WHERE id='${singleId}'`),crypto(Buffer.from(singleMask.maskBase64,"base64")));
 
   await go(p,"/generate/image");
   const beforeMultiCalls=calls.filter(c=>c.path.endsWith("/job/create")).length;
@@ -457,7 +459,13 @@ try{
   const vJob=await jobReady(member,vReceipt.jobId);
   assert.equal((await call(member,"job/list",{keyword:prefix+"-Video",page:1,pageSize:9})).total,1);
   const vId=await jobSaveAndOpen(member,vJob,"Video");
-  assert.equal(sql(`SELECT source_material IS NULL FROM workbench.assets WHERE id='${vId}'`),"t");
+  assert.equal(sql(`SELECT jsonb_array_length(source_material->'files') FROM workbench.assets WHERE id='${vId}'`),"16");
+  for(let i=0;i<16;i++){
+    const frame=propagation.selected[i];
+    assert.equal(sql(`SELECT source_material->'files'->${i}->>'sha256' FROM workbench.assets WHERE id='${vId}'`),crypto(Buffer.from(frame.imageBase64,"base64")));
+    assert.equal(sql(`SELECT source_material->'files'->${i}->'mask'->>'sha256' FROM workbench.assets WHERE id='${vId}'`),crypto(Buffer.from(frame.maskBase64,"base64")));
+  }
+  assert.equal(sql(`SELECT input_payload->>'mediaContentType' FROM workbench.generation_jobs WHERE id='${vReceipt.jobId}'`),"application/zip");
   record("Video separation, verified mask and real MP4 playback before one callback job",{frames:video.frameCount,played});
 
   await go(p,"/generate/text");

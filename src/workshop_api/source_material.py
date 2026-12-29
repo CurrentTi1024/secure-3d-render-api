@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import io
 import re
@@ -11,48 +13,87 @@ from zipfile import ZIP_STORED, BadZipFile, ZipFile
 from fastapi import HTTPException
 
 from .generated_delivery import InvalidDelivery
-from .generation_input import MAX_IMAGE, MAX_MULTI_BYTES, MAX_MULTI_IMAGES
+from .generation_input import (
+    MAX_IMAGE,
+    MAX_MASK,
+    MAX_MULTI_BYTES,
+    MAX_MULTI_IMAGES,
+    MAX_SELECTION,
+    MAX_VIDEO_FRAME_BUNDLE,
+    MAX_VIDEO_FRAME_BYTES,
+    VIDEO_FRAME_COUNT,
+    mask_png,
+    strict_json,
+)
 from .generation_service import row, run
 from .platform.file_ops import fail, register_key, reserve
 
 _MIME_BY_EXT = {"png": "image/png", "jpg": "image/jpeg"}
 
 
-async def _open_verified(storage, payload):
-    size, mime, digest = (
-        payload.get(k) for k in ("mediaBytes", "mediaContentType", "mediaSha256")
-    )
-    maximum = (
-        MAX_MULTI_BYTES + 1024 * MAX_MULTI_IMAGES if mime == "application/zip" else MAX_IMAGE
-    )
+async def _open_verified(storage, payload, *, selection=False, video=False):
+    if selection:
+        size, digest = payload.get("selectionBytes"), payload.get("selectionSha256")
+        mime, key, maximum = "application/json", payload.get("selectionKey"), MAX_SELECTION
+        allowed = {"application/json"}
+    else:
+        size, mime, digest = (payload.get(k) for k in ("mediaBytes", "mediaContentType", "mediaSha256"))
+        key = payload.get("mediaKey")
+        maximum = (
+            (MAX_VIDEO_FRAME_BUNDLE if video else MAX_MULTI_BYTES) + 1024 * MAX_MULTI_IMAGES
+            if mime == "application/zip" else MAX_IMAGE
+        )
+        allowed = {*_MIME_BY_EXT.values(), "application/zip"}
     if (
-        type(size) is not int
-        or not 1 <= size <= maximum
-        or mime not in {*_MIME_BY_EXT.values(), "application/zip"}
-        or not isinstance(digest, str)
-        or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+        type(size) is not int or not 1 <= size <= maximum or mime not in allowed
+        or not isinstance(key, str) or
+        not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
         or payload.get("bucket") != storage.bucket
     ):
         raise InvalidDelivery("Invalid retained source metadata.")
     try:
         if hasattr(storage, "open_verified_file"):
-            return await storage.open_verified_file(
-                payload["bucket"], payload["mediaKey"], digest, size, mime
-            )
-        # Small injected test adapters may provide get only; production always
-        # uses disk-spooled verified read and never allocates a large ZIP in RAM.
+            return await storage.open_verified_file(payload["bucket"], key, digest, size, mime)
+        # Small test adapters may provide get only; production uses disk-spooled verified reads.
         if size > 32 * 1024**2:
             raise OSError("Verified source streaming is unavailable.")
-        stored = await storage.get(payload["bucket"], payload["mediaKey"], size)
+        stored = await storage.get(payload["bucket"], key, size)
         if (
-            stored.content_type != mime
-            or len(stored.data) != size
+            stored.content_type != mime or len(stored.data) != size
             or hashlib.sha256(stored.data).hexdigest() != digest
         ):
             raise ValueError("Source integrity mismatch.")
         return io.BytesIO(stored.data)
     except (KeyError, FileNotFoundError, ValueError):
         raise InvalidDelivery("Original generation source is unavailable or invalid.") from None
+
+
+async def _selection(storage, payload):
+    with await _open_verified(storage,payload,selection=True) as source:
+        data=source.read(MAX_SELECTION+1)
+        try:
+            if len(data)>MAX_SELECTION:
+                raise ValueError()
+            value=strict_json(data)
+            if not isinstance(value,dict):
+                raise ValueError()
+            return value
+        except (HTTPException,ValueError):
+            raise InvalidDelivery("Invalid retained final selection.") from None
+
+
+async def _write_mask(db, storage, op, name, selected, width, height):
+    try:
+        if type(width) is not int or type(height) is not int or not 1 <= width <= 8192 or not 1 <= height <= 8192 or width*height > 16_777_216:
+            raise ValueError()
+        encoded=selected["maskBase64"]
+        await asyncio.to_thread(mask_png,encoded,width,height)
+        raw=base64.b64decode(encoded,validate=True)
+        if not 0 < len(raw)<=MAX_MASK:
+            raise ValueError()
+    except (KeyError,TypeError,ValueError,HTTPException):
+        raise InvalidDelivery("Invalid final generation mask.") from None
+    return await _write(db,storage,op,io.BytesIO(raw),name,"image/png",hashlib.sha256(raw).hexdigest(),len(raw))
 
 
 async def _write(db, storage, op, file, name, mime, digest, size):
@@ -66,75 +107,65 @@ async def _write(db, storage, op, file, name, mime, digest, size):
     return {"key": key, "bytes": size, "sha256": digest, "contentType": mime, "etag": etag}
 
 
-async def _copy_images(db, storage, op, payload):
-    with await _open_verified(storage, payload) as source:
+async def _copy_images(db, storage, op, payload, *, video=False):
+    selected=await _selection(storage,payload)
+    with await _open_verified(storage, payload, video=video) as source:
         if payload["mediaContentType"] != "application/zip":
+            if video or set(selected)!={"width","height","maskBase64"}:
+                raise InvalidDelivery("Invalid retained single-image selection.")
             ext = "png" if payload["mediaContentType"] == "image/png" else "jpg"
-            return [
-                await _write(
-                    db,
-                    storage,
-                    op,
-                    source,
-                    "000." + ext,
-                    payload["mediaContentType"],
-                    payload["mediaSha256"],
-                    payload["mediaBytes"],
-                )
-            ]
+            item=await _write(db,storage,op,source,"000."+ext,payload["mediaContentType"],
+                              payload["mediaSha256"],payload["mediaBytes"])
+            item["mask"]=await _write_mask(db,storage,op,"000.mask.png",selected,selected["width"],selected["height"])
+            return [item]
         try:
             with ZipFile(source) as archive:
                 infos = archive.infolist()
-                if not 2 <= len(infos) <= MAX_MULTI_IMAGES:
+                count=len(infos)
+                expected_selection={"propagationId","width","height","frameCount","views"} if video else {"views"}
+                if set(selected)!=expected_selection or not isinstance(selected["views"],list) or len(selected["views"])!=count:
+                    raise InvalidDelivery("Original image bundle and selection mismatch.")
+                if not (count == VIDEO_FRAME_COUNT if video else 2 <= count <= MAX_MULTI_IMAGES):
                     raise InvalidDelivery("Invalid retained source archive count.")
                 total = 0
+                max_one = MAX_VIDEO_FRAME_BYTES if video else MAX_IMAGE
+                max_total = MAX_VIDEO_FRAME_BUNDLE if video else MAX_MULTI_BYTES
                 for i, info in enumerate(infos):
                     ext = info.filename.rsplit(".", 1)[-1]
+                    view=selected["views"][i]
+                    keys={"fileName","mediaSha256","maskBase64"} | ({"frameIndex","ptsUs"} if video else {"width","height"})
                     if (
-                        ext not in _MIME_BY_EXT
+                        not isinstance(view,dict) or set(view)!=keys or view["fileName"]!=info.filename
+                        or ext not in _MIME_BY_EXT
                         or info.filename != f"{i:03d}.{ext}"
-                        or info.is_dir()
-                        or info.flag_bits & 1
-                        or info.compress_type != ZIP_STORED
-                        or not 1 <= info.file_size <= MAX_IMAGE
-                        or info.file_size != info.compress_size
+                        or info.is_dir() or info.flag_bits & 1 or info.compress_type != ZIP_STORED
+                        or not 1 <= info.file_size <= max_one or info.file_size != info.compress_size
                     ):
                         raise InvalidDelivery("Invalid retained source archive member.")
                     total += info.file_size
-                if total > MAX_MULTI_BYTES:
+                if total > max_total:
                     raise InvalidDelivery("Retained source archive exceeds byte bound.")
                 files = []
-                for info in infos:
-                    with (
-                        tempfile.TemporaryFile(mode="w+b") as original,
-                        archive.open(info) as member,
-                    ):
-                        digest = hashlib.sha256()
-                        size = 0
-                        for chunk in iter(lambda: member.read(65536), b""):
-                            size += len(chunk)
-                            if size > info.file_size:
-                                raise InvalidDelivery(
-                                    "Retained source member exceeded its declared length."
-                                )
+                for i,info in enumerate(infos):
+                    view=selected["views"][i]
+                    with (tempfile.TemporaryFile(mode="w+b") as original,archive.open(info) as member):
+                        digest=hashlib.sha256()
+                        size=0
+                        for chunk in iter(lambda:member.read(65536),b""):
+                            size+=len(chunk)
+                            if size>info.file_size:
+                                raise InvalidDelivery("Retained source member exceeded its declared length.")
                             digest.update(chunk)
                             original.write(chunk)
-                        if size != info.file_size:
-                            raise InvalidDelivery("Retained source member has wrong length.")
-                        files.append(
-                            await _write(
-                                db,
-                                storage,
-                                op,
-                                original,
-                                info.filename,
-                                _MIME_BY_EXT[info.filename.rsplit(".", 1)[-1]],
-                                digest.hexdigest(),
-                                size,
-                            )
-                        )
+                        if size!=info.file_size or digest.hexdigest()!=view["mediaSha256"]:
+                            raise InvalidDelivery("Retained source member digest or length mismatch.")
+                        item=await _write(db,storage,op,original,info.filename,
+                                          _MIME_BY_EXT[info.filename.rsplit(".",1)[-1]],digest.hexdigest(),size)
+                        dim=selected if video else view
+                        item["mask"]=await _write_mask(db,storage,op,f"{i:03d}.mask.png",view,dim["width"],dim["height"])
+                        files.append(item)
                 return files
-        except (BadZipFile, NotImplementedError):
+        except (BadZipFile,NotImplementedError,KeyError,TypeError):
             raise InvalidDelivery("Original generation source archive is invalid.") from None
 
 
@@ -192,14 +223,14 @@ async def reserve_source(db, claim):
 async def prepare_source(db, storage, claim):
     source_type = claim.values["source_type"]
     payload = claim.values["input_payload"]
-    if source_type == "video":
-        return None, None
+    if source_type == "video" and payload.get("mediaContentType") != "application/zip":
+        return None, None  # Historical MP4 inputs have no recoverable exact frame bundle.
     if source_type == "text":
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 32000:
             raise InvalidDelivery("Final generation prompt is invalid.")
         return {"type": "text", "prompt": prompt}, None
-    if source_type != "image":
+    if source_type not in {"image", "video"}:
         raise InvalidDelivery("Unknown generation source type.")
     if (
         not isinstance(payload.get("mediaSha256"), str)
@@ -215,7 +246,7 @@ async def prepare_source(db, storage, claim):
     if op is None:
         return None, None
     try:
-        files = await _copy_images(db, storage, op, payload)
+        files = await _copy_images(db, storage, op, payload, video=source_type=="video")
         return {"type": "image", "files": files}, op
     except BaseException as exc:
         # Best-effort cleanup; abandoned exact keys are already durable, so

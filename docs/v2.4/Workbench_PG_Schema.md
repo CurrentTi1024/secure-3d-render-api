@@ -301,7 +301,7 @@ erDiagram
 | `format` | text CHECK | 是 | 沿用 glb / urdf / zip / 7z / assembly_json 及既有規則 | `glb` | 載入器路由與驗證／查詢，不靠副檔名猜內容 |
 | `bucket` | text | 是 | MinIO bucket，與 key 分存 | `workbench-models` | 與 key 分存符合上游協議及 object lookup |
 | `file_manifest` | jsonb NULL | 否 | 已驗證模型、視角、依賴、extras 的精確 object key；staging 可空 | @J5 | 唯一已確認完整 MinIO 內容指標 |
-| `source_material` | jsonb NULL CHECK | 否 | AI 文字最終 prompt 或有序原始照片 descriptors；影片／匯入／組裝及未保存來源可空 | @J5A | 原始來源獨立於可覆寫模型 manifest；不存 mask、影片、對話歷史，無新表 |
+| `source_material` | jsonb NULL CHECK | 否 | AI 最終 prompt 或有序圖片/配對 mask descriptors（Image／Video）；匯入／組裝及歷史缺來源可空 | @J5A | 原始來源獨立於可覆寫模型 manifest；只存最終配對 mask descriptor，不存整段影片、未確認 mask、對話歷史；無新表 |
 | `model_properties` | jsonb DEFAULT '{}' | 是 | 同一模型的 dimensionsMm/baseDimensionsMm、scaleXYZ、jointPreset、rig 等既有 typed metadata；同交易保存 | @J6 | 載入與保存所需模型 aggregate，合併原三欄 |
 | `state` | text CHECK | 是 | staging / pending_review / saved / discarded；staging 不是編輯草稿 | `saved` | 建立／審閱／已儲存／未採用的業務生命週期 |
 | `is_deleted` | boolean NOT NULL DEFAULT false | 是 | 已保存資產的獨立邏輯刪除旗標；保留 state、完整 manifest、關聯與全部檔案，暫無 purge | `false` | 頁面邏輯刪除，與業務狀態正交且不得 purge |
@@ -517,10 +517,10 @@ erDiagram
 ```
 
 ```json
-{"type":"image","files":[{"key":"robotic_workshop/T001/assets/00000000-0000-4000-8000-000000000004/candidate/00000000-0000-4000-8000-000000000008/source/000.png","bytes":24576,"sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","contentType":"image/png","etag":"example-etag"}]}
+{"type":"image","files":[{"key":"robotic_workshop/T001/assets/00000000-0000-4000-8000-000000000004/candidate/00000000-0000-4000-8000-000000000008/source/000.png","bytes":24576,"sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","contentType":"image/png","etag":"example-etag","mask":{"key":"robotic_workshop/T001/assets/00000000-0000-4000-8000-000000000004/candidate/00000000-0000-4000-8000-000000000008/source/000.mask.png","bytes":124,"sha256":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789","contentType":"image/png","etag":"mask-example-etag"}}]}
 ```
 
-來源限 AI，text 精確鍵 `type,prompt`，保留正式生成使用的最終 prompt；image 精確鍵 `type,files`，按送出次序對應 1..8 張原始 JPEG/PNG，每筆 descriptor 精確鍵 `key,bytes,sha256,contentType,etag`，同資產 bucket；key 必須屬資產候選作業的 `source/000.png` 或 `source/000.jpg` 等固定名稱，非外部 URL、非原始上傳檔名。每張 1..20,000,000 bytes，總量 ≤100MiB、SHA256 為小寫 64 hex，且 MIME 與實際原件一致。既有業務媒體限制於建立任務時生效。影片、匯入和組裝為 NULL；舊已保存圖像已遭 GC 者無法還原、不杜撰來源。
+來源限 AI，text 精確鍵 `type,prompt`，保留正式生成的最終 prompt；image 精確鍵 `type,files`，依實際送出次序對應 1..16 張 JPEG/PNG。Image 單張／多張保留原始輸入，Video 保留16張實際來源影格（不保留 MP4）。每筆圖 descriptor 鍵 `key,bytes,sha256,contentType,etag,mask`；mask 為同資產 bucket 的巢狀 descriptor `key,bytes,sha256,contentType,etag`，固定相同序號 `source/000.mask.png`，MIME=image/png，原尺寸8-bit灰度二值非空。圖與 mask 均屬同一候選 source/ 前綴、非外部 URL、非原始上傳檔名；SHA256 小寫64hex。圖各 1..20,000,000 bytes、總量≤100MiB（Video 各≤2MiB，總量≤32MiB，由服務層判定），mask 各≤2MiB、總量≤32MiB，MIME 及 hash 依實際原件。既有 0017 歷史 descriptor 若全部缺 mask 仍可讀；不允許部分圖缺 mask 的混合資料；新成功資料必有完整配對，不能偽造舊資料。舊 MP4 模式 Video、匯入和組裝、已清理歷史圖像可 NULL。
 
 **J6 · assets.model_properties**
 
@@ -851,17 +851,21 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 | config_key | 預設 | 範圍 | 說明 |
 |---|---:|---:|---|
 | image_max_mb | 10 | 1..20 | 單照與多照每張原件，十進 MB ×1,000,000 bytes |
-| video_max_mb | 200 | 1..200 | 影片原件大小，同上 |
-| video_max_seconds | 180 | 1..180 | 真實 FFprobe 影片長度，秒 |
-| multi_image_max_count | 8 | 2..8 | 多角度照片數量 |
+| video_max_mb | 200 | 1..200 | 前置影片原件大小（瀏覽器預檢及 Provider 真實解碼），同上 |
+| video_max_seconds | 180 | 1..180 | 前置影片真實解碼長度；正式生成核對最後選定 PTS，秒 |
+| multi_image_max_count | 16 | 2..16 | 多角度照片數量 |
 
-有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。接入時刷新 context、分割前客戶端檢查，提交時 Workbench 重新讀取配置、驗證真實檔案及影片時長，最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。
+有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。接入時刷新 context、分割前客戶端檢查，提交時 Workbench 重新讀取配置、驗證真實圖像檔與影片影格配對及最後選定 PTS（不重解碼原影片），最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。
 
 
 ### 0017 — 資產來源保存：assets.source_material（新增一個 nullable JSONB 欄位）
 
-- 生成成功回調：確認 job source type，text 取正式 job 最終 prompt；image 從已驗證原件（單圖或內部多圖 ZIP）複製各原始圖片至資產專屬候選 `source/` 路徑，按原始順序記錄 descriptor。驗證完整性後，以既有 file_ops／交易 fence 同步提交資產指標與 pending_review、attempt succeeded；任何複製/驗證失敗不得先宣告成功，舊回調不得覆寫已提交來源，重送冪等。新增驗證與資料庫約束，不改任何外部生成、claim、callback wire schema。
+- 生成成功回調：確認 job source type，text 取正式 job 最終 prompt；image／video 從已驗證原件（單圖、內部多圖 ZIP 或16張影片影格 ZIP）及 selection 複製各圖片與其正式配對 mask 至資產專屬候選 `source/` 路徑，按原始順序記錄 descriptor（0018 的配對保存）。驗證完整性後，以既有 file_ops／交易 fence 同步提交資產指標與 pending_review、attempt succeeded；任何複製/驗證失敗不得先宣告成功，舊回調不得覆寫已提交來源，重送冪等。新增驗證與資料庫約束，不改 claim/callback 外層 wire；影片正式輸入改為 16 組影格／mask。
 - 正式保存、改名、裁切、模型覆蓋、邏輯刪除維持同一 source_material（歷史原始輸入不隨模型工作內容更動）。來源不混入 file_manifest，不進一般退休模型檔清單；GC 必須保護仍被 asset source_material 引用的精確 keys，包括邏輯刪除資產，不掃 MinIO 全桶。一般瀏覽器 API 不回傳原始儲存 keys。
-- 未採用的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳、mask、原始影片等依原政策清理。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 124 欄。
+- 成功但未決定的 pending_review 候選保留模型、預覽與來源，可回工作台續用；正式輸入 ZIP／selection 在來源原子保存後按每日 GC 安全期清理。關頁不取消正式 Job，失敗仍可重試期間保護必要輸入。明確廢棄的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳 ZIP、selection／mask、失敗候選依原政策清理；保留的最終 source 圖及 mask 不列為 retired keys。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 124 欄。
 
-三輪設計核對：① 最小資料粒度與欄位互斥，僅一個 tagged JSONB；② 儲存失敗、回調重送及 GC 的原子性/精確 key 保護；③ 向前相容、隊伍權限與隱私，不改外部協議、不曝光 object key，舊圖像缺失明確記錄。以上為設計核對，實際 migration、真 PG/MinIO 與回調壓測以測試報告為準。
+三輪設計核對：① 最小資料粒度與欄位互斥，僅一個 tagged JSONB；② 儲存失敗、回調重送及 GC 的原子性/精確 key 保護；③ 向前相容、隊伍權限與隱私，外部影片輸入明確同版切換、不曝光 object key，舊圖像缺失明確記錄。以上為設計核對，實際 migration、真 PG/MinIO 與回調壓測以測試報告為準。
+
+### 0018 — 多視角照片 16 張與生成來源配對
+
+現行 head `0018_multi_image_count`：不增加欄位或資料表；擴大 common_configs 數量與 assets.source_material 的原始圖 descriptor 上限，將舊值8升至16（無法辨識曾手動設定的8與舊預設，依本次要求同步提升），保留 DBA 更低的設定。單圖原件與總量安全上限、總解碼像素預算不變，避免將 16 張上限誤解為可上傳 160 MB。正式資產保存最終使用的圖片／mask（含影片16幀）與最終 prompt，既有 source_material JSONB 支援巢狀 mask descriptor。歷史缺 mask 僅保留現有資料，無回填臆造。

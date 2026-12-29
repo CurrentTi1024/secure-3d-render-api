@@ -1,4 +1,5 @@
 from __future__ import annotations
+import base64
 import copy
 import hashlib
 import json
@@ -39,9 +40,12 @@ assert sha==callback["claim"]["value"]["requestSha256"]
 keys=[execute["output"]["modelKey"],*execute["output"]["views"].values(),execute["output"]["receiptKey"]]
 assert len(set(keys))==9
 assert len(doc["paths"])==13
+negative_count=0
 def negative(schema_name, val):
+    global negative_count
     v=validator({"$ref":"#/components/schemas/"+schema_name})
     assert not v.is_valid(val), schema_name
+    negative_count+=1
 # The current producer expects a text form field, not a filename-bearing Blob.
 segment=doc["paths"]["/api/image2cad/v1/image/segment"]["post"]["requestBody"]["content"]["multipart/form-data"]["example"]
 parsed_points=json.loads(segment["points"])
@@ -61,7 +65,12 @@ negative("GenerateRequest",{**multi,"file":multi["file"][0]})
 negative("GenerateRequest",{**multi,"selection":{"views":multi["selection"]["views"][:1]}})
 negative("GenerateRequest",{**multi,"selection":{"views":[{**multi["selection"]["views"][0],"fileName":"000.jpg"},multi["selection"]["views"][1]]}})
 negative("GenerateRequest",{**multi,"selection":{"views":[multi["selection"]["views"][0],multi["selection"]["views"][0]]}})
-negative("GenerateRequest",{**multi,"file":multi["file"]*5})
+counted = [{**multi["selection"]["views"][0], "mediaSha256": f"{n:064x}"} for n in range(17)]
+assert validator({"$ref":"#/components/schemas/GenerateRequest"}).is_valid({
+    **multi, "selection":{"views":counted[:16]}, "file":multi["file"]*8
+})
+negative("GenerateRequest",{**multi,"file":multi["file"]*9})
+negative("GenerateRequest",{**multi,"selection":{"views":counted},"file":multi["file"]*8})
 summary=doc["paths"]["/api/workbench/v1/job/list"]["post"]["responses"]["200"]["content"]["application/json"]["examples"]["success"]["value"]["data"]["items"][0]
 bad=copy.deepcopy(summary); bad["availableViews"]=["iso"]; negative("JobSummary",bad)
 bad=copy.deepcopy(summary); bad["availableViews"]=["front","back","left","right","top","bottom"]; negative("JobSummary",bad)
@@ -97,13 +106,25 @@ negative("VideoPreviewRequest",{**vpreview,"count":1})
 assert video_prefix+"masks" not in doc["paths"] and video_prefix+"close" not in doc["paths"]
 assert doc["paths"][video_prefix+"preview"]["post"]["responses"]["200"]["content"]["video/mp4"]["schema"]["format"]=="binary"
 selection=doc["paths"][video_prefix+"propagate"]["post"]["responses"]["200"]["content"]["application/json"]["examples"]["success"]["value"]["data"]
-frozen={"propagationId":selection["propagationId"],"width":2,"height":2,"frameCount":selection["frameCount"],"masks":selection["selected"]}
+frozen={"propagationId":selection["propagationId"],"width":2,"height":2,"frameCount":selection["frameCount"],
+        "views":[{"frameIndex":v["frameIndex"],"ptsUs":v["ptsUs"],"maskBase64":v["maskBase64"],
+                  "mediaSha256":hashlib.sha256(base64.b64decode(v["imageBase64"],validate=True)).hexdigest()} for v in selection["selected"]]}
+assert all(v["imageContentType"] in {"image/png","image/jpeg"} for v in selection["selected"])
+assert all(len(base64.b64decode(v["imageBase64"],validate=True))<=2097152 for v in selection["selected"])
+negative("Propagation",{**selection,"selected":[{k:x for k,x in v.items() if k!="imageBase64"} for v in selection["selected"]]})
+video_form=doc["paths"]["/api/workbench/v1/job/create"]["post"]["requestBody"]["content"]["multipart/form-data"]["examples"]["video"]["value"]
+assert video_form["selection"]==frozen
+assert validator({"$ref":"#/components/schemas/VideoGenerateRequest"}).is_valid(video_form)
+negative("VideoGenerateRequest",{**video_form,"file":video_form["file"][:-1]})
+negative("VideoGenerateRequest",{**video_form,"mediaSha256":"a"*64})
+negative("VideoGenerateRequest",{**video_form,"file":"original.mp4"})
+negative("VideoSelection",{**frozen,"views":frozen["views"][:-1]})
 assert validator({"$ref":"#/components/schemas/VideoSelection"}).is_valid(frozen)
 negative("VideoSelection",{**frozen,"objectId":"O1","revision":1})
 negative("VideoSelection",{**frozen,"propagationId":"invalid"})
 platform=json.loads(doc_path.with_name("Workshop_Platform_API_v2.4.openapi.json").read_text())
 platform_selection=copy.deepcopy(platform["components"]["schemas"]["Job_VideoSelection"])
-platform_selection["properties"]["masks"]["items"]["$ref"]="#/components/schemas/FrameMask"
+platform_selection["properties"]["views"]["items"]["$ref"]="#/components/schemas/VideoFrameSelection"
 assert platform_selection==schemas["VideoSelection"]
 def semantic_schema(value):
     if isinstance(value, dict):
@@ -113,15 +134,17 @@ def semantic_schema(value):
     if isinstance(value, str):
         return value.replace("#/components/schemas/Job_", "#/components/schemas/")
     return value
-for schema_name in ("MultiImageView", "MultiImageSelection", "MultiImageGenerateRequest", "GenerateRequest"):
+for schema_name in ("MultiImageView", "MultiImageSelection", "MultiImageGenerateRequest", "VideoFrameSelection", "VideoSelection", "VideoGenerateRequest", "GenerateRequest"):
     assert semantic_schema(platform["components"]["schemas"]["Job_"+schema_name]) == semantic_schema(schemas[schema_name]), schema_name
 assert schemas["ImageSegmentRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
 assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 20000000
 assert schemas["ImageGenerateRequest"]["properties"]["file"]["x-defaultPolicyMaxBytes"] == 10000000
 multi_file = schemas["MultiImageGenerateRequest"]["properties"]["file"]
 assert multi_file["items"]["x-maxBytes"] == 20000000 and multi_file["x-maxTotalBytes"] == 104857600
-assert multi_file["x-defaultPolicyMaxTotalBytes"] == 80000000
+assert multi_file["x-defaultPolicyMaxTotalBytes"] == 104857600
+assert multi_file["maxItems"] == schemas["MultiImageSelection"]["properties"]["views"]["maxItems"] == 16
 context = platform["components"]["schemas"]["AccessContext"]
+assert context["properties"]["features"]["properties"]["multiImageMaxImages"]["maximum"] == 16
 limits = context["properties"]["features"]["properties"]["multiImageMaxBytes"]
 assert (limits["minimum"],limits["maximum"]) == (2000000,104857600)
 media = context["properties"]["mediaLimits"]
@@ -130,7 +153,8 @@ assert (media["properties"]["imageMaxBytes"]["minimum"],media["properties"]["ima
 assert (media["properties"]["videoMaxBytes"]["minimum"],media["properties"]["videoMaxBytes"]["maximum"]) == (1000000,200000000)
 assert "videoMaxSeconds" in media["required"] and (media["properties"]["videoMaxSeconds"]["minimum"],media["properties"]["videoMaxSeconds"]["maximum"]) == (1,180)
 assert schemas["VideoUploadRequest"]["properties"]["file"]["x-maxSeconds"] == 180
-assert schemas["VideoGenerateRequest"]["properties"]["file"]["x-maxBytes"] == 200000000
+assert schemas["VideoGenerateRequest"]["properties"]["file"]["items"]["x-maxBytes"] == 2097152
+assert schemas["VideoGenerateRequest"]["properties"]["file"]["x-maxTotalBytes"] == 33554432
 # Interactive BUSY is a strict, unique, opt-in business response. Ordinary errors remain ordinary.
 interactive_busy={"code":429,"message":"Image2CAD busy.","data":None}
 interactive_routes={"/api/image2cad/v1/"+r for r in ("image/segment","video/segment","video/propagate","video/preview")}
@@ -147,4 +171,4 @@ for route,methods in doc["paths"].items():
         assert validator(response["schema"]).is_valid({"code":429,"message":"Quota exceeded.","data":None}),route
     else:
         assert "busy" not in response.get("examples",{}) or route.endswith("/reconstruction/execute"),route
-print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, 31 negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")
+print(f"PASS: {len(doc['paths'])} POST paths, {len(schemas)} schemas, {count} request/response examples, {negative_count} negative schema cases; four exact interactive BUSY envelopes; stateless video and matching platform selection schema; exact claim digest and 9 distinct object keys verified.")

@@ -1813,7 +1813,7 @@
         <mxCell id="f_assets_source_material_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
           <mxGeometry x="445" y="475" width="65" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="f_assets_source_material_3" value="AI 最終 prompt 或有序原始圖檔描述；不可隨模型編輯覆寫，影片／匯入／組裝可空" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
+        <mxCell id="f_assets_source_material_3" value="AI 最終 prompt 或有序圖／配對 mask；影片保留16幀；編輯不覆寫來源，匯入／組裝可空" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
           <mxGeometry x="510" y="475" width="390" height="70" as="geometry" />
         </mxCell>
       </root>

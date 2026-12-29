@@ -1,4 +1,4 @@
-"""Authoritative runtime column inventory through migration 0017."""
+"""Authoritative runtime column inventory through migration 0018."""
 
 WORKBENCH_COLUMNS = {
     "team_workspaces": (

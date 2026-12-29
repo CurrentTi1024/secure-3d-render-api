@@ -7,3 +7,7 @@
 | 最终确认 | 9f830973d4a9a6252415e59477331e9ba1486b93 | 两角色最终GO，所有已知设计阻断修复。待Stage3 G5实际验收结束后再实施Stage4代码；不能将设计GO称作正式上线。|
 
 机器候选初验真实Windows jsonschema：16 POST（15公开认证+1内部），35 schemas，47 examples，14 negatives，PASS。最终schema调整后再跑。真实官网SSO、registration、AI服务、正式私网安全与长压测是外部门槛；没有新增虚构的报名接口。
+
+## 2026-12-29 08:21 最新審查
+
+影片正式生成改為恰16組實際來源影格與最終 mask；詳見 [Image2CAD 三輪獨立設計審查](Image2CAD_API_v2.4.review.md) 最新章。重用既有 job/create、execute/callback、assets.source_material、file_ops 與 GC；不增表、不存原影片或 PromptCheck 對話。查驗 ordered multipart、完整 ZIP/selection 發布、TTL 與確切 key 引用保護；成功未決定的 pending_review 保留候選與來源直到明確決定，接受／軟刪長期保留，discarded 依舊 GC。正式 provider、同版部署及真 PG/MinIO/Browser 驗收不能以歷史 CI 代替。

@@ -1,9 +1,9 @@
 # Robotic 3D Workbench V2.4 — 內部 API
 
-唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 124 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。同事 Image2CAD／Text2CAD API 定義不修改；歷史外部文件內的 Workbench 示例以本稿為準。
+唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 124 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。Image2CAD 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD 契約不變；詳見現行 Image2CAD API。歷史外部文件內的 Workbench 示例以本稿為準。
 
 - 業務 POST /api/workbench/v1/{feature}/{function}；僅私網探針 GET /health/live、/health/ready。Bearer 由官網權威驗證，X-Team-Id 為官方原始 ID，X-Expected-Team-Id 防止 scope 競態。Admin 跨隊需明確選擇；role="admin" 為管理員角色名稱；priority=0 超級管理員、1 普通管理員；無角色記錄的普通使用者 role/priority 均為 null。正式報名作品凍結，不代報名。業務錯誤 HTTP200 code/message/data，HTTP 錯誤由 transport 層處理。
-- Image/Video FE 直連分割服務；按生成才上傳媒體及選區。Text job/text-create 支援兩互斥形態：{conversationId,requestId,name,messages,locale?} 無狀態品質檢查，奇數交替訊息且結尾 user，≤129 項、合計≤32000 字；返回 {stage:question|confirm|passed,passed,feedback:string}。{requestId,name,prompt,options?:{format:urdf|glb},locale?} 最終提交。前端保存對話，不落庫；品質檢查產品引導，不是安全授權。
+- Image/Video FE 直連分割服務；按生成才上傳圖片（影片為選定16張影格）及最終選區，不上傳整段影片。Text job/text-create 支援兩互斥形態：{conversationId,requestId,name,messages,locale?} 無狀態品質檢查，奇數交替訊息且結尾 user，≤129 項、合計≤32000 字；返回 {stage:question|confirm|passed,passed,feedback:string}。{requestId,name,prompt,options?:{format:urdf|glb},locale?} 最終提交。前端保存對話，不落庫；品質檢查產品引導，不是安全授權。
 - 內部執行六態 queued/dispatching/running/verifying/succeeded/failed；公開 phase 派生 uploading/upload_failed/queued/running/pending_review/saved/discarded/failed。list summary/total/items、detail 提供 executionState（可 null）、paused、updatedBy、實際可用六或七視角；無 progress/expiry。Worker 採 callback_v24，私網 X-API-Key，外部回調 wire field 不改。Busy 同 attempt 新 dispatch，已授權未知結果保持 permit，人工 retry 同 Job 新 attempt。
 - asset/delete、library/delete 為邏輯刪除：不清理已保存檔案，不移除關聯，不改 state/status；一般使用者不可直接 ID 繞過。Admin includeDeleted 可查詢、預覽、收集；Robot Library includeUnlisted、下載及刪除僅限管理員；普通使用者仍可預覽已發布模型及載入編輯器。asset/download {assetId,source,expectedRevision} 驗權、驗完整性、再次檢查 revision 與 manifest 後回 application/zip；不向普通使用者暴露模型原檔或 MinIO key。PNG binary 同樣按 Content-Type 解析。
 - editor/frame 的 viewport 為 [width,height]，實際 CSS 畫布等比例限制至 700,000 raster pixels（每軸64..1600，省略維持1000×700）；API 原樣傳 Render，frame/pick/measure 一致重放相機和 viewport。詳見 Render 契約；七視角與裁切投影維持固定尺寸。
@@ -25,15 +25,15 @@ NT 帳號身份、角色、隊伍成員與 Worker 管理員比對忽略大小寫
 
 ### 多照片同一物件生成（選擇性啟用）
 
-`access/context.data.mediaLimits` 一律給 `{imageMaxBytes,videoMaxBytes,videoMaxSeconds}`，DB `common_configs` group `workbench_policy` keys `image_max_mb=10` (1..20)、`video_max_mb=200` (1..200)、`video_max_seconds=180` (1..180)、`multi_image_max_count=8` (2..8)；MB 十進位 ×1,000,000 bytes，DBA 調整不須部署或新增 CRUD 界面。`features.multiImageGeneration` 為部署／可編輯工作區能力；預設 false。為 true 時才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設單張 10MB、影片 200MB／180s、8 張合計 80MB。前端依目前 context 業務值；影片在 video/upload 前須讀取本地 valid metadata，超出大小或 duration 不呼叫 Provider；Provider 驗證真實解碼安全上限；正式 job/create 重新讀取 DB 且以 FFprobe 實際 duration、最後 PTS 驗證目前政策。Provider 無 PG，自有固定安全硬上限單張20MB、影片200MB、原件 aggregate100MiB。既有單照片、影片 multipart 不變。
+`access/context.data.mediaLimits` 一律給 `{imageMaxBytes,videoMaxBytes,videoMaxSeconds}`，DB `common_configs` group `workbench_policy` keys `image_max_mb=10` (1..20)、`video_max_mb=200` (1..200)、`video_max_seconds=180` (1..180)、`multi_image_max_count=16` (2..16)；MB 十進位 ×1,000,000 bytes，DBA 調整不須部署或新增 CRUD 界面。`features.multiImageGeneration` 為部署／可編輯工作區能力；預設 false。為 true 時才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設單張 10MB、影片 200MB／180s、16 張合計至多 100MiB（並非每張皆可達 10MB）。前端依目前 context 業務值；影片在 video/upload 前須讀取本地 valid metadata，超出大小或 duration 不呼叫 Provider；Provider 驗證真實解碼安全上限；正式 job/create 重新讀取 DB；影片只驗證選定影格及最後 PTS 不超過目前秒數，原片實際總時長／大小由前端預檢及前置 Provider 解碼檢查，Workbench 不接收 MP4。Provider 無 PG，自有固定安全硬上限單張20MB、影片200MB、原件 aggregate100MiB。單照片 multipart 不變；影片採下方 16 組配對新契約。
 
-DBA 無須重啟即可更新現行政策（`0016` seed/約束，缺列、停用或不合法配置 fail-closed）；以 JSONB 整數設定，並保留操作者稽核，例如：
+DBA 無須重啟即可更新現行政策（`0016` seed / `0018` 約束，缺列、停用或不合法配置 fail-closed）；以 JSONB 整數設定，並保留操作者稽核，例如：
 
 ```sql
 UPDATE workbench.common_configs
 SET config_value = '10'::jsonb, updated_at = clock_timestamp(), updated_by = '<operator_nt>'
 WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
--- 其他欄位同樣設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=8。
+-- 其他欄位同樣設定 video_max_mb=200、video_max_seconds=180、multi_image_max_count=16。
 ```
 
 多照片模式使用同一 `POST /api/workbench/v1/job/create`，`sourceType=image`，multipart metadata `requestId,name,sourceType,selection` 均先於重複的 `file` 段。無頂層 mediaSha256；selection JSON 例如：
@@ -42,9 +42,15 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 {"views":[{"mediaSha256":"<64 hex>","width":1920,"height":1080,"maskBase64":"<PNG base64>"},{"mediaSha256":"<64 hex>","width":1920,"height":1080,"maskBase64":"<PNG base64>"}]}
 ```
 
-重複 `file` 順序須與 views 一致，2–8 張、每張及合計依上述 DB 動態業務上限（預設 10,000,000 / 80,000,000 bytes）及總解碼像素限制（預設64M），每張有互異 SHA、校正後尺寸及對應 mask。單照片不需變更。後端在完整校驗後以既有 generation input 目錄放置確定性 `source.zip` + `selection.json`，選區加入檔名，不另加表或欄位；只有成功寫入兩檔並確認後才可入隊。對外生成仍用原 requestId、dispatchId、input keys 和七視角回調。詳細資料契約見 Image2CAD API。 單圖與多圖共用每張 DB 上限；metadata 與單 Mask 2MiB 解碼限制獨立，影片最大安全上限仍為 200,000,000 bytes／180s。
+重複 `file` 順序須與 views 一致，2–16 張、每張及合計依上述 DB 動態業務上限（預設 10,000,000 / 104,857,600 bytes）及總解碼像素限制（預設64 Mi pixels，保持不變），每張有互異 SHA、校正後尺寸及對應 mask。單照片不需變更。後端在完整校驗後以既有 generation input 目錄放置確定性 `source.zip` + `selection.json`，選區加入檔名，不另加表或欄位；只有成功寫入兩檔並確認後才可入隊。對外生成仍用原 requestId、dispatchId、input keys 和七視角回調。詳細資料契約見 Image2CAD API。 單圖與多圖共用每張 DB 上限；metadata 與單 Mask 2MiB 解碼限制獨立，影片最大安全上限仍為 200,000,000 bytes／180s。
 
-正式環境默認停用直到 Image2CAD 同事確認 ZIP 能力；API 與 Worker 使用相同開關。停用後未派送 ZIP 保持 queued，Worker 跳過且不阻礙單張/影片；已派送但未授權的 epoch 到期可安全退回 queued，已授權的生成、回調、結果核對正常完成。再次啟用後自動續派。
+正式環境默認停用直到 Image2CAD 同事確認 ZIP 能力；API 與 Worker 使用相同開關。停用後未派送多照片 ZIP（sourceType=image）保持 queued，Worker 跳過且不阻礙單張/影片；已派送但未授權的 epoch 到期可安全退回 queued，已授權的生成、回調、結果核對正常完成。再次啟用後自動續派。
+
+### 影片 16 組正式生成輸入與來源資產（2026-12-29）
+- 四個 Provider 影片路由不新增：upload 接收原 MP4/WebM 暫存、segment 純計算、propagate 成功 selected 恰16組 {frameIndex,ptsUs,maskBase64,imageBase64,imageContentType}、preview 回真正可播放 MP4。影格為原尺寸、無疊加來源 JPEG/PNG（各≤2MiB、合計32MiB；每 mask≤2MiB 合計32MiB；propagate JSON ≤96MiB）。
+- 完整資料與對應預覽均取得、確認後才正式提交且不再依賴 Provider 60min 暫存；未完成顯示到期提醒，過期提示重新準備，不自動提交，不設第二個時限。未提交只持本地草稿和 Provider 暫存；離頁/切換確認清除瀏覽器資料，Provider 安全過期回收。
+- `job/create` sourceType=video，multipart metadata {requestId,name,sourceType,selection} 先於恰16個 JPEG/PNG file part，無頂層 mediaSha256。selection={propagationId,width,height,frameCount,views:[{frameIndex,ptsUs,mediaSha256,maskBase64}]}。每張實際 SHA/尺寸/格式及非空二值 mask、幀/PTS 升序獨立驗證，最後 selected PTS 符合當前 DBA 秒數；不能證明原片全時長、原片真實 PTS 或模型語義來源。服務端固定順序保存 source.zip 與含 fileName 的 selection.json，Worker/回調外層不變；不發送或保存整段影片至 Workbench。影片不依賴多照片 flag；正式部署需排空舊影片任務，Provider/API/Web 同版，拒絕舊 MP4 路徑派送及 retry。
+- 成功候選資產 `assets.source_material` 保存實際生成使用的 Image/Video 原圖（影片16幀）及最終配對 mask descriptor；Text 保存最終確認 prompt，不保存對話。圖片與 mask 本體在資產私有 MinIO，PG 只存有序 descriptors，既有資料表不增加。pending_review 未決定的候選持續保留可續用（不新增 TTL）；正式 Job 提交後關頁不取消，成功配對原子提交後中間 ZIP/selection 依既有每日 GC 清理，失敗可重試期間保護必要輸入。正式採納、編輯覆蓋與軟刪保留；明確廢棄依既有安全 GC 清理，未確認 mask／全時序 mask／原片／預覽均不作長期資產。一般瀏覽器不得取得原始儲存 key。舊 image descriptor 缺 mask／已清理來源不偽造資料。
 
 ## 路由清單
 

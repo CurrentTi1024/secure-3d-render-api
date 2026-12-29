@@ -212,7 +212,7 @@ _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.cr
  AND (EXISTS(SELECT 1 FROM workbench.team_workspaces w WHERE w.team_id=j.team_id AND w.read_only)
  OR coalesce((SELECT (config_value#>>'{}')::boolean FROM workbench.common_configs WHERE config_group='workbench_policy' AND config_key='global_read_only' AND is_active),true))))) paused,
  CASE WHEN coalesce(a.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(e.updated_at,j.created_at),coalesce(op.updated_at,j.created_at)) THEN coalesce(a.updated_by,j.updated_by) WHEN coalesce(e.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(op.updated_at,j.created_at)) THEN coalesce(e.updated_by,j.updated_by) WHEN coalesce(op.updated_at,j.created_at)>=j.updated_at THEN coalesce(op.updated_by,j.updated_by) ELSE j.updated_by END updated_by,
- (coalesce(e.state='failed',false) AND j.input_state='ready' AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>coalesce((SELECT config_value#>>'{}' FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)::int,24)))) can_retry,
+ (coalesce(e.state='failed',false) AND j.input_state='ready' AND NOT (j.source_type='video' AND coalesce(j.input_payload->>'mediaContentType','')<>'application/zip') AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>coalesce((SELECT config_value#>>'{}' FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)::int,24)))) can_retry,
  a.id asset_id,a.bucket,a.file_manifest,a.revision,
  coalesce(a.is_deleted,false) is_deleted,a.state asset_state,e.id attempt_id
  FROM workbench.generation_jobs j
@@ -228,7 +228,6 @@ class GenerationService:
         db,
         storage: GenerationStorage,
         *,
-        video_decoder=None,
         spool_dir=None,
         text_enabled=False,
         callback_enabled=False,
@@ -236,12 +235,7 @@ class GenerationService:
         prompt_checker=None,
         multi_image_limits=None,
     ):
-        self.db, self.storage, self.video_decoder, self.spool_dir = (
-            db,
-            storage,
-            video_decoder,
-            spool_dir,
-        )
+        self.db, self.storage, self.spool_dir = db, storage, spool_dir
         self.upload_slots = asyncio.Semaphore(2)
         self.text_enabled = text_enabled
         self.callback_enabled = callback_enabled
@@ -391,32 +385,24 @@ class GenerationService:
             return reservation.snapshot
         media = await self.media_policy()
         sizes = [size]
-        if meta.multi_image:
+        if meta.image_bundle:
             sizes = [part.seek(0, io.SEEK_END) for part in multi_files or ()]
             for part in multi_files or ():
                 part.seek(0)
         enabled = self.multi_image_limits is not None
-        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled)
-        if meta.multi_image:
+        duration_us = meta.selection["views"][-1]["ptsUs"] if meta.video_frames else None
+        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled, duration_us=duration_us)
+        if meta.image_bundle:
             packed, size, meta = await asyncio.to_thread(
                 pack_multi_image, meta, multi_files or (), media.multi_limits(enabled), self.spool_dir,
             )
             try:
                 return await self._store_upload(
-                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, None,
+                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, duration_us,
                 )
             finally:
                 packed.close()
-        duration_us = None
-        if meta.source_type == "image":
-            ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
-        elif self.video_decoder is not None:
-            ext, mime, duration_us = await asyncio.to_thread(
-                self.video_decoder, file, meta.selection,
-                max_duration_us=media.video_max_seconds*1_000_000, return_duration=True,
-            )
-        else:
-            raise err(503, "Video decoding is temporarily unavailable.")
+        ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
         return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us)
 
     async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us):
@@ -805,6 +791,8 @@ class GenerationService:
                 and job["input_payload"].get("mediaContentType") == "application/zip"
             ):
                 raise err(503, "Multi-image generation is temporarily unavailable.")
+            if job["source_type"] == "video" and job["input_payload"].get("mediaContentType") != "application/zip":
+                raise err(410, "Legacy video input cannot be retried; select frames again.")
             if ("text" if job["source_type"] == "text" else "image_video") != source_scope:
                 raise err(409, "Generation source changed.")
             self.check_source_protocol(protocol, source_scope)

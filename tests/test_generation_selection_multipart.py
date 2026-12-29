@@ -21,25 +21,26 @@ def request_parts(source="image", filename="blob", media_type="application/json"
             "width": 2,
             "height": 2,
             "frameCount": 16,
-            "masks": [
-                {"frameIndex": i, "ptsUs": i * 1000, "maskBase64": "fixture"} for i in range(16)
+            "views": [
+                {"frameIndex": i, "ptsUs": i * 1000,
+                 "mediaSha256": hashlib.sha256(media+bytes([i])).hexdigest(),
+                 "maskBase64": "a"*12} for i in range(16)
             ],
         }
-    return [
+    fields = [
         ("requestId", (None, str(uuid4()))),
         ("name", (None, "Fixture")),
         ("sourceType", (None, source)),
-        ("mediaSha256", (None, hashlib.sha256(media).hexdigest())),
-        ("selection", (filename, json.dumps(selection), media_type)),
-        (
-            "file",
-            (
-                "source.png" if source == "image" else "source.mp4",
-                media,
-                "application/octet-stream",
-            ),
-        ),
     ]
+    if source == "image":
+        fields.append(("mediaSha256", (None, hashlib.sha256(media).hexdigest())))
+    fields.append(("selection", (filename, json.dumps(selection), media_type)))
+    if source == "image":
+        fields.append(("file", ("source.png", media, "application/octet-stream")))
+    else:
+        fields.extend(("file",(f"{i:03d}.png",media+bytes([i]),"image/png")) for i in range(16))
+    return fields
+
 
 
 def parse(parts):
@@ -59,7 +60,8 @@ def parse(parts):
 def test_browser_blob_selection_matches_legacy_field(source):
     parts = request_parts(source)
     browser = parse(parts)
-    parts[4] = ("selection", (None, parts[4][1][1], "application/json"))
+    idx = 4 if source=="image" else 3
+    parts[idx] = ("selection", (None, parts[idx][1][1], "application/json"))
     legacy = parse(parts)
     assert browser.selection_sha == legacy.selection_sha
     assert browser.fingerprint == legacy.fingerprint
@@ -104,13 +106,14 @@ def test_only_json_selection_blob_is_accepted(case):
     lambda v: {**v, "propagationId": "not-a-uuid"},
     lambda v: {**v, "propagationId": "3f837f9a-de59-160d-a899-f66be787b366"},
     lambda v: {**v, "objectId": "old", "revision": 1},
-    lambda v: {**v, "masks": v["masks"][:-1]},
-    lambda v: {**v, "masks": [v["masks"][0]] * 16},
+    lambda v: {**v, "views": v["views"][:-1]},
+    lambda v: {**v, "views": [v["views"][0]] * 16},
+    lambda v: {**v, "masks": v["views"]},
 ])
 def test_new_video_selection_rejects_old_and_invalid_contract(mutate):
     parts = request_parts("video")
-    payload = mutate(json.loads(parts[4][1][1]))
-    parts[4] = ("selection", ("blob", json.dumps(payload), "application/json"))
+    payload = mutate(json.loads(parts[3][1][1]))
+    parts[3] = ("selection", ("blob", json.dumps(payload), "application/json"))
     with pytest.raises(HTTPException) as error:
         parse(parts)
     assert error.value.status_code == 422

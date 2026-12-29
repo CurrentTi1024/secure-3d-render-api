@@ -27,6 +27,8 @@ from workshop_api.generation_input import (
     MAX_IMAGE,
     MAX_MASK,
     MAX_MULTI_BYTES,
+    MAX_MULTI_IMAGES,
+    MAX_MULTI_PIXELS,
     MAX_VIDEO,
     FFprobeDecoder,
     MultiImageLimits,
@@ -55,12 +57,13 @@ def mask(size, fill=255):
     return base64.b64encode(buffer.getvalue()).decode()
 
 
-def parts(rid=None, name="Multiple images"):
+def parts(rid=None, name="Multiple images", *, count=2):
     # Second file uses a different true format, misleading uploaded suffix and
     # EXIF orientation. Server must use authenticated metadata, not filenames.
     exif = Image.Exif()
     exif[274] = 6
     files = [image("PNG", (3, 2), (20, 40, 90)), image("JPEG", (2, 3), (60, 20, 40), exif=exif)]
+    files.extend(image("PNG", (3, 2), (n, 41, 91)) for n in range(2, count))
     views = [
         {"mediaSha256": hashlib.sha256(raw).hexdigest(), "width": 3, "height": 2, "maskBase64": mask((3, 2))}
         for raw in files
@@ -72,6 +75,7 @@ def parts(rid=None, name="Multiple images"):
         ("selection", ("metadata.json", json.dumps({"views": views}), "application/json")),
         ("file", ("x/../../unsafe.jpg", files[0], "image/jpeg")),
         ("file", ("misleading.png", files[1], "image/png")),
+        *(("file", (f"{n}.png", raw, "image/png")) for n, raw in enumerate(files[2:], 2)),
     ]
 
 
@@ -148,11 +152,13 @@ def test_real_photo_and_aggregate_byte_limits():
     # DB MB keys are decimal, not 1024-based MiB.
     assert MAX_IMAGE == 20_000_000
     assert MAX_MULTI_BYTES == 100*1024**2
+    assert MAX_MULTI_IMAGES == 16
+    assert MAX_MULTI_PIXELS == 128*1024**2
     assert (MAX_VIDEO,MAX_DURATION_US,MAX_MASK)==(200_000_000,180_000_000,2*1024**2)
-    policy=MediaPolicy(10_000_000,200_000_000,8,180)
+    policy=MediaPolicy(10_000_000,200_000_000,16,180)
     cap=policy.image_max_bytes
     limits=policy.multi_limits(True)
-    assert limits.max_bytes==80_000_000
+    assert limits.max_images==16 and limits.max_bytes==104_857_600
     photo=padded_png(cap,1)
     single=stream_boundary([photo],multi=False,image_max_bytes=cap)
     try:
@@ -171,20 +177,26 @@ def test_real_photo_and_aggregate_byte_limits():
     with pytest.raises(HTTPException) as err:
         stream_boundary([photo,other],multi=True,limits=MultiImageLimits(max_bytes=2*cap-1),image_max_bytes=cap)
     assert err.value.status_code==413
-    files=[photo,other]+[padded_png(cap,i) for i in range(3,9)]
+    # 16 real photos at exactly the independent 100 MiB aggregate limit.
+    chunk=limits.max_bytes//16
+    files=[padded_png(chunk,i) for i in range(16)]
     multi=stream_boundary(files,multi=True,limits=limits,image_max_bytes=cap)
     try:
         assert multi.size==limits.max_bytes
         packed,size,meta=pack_multi_image(multi.meta,multi.files,limits)
         try:
             assert limits.max_bytes<size<=limits.max_bytes+8192
-            assert len(meta.selection["views"])==8
+            assert len(meta.selection["views"])==16
             with zipfile.ZipFile(packed) as archive:
-                assert all(info.file_size==cap for info in archive.infolist())
+                assert all(info.file_size==chunk for info in archive.infolist())
         finally:
             packed.close()
     finally:
         multi.close()
+    files[-1]=padded_png(chunk+1,15)
+    with pytest.raises(HTTPException) as err:
+        stream_boundary(files,multi=True,limits=limits,image_max_bytes=cap)
+    assert err.value.status_code==413
 
 
 def test_actual_video_duration_cap(tmp_path):
@@ -256,7 +268,7 @@ def test_invalid_multi_image_never_produces_a_complete_input(case):
     elif case == "wrong-digest":
         update_selection(fields, lambda s: s["views"][1].__setitem__("mediaSha256", "a" * 64))
     elif case == "too-many":
-        update_selection(fields, lambda s: s["views"].extend([s["views"][0]] * 7))
+        fields = parts(count=17)
     elif case == "too-many-pixels":
         limits = MultiImageLimits(max_pixels=16_777_216)
         update_selection(fields, lambda s: [v.update(width=4096, height=4096) for v in s["views"]])
@@ -341,7 +353,12 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 context = "/api/workbench/v1/access/context"
                 assert (await client.post(context,json={})).json()["data"]["mediaLimits"] == {
                     "imageMaxBytes":10_000_000,"videoMaxBytes":200_000_000,"videoMaxSeconds":180}
-                good = parts()
+                capabilities=(await client.post(context,json={})).json()["data"]["features"]
+                assert capabilities["multiImageMaxImages"]==16
+                assert capabilities["multiImageMaxBytes"]==104_857_600
+                good = parts(count=16)
+                invalid_count=await client.post(endpoint,files=parts(name="Too many",count=17))
+                assert invalid_count.json()["code"]==422,invalid_count.text
                 created = await client.post(endpoint, files=good)
                 assert created.status_code == 200, created.text
                 receipt = created.json()["data"]
@@ -350,7 +367,7 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 assert (await client.post(endpoint, files=good)).json()["data"] == receipt
                 conflict = list(good)
                 update_selection(conflict, lambda s: s["views"].reverse())
-                conflict[-1], conflict[-2] = conflict[-2], conflict[-1]
+                conflict[4:] = reversed(conflict[4:])
                 assert (await client.post(endpoint, files=conflict)).json()["code"] == 409
                 failed = parts(name="Wrong mask")
                 update_selection(failed, lambda s: s["views"][1].update(maskBase64=mask((3, 2), 0)))
@@ -366,6 +383,7 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 assert updated["mediaLimits"]["videoMaxSeconds"]==10
                 assert updated["features"]["multiImageMaxImages"]==2
                 assert updated["features"]["multiImageMaxBytes"]==2_000_000
+                assert (await client.post(endpoint,files=parts(name="Overridden count",count=3))).json()["code"]==422
                 over=parts(name="Oversized")
                 raw=padded_png(1_000_001,8)
                 over[4]=("file",("photo.png",raw,"image/png"))
@@ -383,6 +401,7 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 assert payload["mediaKey"].endswith("/source.zip") and payload["mediaContentType"] == "application/zip"
                 first = await row(c, "SELECT count(*) n FROM workbench.job_execute_log WHERE job_id=:id", id=jid)
                 assert first["n"] == 1
+                assert await row(c,"SELECT id FROM workbench.generation_jobs WHERE team_id=:t AND name='SINGLE-Too many'",t=team) is None
                 invalid = await row(c, "SELECT id,input_state FROM workbench.generation_jobs WHERE team_id=:t AND name='SINGLE-Wrong mask'", t=team)
                 assert invalid["input_state"] == "pending"
                 assert (await row(c, "SELECT count(*) n FROM workbench.job_execute_log WHERE job_id=:id", id=invalid["id"]))["n"] == 0
@@ -390,6 +409,7 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
             manifest = json.loads(store.objects[payload["selectionKey"]].data)
             assert hashlib.sha256(zipbytes).hexdigest() == payload["mediaSha256"]
             with zipfile.ZipFile(io.BytesIO(zipbytes)) as z:
+                assert len(manifest["views"])==16
                 assert z.namelist() == [item["fileName"] for item in manifest["views"]]
             disabled = GenerationService(db, store, callback_enabled=True)
             assert (await disabled.detail(scope, jid))["paused"] is True
@@ -427,7 +447,7 @@ def test_policy_change_during_upload_blocks_enqueue_and_missing_policy_fails_clo
                     VALUES('TEAM','Team','[{"nt":"test_nt","username":"Test"}]','seed')""")
             from sqlalchemy.exc import IntegrityError
             for key,value in (("image_max_mb","21"),("video_max_mb","0"),("video_max_seconds","180.5"),
-                              ("multi_image_max_count","true"),("multi_image_max_count","9")):
+                              ("multi_image_max_count","true"),("multi_image_max_count","17")):
                 with pytest.raises(IntegrityError):
                     async with db.transaction() as tx:
                         await run(tx,"UPDATE workbench.common_configs SET config_value=CAST(:v AS jsonb) WHERE config_key=:key",v=value,key=key)
@@ -451,3 +471,36 @@ def test_policy_change_during_upload_blocks_enqueue_and_missing_policy_fails_clo
         finally:
             await db.dispose()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("previous,expected", [(8,16),(4,4)])
+def test_count_migration_preserves_dba_override_and_expands_source_constraint(dsn, previous, expected):
+    import psycopg
+
+    alembic(dsn, "upgrade", "0017_asset_source_material")
+    with psycopg.connect(dsn) as conn:
+        conn.execute("UPDATE workbench.common_configs SET config_value=%s::jsonb "
+                     "WHERE config_group='workbench_policy' AND config_key='multi_image_max_count'",
+                     (json.dumps(previous),))
+    alembic(dsn, "upgrade", "head")
+    aid, candidate = uuid4(), uuid4()
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        assert conn.execute("SELECT config_value FROM workbench.common_configs "
+                            "WHERE config_group='workbench_policy' AND config_key='multi_image_max_count'"
+                            ).fetchone()[0] == expected
+        for n in (16,2,7):
+            conn.execute("UPDATE workbench.common_configs SET config_value=%s::jsonb "
+                         "WHERE config_group='workbench_policy' AND config_key='multi_image_max_count'",
+                         (json.dumps(n),))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE workbench.common_configs SET config_value='17'::jsonb "
+                         "WHERE config_group='workbench_policy' AND config_key='multi_image_max_count'")
+        files = [{"key":f"robotic_workshop/3d_workbench/TEAM/assets/{aid}/candidate/{candidate}/source/{n:03d}.png",
+                  "bytes":1,"sha256":"a"*64,"contentType":"image/png","etag":"valid"}
+                 for n in range(17)]
+        for count, accepted in [(1,True),(8,True),(16,True),(17,False)]:
+            assert conn.execute("SELECT workbench.valid_source_material(%s::jsonb,%s)",
+                                (json.dumps({"type":"image","files":files[:count]}),aid)).fetchone()[0] is accepted
+        assert conn.execute("SELECT col_description('workbench.assets'::regclass,attnum) "
+                            "FROM pg_attribute WHERE attrelid='workbench.assets'::regclass "
+                            "AND attname='source_material'").fetchone()[0].find("1..16")>=0

@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic Workshop Image2CAD API",
     "version": "2.4.0",
-    "description": "V2.4 design candidate based on V2.3 f6fc63e. 13 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Stateless video contract revised 2026-12-29: immutable owner-bound source and propagation results, complete prompt snapshot per call; four video routes upload/segment/propagate/preview, native MP4 playback instead of mask batches, fixed TTL without close, no revision/objectId or sticky routing. Existing image and async reconstruction execute/callback envelope unchanged; formal VideoSelection uses propagationId. Actual provider rollout and multi-Pod acceptance pending. Interactive mask capacity refusal: exact HTTP200 code429/message Image2CAD busy./data null, maximum three browser backoff retries on four routes; no generation-job retry. Multi-image feature is disabled until real provider validated: same image/segment and job/create, repeated ordered file parts and selection.views; original input ZIP and per-view selection persisted; worker/callback unchanged."
+    "description": "V2.4 design candidate based on V2.3 f6fc63e. 13 POST endpoints, no live deployment. A interactive, B execute private worker, C Workshop browser bearer, D callback private provider. V2.4 image/video outputs one GLB + seven PNG (six ortho + iso) and one private terminal receipt. Existing V2.3 six-view items remain readable. PG global/source/worker atomic admission, dispatchId fencing and executionId one start grant; no extra PG table or fixed replica count. Only verified callbacks or terminal receipt can release authorized execution permits. Network isolation required; see MD business constraints. Private business routes require X-API-Key, callbacks additionally X-Provider-Source. Browser never receives internal credentials. Stateless video contract revised 2026-12-29: immutable owner-bound source and propagation results, complete prompt snapshot per call; four video routes upload/segment/propagate/preview, native MP4 playback instead of mask batches, fixed TTL without close, no revision/objectId or sticky routing. Existing image and async reconstruction execute/callback envelope unchanged; formal VideoSelection uses propagationId. Actual provider rollout and multi-Pod acceptance pending. Interactive mask capacity refusal: exact HTTP200 code429/message Image2CAD busy./data null, maximum three browser backoff retries on four routes; no generation-job retry. Multi-image feature is disabled until real provider validated: same image/segment and job/create, repeated ordered file parts and selection.views; original input ZIP and per-view selection persisted; worker/callback unchanged. Video cutover: no original video in formal generation; selected image+mask ZIP, same outer execute/callback. Successful assets retain exactly final paired RGB images and masks."
   },
   "servers": [
     {
@@ -521,7 +521,7 @@
           "Segmentation"
         ],
         "summary": "双向传播及自动选择16帧",
-        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍有 MP4 預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。",
+        "description": "提交完整 prompts 與 requestId，任一 Pod 讀原片重建追蹤；同 owner、videoId、requestId 同內容重播已發布結果，變更內容409。完整 MP4、16 張原尺寸 Mask 或失敗 reason、回應以不可變 propagationId 原子發布。同步預算內完成；精確 BUSY 自動退避、逾時手動重試均沿用同 requestId；只有完整 16 個非空 selected 才 canGenerate=true，反之 selected=[]、reasonCode 必填且仍有 MP4 預覽。真正推理／編碼失敗回非零且不發布成功。結果不因新 prompt 被修改。 公司 OAuth2 Proxy 登入後向私網上游注入簽署 ID token；模型端驗證 issuer、audience、signature、exp、sub，核對來源 owner。前端不填 Authorization；A-only X-API-Key 只是應用識別，不能取代使用者身分。 不記錄 token、videoId 或點集；HTTP API 仍使用現行 code/message/data 包裝。 互動容量暫滿、尚未受理時，快速返回 HTTP 200 {\"code\":429,\"message\":\"Image2CAD busy.\",\"data\":null}；瀏覽器僅對此完整 BUSY envelope 自動退避最多三次（1/2/4秒 + 0–250ms jitter，保留原 requestId 和完整快照），第四次仍 BUSY 則提示稍後重試，不進入 Job 或 Worker。HTTP 非200、其他業務錯誤、上傳不適用此自動重試。 Selected entries include actual decoded RGB JPEG/PNG source frame bytes (not overlay) in imageBase64/imageContentType. Entire response <=96 MiB; no partial success if any valid image/mask pair missing.",
         "security": [
           {
             "ImageBrowserApiKey": [],
@@ -612,82 +612,114 @@
                           {
                             "frameIndex": 0,
                             "ptsUs": 0,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNksIliYGBgYmBgYGBgAAAG2ACaqPXuTAAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 1,
                             "ptsUs": 40000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNktIliYGBgYmBgYGBgAAAG5QCb+Ol/HwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 2,
                             "ptsUs": 80000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNksoliYGBgYmBgYGBgAAAG8gCccZjjzAAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 3,
                             "ptsUs": 120000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNktoliYGBgYmBgYGBgAAAG/wCdBe+XDwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 4,
                             "ptsUs": 160000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNksYliYGBgYmBgYGBgAAAHDACecvZmPQAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 5,
                             "ptsUs": 200000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNktYliYGBgYmBgYGBgAAAHGQCfFLTgNgAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 6,
                             "ptsUs": 240000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNks4liYGBgYmBgYGBgAAAHJgCgg5nTIwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 7,
                             "ptsUs": 280000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNkt4liYGBgYmBgYGBgAAAHMwCh5dtVKAAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 8,
                             "ptsUs": 320000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPksIliYGBgYmBgYGBgAAAHQACiUVoArwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 9,
                             "ptsUs": 360000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPktIliYGBgYmBgYGBgAAAHTQCjJS10bAAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 10,
                             "ptsUs": 400000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPksoliYGBgYmBgYGBgAAAHWgCkrFzovwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 11,
                             "ptsUs": 440000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPktoliYGBgYmBgYGBgAAAHZwCl/EB57AAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 12,
                             "ptsUs": 480000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPksYliYGBgYmBgYGBgAAAHdACmmgc/GwAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 13,
                             "ptsUs": 520000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPktYliYGBgYmBgYGBgAAAHgQCnVadpsAAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 14,
                             "ptsUs": 560000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPks4liYGBgYmBgYGBgAAAHjgCowDiPmQAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           },
                           {
                             "frameIndex": 15,
                             "ptsUs": 600000,
-                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                            "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC",
+                            "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkt4liYGBgYmBgYGBgAAAHmwCppnoJkgAAAABJRU5ErkJggg==",
+                            "imageContentType": "image/png"
                           }
                         ]
                       }
@@ -1083,7 +1115,7 @@
           "Workshop Jobs"
         ],
         "summary": "确认生成，完整输入后才入队",
-        "description": "同一 requestId＋actor/workspace/规范化元数据及 mediaSha256 绑定一个 Job。先保留 uploading attemptNo=0；按大小、格式、摘要、真实解码及 Mask 校验所有输入，私有 MinIO 暂存完整且读回后才在 PG 同一事务建 attempt=1/queued。上传失败为 upload_failed attemptNo=0；回原页面且仍持有原 File、selection、原 requestId 时完整重传同输入，不用 job/retry。若页面关闭已丢失原数据，不能伪造原 requestId 或重新跑 AI；只能由用户开启新的上传操作。上传中同键请求只返回 uploading 当前状态，不抢占有效 owner；后台使用 upload fence、owner、到期时间和独立暂存键，防止旧请求在超时后提交。 瀏覽器 FormData 可將 selection 以 application/json Blob 傳送（Content-Disposition 可帶 filename=\"blob\"）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶 filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection 重複、錯誤 JSON、非 application/json 的命名 part、超限均拒絕，metadata 必須在 file 前。 建立前於同一工作區檢查 SINGLE- 模型名稱；已儲存、上傳中、生成中、待驗收名稱不可重複。HTTP 200 code=409 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。 多圖片同一物體模式（預設關閉）使用 ordered repeated file parts、selection.views，禁止頂層 mediaSha256；details see MD §1.7.4。",
+        "description": "Single image, repeated ordered multi-photo inputs, or exactly sixteen ordered video source RGB frame images plus final masks; formal video jobs no longer accept original MP4/WebM. Server-owned ZIP and selection JSON for bundled modes; no new route or worker/callback envelope.",
         "security": [
           {
             "WorkshopBearer": []
@@ -1146,6 +1178,136 @@
                     "file": [
                       "@front.png",
                       "@side.jpg"
+                    ]
+                  }
+                },
+                "video": {
+                  "summary": "Sixteen extracted RGB video frames (not original movie)",
+                  "value": {
+                    "requestId": "3f837f9a-de59-460d-a899-f66be787b366",
+                    "name": "VideoFrames",
+                    "sourceType": "video",
+                    "selection": {
+                      "propagationId": "b765fb98-c929-4a22-8adb-c03ddfb304ad",
+                      "width": 2,
+                      "height": 2,
+                      "frameCount": 16,
+                      "views": [
+                        {
+                          "frameIndex": 0,
+                          "ptsUs": 0,
+                          "mediaSha256": "f79667036f62cf56a95ad7380850bec4e1ef24209a10577c345dc04f402ad48f",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 1,
+                          "ptsUs": 40000,
+                          "mediaSha256": "92571a442aa79ef149ca0162144d2ff7bf0bc5376e21b5ccb7b337b7017bbb33",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 2,
+                          "ptsUs": 80000,
+                          "mediaSha256": "52bea8a65f461a905e75eb5c58fb7e9472b7fe0b7b04236a7516bf685a5415e2",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 3,
+                          "ptsUs": 120000,
+                          "mediaSha256": "edb4e4d079aef827b79f651bdd39e6f2c8cf3f92ba6a8d15e1061f24ad0fa892",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 4,
+                          "ptsUs": 160000,
+                          "mediaSha256": "1b98cf33866cb1f7a0e3ec353cf8fc4fcf5433fce2223cd651eae8796386dc53",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 5,
+                          "ptsUs": 200000,
+                          "mediaSha256": "f0488c578bbd4b0f091dadbf205aa651e19792c60e5ccd52e4b8e12287bac77c",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 6,
+                          "ptsUs": 240000,
+                          "mediaSha256": "756908a289e3f2b09560af8e28e05bc4dbd26a09b0cfb52ccfcc6f6356280306",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 7,
+                          "ptsUs": 280000,
+                          "mediaSha256": "9d82be6b58bc1d4994439c6c32252fa2aac6eb817c1d2842a003073bd3f9d433",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 8,
+                          "ptsUs": 320000,
+                          "mediaSha256": "060965bb660ba97014ff158dc052553fb9dfce7ff32f205fca526c75538d8363",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 9,
+                          "ptsUs": 360000,
+                          "mediaSha256": "d717df16d2dcc2f82747c471440a21134cb69893b8304e73de358bec5d5cbd17",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 10,
+                          "ptsUs": 400000,
+                          "mediaSha256": "cb47d1d7c358765df3397fb27ba89e6cfe4b7485e752980fa5be313cfcf372b5",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 11,
+                          "ptsUs": 440000,
+                          "mediaSha256": "ca941f01989c4486a7c89112ef3118179ecd99000f7ed5af1701203e1bcae691",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 12,
+                          "ptsUs": 480000,
+                          "mediaSha256": "e7b4ec09818694140084c7da96cec38d0adc73910cce43ffd38ce042af22692f",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 13,
+                          "ptsUs": 520000,
+                          "mediaSha256": "e4082481ac82bc6d94e2a3ccc2423b0e7b609d6b302ef7f0c858a251891d4933",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 14,
+                          "ptsUs": 560000,
+                          "mediaSha256": "11df8c37ffdab33ca3de0c45988472af1628ca7703bbee495f359de05f84405f",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        },
+                        {
+                          "frameIndex": 15,
+                          "ptsUs": 600000,
+                          "mediaSha256": "962d5a6c9cde2881b91ed33cfe0b7ac067d999689244b3e2c3be384ebc17dbc5",
+                          "maskBase64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGP4zwAEAAUBAQC7GRCuAAAAAElFTkSuQmCC"
+                        }
+                      ]
+                    },
+                    "file": [
+                      "000.png",
+                      "001.png",
+                      "002.png",
+                      "003.png",
+                      "004.png",
+                      "005.png",
+                      "006.png",
+                      "007.png",
+                      "008.png",
+                      "009.png",
+                      "010.png",
+                      "011.png",
+                      "012.png",
+                      "013.png",
+                      "014.png",
+                      "015.png"
                     ]
                   }
                 }
@@ -2605,7 +2767,7 @@
           },
           "file": {
             "type": "string",
-            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
+            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; the A provider independently validates original video; Workbench verifies only selected frame data and reported PTS against current DB policy.",
             "format": "binary",
             "x-maxBytes": 200000000,
             "x-maxSeconds": 180
@@ -2710,11 +2872,13 @@
           "selected": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/FrameMask"
+              "$ref": "#/components/schemas/PropagationSelectedFrame"
             },
             "minItems": 0,
             "maxItems": 16,
-            "uniqueItems": true
+            "uniqueItems": true,
+            "description": "Exactly 16 matching source RGB images and masks on success; each <=2 MiB decoded, image aggregate <=32 MiB and mask aggregate <=32 MiB; strictly ordered by frameIndex and ptsUs. Complete JSON <=96 MiB.",
+            "x-maxResponseBytes": 100663296
           },
           "reasonCode": {
             "type": "string",
@@ -3067,14 +3231,15 @@
             "minimum": 16,
             "maximum": 18000
           },
-          "masks": {
+          "views": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/FrameMask"
+              "$ref": "#/components/schemas/VideoFrameSelection"
             },
             "minItems": 16,
             "maxItems": 16,
-            "uniqueItems": true
+            "uniqueItems": true,
+            "description": "Exactly 16 ordered frame images with matching non-empty original-size binary masks. Strictly increasing frameIndex and ptsUs; actual full-video timeline verified by A provider, not formal job."
           }
         },
         "required": [
@@ -3082,7 +3247,7 @@
           "width",
           "height",
           "frameCount",
-          "masks"
+          "views"
         ],
         "additionalProperties": false
       },
@@ -3202,27 +3367,26 @@
           "sourceType": {
             "const": "video"
           },
-          "mediaSha256": {
-            "type": "string",
-            "description": "实际内容 SHA-256 小写十六进制",
-            "pattern": "^[0-9a-f]{64}$"
-          },
           "selection": {
             "$ref": "#/components/schemas/VideoSelection"
           },
           "file": {
-            "type": "string",
-            "description": "MP4/WebM 原件；Provider/Workbench 200,000,000 bytes / 180 seconds hard safety. Workbench DB dynamic policy from access/context.mediaLimits, defaults 200,000,000 bytes/180s. Browser validates local metadata before upload, server independently decodes; final Workbench job validates current DB via FFprobe duration and last PTS.",
-            "format": "binary",
-            "x-maxBytes": 200000000,
-            "x-maxSeconds": 180
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "x-maxBytes": 2097152
+            },
+            "minItems": 16,
+            "maxItems": 16,
+            "x-maxTotalBytes": 33554432,
+            "description": "Exactly 16 provider-selected source RGB PNG/JPEG frames (not original video or overlay); repeated files in selection.views order. Each <=2MiB and aggregate <=32MiB. No client ZIP."
           }
         },
         "required": [
           "requestId",
           "name",
           "sourceType",
-          "mediaSha256",
           "selection",
           "file"
         ],
@@ -5190,7 +5354,7 @@
               "$ref": "#/components/schemas/MultiImageView"
             },
             "minItems": 2,
-            "maxItems": 8,
+            "maxItems": 16,
             "uniqueItems": true,
             "description": "有序且每個 mediaSha256 必須不同；對應 repeated multipart file parts。實際上限由 access/context 能力宣告。"
           }
@@ -5241,10 +5405,10 @@
               "x-defaultPolicyMaxBytes": 10000000
             },
             "minItems": 2,
-            "maxItems": 8,
-            "description": "Ordered repeated multipart field file; 2..8 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 80 MB total (decimal MB). No client ZIP.",
+            "maxItems": 16,
+            "description": "Ordered repeated multipart field file; 2..16 images, each Provider hard safety 20 MB, aggregate 100 MiB; effective Workbench business limits from mediaLimits/features, default 10 MB/image and 100 MiB total (104857600 bytes; decimal MB/image). No client ZIP.",
             "x-maxTotalBytes": 104857600,
-            "x-defaultPolicyMaxTotalBytes": 80000000
+            "x-defaultPolicyMaxTotalBytes": 104857600
           }
         },
         "required": [
@@ -5253,6 +5417,93 @@
           "sourceType",
           "selection",
           "file"
+        ],
+        "additionalProperties": false
+      },
+      "VideoFrameSelection": {
+        "type": "object",
+        "properties": {
+          "frameIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17999,
+            "description": "从 0 开始的实际显示帧序号；不超出实际 frameCount"
+          },
+          "ptsUs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 180000000,
+            "description": "相对首个显示帧 PTS，微秒（整数）"
+          },
+          "maskBase64": {
+            "type": "string",
+            "description": "标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+          },
+          "mediaSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "SHA-256 of exact decoded source RGB JPEG/PNG file bytes; same image bytes at distinct times permitted."
+          }
+        },
+        "required": [
+          "frameIndex",
+          "ptsUs",
+          "maskBase64",
+          "mediaSha256"
+        ],
+        "additionalProperties": false
+      },
+      "PropagationSelectedFrame": {
+        "type": "object",
+        "properties": {
+          "frameIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17999,
+            "description": "从 0 开始的实际显示帧序号；不超出实际 frameCount"
+          },
+          "ptsUs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 180000000,
+            "description": "相对首个显示帧 PTS，微秒（整数）"
+          },
+          "maskBase64": {
+            "type": "string",
+            "description": "标准 Base64 灰度 PNG，无 data URI；解码不超过 2 MiB",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+          },
+          "imageBase64": {
+            "type": "string",
+            "description": "Actual decoded, oriented original RGB JPEG/PNG frame, same dimensions as mask, no overlay. Standard Base64; <=2 MiB decoded; preserve exact submitted bytes.",
+            "minLength": 12,
+            "maxLength": 2796204,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "contentEncoding": "base64"
+          },
+          "imageContentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          }
+        },
+        "required": [
+          "frameIndex",
+          "ptsUs",
+          "maskBase64",
+          "imageBase64",
+          "imageContentType"
         ],
         "additionalProperties": false
       }
