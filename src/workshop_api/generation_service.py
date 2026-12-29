@@ -13,8 +13,8 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
-from .media_policy import read_media_policy
 from .job_policy_defaults import busy_intervals
+from .media_policy import read_media_policy
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
