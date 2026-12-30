@@ -33,7 +33,15 @@
 | 禁用原因與裁切 | 5/5 專項 | Chromium 逐輪重開，單體/組裝、操作原因、hover/focus/click、禁止寫入；另兩次完整裁切測試及最終文案回歸。 |
 | 標記、影片、多圖、七視角 | 三套 suite × 5，15/15 | 220 張原始截圖，五組逐輪視覺組圖；真實 Chromium click/drag/keyboard/Files、VFR media、masked 播放、16 圖順序、full screen/Escape/focus，Provider 回應為 fixture，真人模型生成未測；另有原廠 UR5e 真實 Render PNG 供 gallery 顯示。 |
 | Worker/PG runtime | 13/13 × 5，65/65 | 真實 PostgreSQL 16.10； migration、DB hot config、新舊任務期限、固定重試終點、狀態，無跳過；額外 legacy backfill snapshot 和 DB 22 項 scenario 通過。 |
-| 前端整合 | 110/110 | TypeScript、format、unit、production build，無失敗/skip。 |
-| 實際模型端到端 API | 第一輪 11/11 | 實際 Workbench upload/publish/detail/member preview + PG + S3 + native Render，原 ZIP SHA、77 個 private preview object、22 張關節前後圖；本地 genuine SeaweedFS 4.59 S3，不宣稱為 MinIO；官方 MinIO 在隔離環境因網路介面列舉權限無法啟動，真 MinIO 使用遠端 CI 另外驗證。 |
+| 前端整合 | 114/114 | TypeScript、format、unit、production build，無失敗/skip。 |
+| 實際模型端到端 API | 五輪 11/11 × 5，55/55 | 實際 Chromium Workbench upload/publish/detail/member preview + PG + S3 + native Render，55/55 原 ZIP SHA、385 個 private preview object、110 張關節前後圖、3,283 實際 API 呼叫；385/385 原始 PNG SHA 與 385/385 browser canvas SHA 與第一輪逐一一致，逐次點選 7 視角及全屏並復原選取；本地 genuine SeaweedFS 4.59 S3，不宣稱為 MinIO；官方 MinIO 在隔離環境因網路介面列舉權限無法啟動，真 MinIO 使用遠端 CI 另外驗證。 |
 
-每輪 scoped suite 不是整個公司平台的五輪正式上線簽核。實際瀏覽器→同一 API/PG/S3/Render 的每型號導入及最終三倉 CI 持續執行，單獨填報。公司具體 SSO、Provider 推理以及原始公司 ZIP 仍未接入；不將 fixture 或公開模型等同正式系統。 已存在的舊七視角 PNG 不會隨 Render 版本自動變更，需要在部署後用原始模型重建預覽，保留原檔及既有業務識別，勿直接清除原始物件。
+每輪 scoped suite 不是整個公司平台的五輪正式上線簽核。實際瀏覽器→同一 API/PG/S3/Render 的 11 型號導入已完成五輪；中途中斷的第四輪不計入，重新建立獨立 PG/S3 及 browser 再從第一個型號完整執行第四輪。最後跨三倉 CI 仍待精確 pin 重跑，單獨填報。公司具體 SSO、Provider 推理以及原始公司 ZIP 仍未接入；不將 fixture 或公開模型等同正式系統。 已存在的舊七視角 PNG 不會隨 Render 版本自動變更，需要在部署後用原始模型重建預覽，保留原檔及既有業務識別，勿直接清除原始物件。
+
+### CI 與跨版本瀏覽器發現（00:46）
+
+- Render GitHub CI 52790547281 完整通過；前一批 API CI 52789290178 真實 OAuth2/PG/MinIO/Render 全通過（synthetic CAD Provider）。新的 API CI 52791323817 真實 PG/MinIO/Render 475/475 通過；整合 OAuth2 browser 測至單圖、多圖、影片 masked 播放、Text、job retry、FB_ngon 保存與重開，因原測試仍等待舊 selected-layer CSS translate 而未通過新的 Canvas2D drag 驗收，須使用新點陣可見變化及 exact authoritative frame 的驗收條件，保留零 drag API 和原資料斷言。
+- FE Chrome 159 CI 52791123376 抓到 VFR 倒退定位等 frameIndex 等待錯誤；本機用同版系 Chrome Headless Shell 159.0.8154.112 重現舊邏輯晚 seeking 清除已呈現 PTS (無第二個 rVFC) 的確定事件競態，已修。五輪全 suite `v24-contract-hardening` 5/5，另 Chromium158 一輪、十項相關 unit、完整前端 114 unit、Prettier、TS、build 成功。保留 .25 秒實際呈現幀/outbound 的原案例驗收；.21/.71 明確 PTS 須嚴格 2/6、4/6。官方 CI .58 完整版在雲端本機 socket 受限，須遠端 rerun，未新增 provider restriction 或 contract 字段。
+
+### 11 個型號端到端原廠資料
+UR5e、UR7e、UR8 Long、UR18g-950；TM30SFT、TM30S、TM25SXFT、TM25SFT、TM16；FANUC R-2000iD/210FH、R-2000iC/210WE（手寫型號推定候選，不能冒稱公司原檔）。每輪獨立資料庫／S3 bucket，五輪 55/55 真實頁面導入＋獨立資料稽核；每次 7 視角、全屏、關節變化、未發布不可見、發布後會員可見、原件 hash 不變。原廠模型及 screenshots 不提交 source repo；獨立驗收包含每輪 UR/TM/FANUC 所選視角的實際頁面截圖、關節圖、CSV 和 SHA 稽核。

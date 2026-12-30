@@ -179,6 +179,7 @@ async function importBox(session,extension,name){
 }
 const frameCanvas=p=>p.locator(".stage-assembly-canvas");
 const currentFrame=p=>p.locator('[data-frame-layer="current"] [data-frame-bitmap="composite"]');
+const currentMotion=p=>p.locator('[data-frame-layer="current"] canvas[data-frame-motion]');
 async function readyEditor(p){
   await p.locator(".stage-assembly-canvas[aria-busy=false]").waitFor({timeout});
   await currentFrame(p).waitFor({timeout});
@@ -186,6 +187,9 @@ async function readyEditor(p){
 async function frameAfter(p,action,predicate=()=>true){
   const response=p.waitForResponse(r=>r.url().endsWith("/editor/frame")&&r.request().method()==="POST"&&
     predicate(r.request().postDataJSON()),{timeout});
+  // A UI assertion can fail before a response is triggered. Observe the wait
+  // immediately so a later timeout cannot mask that original assertion.
+  response.catch(()=>{});
   await action();
   const res=await response, data=await read(res,"real editor frame");
   if(data.imageBase64){
@@ -195,6 +199,8 @@ async function frameAfter(p,action,predicate=()=>true){
     assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],request.viewport);
     await p.waitForFunction(seq=>document.querySelector(".stage-assembly-canvas")?.getAttribute("data-frame")===String(seq),data.frameSeq,{timeout});
     await readyEditor(p);
+    assert.equal(await hashFromDOM(p),crypto(bytes),"promoted raster must match the authoritative response");
+    assert.equal(await currentMotion(p).isVisible(),false,"transition ends on decoded authoritative frame");
     return {request,data,hash:crypto(bytes)};
   }
   return {request:res.request().postDataJSON(),data};
@@ -204,10 +210,33 @@ async function dragFromImage(p,dx,dy,{button="left",during}={}){
   assert(b);
   const x=b.x+b.width/2,y=b.y+b.height/2;
   await p.mouse.move(x,y);
+  let requestCount=0;
+  const countFrame=request=>{
+    if(request.method()==="POST"&&request.url().endsWith("/editor/frame"))requestCount++;
+  };
+  p.on("request",countFrame);
   await p.mouse.down({button});
-  await p.mouse.move(x+dx,y+dy,{steps:8});
-  if(during)await during();
-  await p.mouse.up({button});
+  try{
+    const motion=currentMotion(p);
+    const snapshots=[];
+    for(const fraction of [1/3,2/3,1]){
+      await p.mouse.move(x+dx*fraction,y+dy*fraction,{steps:3});
+      await motion.waitFor({timeout});
+      const previous=snapshots.at(-1);
+      if(previous)await p.waitForFunction(old=>{
+        const canvas=document.querySelector('[data-frame-layer="current"] canvas[data-frame-motion]');
+        return canvas&&!canvas.hidden&&canvas.toDataURL()!==old;
+      },previous,{timeout});
+      snapshots.push(await motion.evaluate(canvas=>canvas.toDataURL()));
+    }
+    assert.equal(new Set(snapshots).size,3,"drag produces distinct local Canvas2D raster frames");
+    assert.equal(requestCount,0,"pointer movement must not request backend Render");
+    if(during)await during();
+    assert.equal(requestCount,0,"held pointer must not request backend Render");
+  }finally{
+    p.off("request",countFrame);
+    await p.mouse.up({button});
+  }
 }
 const hashFromDOM=async p=>crypto(Buffer.from((await currentFrame(p).getAttribute("src")).split(",")[1],"base64"));
 
@@ -610,13 +639,12 @@ try{
   await p.getByRole("button",{name:"移動",exact:true}).click({timeout});
   const framesBeforeDrag=calls.filter(c=>c.path.endsWith("/editor/frame")).length;
   const moved=await frameAfter(p,()=>dragFromImage(p,40,20,{during:async()=>{
-    const layer=p.locator('[data-frame-layer="current"] [data-frame-bitmap="object"]');
-    await layer.waitFor({timeout});
-    assert.match(await layer.getAttribute("style"),/translate/);
+    assert(await currentMotion(p).isVisible(),"selected object moves in the Canvas2D raster overlay");
     assert.equal(calls.filter(c=>c.path.endsWith("/editor/frame")).length,framesBeforeDrag);
     await shot(p,"selection-layer-during-drag");
   }}),rq=>rq.points.length===0&&JSON.stringify(selectedPos(rq))!==JSON.stringify(baseline));
   assert.notEqual(moved.hash,arranged.hash);
+  assert.equal(calls.filter(c=>c.path.endsWith("/editor/frame")).length,framesBeforeDrag+1,"exactly one Render request for release");
   await shot(p,"selection-layer-after-release");
   await frameAfter(p,()=>p.getByRole("button",{name:"復原",exact:true}).click({timeout}),
     rq=>rq.points.length===0&&JSON.stringify(selectedPos(rq))===JSON.stringify(baseline));
