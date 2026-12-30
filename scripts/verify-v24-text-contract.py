@@ -38,7 +38,7 @@ assert len(set([execute["output"]["modelKey"],execute["output"]["receiptKey"],*e
 def invalid(name,value):
     assert not validator({"$ref":"#/components/schemas/"+name}).is_valid(value),name
 v=validator({"$ref":"#/components/schemas/TextCreateRequest"})
-create=doc["paths"]["/api/workbench/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["example"]
+create=doc["paths"]["/api/workbench/v1/job/text-create"]["post"]["requestBody"]["content"]["application/json"]["examples"]["question"]["value"]
 for content in ("中文\n和\t日本語","🤖e\u0301\r\n\t","x"*32000):
     assert v.is_valid({**create,"messages":[{"role":"user","content":content}]})
 for content in ("","x"*32001,"bad\x00","bad\x7f", "bad\ud800"):
@@ -56,13 +56,12 @@ confirm={"stage":"confirm","passed":False,"feedback":"## 建模規格\n- 柔性�
 passed={"stage":"passed","passed":True,"feedback":""}
 for ex in (single,multi,confirm,passed):
     assert validator({"$ref":"#/components/schemas/PromptCheckResult"}).is_valid(ex)
-for ex in (single,multi,confirm):
+for ex in (single,multi,confirm,passed):
     assert validator({"$ref":"#/components/schemas/TextCreateResult"}).is_valid(ex)
 job={"jobId":"J001","attemptNo":1,"phase":"queued"}
-assert validator({"$ref":"#/components/schemas/TextCreateResult"}).is_valid({**passed,"job":job})
+invalid("TextCreateResult",{**passed,"job":job})
 for ex in ({"passed":True,"feedback":[]},{**passed,"feedback":"bad"},{**passed,"passed":False},{**confirm,"passed":True},{**single,"feedback":""},{**single,"feedback":["old array"]},{**single,"feedback":"x"*32001},{**single,"stage":"done"},{**single,"job":job}):
     invalid("PromptCheckResult",ex)
-invalid("TextCreateResult",passed)
 invalid("TextCreateResult",{**confirm,"job":job})
 invalid("PromptCheckRequest",{"requestId":create["requestId"],"prompt":"old one-shot"})
 invalid("PromptCheckRequest",{"requestId":create["requestId"],"messages":create["messages"],"conversationId":create["conversationId"]})

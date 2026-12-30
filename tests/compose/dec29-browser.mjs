@@ -831,7 +831,7 @@ try{
   await filters.first().check({timeout});
   const adminCard=admin.page.locator(".library-result-list li").filter({hasText:prefix+"-Library"});
   await adminCard.waitFor({timeout});
-  await adminCard.locator(".stage-admin-download button").waitFor({timeout});
+  assert.equal(await adminCard.locator(".stage-admin-download, button:has-text('下載')").count(),0);
   await adminCard.getByTestId("library-delete").waitFor({timeout});
   await call(admin,"library/visibility",{assetId:libraryId,expectedRevision:lib.revision,requestId:randomUUID(),visible:true});
   // DB-only external link edit, isolated container verified by Compose labels.
@@ -845,8 +845,9 @@ try{
   await call(member,"asset/list",{scope:"library",page:1,pageSize:9,includeUnlisted:true},403);
   const denied=await member.ctx.request.post(new URL("/api/workbench/v1/asset/download",origin).href,{data:{assetId:libraryId,source:"library",expectedRevision:lib.revision+1},timeout});
   assert.equal((await denied.json()).code,403);
-  const directory=p.locator(".library-reference-directory summary");
-  await directory.click({timeout});
+  const directory=p.locator(".library-reference-directory");
+  await directory.waitFor({timeout});
+  assert(await directory.getByRole("link",{name:"Fixture Resource Link",exact:true}).isVisible());
   assert.equal(await p.getByRole("link",{name:"Fixture Resource Link",exact:true}).getAttribute("href"),"https://example.test/robot");
   await card.getByRole("button",{name:"檢視",exact:true}).click({timeout});
   const gallery=p.locator("dialog .six-gallery-view");
@@ -864,15 +865,13 @@ try{
   record("Actual imported articulated URDF with GLB visual and STL collision, browser seven rendered previews",{assetId:robot.id});
   await go(admin.page,"/library");
   const publishedAdmin=admin.page.locator(".library-result-list li").filter({hasText:prefix+"-Library"});
-  const downloadResponse=post(admin.page,"asset/download");
-  const downloadEvent=admin.page.waitForEvent("download",{timeout});
-  await publishedAdmin.locator(".stage-admin-download button").click({timeout});
-  const exported=await downloadResponse;
+  await publishedAdmin.waitFor({timeout});
+  assert.equal(await publishedAdmin.locator(".stage-admin-download, button:has-text('下載')").count(),0);
+  // Retain explicit privileged API contract; no role has the browser UI action.
+  const exported=await admin.ctx.request.post(new URL("/api/workbench/v1/asset/download",origin).href,{data:{assetId:libraryId,source:"library",expectedRevision:lib.revision+1},timeout});
   assert.match(exported.headers()["content-type"],/^application\/(zip|octet-stream)|^model\//u);
   assert((await exported.body()).length>0);
-  const downloaded=await downloadEvent;
-  assert(await downloaded.suggestedFilename());
-  await shot(admin.page,"library-admin-download");
+  await shot(admin.page,"library-admin-no-download-ui");
   await call(member,"library/delete",{assetId:libraryId,expectedRevision:lib.revision+1,requestId:randomUUID()},403);
   await publishedAdmin.getByTestId("library-delete").click({timeout});
   const deletion=post(admin.page,"library/delete");
