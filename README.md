@@ -19,7 +19,7 @@ Successful isolated infrastructure and synthetic-provider tests are not producti
 | Job lifecycle / limits | [Image provider runbook](docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) · [Text provider runbook](docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) · [operations](docs/v2.4/Operations_and_Observability.md) |
 | Deployment / migration | [Deployment](deploy/v2.4/README.md) · [Compose guide](deploy/v2.4/compose.md) · [0014 schema migration](docs/v2.4/Workbench_PG_0014_Migration.md) · [roster import](docs/v2.4/Official_Roster_Import.md) |
 | Specialized feature | [GLB surface cut](docs/v2.4/surface-cut-feature-contract.md) |
-| Acceptance | [12/29 regression matrix](docs/verification/Workbench_20261229_Acceptance.md) · [CI gates](.github/workflows/api-v24.yml) · [development rules](AGENTS.md) |
+| Acceptance | [12/29 regression matrix](docs/verification/Workbench_20261229_Acceptance.md) · [12/30 restriction decisions](docs/v2.4/Workbench_Restrictions_Decisions_20261230.md) · [12/31 defect acceptance](docs/v2.4/Workbench_Bugfix_Acceptance_20261231.md) · [CI gates](.github/workflows/api-v24.yml) · [development rules](AGENTS.md) |
 
 Frontend and rendering implementation live in [Frontend](https://github.com/CurrentTi1024/secure-3d-render-frontend) and [Render](https://github.com/CurrentTi1024/secure-3d-render).
 

@@ -473,3 +473,9 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。
 
 12/30：URDF mesh scale 允许合法非零、有限负分量，镜像时修正 handedness/winding；真实 link/joint 原生名称上限沿用 catalog 255 字元，不改变 ASCII instance ID/alias 64；Compose bufferViews/accessors 复用 compat 8192，保留模型 bytes、实际解码与场景预算。
+
+### 2026-12-31：URDF GLB visual 連桿座標及畫布互動修正
+
+- 原有 ROS→Render 世界基準不變。內嵌 GLB visual 可源自符合 glTF Y-up 的轉換或舊 raw ROS-Z-up 資產。只有完整可比的真實 collision STL 證據、多個連桿一致支持 inverse Y-up→Z-up、沒有矛盾時自動修正；否則保留原先 convention 並記錄診斷，不阻斷上傳、不變更模型原始 bytes、不新增 API/DB 欄位。Standalone GLB 不適用此 URDF 局部修正。七視角、編輯 frame/rig 與組裝 export 共用 articulation。已持久化的舊 PNG 不會因部署自動變更，需確認原件後重新渲染。
+- 單模型／未選組件拖曳為相機操作：水平拖右減 azimuth、向下增加 elevation；相機 center 與畫面希望平移的世界位移方向相反。組裝已選 instance 為物件操作，使用既有 view right/up 將滑鼠方向轉成模型 pose，保留 joint 與 attachment 局部坐標語義。
+- 指標移動時僅在 Canvas 2D 對現有 raster / selected-layer 做 requestAnimationFrame 合成，平移為像素正交映射、旋轉為暫態 affine 近似，沒有傳原始模型到瀏覽器或逐指標派送 native render；放開指標後正式 pose/camera 送 Render，保持中間態直至對應最新權威 PNG 解碼完成才原子覆蓋。取消、視窗尺寸/模式/視角切換及陳舊回應不保留錯誤中間影像。

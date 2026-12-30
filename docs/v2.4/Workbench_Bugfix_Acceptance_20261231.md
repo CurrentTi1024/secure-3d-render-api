@@ -1,0 +1,39 @@
+# 2026-12-31 Workbench 問題整改及五輪驗收
+
+## 範圍與取捨
+
+前一組 [73 項限制決議](Workbench_Restrictions_Decisions_20261230.md) 保持生效。本輪新增公司實際操作回報，應以從入口操作、真正結果與完整資料流為準，而非只驗 DTO 或靜態截圖；獨立五輪中每輪重新開始，發現錯誤修正後重跑。公司正式 SSO、Provider 仍須公司實機驗證；隔離合成 Provider、實際 CPU Render、實際 PostgreSQL／S3 儲存及真實 Chromium 分別標示。
+
+| 編號 | 問題 | 決議與驗收 |
+|---|---|---|
+| 09 | URDF visual GLB 模型斷節，ISO 可能重疊掩蓋、正視圖暴露 | 原廠 11 型號實際 77 張七視角與 78 個 visual links 完整；原廠模型轉成標準 Y-up GLB 後現有 runtime 重現大間隙，不是缺 triangle。比較完整且多連桿一致的真實 collision 證據才局部逆轉換；缺證據或 legacy GLB 已正常保留原狀、日誌提供理由，不拒絕任何合法檔案。須驗原始／標準／legacy 各 11，7 視圖、關節、assembly attach/export，原檔 SHA 不變。公司具體原始 ZIP 尚未提供，不能宣稱逐 byte 等同。 |
+| 10 | 編輯區 camera 旋轉方向反向；平移與最終圖不一致 | 相機水平拖曳為 azimuth -dx、垂直 +dy，平移 camera center 反向。選定組裝物件用原有 right/up 與 object pose；用不對稱實物 marker 的畫素位置驗證左右/上下及連續操作。 |
+| 11 | 原本 Canvas 2D 中間過渡消失，操作後瞬間閃現 | rAF 合併在已驗 PNG 做像素平移／旋轉 affine 近似，selected layer 與 background 合成；非精確 3D，不重新推理被遮擋面；放開才發正式 Render，匹配最新 request decode 完成後取代。取消／舊回應／resize/切頁不蓋新結果。沒有原始 GLB 到一般前端、沒有逐 pointermove 發 API。 |
+| 12 | 單體編輯中左側無法新增、裁切等禁用不提示 | 單體校準/裁切仍保存單一原資產；可瀏覽來源，另明確「加入組裝」使用既有新組裝 route 並保留原物件。不混改原單體；真正權限/格式/功能 flag/dirty/等待狀態由可 discover 的提示說明，hover、focus、click、keyboard，禁用不寫入。 |
+| 13 | 跨三倉 CI、PG/MinIO、既有功能回歸 | 已在分支推送前一批，修正 CI 發現的語系 beforeunload、背景影片 retry 等待競態、PG make_interval 顯式型別；最終需 pin 精確三倉 SHA 重跑。 |
+| 14 | 快速打點或其他預覽誤觸發原生圖片拖出 | 預覽圖片與標記 surface 禁用原生拖曳及選取，不阻止真正 Files drop、時間軸、正常點選、多圖切換和 editor pointer capture。 |
+| 15 | 七視角主圖放大功能遺失 | 左主圖右上角全屏圖示與可存取名稱，七視角選擇保留，Esc/退出返回原選圖，桌面和手機、無裁截；保留 PNG-only。 |
+
+## 五輪驗收計畫（每輪重置隔離資料、瀏覽器與關鍵服務狀態）
+
+1. 實際導入：逐型號原廠包、GLB standard/legacy，驗入庫 manifest、原檔／7 PNG bytes & SHA、角色、可見/未發布、逐圖視覺比對，不用實際公司資料。所有可能的錯誤要分別留證。
+2. 實際使用：單體查看、七視角 ISO 首項、主圖放大／退出；新組裝種子、second model、拖曳方向、畫布中間 raster／最後 Render、切換/復位/關節、裁切前後、存儲、重開、資料表／物件正確，不任意回退至舊 snapshot。
+3. 建模：單圖、多圖及影片各自打點、快速點選+誤拖、擦除／undo／redo／清空、影片 VFR 實際暫停幀、buffered upload/preview、播放 masked MP4、超時／重試、命名／有效圖像，正式生成 job 不重複／不送錯配選區。
+4. 業務：動態 timeout／旗標／重試、已授權 attempt 快照保持、完整 callback、資產保存及清理、未授權／唯讀禁止直接 API，原始格式／容量安全／異常 file 等。
+5. 逐頁驗證桌面及手機，實際 hover、點選、focus、disabled/pending、錯誤訊息、動效與最後權威結果；文件及接口同步。
+
+## 實際結果
+
+### 已完成的獨立五輪專項（隔離環境）
+
+| 範圍 | 逐輪結果 | 實測證據與邊界 |
+|---|---|---|
+| 原廠模型與軸向 | 33/33、33/33、33/33、33/33、33/33 | 11 型號原始、Y-up、legacy 三版本共 165 個真實 native Render 案例、1,155 張七視角、165 個關節/組裝 frame；770 張變體 alpha 逐像素等於原廠同輪，924 張跨輪 PNG SHA 完全一致，無 clipping。完整 Render pytest 402/402。 |
+| 編輯器動態 | 11/11 × 5 | 真實 Chromium + private VTK Render，45 手勢、5 取消、5 stale resize；每個手勢三個不同中間 raster、拖曳期間 0 API、放開後 1 次 native Render；三維精確畫面取代 2D 近似，非原始 mesh 傳輸。 |
+| 禁用原因與裁切 | 5/5 專項 | Chromium 逐輪重開，單體/組裝、操作原因、hover/focus/click、禁止寫入；另兩次完整裁切測試及最終文案回歸。 |
+| 標記、影片、多圖、七視角 | 三套 suite × 5，15/15 | 220 張原始截圖，五組逐輪視覺組圖；真實 Chromium click/drag/keyboard/Files、VFR media、masked 播放、16 圖順序、full screen/Escape/focus，Provider 回應為 fixture，真人模型生成未測；另有原廠 UR5e 真實 Render PNG 供 gallery 顯示。 |
+| Worker/PG runtime | 13/13 × 5，65/65 | 真實 PostgreSQL 16.10； migration、DB hot config、新舊任務期限、固定重試終點、狀態，無跳過；額外 legacy backfill snapshot 和 DB 22 項 scenario 通過。 |
+| 前端整合 | 110/110 | TypeScript、format、unit、production build，無失敗/skip。 |
+| 實際模型端到端 API | 第一輪 11/11 | 實際 Workbench upload/publish/detail/member preview + PG + S3 + native Render，原 ZIP SHA、77 個 private preview object、22 張關節前後圖；本地 genuine SeaweedFS 4.59 S3，不宣稱為 MinIO；官方 MinIO 在隔離環境因網路介面列舉權限無法啟動，真 MinIO 使用遠端 CI 另外驗證。 |
+
+每輪 scoped suite 不是整個公司平台的五輪正式上線簽核。實際瀏覽器→同一 API/PG/S3/Render 的每型號導入及最終三倉 CI 持續執行，單獨填報。公司具體 SSO、Provider 推理以及原始公司 ZIP 仍未接入；不將 fixture 或公開模型等同正式系統。 已存在的舊七視角 PNG 不會隨 Render 版本自動變更，需要在部署後用原始模型重建預覽，保留原檔及既有業務識別，勿直接清除原始物件。
