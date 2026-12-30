@@ -723,7 +723,7 @@ stateDiagram-v2
 | max_dispatch_retries | 3 次（0–10） | common_configs.job_policy；不包含首次派送 |
 | busy_base_seconds / busy_max_seconds | 30 / 90 秒 | common_configs.job_policy |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
-| 正式生成／交付／確認寬限 | Image 600s / Text 900s / 交付120s / 寬限60s，claim 時快照 | IMAGE_CAD_GENERATION_TIMEOUT_SECONDS / TEXT_CAD_GENERATION_TIMEOUT_SECONDS / GENERATION_DELIVERY_TIMEOUT_SECONDS / GENERATION_RECONCILE_GRACE_SECONDS |
+| 正式生成／交付／確認寬限 | Image 600s / Text 900s / 交付120s / 寬限60s，claim 時快照 | common_configs.job_policy：image_generation_timeout_seconds / text_generation_timeout_seconds / delivery_timeout_seconds / reconcile_grace_seconds |
 
 目前 lease/heartbeat/grant/execute/poll 固定於 Worker；併發與 admissionOpen 由 job_runtime_config，退避與重試政策由 common_configs。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 
@@ -767,7 +767,7 @@ PG bucket、key 仍分開，不改既有 V2.4。每個指標包含最新完整 v
 | maintenance | gc_last_success_date | 系統寫入成功日期；不新增 scheduler table |
 | job_policy | max_dispatch_retries | 3；0–10；只計未授權自動重派，不計正常排隊 |
 | job_policy | busy_base_seconds / busy_max_seconds | 30 / 90；線性、無抖動退避起始與上限，預設值；較長的服務 retryAfterSeconds 優先 |
-| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 舊設定，不再用於新固定兜底期限；由 AP timeout env 取代 |
+| job_policy | reconcile_after_seconds / reconcile_interval_seconds | 舊設定，不再用於新固定兜底期限；由 job_policy generation/delivery/grace 動態秒數取代 |
 | job_policy | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒，沿用現行 V2.4 規格預設；部署前依 AI capacity & 延遲測試調整 |
 | workbench_policy | global_read_only | false；普通使用者是否允許寫入 |
 | vendor / category | 實際 slug | config_value 字典資料；不加每個配置欄位 |
@@ -875,8 +875,28 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 
 ### 12/30 平台期限快照
 
-12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
 ### 0019 — 正式生成派送線性退避
 
-現行 head `0019_dispatch_backoff` 不增加表或欄位。將有效舊預設組合 5/60 更新為 30/90；非舊預設組合維持原值。正式任務首次後三次重派，退避 `max(retryAfterSeconds, min(base × dispatch_retry_count, max))`，無 jitter。若 base 缺少或停用且 DBA 自訂 max 小於預設 base，僅調低預設 base，不改明確配置。前置互動 API 與 callback 重送策略不受影響。無效 job_policy 暫停新派送；未送出或授權窗已到期證明未 claim 可安全以 DISPATCH_POLICY_INVALID 終止；既有已授權的終態 callback 與超時回復不依賴此配置。
+0019 遷移 `0019_dispatch_backoff` 不增加表或欄位。將有效舊預設組合 5/60 更新為 30/90；非舊預設組合維持原值。正式任務首次後三次重派，退避 `max(retryAfterSeconds, min(base × dispatch_retry_count, max))`，無 jitter。若 base 缺少或停用且 DBA 自訂 max 小於預設 base，僅調低預設 base，不改明確配置。前置互動 API 與 callback 重送策略不受影響。無效 job_policy 暫停新派送；未送出或授權窗已到期證明未 claim 可安全以 DISPATCH_POLICY_INVALID 終止；既有已授權的終態 callback 與超時回復不依賴此配置。
+
+
+### 0020 — 營運策略動態化（無新增表／欄位）
+
+使用現有 `workbench.common_configs`，維持十張表、124 欄。各值是 JSONB scalar；DBA 修改後新操作生效，不需重啟。既有有效配置不覆寫。部署遷移 Job 須提供現有自訂 timeout env 供一次性搬移，並於上線前比對；舊 claim 使用既有 callback_receipt.timing，不隨配置更改重新計算。Provider 仍有獨立硬截止，需共同調整。
+
+| group | key | 預設 | 單位／生效 |
+|---|---|---:|---|
+| job_policy | image_generation_timeout_seconds | 600 | 秒；新 claim |
+| job_policy | text_generation_timeout_seconds | 900 | 秒；新 claim |
+| job_policy | delivery_timeout_seconds | 120 | 秒；新 claim；不延長原生成截止 |
+| job_policy | reconcile_grace_seconds | 60 | 秒；新 claim；有限次對帳 |
+| job_policy | prompt_check_timeout_seconds | 300 | 秒；新 promptCheck 請求；transport ceiling 另配置 |
+| job_policy | interactive_retry_base_seconds | 10 | 秒；前台精確 BUSY 的線性退避，與正式 Job 派發分離 |
+| workbench_policy | editor_frame_timeout_seconds | 60 | 秒；新編輯 frame 請求 |
+| workbench_policy | editor_save_timeout_seconds | 90 | 秒；新 foreground/save 請求 |
+| workbench_policy | surface_edit_enabled | true | boolean；DB 啟用且部署 Render 具真實能力才可執行 |
+| workbench_policy | multi_image_enabled | true | boolean；同事多圖能力經驗收、部署 capability 開啟後才可執行 |
+
+硬安全预算、gateway 和 native capacity、API keys / URL / CA、SSO 均非 DB 頻繁業務配置。不新增維護 API；以既有 config 寫入或 DBA 更新行，維持 updated_at/updated_by。已授權任務之終態與逾時回復不依新配置。

@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import io
 import logging
 import re
 import ssl
@@ -10,20 +9,21 @@ from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
-from zipfile import is_zipfile
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from .access_policy import global_read_only
-from .generated_delivery import InvalidDelivery, _glb, _urdf_package
+from .generated_delivery import InvalidDelivery
 from .generation_input import strict_json
 from .generation_service import MIME, job_policy, jsonstr, row, rows, run
 from .image_cad_timeout import as_time, attempt_timing, verify_deadline
 from .internal_auth import configured_key, validate_key
 from .platform.file_ops import commit_keys, fail, source_material_keys
 from .protected_png import validate_provider_preview
+from .provider_artifact import validate_provider_model
+from .runtime_policy import feature_enabled, read_generation_timeouts
 from .source_material import prepare_source
 
 
@@ -287,6 +287,7 @@ class CallbackWorkerBase:
                 if selected["execution_id"] is None:
                     try:
                         cfg.update(await job_policy(c))
+                        await read_generation_timeouts(c, self.scope)
                     except HTTPException:
                         cfg["invalid_dispatch_policy"] = True
                 result = await run(
@@ -304,6 +305,7 @@ class CallbackWorkerBase:
             else:
                 try:
                     cfg.update(await job_policy(c))
+                    await read_generation_timeouts(c, self.scope)
                 except HTTPException:
                     logging.getLogger(__name__).warning("Invalid generation dispatch policy. Admission paused.")
                     return None
@@ -345,7 +347,7 @@ class CallbackWorkerBase:
                    ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
                     site_frozen=site_frozen,
-                    multi_enabled=self.multi_image_enabled,
+                    multi_enabled=await feature_enabled(c, "multi_image_enabled", self.multi_image_enabled, lock=True),
                 )
                 if not selected:
                     return None
@@ -486,6 +488,7 @@ class CallbackWorkerBase:
         if set(indexed) != set(expected.values()):
             raise InvalidDelivery("Unassigned delivery keys.")
         manifest = {}
+        model_data = None
         for role, key in expected.items():
             item = indexed[key]
             mime = MIME[claim.values["format"]] if role == "model" else "image/png"
@@ -512,18 +515,7 @@ class CallbackWorkerBase:
             ):
                 raise InvalidDelivery("Delivery bytes do not match receipt.")
             if role == "model":
-                if claim.values["format"] == "glb":
-                    await asyncio.to_thread(
-                        _glb, stored.data, max_triangles=1_500_000, max_accessor_count=4_500_000
-                    )
-                else:
-                    if not is_zipfile(io.BytesIO(stored.data)):
-                        raise InvalidDelivery("Generated URDF delivery is not a ZIP archive.")
-                    validated = await asyncio.to_thread(
-                        _urdf_package, stored.data, 32 * 1024**2
-                    )
-                    if validated != stored.data:
-                        raise InvalidDelivery("Generated ZIP bytes cannot be rewritten.")
+                model_data = stored.data
             else:
                 await asyncio.to_thread(
                     check_preview,
@@ -531,6 +523,10 @@ class CallbackWorkerBase:
                     require_visible=True,
                 )
             manifest[role] = {**item, "etag": stored.etag}
+        # Only structural admission at Verify. Native codec and geometry checks
+        # occur on the actual Render operation; a busy Render service must not
+        # invalidate a successfully delivered provider asset.
+        await asyncio.to_thread(validate_provider_model, model_data, claim.values["format"])
         return manifest
 
     async def finish(self, claim, manifest):

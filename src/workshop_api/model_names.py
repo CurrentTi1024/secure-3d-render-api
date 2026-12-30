@@ -8,7 +8,7 @@ def normalize_name(value, *, limit=128, suffix=False):
     value = unicodedata.normalize("NFKC", value).strip()
     if (
         not 1 <= len(value) <= limit
-        or any(not c.isprintable() or c in '\\/<>:*?"|' for c in value)
+        or any(not c.isprintable() for c in value)
         or (suffix and value.upper().startswith(("SINGLE-", "ASSEMBLY-")))
     ):
         raise ValueError("Invalid model name.")

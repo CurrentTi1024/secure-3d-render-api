@@ -1,6 +1,9 @@
 # Example only: fill corporate image digest, verified official adapter and secrets.
 # Vault sync must provision Secret workshop-internal-auth with the shared internal API key.
 # Do not commit real secret values to this manifest.
+# Business timing/feature switches are in workbench.common_configs (migration 0020).
+# Any customized legacy values are passed to the one-time migration Job, not the runtime containers.
+# Provider execution and ingress/transport ceilings remain independent deployment settings.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,10 +36,6 @@ spec:
         - name: WORKSHOP_INTERNAL_API_KEY
           valueFrom:
             secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
-        - {name: IMAGE_CAD_GENERATION_TIMEOUT_SECONDS, value: "600"}
-        - {name: TEXT_CAD_GENERATION_TIMEOUT_SECONDS, value: "900"}
-        - {name: GENERATION_DELIVERY_TIMEOUT_SECONDS, value: "120"}
-        - {name: GENERATION_RECONCILE_GRACE_SECONDS, value: "60"}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "4"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "2"}
         envFrom:
@@ -77,10 +76,6 @@ spec:
         - name: WORKSHOP_INTERNAL_API_KEY
           valueFrom:
             secretKeyRef: {name: workshop-internal-auth, key: WORKSHOP_INTERNAL_API_KEY}
-        - {name: IMAGE_CAD_GENERATION_TIMEOUT_SECONDS, value: "600"}
-        - {name: TEXT_CAD_GENERATION_TIMEOUT_SECONDS, value: "900"}
-        - {name: GENERATION_DELIVERY_TIMEOUT_SECONDS, value: "120"}
-        - {name: GENERATION_RECONCILE_GRACE_SECONDS, value: "60"}
         - {name: WORKSHOP_PG_POOL_SIZE, value: "2"}
         - {name: WORKSHOP_PG_MAX_OVERFLOW, value: "1"}
         envFrom:
@@ -118,10 +113,6 @@ spec:
         image: registry.invalid/workshop/api:replace-before-release
         command: ["python","-m","workshop_api.bootstrap","--scope","text"]
         env:
-        - {name: IMAGE_CAD_GENERATION_TIMEOUT_SECONDS, value: "600"}
-        - {name: TEXT_CAD_GENERATION_TIMEOUT_SECONDS, value: "900"}
-        - {name: GENERATION_DELIVERY_TIMEOUT_SECONDS, value: "120"}
-        - {name: GENERATION_RECONCILE_GRACE_SECONDS, value: "60"}
         - {name: WORKSHOP_ENV, value: "production"}
         - name: WORKSHOP_INTERNAL_API_KEY
           valueFrom:

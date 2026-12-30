@@ -22,7 +22,6 @@ from .db import WorkbenchDatabase, configured_database_profile
 from .generation_input import configured_multi_image_limits
 from .generation_routes import generation_router
 from .generation_service import GenerationService
-from .image_cad_timeout import validate_generation_timeouts
 from .internal_auth import configured_key
 from .object_store import WorkbenchObjectStore
 from .platform.identity import OfficialIdentityAdapter
@@ -37,7 +36,7 @@ from .v24_generation_worker import (
     Image2CADCallbackProvider,
     Text2CADCallbackProvider,
 )
-from .v24_prompt_check import PromptChecker, configured_prompt_check_deadline
+from .v24_prompt_check import MAX_PROMPT_CHECK_DEADLINE_SECONDS, PromptChecker
 from .worker_health import clear_marker, run_worker_monitor
 
 
@@ -160,9 +159,8 @@ def make_generation(db, objects, *, prompt_checker=None):
 def create_app():
     """Public HTTP app, with no legacy or insecure compatibility route registration."""
     from .platform.editor import create_editor_router
-    from .platform.surface_cut import create_surface_cut_router
+    from .platform.surface_cut import create_surface_cut_router, surface_signing_secret
 
-    validate_generation_timeouts()
     origin = required("WORKSHOP_ORIGIN")
     verifier = load_factory("WORKSHOP_IDENTITY_FACTORY")
     if not callable(verifier):
@@ -190,7 +188,7 @@ def create_app():
         PromptChecker(
             check_origin,
             api_key=configured_key("WORKSHOP_INTERNAL_API_KEY"),
-            deadline_seconds=configured_prompt_check_deadline(),
+            deadline_seconds=MAX_PROMPT_CHECK_DEADLINE_SECONDS,
             allow_loopback=local_test(),
             allow_compose_fixture=compose_fixture(),
             ca_file=os.getenv("WORKSHOP_PROVIDER_CA_FILE") or None,
@@ -201,7 +199,9 @@ def create_app():
     generation = make_generation(db, objects, prompt_checker=prompt_checker)
     required("TEXT_CAD_URL")
     callback_keys = CallbackKeys(configured_key("WORKSHOP_INTERNAL_API_KEY"), sources=("image_video","text"))
-    surface_cut_enabled = os.getenv("WORKSHOP_SURFACE_EDIT", "1") == "1"
+    # DB owns the operational switch; this only reports whether the API
+    # has its required signing capability. Render checks its own capacity.
+    surface_cut_enabled = len(surface_signing_secret()) >= 32
     routers = [
         generation_router(generation, identity_dependency(identity)),
         create_metadata_router(
@@ -252,7 +252,6 @@ def create_app():
 
 
 async def run_worker(scope):
-    validate_generation_timeouts()
     clear_marker(scope)
     db = database(worker=True)
     objects = storage()

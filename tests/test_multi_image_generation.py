@@ -352,7 +352,8 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 endpoint = "/api/workbench/v1/job/create"
                 context = "/api/workbench/v1/access/context"
                 assert (await client.post(context,json={})).json()["data"]["mediaLimits"] == {
-                    "imageMaxBytes":10_000_000,"videoMaxBytes":200_000_000,"videoMaxSeconds":180}
+                    "imageMaxBytes":10_000_000,"videoMaxBytes":200_000_000,"videoMaxSeconds":180,
+                    "interactiveRetryBaseSeconds":10}
                 capabilities=(await client.post(context,json={})).json()["data"]["features"]
                 assert capabilities["multiImageMaxImages"]==16
                 assert capabilities["multiImageMaxBytes"]==104_857_600
@@ -383,6 +384,17 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 assert updated["mediaLimits"]["videoMaxSeconds"]==10
                 assert updated["features"]["multiImageMaxImages"]==2
                 assert updated["features"]["multiImageMaxBytes"]==2_000_000
+                async with db.transaction() as c:
+                    await run(c,"UPDATE workbench.common_configs SET config_value='false' WHERE config_key='multi_image_enabled'")
+                    await run(c,"UPDATE workbench.common_configs SET config_value='25' WHERE config_key='interactive_retry_base_seconds'")
+                disabled=(await client.post(context,json={})).json()["data"]
+                assert not disabled["features"]["multiImageGeneration"]
+                assert disabled["mediaLimits"]["interactiveRetryBaseSeconds"]==25
+                assert (await client.post(endpoint,files=parts(name="DB disabled"))).json()["code"]==422
+                assert (await svc.detail(scope,jid))["paused"] is True
+                async with db.transaction() as c:
+                    await run(c,"UPDATE workbench.common_configs SET config_value='true' WHERE config_key='multi_image_enabled'")
+                assert (await client.post(context,json={})).json()["data"]["features"]["multiImageGeneration"]
                 assert (await client.post(endpoint,files=parts(name="Overridden count",count=3))).json()["code"]==422
                 over=parts(name="Oversized")
                 raw=padded_png(1_000_001,8)

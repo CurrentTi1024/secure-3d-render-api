@@ -1,9 +1,9 @@
 # Text2CAD 开发接口规范 · V2.4
 2026-12-26 ｜ HTTP API v1 ｜ 平台联合开发契约候选（未切换正式服务）
 
-**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（PG common_configs.job_policy 的 image_generation_timeout_seconds／text_generation_timeout_seconds，新 claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有快照中的 delivery_timeout_seconds（預設 120 秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
-**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video 600s；Text 900s）。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
+**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設 Image/Video 600s；Text 900s）；目前 claim ACK 未帶截止時間，Workbench DB 值與 Provider 硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
 
 **2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（`job_policy/busy_base_seconds=30`、`busy_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
@@ -24,7 +24,7 @@
 
 ## 1. 模块职责与公共规范
 ### 1.1 模块定位
-用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。前端負責多輪產品引導和 Y 確認；每輪後端驗證 schema、權限並轉送 PromptCheck，通過後另送正式生成請求。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 只用于平台用户交互，不供 Text2CAD 生成链路调用。
+用户在 Text2CAD 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定 URDF ZIP（含运动定义及相依 Mesh，可在编辑器调整关节）。前端負責多輪產品引導和 Y 確認；每輪後端驗證 schema、權限並轉送 PromptCheck，通過後另送正式生成請求。旧 GLB 资产和已受理任务继续兼容。用户先验收七张实际渲染 PNG，再储存并尺寸矫正或废弃。生成时绝不把原始档下载/传给浏览器。Text2CAD Service 负责实际生成、命令/模型验证、防止不受信任生成代码逃逸、输出和七视图，自行调度 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service 用於平台使用者交互；交付驗收僅檢查檔案結構/完整性，Text2CAD 不需呼叫 Render。
 
 ### 1.2 HTTP、路径与调用通道
 
@@ -60,7 +60,7 @@ Worker execute 不可变 SHA256：将 requestId、sourceType、input、output �
 | Prompt Check | 用户通常等待 10–60 秒；后端整体异步期限 300 秒（包含 connect/read），Gateway route ≥360 秒，前端 text-create 单独 390 秒；回应≤64KiB，无 DB 连接或生成许可等待；独立有界 I/O 配额 |
 | execute ACK/callback/receipt JSON | ≤64 KiB；execute 整体 40s，connect 5s，grant 窗口45s；不是生成耗时 |
 | 模型 | 新任务 32 MiB URDF ZIP，旧受理 GLB 兼容；ZIP解压/文件数/路径依赖/三角面限制按实际平台 Render 验收 |
-| 视图 | 每张完整 512×360 单帧 RGB/RGBA PNG≤8 MiB，RGBA 不得全透明；六正交+等角七张；不同 key 必须，内容可因对称相同 |
+| 视图 | 每張 ≤8 MiB、單幀靜態 PNG，合法色彩模式及寬高均可，512×360 僅建議輸出；安全解碼沿用 Gallery 既有每軸 ≤8192、總像素 ≤16,777,216，CRC／IEND／完整解碼檢查；禁止 APNG、外部模型資料。 六正交＋等角七張；不同 key 必須，內容可因對稱相同。 |
 | Text 并发 | text.maxActive 依据 API key 的实测并行生成能力，初值2仅联调建议；不以 Pod/worker 复制数推导 |
 | 分发 | 按 global/text 活跃名额、admission_open、cooldown 与 due_at 判断；无独立滚动频率窗口 |
 | 异常对账 | 默认900s（delivering 可收紧截止）查精确 receiptKey；固定 +60s 最终检查，仍无有效终态则平台 failed/release |
@@ -138,7 +138,7 @@ SQL attempt states are queued/dispatching/running/verifying/succeeded/failed; de
 ### 2.4 存储协议
 Text 无媒体输入对象；PG input_payload 为 `{prompt,options}`，实际输出路径由平台明确分配，私有 bucket 下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为 model.glb，URDF 为 robot.zip，7 个 views.*.png 与 attempt 专属 receiptKey 一共9个互不相同的 key。所有结果写入前验证权限、身份和当前执行上下文。条件创建 If-None-Match:*；同键已有必须 hash/bytes/MIME 完全相同，禁止覆盖冲突；模型服务无 Delete/List/非 AI 路径权限（部署支持时）。先写完整八文件，再写 ≤64 KiB 最终 receipt.json（等于终态 callback 无 envelope），随后 callback。失败时必须确认 computation 和 future writes 全部停止；若 MinIO 挂掉可直接发送权威 failed；两处都挂保留 permit，异常告警。平台只访问给定键，不自报 URL 或路径；校验真实字节/格式/解码/可引用资源，成功才显示。失败/废弃清理仅已确定停止、无引用且过安全期的分配对象，receipt独立保留≥30天。用户编辑保存仍按同 logical assetId 原子替换整套 manifest，不建立用户可见历史版本。
 
-URDF ZIP：仅一个确定的扩展 URDF 根及完整依赖；按现有 generated_delivery 安全验证器，只接受扩展 .urdf、实际引用的 .glb、binary .stl、.png/.jpg/.jpeg；用户导入路径的 DAE/OBJ 等更广泛支持不意味着生成交付路径支持，后续仅经独立安全与实际 Render 测试后扩展；禁止外部 URI/network、路径穿越、重复/歧义依赖、symlink、加密包、解压炸弹、脚本及未支持 Xacro。生成 ZIP 必须是真正标准 ZIP（先 zipfile.is_zipfile 后深层 `_read_zip` 验证 exact bytes；不是仅 XML 声明 MIME=application/zip，不隐式包装/替换已验 hash 的对象；callback 路径拒绝原始 XML，legacy 行为保留）。现行预算：≤256条目、展开≤64 MiB、URDF XML≤2 MiB、单纹理≤4 MiB、模型档案≤32 MiB；每一依赖真实加载及关节合法性仍按实际验证器与 Render 验收；超过限额失败，不能伪装成 GLB。GLB 必须真实 GLB 2.0，内嵌资源、合法 mesh/纹理，无任意外部 URI。生成 ZIP 为标准 ZIP，不是用户导入 7z；模型本体只有一个对象键。
+URDF ZIP：一個可確定的主 URDF 與完整引用依賴，保存原始 ZIP 完整 bytes/hash；允許未引用的安全附件（README、JSON、設定、其他原始資料等），不執行、不遞迴解包附件、不向普通瀏覽器公開。引用 mesh 依 Render 真實能力（STL、GLB、DAE、OBJ、PLY 等）；Workbench Verify 只驗有界檔案與引用，未新增原生 Render 依賴；實際 codec／幾何運算在 Render 編輯入口檢查，不重新繪製七張 Provider 預覽。拒絕真正不合法或無法安全解析的結構、路徑穿越、重複/歧義依賴、symlink、加密、解壓炸彈、外部 URI/network 及不受支援的執行式格式；ZIP 必須為標準 ZIP、不可偽裝原始 XML、不得默默改寫已驗證 hash 的物件。既有 32 MiB 模型／256 entries／64 MiB 解包／2 MiB XML 等資源邊界依共同 Render validator；GLB 2.0 Verify 檢查容器、可靜態驗證的引用/連接、必要外部資源與安全邊界，保留合法常見擴展及 opaque extras/chunks；Render 原生 codec/材質/幾何在實際使用時檢查。尚未支援的 required extension 可能在編輯時得到清楚能力錯誤。生成成功不代表所有編輯能力可用。多個主 URDF 仍須確定入口，不隨意猜測。
 
 ## 3. Text2CAD Service：2 个接口
 
@@ -651,7 +651,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 | 字段 | 类型 | 必填 | 约束与说明 |
 |---|---|---|---|
 | `page` | integer | 是 | ≥1；≤1000000 |
-| `pageSize` | 9 / 18 / 36 | 是 | 见业务规则 |
+| `pageSize` | 1..36 | 是 | 頁大小有界整數，UI 可保留 9/18/36 預設選項 |
 | `keyword` | string | 条件/可选 | 按模型名不区分大小写的字面子串匹配；长度≥1；长度≤128 |
 | `sourceType` | image / video / image_video / text | 条件/可选 | 筛选值 image_video 同时选择 image 和 video；返回来源仍为实际类型 |
 | `phase` | uploading / upload_failed / queued / running / pending_review / failed / saved / discarded | 条件/可选 | 见业务规则 |
@@ -922,7 +922,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 | `attemptNo` | integer | 是 | ≥1；≤2147483647 |
 | `requestId` | string (uuid) | 是 | 调用方幂等 UUIDv4；重发同一操作保持不变 |
 | `action` | save / discard | 是 | 见业务规则 |
-| `name` | string | 条件/可选 | 模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128 |
+| `name` | string | 条件/可选 | 模型名称后缀，去除首尾空白；不要带系统前缀；显示名允许常见标点，禁止控制字元，匯出另安全處理；长度≥1；长度≤128 |
 
 **请求示例**
 
@@ -981,7 +981,7 @@ Request 指定語系後，feedback 的問題、選項、敘述、最終建模規
 | progress | number | 可选 running | 0..1，唯一可选快照，不是进度流 |
 | files | Artifact[8] | succeeded | 一 GLB 或 URDF ZIP + 七 PNG，exact allocated keys；无 receipt |
 | errorCode | string | failed | 稳定英文机器码 |
-| errorMessage | string | failed | 英文用户提示，1..512，无堆栈、密钥 |
+| errorMessage | string | failed | Provider 错误描述，无堆栈、密钥，整體回执/回呼64 KiB；平台用安全首行≤512字供使用者查看 |
 
 **事件示例（输入/输出示例仅为结构校验，并非实测生成文件）**
 **claim**
@@ -1282,7 +1282,7 @@ flowchart LR
 |---|---|
 | API | text-create 同路徑兩種 JSON 請求：無狀態 PromptCheck verdict 與正式生成；前端固定 URDF；正式請求 receipt 冪等；callback_v24、scope checks，配置/adapter、manifest 格式匹配、prompt 安全与错误；复用真实 verify/receipt/GC；新增实际并发边界测试 |
 | Frontend | Text create 请求保持 lowerCamelCase/既有路由；显示真实七 views；错误统一 Axios；不显示格式选择、单按钮检查并自动入队／原地建议、真实等待追逐机器人动画、联动关节编辑，无下载；旧六兼容 |
-| Render | 继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text 生成不依赖平台 Render；只在发现真实契约不一致时修复；第三阶段独立设计完整 Render API |
+| Render | 继续使用 Stage1 可用 GLB/URDF ZIP+七视图用于用户编辑/导入/保存，Text Provider 生成不依赖平台 Render；Workbench Verify 不新增原生 Render 依賴，實際幾何相容以編輯入口為準；第三阶段独立设计完整 Render API |
 
 ## 7. 迁移与联合验收（冻结前）
 ### 7.1 版本与切换
@@ -1305,7 +1305,7 @@ flowchart LR
 | migration drain 和回滚 | 現行 callback_v24；相容存量資料，持久容量不超發 |
 | 真 key/provider staging、容量+故障/强杀+外部安全验收 | 生成算法与资源实测、真实出图；未测不可宣称 PROD |
 
-**V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
+**V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的靜態 PNG 不限制固定寬高或 RGB/RGBA 色彩模式；每張 ≤8 MiB、每軸 ≤8192、總像素 ≤16,777,216（沿用 Gallery 既有解碼預算），任務驗收與已儲存 AI 資產檢視共用實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render request-aware frame 規範不放寬。
 
 ## 整合實測補充（2026-12-24）
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic 3D Workbench Internal API",
     "version": "2.4",
-    "description": "Canonical current Workbench contract; external producer definitions remain frozen. Workspace model names share one normalization and conflict policy across generation, imports, rename and editor save: NFKC, trimmed, case-insensitive collapsed whitespace comparison of the full displayed name. SINGLE-/ASSEMBLY- prefixes are assigned solely by Workbench; duplicate live names return 409. Workbench dispatch (Image/Video/Text): max_dispatch_retries=3 by default (0..10); one initial plus three retries for ungranted BUSY/expired dispatch; DISPATCH_RETRY_EXHAUSTED on exhaustion, DISPATCH_REJECTED for explicit permanent ungranted rejection. Granted jobs never redispatch; manual retry creates a new attempt. No wire field changes. Platform absolute deadline: Image 600s, Text 900s, delivering max 120s and final grace 60s; missing terminal after final receipt check fails the attempt and releases only Workbench logical quota; stale callbacks rejected; new manual attempt has independent keys. Provider physical stop remains separately required."
+    "description": "Canonical current Workbench contract; external producer definitions remain frozen. Workspace model names share one normalization and conflict policy across generation, imports, rename and editor save: NFKC, trimmed, case-insensitive collapsed whitespace comparison of the full displayed name. SINGLE-/ASSEMBLY- prefixes are assigned solely by Workbench; duplicate live names return 409. Workbench dispatch (Image/Video/Text): max_dispatch_retries=3 by default (0..10); one initial plus three retries for ungranted BUSY/expired dispatch; DISPATCH_RETRY_EXHAUSTED on exhaustion, DISPATCH_REJECTED for explicit permanent ungranted rejection. Granted jobs never redispatch; manual retry creates a new attempt. No wire field changes. Platform absolute deadline: Image 600s, Text 900s, delivering max 120s and final grace 60s; missing terminal after final receipt check fails the attempt and releases only Workbench logical quota; stale callbacks rejected; new manual attempt has independent keys. Provider physical stop remains separately required. 12/30整改：平台超時從現有 common_configs 動態讀取，新 claim 快照；Provider 硬截止仍獨立配置。交付靜態 PNG 不要求固定尺寸／色彩，完整解碼及既有安全預算、七視角與 SHA/key 完整性不變。"
   },
   "servers": [
     {
@@ -4311,12 +4311,19 @@
                 "minimum": 1,
                 "maximum": 180,
                 "description": "DB video_max_seconds, seconds, default180; client prechecks local metadata, server decodes independently."
+              },
+              "interactiveRetryBaseSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 30,
+                "description": "DB job_policy.interactive_retry_base_seconds; default 10; new interactive operation snapshots"
               }
             },
             "required": [
               "imageMaxBytes",
               "videoMaxBytes",
-              "videoMaxSeconds"
+              "videoMaxSeconds",
+              "interactiveRetryBaseSeconds"
             ],
             "additionalProperties": false,
             "description": "Authoritative current Workbench business limits; always returned; Provider A has separate hard caps."
@@ -4351,12 +4358,10 @@
             "default": 1
           },
           "pageSize": {
-            "enum": [
-              9,
-              18,
-              36
-            ],
-            "default": 9
+            "default": 9,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36
           },
           "group": {
             "anyOf": [
@@ -4465,12 +4470,10 @@
             "default": 1
           },
           "pageSize": {
-            "enum": [
-              9,
-              18,
-              36
-            ],
-            "default": 9
+            "default": 9,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36
           }
         },
         "required": [
@@ -4860,7 +4863,7 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 255
           },
           "type": {
             "enum": [
@@ -5081,7 +5084,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 255
             },
             "minItems": 0,
             "maxItems": 512
@@ -5140,12 +5143,10 @@
             "default": 1
           },
           "pageSize": {
-            "enum": [
-              9,
-              18,
-              36
-            ],
-            "default": 9
+            "default": 9,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36
           },
           "scope": {
             "enum": [
@@ -5255,12 +5256,10 @@
             "default": 1
           },
           "pageSize": {
-            "enum": [
-              9,
-              18,
-              36
-            ],
-            "default": 9
+            "default": 9,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36
           },
           "categories": {
             "type": "array",
@@ -6494,16 +6493,13 @@
           },
           "pageSize": {
             "type": "integer",
-            "enum": [
-              9,
-              18,
-              36
-            ]
+            "minimum": 1,
+            "maximum": 36
           },
           "keyword": {
             "type": "string",
-            "description": "按模型名不区分大小写的字面子串匹配",
-            "minLength": 1,
+            "description": "按模型名不区分大小写的字面子串匹配；空字符串不筛选",
+            "minLength": 0,
             "maxLength": 128
           },
           "sourceType": {
@@ -6963,9 +6959,8 @@
               },
               "errorMessage": {
                 "type": "string",
-                "description": "面向用户的简洁英文文案，无堆栈、凭证",
-                "minLength": 1,
-                "maxLength": 512
+                "description": "Provider 简洁错误描述，无堆栈、密钥或凭证；64 KiB 整体回呼/回执预算，平台持久化完整回执，用户提示取安全可打印首行最多512字。",
+                "minLength": 1
               }
             },
             "required": [
@@ -7146,7 +7141,7 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 255,
             "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "type": {
@@ -7271,7 +7266,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -7293,7 +7288,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64,
+                "maxLength": 255,
                 "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
               },
               {
@@ -7793,7 +7788,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
@@ -7818,7 +7813,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -7954,7 +7949,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
@@ -7979,7 +7974,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -8124,7 +8119,7 @@
           "linkId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 255,
             "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "localRight": {
@@ -8266,7 +8261,7 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64,
+                        "maxLength": 255,
                         "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
                       },
                       {
@@ -9346,11 +9341,8 @@
           },
           "pageSize": {
             "type": "integer",
-            "enum": [
-              9,
-              18,
-              36
-            ],
+            "maximum": 36.0,
+            "minimum": 1.0,
             "title": "Pagesize",
             "default": 9
           },
@@ -9638,11 +9630,8 @@
           },
           "pageSize": {
             "type": "integer",
-            "enum": [
-              9,
-              18,
-              36
-            ],
+            "maximum": 36.0,
+            "minimum": 1.0,
             "title": "Pagesize",
             "default": 9
           },
@@ -10362,7 +10351,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 64
+                "maxLength": 255
               },
               {
                 "type": "null"

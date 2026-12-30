@@ -14,6 +14,7 @@ from .generation_input import digest
 from .generation_service import jsonstr, reschedule_late_timeout_cleanup, row, run
 from .image_cad_timeout import as_time, attempt_timing, close_at, delivery_timing
 from .internal_auth import matches_key, validate_key
+from .runtime_policy import read_generation_timeouts
 
 PATH = "/api/workbench/v1/internal/job-callback"
 IDS = {"requestId", "dispatchId", "executionId"}
@@ -65,6 +66,18 @@ def invalid():
 
 def conflict():
     raise HTTPException(409, "Execution is no longer authorized.")
+
+
+def public_error_message(message):
+    if not isinstance(message, str):
+        return None
+    # Keep the exact diagnostic in the private idempotent receipt; don't
+    # display stack-trace lines or control characters in the public summary.
+    for line in message.splitlines():
+        clean = "".join(ch if ch.isprintable() else " " for ch in line).strip()
+        if clean:
+            return clean[:512]
+    return "Generation failed. Please retry or contact support."
 
 
 def callback_fingerprint(data):
@@ -145,8 +158,11 @@ def validate_event(data, source_scope="image_video"):
             not isinstance(data.get("errorCode"), str)
             or not re.fullmatch("[A-Z][A-Z0-9_]{0,63}", data["errorCode"])
             or not isinstance(data.get("errorMessage"), str)
-            or not 1 <= len(data["errorMessage"]) <= 512
-            or not all(ch.isprintable() for ch in data["errorMessage"])
+            or not data["errorMessage"]
+            # PostgreSQL jsonb/canonical UTF-8 cannot represent NUL or
+            # unpaired surrogates. Other multiline/long diagnostic text
+            # does not invalidate the terminal failed signal.
+            or any(ch == "\0" or 0xD800 <= ord(ch) <= 0xDFFF for ch in data["errorMessage"])
         ):
             invalid()
     if set(data) != required:
@@ -257,8 +273,14 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                 owner=execution_id,
             ):
                 conflict()
+            # An unclaimed request is a new execution. Existing replays
+            # already returned above; mutable policy cannot change their timing.
+            policy = await read_generation_timeouts(c, source_scope, lock=True)
             ledger["claim"] = {"digest": fingerprint, "ack": ack}
-            timing = attempt_timing({**latest, "claimed_at": now, "callback_receipt": ledger}, source_scope)
+            timing = attempt_timing(
+                {**latest, "claimed_at": now, "callback_receipt": ledger},
+                source_scope, policy=policy,
+            )
             ledger["timing"] = timing
             await run(
                 c,
@@ -335,7 +357,7 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             due=due,
             ledger=jsonstr(ledger),
             code=data.get("errorCode"),
-            message=data.get("errorMessage"),
+            message=public_error_message(data.get("errorMessage")),
             failed=event == "failed",
             id=request_id,
         )

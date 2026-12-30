@@ -4,20 +4,21 @@
 平台设计确认／联合开发契约（未切换正式服务）</p>
 <p><strong>2026-12-30 平台兜底終止：</strong> 12/30 現行 Workbench
 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定
-generationDeadlineAt，Image/Video 預設 600 秒、Text 900
-秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute
-HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering
-時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確
-receipt，缺失／不合法到固定
-deadline+GENERATION_RECONCILE_GRACE_SECONDS=60
+generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（PG
+common_configs.job_policy 的
+image_generation_timeout_seconds／text_generation_timeout_seconds，新
+claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering
+不延長期限，最多為 min(原期限, delivering
+時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確
+receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60）
 再查一次（單次讀取整體10秒；Worker
 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效
 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清
 lease/due_at、discard staging 資產、記錄
 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或
-DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120
-秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry
-建立新 attempt
+DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有快照中的
+delivery_timeout_seconds（預設 120 秒）。禁止逾時終態後任何 stale
+callback/claim 更改結果；手動 retry 建立新 attempt
 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench
 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每
 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態
@@ -28,8 +29,10 @@ retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback
 變更。</p>
 <p><strong>Provider 強制邊界（需雙方實機驗收）：</strong> 取得 claim
 grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK
-才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video
-600s；Text 900s）。到截止立即取消可取消的計算、禁止新的推理／LLM
+才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設
+Image/Video 600s；Text 900s）；目前 claim ACK 未帶截止時間，Workbench DB
+值與 Provider
+硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM
 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API
 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發
 delivering／權威 failed。確認計算與寫入不再進行後，依既有
@@ -173,7 +176,10 @@ Image2CAD 與 Text2CAD 新生成皆交付七個真實 PNG
 </tr>
 </tbody>
 </table>
-<p><strong>不新增獨立隊列服務、Redis 或消息隊列。</strong> Workbench API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一 Workbench Deployment 的三個容器，每 Pod 一組（Compose 為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 <a
+<p><strong>不新增獨立隊列服務、Redis 或消息隊列。</strong> Workbench
+API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一
+Workbench Deployment 的三個容器，每 Pod 一組（Compose
+為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 <a
 href="Workbench_8AP_Architecture.md">8 AP 架構</a>。現行 PG 為 10
 表／124 欄（0019），<code>generation_jobs</code>
 為業務任務，<code>job_execute_log</code> 每行一次正式
@@ -456,6 +462,11 @@ Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Wo
 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多
 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。</p>
 <h3 id="15-初始资源与超时预算">1.5 初始资源与超时预算</h3>
+<p>標註前端提供保留點、排除點、擦除、撤銷、重做及清空；本地草稿不得靜默截斷。現行
+Provider 64 點／64 幀是待移除的舊 wire
+邊界，送出前如超出則明確告知並保留點位。待同事服務以實際需求及
+payload/推理資源測試完成，雙端再取消任意點數上限；不可把前端放寬誤認為
+Provider 已驗收。</p>
 <p>以下是<strong>拟定的可执行初始预算</strong>，发布时与模型部署环境、Render
 接收上限、网关实测共同确认；不是已测吞吐承诺。二进制字节上限按未压缩请求/响应计，避免
 gzip 绕过。</p>
@@ -520,8 +531,9 @@ HTTP429/503；实际容量测试后调参</td>
 </tr>
 <tr class="even">
 <td>七视角 PNG</td>
-<td>每张≤8 MiB，延续 V2.3 的默认 512×360、8-bit RGB/RGBA
-PNG；更改须双方统一部署配置并以该分辨率验收，必须完整解码，无原模型</td>
+<td>每張 ≤8 MiB、單幀靜態 PNG，合法色彩模式及寬高均可，512×360
+僅建議輸出；安全解碼沿用 Gallery 既有每軸 ≤8192、總像素
+≤16,777,216，CRC／IEND／完整解碼檢查；禁止 APNG、外部模型資料。</td>
 </tr>
 <tr class="odd">
 <td>视频來源</td>
@@ -724,8 +736,8 @@ HEAD 再無條件 PUT 替代。若底層不支援此語義，先補最小原子 
 authority。源影片、結果、receipt 一概不可覆寫。metadata
 缺失／未發布結果不能讀，MinIO 暫時不可用回 503，不能誤報 410。結果與
 manifest 讀取須按 videoId+owner+propagationId 綁定。</li>
-<li>前端保存完整 <code>prompts</code>：最多 64 個幀，依 frameIndex
-升序且唯一，每幀 1–64
+<li>前端保存完整 <code>prompts</code>：現行同事 Provider 協議最多 64
+個幀，依 frameIndex 升序且唯一，每幀 1–64
 點且含正點；同幀修改完整取代，清除某幀便從下一快照移除；segment
 焦點必在快照。按本地編輯序號及 AbortSignal
 丟棄遲到結果。修改點集、來源或關閉頁面使舊 selection
@@ -780,8 +792,9 @@ ZIP/selection 的 MinIO keys 及 SHA。不查 Provider 暫存；不新增 PG
 uploads、queued、running、verification，Provider/API/Web 同版切換；新
 job 拒絕舊 MP4／masks selection，歷史不改寫，舊 MP4
 不得派送至新執行器或重新提交。</li>
-<li>UI 保留：選圖、打點、圖分割只存瀏覽器；影片 source 於 upload
-成功起有同一固定60min（以
+<li>UI
+保留：選圖、打點、圖分割只存瀏覽器；影片選擇後自動準備、保留可播放的原片，暫停於實際顯示幀直接標記，無需另按抽幀或選幀；依實際
+PTS 對齊。影片 source 於 upload 成功起有同一固定60min（以
 expiresAt），分割、傳播、預覽取得前均顯示餘時，瀏覽器倒數為提示不會中止正在進行的請求。過期且尚未取得完整資料提示使用原片重新準備，服務端410為權威；取得全部16組配對並播放/確認預覽後停止倒數，正式提交不需
 Provider 暫存，無第二次
 TTL。切換模式有確認提示，不確認不得清除；確認/離頁/重整取消在途請求、清除草稿及
@@ -2345,7 +2358,7 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 <td><code>name</code></td>
 <td>string</td>
 <td>是</td>
-<td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td>
+<td>模型名称后缀，去除首尾空白；不要带系统前缀；显示名允许常见标点，禁止控制字元，匯出另安全處理；长度≥1；长度≤128</td>
 </tr>
 <tr class="odd">
 <td><code>sourceType</code></td>
@@ -2442,7 +2455,7 @@ mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，單�
 <td><code>name</code></td>
 <td>string</td>
 <td>是</td>
-<td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td>
+<td>模型名称后缀，去除首尾空白；不要带系统前缀；显示名允许常见标点，禁止控制字元，匯出另安全處理；长度≥1；长度≤128</td>
 </tr>
 <tr class="odd">
 <td><code>sourceType</code></td>
@@ -2753,9 +2766,9 @@ summary.running 一致。</p>
 </tr>
 <tr class="even">
 <td><code>pageSize</code></td>
-<td>9 / 18 / 36</td>
+<td>1..36</td>
 <td>是</td>
-<td>见业务规则</td>
+<td>頁大小有界整數，UI 可保留 9/18/36 預設選項</td>
 </tr>
 <tr class="odd">
 <td><code>keyword</code></td>
@@ -3262,7 +3275,7 @@ actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用
 <td><code>name</code></td>
 <td>string</td>
 <td>条件/可选</td>
-<td>模型名称后缀，去除首尾空白；不要带系统前缀或路径分隔符；长度≥1；长度≤128</td>
+<td>模型名称后缀，去除首尾空白；不要带系统前缀；显示名允许常见标点，禁止控制字元，匯出另安全處理；长度≥1；长度≤128</td>
 </tr>
 </tbody>
 </table>
@@ -4540,10 +4553,14 @@ Robot Library 逐步提供 iso，旧图不伪造</td>
 </tr>
 <tr class="even">
 <td>Render</td>
-<td>AI 生成不调用 Render；现有用户预览与上传/保存新增私有
+<td>AI Provider 生成不调用 Render；Workbench Verify
+做有界檔案結構／完整性檢查；原始幾何由私有 Render
+編輯入口真正解析，未新增原生 Verify
+依賴或重畫七圖；现有用户预览与上传/保存新增私有
 <code>POST /api/render/v1/preview-views</code>：复用 preview-six 的
 multipart 场景请求、响应结构、8 MiB JSON 响应总限额（每张 PNG 存储仍≤8
-MiB）、固定512×360 与输入完整性校验，只在视图 map 增加
+MiB）、預設512×360 与输入完整性校验；外部 Provider
+靜態七視角不要求同此輸出尺寸，只在视图 map 增加
 iso（总七图）；preview-six 六图原样兼容。新七图 iso 为严格正交 +X/+Y/+Z
 相机，editor frame 既有 iso 轨道 preset 不改。新导入、Robot
 Library、组装及保存预览用 seven；旧六视图 manifest 继续可读，不伪造
@@ -4760,9 +4777,10 @@ UUID），僅在不提供 <code>X-Workspace-Id</code>
 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body
 以20秒總接收期限、公共16／私有 callback 4
 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際
-handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image
-交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存
-AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND
-後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。</p>
+handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的靜態
+PNG 不限制固定寬高或 RGB/RGBA 色彩模式；每張 ≤8 MiB、每軸 ≤8192、總像素
+≤16,777,216（沿用 Gallery 既有解碼預算），任務驗收與已儲存 AI
+資產檢視共用實際解碼規則：拒絕 APNG、CRC 不符及 IEND
+後殘留內容；原本私有 Render request-aware frame 規範不放寬。</p>
 
 </main></body></html>

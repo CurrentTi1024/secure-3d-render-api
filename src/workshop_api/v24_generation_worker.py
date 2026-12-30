@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -16,6 +17,7 @@ from .receipt_worker import (
     ProviderRejected,
     ProviderUnavailable,
 )
+from .runtime_policy import read_generation_timeouts
 from .v24_callback import TERMINAL, apply_callback, validate_event
 
 LOG = logging.getLogger(__name__)
@@ -91,6 +93,7 @@ class GenerationV24Worker(CallbackWorkerBase):
             if current["execution_id"] is None:
                 try:
                     cfg = await job_policy(c)
+                    await read_generation_timeouts(c, self.scope)
                 except HTTPException:
                     invalid_policy = True
             limit = cfg["max_dispatch_retries"] if cfg is not None else 0
@@ -224,7 +227,9 @@ class GenerationV24Worker(CallbackWorkerBase):
                         LOG.warning("generation_platform_timeout scope=%s request_id=%s code=%s", self.scope, claim.id, code)
                         return
                     if verifying:
-                        due = cutoff  # final verification attempt at its fixed deadline
+                        # Transient storage failures can recover before the
+                        # fixed verify deadline. No fresh dispatch or deadline extension.
+                        due = min(cutoff, now + timedelta(seconds=30))
                     else:
                         deadline = as_time(timing["deadlineAt"])
                         if now < deadline:
@@ -302,9 +307,10 @@ class GenerationV24Worker(CallbackWorkerBase):
                             manifest = await self.verify_manifest(claim, terminal)
                             if not await self.finish(claim, manifest):
                                 await self.defer_or_revoke(claim)
-                except InvalidDelivery:
+                except InvalidDelivery as exc:
+                    reason = "".join(ch if ch.isprintable() else " " for ch in str(exc))[:512]
                     await self.fail_delivery(
-                        claim, "Generated files failed integrity validation."
+                        claim, reason or "Generated files failed integrity validation."
                     )
             elif claim.values["execution_id"] is not None:
                 try:

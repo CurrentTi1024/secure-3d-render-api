@@ -1,48 +1,26 @@
-"""Offline admission of generated model deliveries; no downloads, rendering or runtime wiring."""
+"""Structural verification of normalized GLB responses from private Render.
+
+Provider-source integrity uses provider_artifact without native rendering.
+"""
 import io
 import json
 import math
-import posixpath
-import stat
 import struct
-import zlib
-from typing import BinaryIO
-from xml.etree.ElementTree import ParseError
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
-from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring
 from PIL import Image, UnidentifiedImageError
 
-from .schemas import MAX_UPLOAD_BYTES
-
-_XML_MAX = 2 * 1024**2
-_ARCHIVE_MAX = 64 * 1024**2
 _MAX_TRIANGLES = 1_000_000
 _MAX_JSON_BYTES = 4 * 1024**2
 _MAX_TEXTURE_PIXELS = 32_000_000
 
 
 class InvalidDelivery(Exception):
-    """Generated artifact content does not meet the bounded structural contract."""
+    """Artifact content does not meet the validated contract."""
 
 
 def _require(condition, message="Invalid or unsupported generated model."):
     if not condition:
         raise InvalidDelivery(message)
-
-
-def _read(stream: BinaryIO, limit: int) -> bytes:
-    _require(limit > 0, "Delivery exceeds the byte budget.")
-    result = io.BytesIO()
-    length = 0
-    while chunk := stream.read(min(64 * 1024, limit - length + 1)):
-        _require(isinstance(chunk, bytes), "A binary file stream is required.")
-        length += len(chunk)
-        _require(length <= limit, "Delivery exceeds the byte budget.")
-        result.write(chunk)
-    _require(length > 0, "Empty delivery file.")
-    return result.getvalue()
 
 
 def _image(data, max_side, max_pixels):
@@ -197,176 +175,3 @@ def _inspect_glb(data, max_texture_pixels, max_triangles, max_accessor_count):
     # Reject orphan scenes/nodes and hidden unused geometry from this deliberately narrow intake.
     _require(len(scenes) == 1 and len(walked) == len(nodes) and triangles > 0)
     return triangles, texture_pixels
-
-
-def _urdf_package(data, max_bytes):
-    try:
-        archive = data.startswith(b"PK")
-        if archive:
-            xml_name, files = _read_zip(data)
-            _urdf_xml(files[xml_name], xml_name, files)
-            return data
-        _urdf_xml(data, "robot.urdf", {})
-        buffer = io.BytesIO()
-        with ZipFile(buffer, "w") as zipfile:
-            # Deterministic output, retaining the XML exactly; do not invent mesh references.
-            entry = ZipInfo("robot.urdf")
-            entry.compress_type = ZIP_STORED
-            zipfile.writestr(entry, data)
-        output = buffer.getvalue()
-        _require(len(output) <= max_bytes, "Canonical URDF bundle exceeds the byte budget.")
-        return output
-    except (BadZipFile, OSError, EOFError, RuntimeError, ValueError, ParseError, DefusedXmlException, zlib.error):
-        raise InvalidDelivery("Invalid expanded URDF or ZIP dependency bundle.") from None
-
-
-def _read_zip(data):
-    files = {}
-    with ZipFile(io.BytesIO(data)) as zipped:
-        entries = zipped.infolist()
-        _require(0 < len(entries) <= 256)
-        expanded, seen = 0, set()
-        for entry in entries:
-            name = entry.filename.rstrip("/") if entry.is_dir() else entry.filename
-            _require(entry.orig_filename == entry.filename and _safe_path(name) and name not in seen)
-            seen.add(name)
-            mode = stat.S_IFMT(entry.external_attr >> 16)
-            _require(mode in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)
-                     and entry.compress_type in (ZIP_STORED, ZIP_DEFLATED) and not entry.flag_bits & 1)
-            if entry.is_dir():
-                continue
-            suffix = posixpath.splitext(name)[1].lower()
-            _require(suffix in (".urdf", ".glb", ".stl", ".png", ".jpg", ".jpeg"),
-                     "URDF bundles currently support only URDF, GLB, binary STL, PNG and JPEG.")
-            entry_budget = _XML_MAX if suffix == ".urdf" else (
-                4 * 1024**2 if suffix in {".png", ".jpg", ".jpeg"} else MAX_UPLOAD_BYTES
-            )
-            expanded += entry.file_size
-            _require(0 < entry.file_size <= entry_budget and expanded <= _ARCHIVE_MAX)
-            with zipped.open(entry) as part:
-                files[name] = _read(part, entry.file_size)
-            _require(len(files[name]) == entry.file_size)
-    roots = [name for name in files if name.lower().endswith(".urdf")]
-    _require(len(roots) == 1, "Include exactly one expanded URDF.")
-    return roots[0], files
-
-
-def _safe_path(name, *, allow_parent=False):
-    return (isinstance(name, str) and 0 < len(name) <= 255 and not name.startswith("/")
-            and not any(ord(ch) < 32 or ch in "\\:%?#" for ch in name)
-            and all(part and part != "." and (allow_parent or part != "..") for part in name.split("/")))
-
-
-def _dependency(uri, origin, files):
-    if uri.startswith("package://"):
-        path = uri.removeprefix("package://")
-        _require(_safe_path(path) and "/" in path)
-        candidates = [key for key in files if key == path or key.endswith("/" + path)]
-        if not candidates:
-            tail = path.split("/", 1)[1]
-            candidates = [key for key in files if key == tail or key.endswith("/" + tail)]
-        _require(len(candidates) == 1, "Missing or ambiguous URDF package dependency.")
-        return candidates[0]
-    _require(_safe_path(uri, allow_parent=True))
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(origin), uri))
-    _require(_safe_path(path) and path in files, "Missing URDF bundle dependency.")
-    return path
-
-
-def _urdf_xml(data, origin, files):
-    _require(0 < len(data) <= _XML_MAX)
-    robot = fromstring(data, forbid_dtd=True, forbid_entities=True, forbid_external=True)
-    _require(robot.tag == "robot" and (robot.get("name") or "").strip())
-    elements = list(robot.iter())
-    passive_tags = {
-        "robot", "link", "visual", "collision", "inertial", "mass", "inertia",
-        "origin", "geometry", "box", "sphere", "cylinder", "mesh", "material", "color",
-        "texture", "joint", "parent", "child", "axis", "limit", "mimic", "dynamics",
-        "calibration", "safety_controller",
-    }
-    _require(len(elements) <= 4096 and all(tag.tag in passive_tags for tag in elements),
-             "URDF uses unsupported non-geometric elements.")
-    link_elements = robot.findall("link")
-    links = {link.get("name") for link in link_elements}
-    _require(0 < len(links) <= 256 and len(links) == len(link_elements) and all(links))
-    children, parents, joint_names, mimic = {}, {}, set(), {}
-    for joint in robot.findall("joint"):
-        name = joint.get("name")
-        a, b = joint.find("parent"), joint.find("child")
-        _require(name and name not in joint_names and a is not None and b is not None
-                 and joint.get("type") in {"fixed", "revolute", "continuous", "prismatic"})
-        parent, child = a.get("link"), b.get("link")
-        _require(parent in links and child in links and child not in parents and parent != child)
-        parents[child] = parent
-        children.setdefault(parent, []).append(child)
-        joint_names.add(name)
-        if joint.get("type") in {"revolute", "prismatic"}:
-            limits = joint.find("limit")
-            _require(limits is not None)
-            low, high = tuple(float(limits.get(k, "nan")) for k in ("lower", "upper"))
-            _require(math.isfinite(low) and math.isfinite(high) and low <= high)
-        follow = joint.find("mimic")
-        if follow is not None:
-            mimic[name] = follow.get("joint")
-    for name in mimic:
-        pending = set()
-        while name in mimic:
-            _require(name not in pending and mimic[name] in joint_names)
-            pending.add(name)
-            name = mimic[name]
-    roots = links - parents.keys()
-    _require(len(roots) == 1)
-    stack, visited = list(roots), set()
-    while stack:
-        link = stack.pop()
-        _require(link not in visited)
-        visited.add(link)
-        stack.extend(children.get(link, []))
-    _require(visited == links)
-
-    attached, triangles, texture_pixels = {}, 0, 0
-    _require(any(link.find("visual/geometry") is not None for link in link_elements),
-             "URDF has no visual geometry.")
-    for geometry in robot.iter("geometry"):
-        _require(len(geometry) == 1)
-        shape = geometry[0]
-        if shape.tag != "mesh":
-            specs = {"box": (("size", 3),), "sphere": (("radius", 1),),
-                     "cylinder": (("radius", 1), ("length", 1))}
-            _require(shape.tag in specs, "Unsupported URDF visual geometry.")
-            for name, count in specs[shape.tag]:
-                values = (shape.get(name) or "").split()
-                _require(len(values) == count and all(0 < float(v) <= 1e6 for v in values))
-            continue
-        name = _dependency(shape.get("filename") or "", origin, files)
-        suffix = posixpath.splitext(name)[1].lower()
-        _require(suffix in {".glb", ".stl"}, "URDF mesh dependencies must be GLB or binary STL.")
-        if name not in attached:
-            if suffix == ".glb":
-                attached[name], pixels = _glb(files[name], _MAX_TEXTURE_PIXELS - texture_pixels)
-                texture_pixels += pixels
-            else:
-                attached[name] = _binary_stl(files[name])
-        triangles += attached[name]
-        _require(triangles <= _MAX_TRIANGLES, "URDF mesh triangle budget exceeded.")
-
-    images = set()
-    for texture in robot.iter("texture"):
-        name = _dependency(texture.get("filename") or "", origin, files)
-        _require(name.lower().endswith((".png", ".jpeg", ".jpg")))
-        if name not in images:
-            images.add(name)
-            fmt, pixels = _image(files[name], 4096, _MAX_TEXTURE_PIXELS - texture_pixels)
-            _require((fmt == "PNG") == name.lower().endswith(".png"))
-            texture_pixels += pixels
-    _require(not files or set(files) == {origin, *attached, *images},
-             "URDF bundle includes unused files; package only required dependencies.")
-
-
-def _binary_stl(data):
-    _require(len(data) >= 134)
-    triangles = struct.unpack_from("<I", data, 80)[0]
-    _require(0 < triangles <= _MAX_TRIANGLES and len(data) == 84 + 50 * triangles)
-    for *floats, _ in struct.iter_unpack("<12fH", memoryview(data)[84:]):
-        _require(all(math.isfinite(v) for v in floats))
-    return triangles

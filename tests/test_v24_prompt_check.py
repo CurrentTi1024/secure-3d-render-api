@@ -230,6 +230,12 @@ def fake_service(monkeypatch, checker):
         return sc
 
     monkeypatch.setattr(svc, "check_scope", check_scope)
+
+    async def read_timeout(_):
+        assert asyncio.current_task() in db.in_tx
+        return 300
+
+    monkeypatch.setattr("workshop_api.generation_service.read_prompt_check_timeout", read_timeout)
     return svc, db, sc, refresh
 
 
@@ -397,3 +403,32 @@ def test_prompt_check_deployment_timeout_config(monkeypatch):
     assert configured_prompt_check_deadline() == 300
     monkeypatch.setenv("WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS", "420")
     assert configured_prompt_check_deadline() == 420
+
+
+def test_live_request_deadline_snapshot(monkeypatch):
+    async def scenario():
+        class Checker:
+            calls = 0
+            async def check(self, request_id, messages, locale):
+                assert asyncio.current_task() not in self.db.in_tx
+                self.calls += 1
+                if self.calls == 1:
+                    await asyncio.sleep(2)
+                return verdict("question", "detail")
+        checker = Checker()
+        svc, db, scope, refresh = fake_service(monkeypatch, checker)
+        budget = 1
+
+        async def live_budget(_):
+            assert asyncio.current_task() in db.in_tx
+            return budget
+
+        monkeypatch.setattr("workshop_api.generation_service.read_prompt_check_timeout", live_budget)
+        with pytest.raises(HTTPException) as timed_out:
+            await svc.create_text_interview(scope, uuid4(), uuid4(), "Name", user("test"), reauthorize=refresh)
+        assert timed_out.value.status_code == 504
+        budget = 2
+        answer = await svc.create_text_interview(scope, uuid4(), uuid4(), "Name", user("test"), reauthorize=refresh)
+        assert answer == verdict("question", "detail")
+        assert checker.calls == 2
+    asyncio.run(scenario())

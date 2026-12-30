@@ -258,17 +258,19 @@ async function reviewAndEdit(job, joint=false){
   // Real Chromium video UI: native media timeline + exact PTS agreement, same-origin provider and API.
   const video=readFileSync(videoPath);
   await page.goto(new URL("/generate/image?lang=zh-TW",base).href,{waitUntil:"domcontentloaded"});
+  await page.getByTestId("media-mode-video").click({timeout});
+  const videoUpload=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/video/upload"),{timeout});
   await page.locator(".generation-page input[type=file]").setInputFiles({name:"fixture.mp4",mimeType:"video/mp4",buffer:video});
   await page.locator(".model-name-control input").fill(unique+"-Video");
-  const videoUpload=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/video/upload"),{timeout});
-  await page.getByRole("button",{name:"準備影片",exact:true}).click({timeout});
   const uploadData=await (await videoUpload).json();
   assert.equal(uploadData.code,0,JSON.stringify(uploadData));
   const session=uploadData.data;
   assert(session.frameCount>=16 && session.framePtsUs.length===session.frameCount);
-  await page.locator("video").evaluate(async(v)=>{await v.play();await new Promise(r=>setTimeout(r,150));v.pause()});
-  await page.getByRole("button",{name:"截取當前幀",exact:true}).click({timeout});
-  await page.locator(".generation-photo").click({timeout});
+  await page.getByTestId("video-play-pause").click({timeout});
+  await page.waitForTimeout(150);
+  await page.getByTestId("video-play-pause").click({timeout});
+  await page.locator('[data-markable="true"]').waitFor({timeout});
+  await page.locator(".generation-video-photo").click({timeout});
   const videoSegment=page.waitForResponse(r=>r.url().endsWith("/api/image2cad/v1/video/segment"),{timeout});
   await page.getByRole("button",{name:"分割預覽",exact:true}).click();
   const hitData=await (await videoSegment).json();

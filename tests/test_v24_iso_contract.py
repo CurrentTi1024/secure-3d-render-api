@@ -234,11 +234,14 @@ def test_legacy_iso_preview_404_before_object_read():
         ("RGB", (512, 360), (1, 2, 3)),
     ],
 )
-def test_new_editor_rejects_invalid_native_preview(mode, size, color):
+def test_new_editor_accepts_flexible_visible_native_preview(mode, size, color):
     buf = io.BytesIO()
     Image.new(mode, size, color).save(buf, format="PNG")
     views = png_views(PREVIEW_VIEWS)
     views["iso"] = base64.b64encode(buf.getvalue()).decode()
-    with pytest.raises(HTTPException) as raised:
-        _views({"views": views}, PREVIEW_VIEWS)
-    assert raised.value.status_code == 502
+    if mode == "RGBA" and color[-1] == 0:
+        with pytest.raises(HTTPException) as raised:
+            _views({"views": views}, PREVIEW_VIEWS)
+        assert raised.value.status_code == 502
+    else:
+        assert _views({"views": views}, PREVIEW_VIEWS)["iso"] == buf.getvalue()

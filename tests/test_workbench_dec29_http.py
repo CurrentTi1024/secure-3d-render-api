@@ -249,12 +249,18 @@ def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("value", ["", "  ", "SINGLE-X", "ＡＳＳＥＭＢＬＹ-X", "a/b", "a:b", 'a"b', "a\nb", "a?b"])
+@pytest.mark.parametrize("value", ["", "  ", "SINGLE-X", "ＡＳＳＥＭＢＬＹ-X", "a\nb", "a\x00b", "a\u200bb", "x"*129])
 def test_all_workspace_name_inputs_reject_same_invalid_suffix(value):
     for validate in (name_suffix,lambda x:normalized_name(x,suffix=True)):
         with pytest.raises(HTTPException) as err:
             validate(value)
         assert err.value.status_code==422
+
+
+@pytest.mark.parametrize("value", ["a/b", "a:b", 'a"b', "a?b", "name<>", "標準臂 (R/L)"])
+def test_all_workspace_name_inputs_accept_printable_display_punctuation(value):
+    for validate in (name_suffix, lambda x: normalized_name(x,suffix=True)):
+        assert validate(value) == value
 
 
 def test_workspace_name_lock_rejects_concurrent_generation_and_cross_flow_import(dsn):

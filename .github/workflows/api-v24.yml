@@ -18,14 +18,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: 35961e5c86b2b61a246e4606f14d72fd0c50a100
+          ref: 789c1ab518baf7df1ff9b812a8713adee11c7f42
           path: .ci/render
           persist-credentials: false
       - name: Checkout coordinated Workbench frontend
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: 0fe27cd041d1aacf7cf39274ed6fd5e5820467ac
+          ref: a8ec149f3e86dfd7f5616546468bb04731ba66db
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4

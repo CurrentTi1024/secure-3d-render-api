@@ -2,12 +2,11 @@
 import io
 import json
 import struct
-from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from PIL import Image
 
-from workshop_api.generated_delivery import InvalidDelivery, _glb, _image, _urdf_package
+from workshop_api.generated_delivery import InvalidDelivery, _glb, _image
 from workshop_api.preview_views import PREVIEW_VIEWS as VIEWS
 
 
@@ -45,21 +44,6 @@ def view_streams(*, color="red"):
     )) for view in VIEWS}
 
 
-def package_xml(geometry):
-    return (
-        f'<robot name="demo"><link name="base"><visual><geometry>{geometry}</geometry>'
-        '</visual></link></robot>'
-    ).encode()
-
-
-def robot_zip(*entries):
-    data = io.BytesIO()
-    with ZipFile(data, "w", ZIP_DEFLATED) as zipfile:
-        for name, content in entries:
-            zipfile.writestr(name, content)
-    return data.getvalue()
-
-
 def test_real_glb_and_embedded_views():
     _glb(glb())
     for view,stream in view_streams().items():
@@ -72,17 +56,6 @@ def test_invalid_glb_is_rejected(raw):
     with pytest.raises(InvalidDelivery):
         _glb(raw)
 
-
-def test_urdf_source_and_package_preserve_data():
-    xml=package_xml('<box size="1 2 3"/>')
-    wrapped=_urdf_package(xml,32*1024**2)
-    with ZipFile(io.BytesIO(wrapped)) as package:
-        assert package.read("robot.urdf")==xml
-    xml=package_xml('<mesh filename="package://pkg/arm.glb"/>')
-    raw=robot_zip(("pkg/model.urdf",xml),("pkg/arm.glb",glb()))
-    assert _urdf_package(raw,32*1024**2)==raw
-    with pytest.raises(InvalidDelivery):
-        _urdf_package(package_xml('<mesh filename="missing.glb"/>'),32*1024**2)
 
 def test_generated_glb_budget_and_default_native_visual_mesh_budget():
     """Actual indexed mesh bytes, not an advertised count or native Render call."""

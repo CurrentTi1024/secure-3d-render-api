@@ -1,8 +1,8 @@
 # Robotic 3D Workbench V2.4 — 內部 API
 
-**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（IMAGE_CAD_GENERATION_TIMEOUT_SECONDS／TEXT_CAD_GENERATION_TIMEOUT_SECONDS）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+GENERATION_DELIVERY_TIMEOUT_SECONDS=120)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+GENERATION_RECONCILE_GRACE_SECONDS=60 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有 120 秒固定期限。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（PG common_configs.job_policy 的 image_generation_timeout_seconds／text_generation_timeout_seconds，新 claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有快照中的 delivery_timeout_seconds（預設 120 秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
-**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video 600s；Text 900s）。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
+**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設 Image/Video 600s；Text 900s）；目前 claim ACK 未帶截止時間，Workbench DB 值與 Provider 硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
 
 **2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（`job_policy/busy_base_seconds=30`、`busy_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
@@ -11,10 +11,10 @@
 - 業務 POST /api/workbench/v1/{feature}/{function}；僅私網探針 GET /health/live、/health/ready。Bearer 由官網權威驗證，X-Team-Id 為官方原始 ID，X-Expected-Team-Id 防止 scope 競態。Admin 跨隊需明確選擇；role="admin" 為管理員角色名稱；priority=0 超級管理員、1 普通管理員；無角色記錄的普通使用者 role/priority 均為 null。正式報名作品凍結，不代報名。業務錯誤 HTTP200 code/message/data，HTTP 錯誤由 transport 層處理。
 - Image/Video FE 直連分割服務；按生成才上傳圖片（影片為選定16張影格）及最終選區，不上傳整段影片。Text job/text-create 支援兩互斥形態：{conversationId,requestId,name,messages,locale?} 無狀態品質檢查，奇數交替訊息且結尾 user，≤129 項、合計≤32000 字；返回 {stage:question|confirm|passed,passed,feedback:string}。{requestId,name,prompt,options?:{format:urdf|glb},locale?} 最終提交。前端保存對話，不落庫；品質檢查產品引導，不是安全授權。
 - 內部執行六態 queued/dispatching/running/verifying/succeeded/failed；公開 phase 派生 uploading/upload_failed/queued/running/pending_review/saved/discarded/failed。list summary/total/items、detail 提供 executionState（可 null）、paused、updatedBy、實際可用六或七視角；無 progress/expiry。Worker 採 callback_v24，私網 X-API-Key，外部回調 wire field 不改。未授權 BUSY／超時同 attempt 最多 3 次新 dispatch，逾限 failed，已授權未知結果在截止寬限內保持 permit；最終平台 failed/release，人工 retry 同 Job 新 attempt。
-- asset/delete、library/delete 為邏輯刪除：不清理已保存檔案，不移除關聯，不改 state/status；一般使用者不可直接 ID 繞過。Admin includeDeleted 可查詢、預覽、收集；Robot Library includeUnlisted、下載及刪除僅限管理員；普通使用者仍可預覽已發布模型及載入編輯器。asset/download {assetId,source,expectedRevision} 驗權、驗完整性、再次檢查 revision 與 manifest 後回 application/zip；不向普通使用者暴露模型原檔或 MinIO key。PNG binary 同樣按 Content-Type 解析。
-- editor/frame 的 viewport 為 [width,height]，實際 CSS 畫布等比例限制至 700,000 raster pixels（每軸64..1600，省略維持1000×700）；API 原樣傳 Render，frame/pick/measure 一致重放相機和 viewport。詳見 Render 契約；七視角與裁切投影維持固定尺寸。
+- asset/delete、library/delete 為邏輯刪除：不清理已保存檔案，不移除關聯，不改 state/status；一般使用者不可直接 ID 繞過。Admin includeDeleted 可查詢、預覽、收集；Robot Library includeUnlisted、下載及刪除僅限管理員；普通使用者仍可預覽已發布模型及載入編輯器。asset/download {assetId,source,expectedRevision} 驗權、原模型／必要附件完整性、再次檢查 revision 與 manifest 後回 application/zip；若只有預覽物件遺失或無法驗證，仍匯出已驗證原件，ZIP 內 export-status.json 列出未附帶的預覽路徑，原始 manifest 不改；原件或必要依賴損壞仍失敗；不向普通使用者暴露模型原檔或 MinIO key。PNG binary 同樣按 Content-Type 解析。
+- editor/frame 的 viewport 為 [width,height]，實際 CSS 畫布等比例限制至 700,000 raster pixels（每軸64..1600，省略維持1000×700）；API 原樣傳 Render，frame/pick/measure 一致重放相機和 viewport。詳見 Render 契約；私有 Render 七視角建議輸出與裁切投影維持各自契約；外部 AI 預覽不以固定尺寸驗收。
 - 保存 candidate keys + revision CAS + 原子 pointer swap；僅無參照退休檔可清理。Cut preview 無 PG 草稿，簽章 receipt 綁 scope/asset/revision，apply 再次驗證；取消不需持久 API。
-- Config value typed scalar，global_read_only boolean；config/runtime 更新 expectedUpdatedAt，runtime 只調 maxActive、workerMaxActive、admissionOpen；role/list 與 role/create 回傳 role="admin" 加 priority；role/delete expectedCreatedAt；team/set-readonly teamId+expectedUpdatedAt+expectedReadOnly。統一 createdAt/updatedAt/updatedBy。
+- Config value typed scalar，global_read_only boolean；現行可調 runtime keys 見 PG 字典 0020；config/runtime 更新 expectedUpdatedAt，runtime 只調 maxActive、workerMaxActive、admissionOpen；role/list 與 role/create 回傳 role="admin" 加 priority；role/delete expectedCreatedAt；team/set-readonly teamId+expectedUpdatedAt+expectedReadOnly。統一 createdAt/updatedAt/updatedBy。
 
 ### 七視角排序與廠商連結（2026-12-29）
 
@@ -27,7 +27,7 @@ Library scope 的 asset/list 回傳 `resourceLinks: [{id,key,label,url}]`，從 
 NT 帳號身份、角色、隊伍成員與 Worker 管理員比對忽略大小寫。資料庫角色 PK 及 roster 小寫 CHECK 維持既有約束，SQL 正規化查詢參數並保留索引。
 
 
-工作區模型名稱（生成、匯入、重新命名及組裝保存）共同使用 NFKC 正規化、去除首尾空白；以完整顯示名稱 (`SINGLE-` / `ASSEMBLY-` 為系統管理的種類前綴) 忽略大小寫與連續空白比對。禁止使用者手動輸入種類前綴、控制字元及檔名保留字元；衝突回 409，請改名後重試。待生成、待檢視及已保存未刪除模型同樣保留名稱；同一隊伍的併發寫入共用交易級鎖。Robot Library 另採廠商及分類的名稱範圍。
+工作區模型名稱（生成、匯入、重新命名及組裝保存）共同使用 NFKC 正規化、去除首尾空白；以完整顯示名稱 (`SINGLE-` / `ASSEMBLY-` 為系統管理的種類前綴) 忽略大小寫與連續空白比對。禁止控制字元；系統前綴統一標準化，顯示名允許常見標點，匯出名稱另做安全轉義；衝突回 409，請改名後重試。待生成、待檢視及已保存未刪除模型同樣保留名稱；同一隊伍的併發寫入共用交易級鎖。Robot Library 另採廠商及分類的名稱範圍。
 
 ### 多照片同一物件生成（選擇性啟用）
 
@@ -106,3 +106,5 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 | `/api/workbench/v1/job/text-create` | POST | Bearer |
 
 正式外部服務、公司 SSO、網路與 K8s 資源仍須獨立驗收。
+
+`access/context.data.mediaLimits.interactiveRetryBaseSeconds` 一律返回目前 DB 秒數（無效或遺失時記錄警告並回既有安全值10）；前端每次操作固定快照，正式生成 BUSY 派發仍獨立 30/60/90 秒與三次上限。

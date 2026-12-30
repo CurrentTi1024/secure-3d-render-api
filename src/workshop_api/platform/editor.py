@@ -5,7 +5,6 @@ import base64
 import hashlib
 import json
 import math
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from time import monotonic
@@ -26,6 +25,7 @@ from workshop_api.robot_library_import import (
     _detect,
     verify_catalog_png,
 )
+from workshop_api.runtime_policy import read_editor_timeout
 
 from . import file_ops
 from .creation import (
@@ -255,8 +255,8 @@ def _views(data, view_names=VIEWS):
             if len(png) > PNG_LIMIT:
                 raise ValueError
             if view_names == PREVIEW_VIEWS:
-                # The protected Render seven-view route produces native 512x360
-                # RGBA previews; never commit a malformed/empty private response.
+                # Static preview dimensions and PNG modes are independent of
+                # the calibrated editor viewport; still reject malformed/empty responses.
                 verify_catalog_png(png)
             else:
                 _png(png, False)
@@ -280,7 +280,7 @@ class Instance(Body):
     dimensionsMm: tuple[StrictFloat, StrictFloat, StrictFloat] | None = None
     joints: dict[str, StrictFloat] = Field(default_factory=dict, max_length=256)
     parentId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$|^$")
-    linkId: str | None = Field(default=None, max_length=64)
+    linkId: str | None = Field(default=None, max_length=255)
     pin: Pin | None = None
 
 
@@ -336,7 +336,7 @@ def _scene_check(scene):
             current = byid[current.parentId]
         if (n.linkId and any(ord(c) < 32 or ord(c) == 127 for c in n.linkId)) or any(
             not key
-            or len(key) > 64
+            or len(key) > 255
             or any(ord(c) < 32 or ord(c) == 127 for c in key)
             or abs(value) > 1_000_000
             for key, value in n.joints.items()
@@ -382,19 +382,12 @@ def create_editor_router(
         bool(getattr(renderer, "strict", False)) if strict_render is None else strict_render
     )
 
-    def deadline_setting(name, default):
-        value = float(os.getenv(name, str(default)))
-        if not math.isfinite(value) or not 1 <= value <= 300:
-            raise RuntimeError(f"{name} must be between 1 and 300 seconds")
-        return value
-
-    frame_budget = deadline_setting("WORKSHOP_RENDER_FRAME_DEADLINE_SECONDS", 60)
-    save_budget = deadline_setting("WORKSHOP_RENDER_SAVE_DEADLINE_SECONDS", 90)
-
     async def acquire_render_io(request: Request, _principal: Principal = Depends(reader)):
         # Save/import use a bounded longer budget than interactive frame/open.
         foreground = request.url.path.endswith(("/save", "/import", "/upload"))
-        deadline = monotonic() + (save_budget if foreground else frame_budget)
+        async with db.transaction() as tx:
+            budget = await read_editor_timeout(tx, foreground=foreground)
+        deadline = monotonic() + budget
         token = render_deadline.set(deadline)
         priority_token = render_foreground.set(foreground)
         acquired = False

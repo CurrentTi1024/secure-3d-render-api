@@ -61,14 +61,33 @@ def test_generated_and_gallery_reject_trailing_bytes_and_corrupt_crc():
         assert caught.value.status_code == 502
 
 
-def test_generated_preview_rejects_wrong_dimensions_color_and_invisible_alpha():
-    for raw in (
-        make_png(size=(511, 360)),
-        make_png("L", color=128),
-        make_png("RGBA", color=(0, 0, 0, 0)),
-    ):
-        with pytest.raises(InvalidDelivery):
-            check_preview(raw, require_visible=True)
+@pytest.mark.parametrize("mode,size,color", [
+    ("RGB", (511, 360), (40, 70, 120)),
+    ("RGBA", (1024, 768), (40, 70, 120, 255)),
+    ("L", (987, 654), 128),
+    ("P", (900, 900), 7),
+    ("I;16", (50, 70), 2048),
+])
+def test_generated_preview_presentation_accepts_ordinary_png(mode, size, color):
+    raw = make_png(mode, size, color)
+    check_preview(raw, require_visible=True)
+    assert gallery_png(raw, False) == raw
+
+
+def test_generated_preview_rejects_invisible_alpha_and_existing_decode_budget():
+    with pytest.raises(InvalidDelivery):
+        check_preview(make_png("RGBA", color=(0, 0, 0, 0)), require_visible=True)
+    # Very compressible PNG can still exceed the existing protected gallery
+    # pixel envelope; encoded byte length alone is not a safe memory bound.
+    raw = make_png("L", (4097, 4096), 128)
+    with pytest.raises(InvalidDelivery):
+        check_preview(raw, require_visible=True)
+    # Palette transparency must not bypass the visible-preview check.
+    palette = Image.new("P", (32, 32), 0)
+    blob = io.BytesIO()
+    palette.save(blob, format="PNG", transparency=0)
+    with pytest.raises(InvalidDelivery):
+        check_preview(blob.getvalue(), require_visible=True)
 
 
 class DB:

@@ -96,7 +96,7 @@ def generation_router(
             media = await service.media_policy()
             parser = MultipartInput(
                 request.headers.get("content-type", ""), spool_dir=service.spool_dir,
-                multi_image_limits=media.multi_limits(service.multi_image_limits is not None),
+                multi_image_limits=media.multi_limits(await service.multi_enabled()),
                 image_max_bytes=media.image_max_bytes,
             )
             async with asyncio.timeout(180):
@@ -199,17 +199,16 @@ def generation_router(
             await json_body(request), ("page", "pageSize"), ("keyword", "sourceType", "phase")
         )
         page = bounded(body["page"], 1, 1_000_000)
-        page_size = bounded(body["pageSize"], 9, 36)
+        page_size = bounded(body["pageSize"], 1, 36)
         keyword = body.get("keyword")
         source = body.get("sourceType")
         phase = body.get("phase")
         if (
-            page_size not in {9, 18, 36}
-            or (
+            (
                 "keyword" in body
                 and (
                     not isinstance(keyword, str)
-                    or not 1 <= len(keyword) <= 128
+                    or len(keyword) > 128
                     or any(
                         ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF or ord(ch) == 127
                         for ch in keyword
@@ -222,6 +221,7 @@ def generation_router(
             or ("phase" in body and phase not in PHASES)
         ):
             raise invalid()
+        keyword = (keyword.strip() or None) if keyword is not None else None
         return ok(await service.list_jobs(member, page, page_size, keyword, source, phase))
 
     @router.post("/detail")

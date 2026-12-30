@@ -13,6 +13,7 @@ import httpx
 from fastapi import HTTPException
 from PIL import Image
 
+from workshop_api.protected_png import MAX_PREVIEW_EDGE, MAX_PREVIEW_PIXELS
 from workshop_api.render_client_v1 import _bounded_body, unavailable
 from workshop_api.render_request import verified_render_parts
 from workshop_api.render_response import invalid_render, media_type, validate_binary
@@ -137,6 +138,15 @@ def decode_png(value, size):
         raw = base64.b64decode(value, validate=True)
         if not 0 < len(raw) <= MAX_PNG or base64.b64encode(raw).decode("ascii") != value:
             raise ValueError
+        if size is None:
+            # Durable gallery derivatives have no coordinate coupling. Their
+            # actual dimensions may vary, while the private surface-cut raster
+            # still requires metadata-free, bounded, exact pixel-stream decoding.
+            if len(raw) < 24:
+                raise ValueError
+            size = struct.unpack_from(">II", raw, 16)
+            if not all(0 < axis <= MAX_PREVIEW_EDGE for axis in size) or size[0]*size[1] > MAX_PREVIEW_PIXELS:
+                raise ValueError
         _validate_png_chunks(raw, size)
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
             if im.size != size or im.n_frames != 1:
@@ -158,7 +168,7 @@ def decode_surface_views(payload, view_names=VIEWS):
     views = payload.get("views")
     if not isinstance(views, dict) or set(views) != set(view_names):
         raise invalid_render()
-    return {name: decode_png(views[name], (512, 360)) for name in view_names}
+    return {name: decode_png(views[name], None) for name in view_names}
 
 
 _SOURCE_PROJECTION_FIELDS = {

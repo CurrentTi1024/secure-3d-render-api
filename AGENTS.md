@@ -19,3 +19,5 @@
   final merge; never push direct to main without their explicit current request.
 - Do not apply example infrastructure, touch production data, or claim a real
   external service/gateway test from local synthetic fixtures.
+
+- Risk–benefit constraint gate: before adding or tightening any user-visible restriction, disclose the affected scenario/layer, current and proposed value, configuration location, demonstrated benefit, failure cost, alternative, and rollback/test plan. Obtain Owner confirmation for a new limit that can interrupt valid use. Never silently truncate or add a second narrower validator; preserve necessary authorization, integrity, actual resource and safety boundaries. List every restriction change in the release review (explicitly say none if none). Operational knobs belong in existing DB configuration when the owning service can apply them without restart; keep physical/transport/infrastructure ceilings separate.

@@ -133,7 +133,7 @@ def test_rollback_exact_display_accepts_new_stats_but_never_proxy_or_pick_stats(
         validate_render_data("preview-six", {"views": {}} | exact, point_count=0)
 
 
-def test_catalog_hq_is_opt_in_and_stored_png_is_bounded():
+def test_catalog_hq_request_hint_and_flexible_stored_png():
     from workshop_api.protected_png import validate_provider_preview
     from workshop_api.robot_library_import import verify_catalog_png
 
@@ -145,20 +145,18 @@ def test_catalog_hq_is_opt_in_and_stored_png_is_bounded():
                                 strict=True, options=opts)
     assert validate_render_data("preview-views", {"views": dict.fromkeys(names, legacy)},
                                 strict=True, options=opts)
-    with pytest.raises(HTTPException):
-        validate_render_data("preview-views", {"views": dict.fromkeys(names, hq)}, strict=True)
-    with pytest.raises(HTTPException):
-        validate_render_data("preview-six", {"views": dict.fromkeys(names[:-1], hq)},
-                             strict=True, options=opts)
-    with pytest.raises(HTTPException):
-        validate_render_data("preview-views", {"views": dict.fromkeys(names, png((769, 540)))},
-                             strict=True, options=opts)
+    # Catalog quality is still a request hint, but valid display PNGs
+    # are accepted at their actual returned resolution regardless of that hint.
+    assert validate_render_data("preview-views", {"views": dict.fromkeys(names, hq)}, strict=True)
+    assert validate_render_data("preview-six", {"views": dict.fromkeys(names[:-1], hq)},
+                                strict=True, options=opts)
+    assert validate_render_data("preview-views", {"views": dict.fromkeys(names, png((769, 540)))},
+                                strict=True, options=opts)
     verify_catalog_png(base64.b64decode(hq))
     verify_catalog_png(base64.b64decode(legacy))
-    with pytest.raises(ValueError):
-        verify_catalog_png(base64.b64decode(png((769, 540))))
-    with pytest.raises(ValueError):
-        validate_provider_preview(base64.b64decode(hq))
+    verify_catalog_png(base64.b64decode(png((769, 540))))
+    validate_provider_preview(base64.b64decode(hq))
+
 
 
 @pytest.mark.parametrize("mode,expected_calls,expected_code", [
@@ -231,3 +229,18 @@ def test_dynamic_frame_requires_requested_dimensions_on_every_bitmap():
         with pytest.raises(HTTPException) as exc:
             validate_render_data("frame", payload | {key: png()}, point_count=0, strict=True, options=opts)
         assert exc.value.status_code == 502
+
+def test_long_native_names_follow_catalog_bounds_not_scene_alias_bounds():
+    link = "連" * 255
+    joint = "軸" * 255
+    control = {"name": joint, "type": "revolute", "lower": -1, "upper": 1, "default": 0}
+    assert validate_render_data("rig", {"links": [link], "controls": [control]}, strict=True)
+    exact = {k: v for k, v in frame().items() if k not in
+             {"approximate", "originalTriangles", "renderedTriangles"}}
+    assert validate_render_data("frame", exact | {"selected": "box", "linkId": link},
+                                point_count=1, strict=True, options={"nodes": [{"id": "box"}]})
+    with pytest.raises(HTTPException):
+        validate_render_data("rig", {"links": [link + "X"], "controls": []}, strict=True)
+    with pytest.raises(HTTPException):
+        validate_render_data("frame", exact | {"selected": "box", "linkId": link + "X"},
+                             point_count=1, strict=True, options={"nodes": [{"id": "box"}]})

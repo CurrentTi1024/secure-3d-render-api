@@ -59,7 +59,7 @@ python tests/compose/oauth2/start.py --name oauth2-lan --host <private-ip> --all
 若失敗，讀取 `docker compose logs local-prepare` 並停止使用未完成初始化的服務。
 正式 OAuth2 測試 overlay 將 local-prepare 設為硬性依賴；公司 profile 不啟動該服務。
 
-本機 storage 只允許連到 Docker postgres:5432/robotic-3d-workbench 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration head `0019_dispatch_backoff`、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算；裁切預設啟用，必須有實際有限 cgroup memory ≥2GiB 及 WORKER_MAX_INFLIGHT=1 才允許執行；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
+本機 storage 只允許連到 Docker postgres:5432/robotic-3d-workbench 與 minio:9000/workshop-local；local-prepare 不可操作公司資料庫。migration head `0020_runtime_policies`、callback 模式、私有 bucket 與合成資料需依啟動流程完成。1 CPU／2GiB Render 測試預算；裁切預設啟用，必須有實際有限 cgroup memory ≥2GiB 及 WORKER_MAX_INFLIGHT=1 才允許執行；真實 SLA 需目標環境驗收。不要使用 docker compose down -v 清除保留的資料，除非確定要移除隔離 fixture。公司環境不使用 fixture、Dex 或本機 storage。
 
 [最新本機整合證據](../../docs/v2.4/Final_Integration_20261226.json) 不代表公司實際 OAuth2、PG／MinIO、AI 服務或叢集性能已通過。
 ## 2. 公司：既有 PostgreSQL / MinIO，不啟動本機 storage
@@ -127,4 +127,9 @@ API 匹配優先；不需要網頁 path prefix。internal/job-callback、/health
 
 API 與 Render 以 private GET /health/ready 作 Compose healthcheck；worker 用本機 marker exec readiness，API/Render GET /health/live 供 K8s liveness。正式 Web 對 /health/* 返回 404。
 
-2026-12-29：`WORKSHOP_SURFACE_EDIT=1` 預設同步 API 與 Render；development 明確使用本地 `WORKSHOP_SURFACE_SIGNING_KEY`（僅簽署 previewId，非傳輸 API key；production 不使用此值），production 照舊由 Vault 提供既有 WORKSHOP_INTERNAL_API_KEY。裁切本身不增加欄位；現行資料庫 migration head `0019_dispatch_backoff`。
+2026-12-29：裁切 API 營運開關由 PG `workbench_policy.surface_edit_enabled` 控制；舊 `WORKSHOP_SURFACE_EDIT` 只作遷移種子／Render 本地能力部署設定；development 明確使用本地 `WORKSHOP_SURFACE_SIGNING_KEY`（僅簽署 previewId，非傳輸 API key；production 不使用此值），production 照舊由 Vault 提供既有 WORKSHOP_INTERNAL_API_KEY。裁切本身不增加欄位；現行資料庫 migration head `0020_runtime_policies`。
+
+### 0020 動態營運策略
+- Workbench 邏輯 generation/delivery/reconcile、PromptCheck、editor timeout 和前台 BUSY 退避改由 PG common_configs 管理。詳細 keys 見 [PG 字典](../../docs/v2.4/Workbench_PG_Schema.md#0020--營運策略動態化無新增表欄位)。舊 env 只供 migration seed / Gateway 或 Provider 獨立 transport/hard timeout，不再為調整平台運行秒數重啟。
+- DB 變更只影響新操作，已授權執行快照不變；Migration Job 提供現有 override 值，既有 DBA 行不覆寫。先對比正式 Gateway、Browser transport ceiling 與獨立 Provider 硬截止，不得將 DB 設高於完整鏈路能力。
+- 裁切與多圖營運功能可從 workbench_policy 開關調整；Render 真實物理安全 gate、Provider ZIP 部署能力仍須成立。無新增表/欄位。

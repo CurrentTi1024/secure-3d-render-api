@@ -88,3 +88,26 @@ def test_viewport_requires_two_strict_integers(viewport):
 def test_viewport_replay():
     _check_frame_input(frame(viewport=[400, 1000], points=[[.5, .5]], spanMm=50, centerMm=[0, 0, 0]))
     assert frame().viewport == (1000, 700)
+
+def test_existing_catalog_native_name_length_works_in_editor():
+    from workshop_api.platform.editor import Scene
+
+    native_link = "long_native_link_" + "連" * 238
+    native_joint = "joint_" + "節" * 249
+    scene = Scene.model_validate({"instances": [
+        {"id": "parent", "assetId": str(uuid4()), "assetRevision": 0,
+         "joints": {native_joint: 1.0}},
+        {"id": "attached", "assetId": str(uuid4()), "assetRevision": 0,
+         "parentId": "parent", "linkId": native_link},
+    ]})
+    assert len(native_link) == len(native_joint) == 255
+    _scene_check(scene)
+    scene.instances[0].joints = {native_joint + "X": 1.0}
+    with pytest.raises(HTTPException):
+        _scene_check(scene)
+    with pytest.raises(ValidationError):
+        Scene.model_validate({"instances": [
+            {"id": "parent", "assetId": str(uuid4()), "assetRevision": 0},
+            {"id": "attached", "assetId": str(uuid4()), "assetRevision": 0,
+             "parentId": "parent", "linkId": native_link + "X"},
+        ]})

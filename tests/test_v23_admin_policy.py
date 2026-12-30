@@ -109,6 +109,11 @@ class RosterDB:
                 ("image_max_mb",10),("video_max_mb",200),("video_max_seconds",180),
                 ("multi_image_max_count",16),
             )])
+        if "FROM workbench.common_configs" in sql and "config_key=ANY" in sql:
+            policy = {"interactive_retry_base_seconds": 10, "surface_edit_enabled": True,
+                      "multi_image_enabled": True}
+            return Result([{"config_key": key, "config_value": policy[key]}
+                           for key in values["keys"] if key in policy])
         if "FROM workbench.user_roles" in sql:
             row = self.roles.get(values["nt"])
             if "FOR SHARE" in sql:

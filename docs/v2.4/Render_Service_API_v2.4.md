@@ -326,8 +326,8 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 | id / asset | string | ≤64，ASCII `[A-Za-z0-9_-]`，unique instance ID；asset引用本次文件 alias |
 | position / rotation | number[3] | mm ±100000 / deg ±360000，finite |
 | scale | number[3] | optional 默认1，each 0.000001..100000 |
-| parentId/linkId | string/null | 同时出现或均空；parentId按ASCII instance ID；linkId是URDF原生名称，控制字符/非法Unicode排除、≤64、允许点/冒号/合法Unicode等原名，必须真实属于父rig；无循环，不允许 self。过长/不可表示的原生名称在导入/rig验证后明确拒绝，不让用户得到无法编辑的模型。 |
-| joints | object name→SI finite | optional ≤256；原生 joint名称控制字符/孤立surrogate禁止、≤64、保留原名；值±1e6，实际native upper/lower更严格；静态非 rig 不允许joints |
+| parentId/linkId | string/null | 同时出现或均空；parentId按ASCII instance ID；linkId是URDF原生名称，控制字符/非法Unicode排除、≤255、允许点/冒号/合法Unicode等原名，必须真实属于父rig；无循环，不允许 self。过长/不可表示的原生名称在导入/rig验证后明确拒绝，不让用户得到无法编辑的模型。 |
+| joints | object name→SI finite | optional ≤256；原生 joint名称控制字符/孤立surrogate禁止、≤255、保留原名；值±1e6，实际native upper/lower更严格；静态非 rig 不允许joints |
 | rigs | string[] | unique≤24，必须实际被nodes使用且有对应上传文件 |
 
 ### Workshop Instance / Pin / Scene
@@ -390,7 +390,7 @@ Render Pods 按实际 CPU/GPU能力独立配置，无数据库连接，无固定
 開放私網路由、X-API-Key、TLS、NetworkPolicy身份及 Worker真实CPU资源测试；实际业务可观测：action/outcome低基数、明确区分 transport HTTP 与业务 code（HTTP200/code422/503不算成功）、body parser/compute/response bytes、latency P50/P95/P99、busy率与队列/真实 inflight、native context异常、缓存命中/eviction/bytes、faces original/display与texture预算、cgroup CPU/memory/temporary spool峰值。记录opaque server trace关联、真实backend mismatch、integrity retry success/failure、frame stale/drop与队列延迟、pending save/lease age、candidate GC defer/error、source auth/revision conflict。告警依据实测baseline配置：持续busy/503、memory.peak接近limit/OOM/cgroup throttling、native stall、PG candidate/reconcile过龄、缓存超限/egress峰值；PG共享计数按source/global聚合，Render metrics按instance汇总；禁止以用户ID/mesh hash作为指标标签，日志不得输出模型内容或秘密。通过真实 Windows及Linux llvmpipe运行、故障注入、合成与厂商资产、权限及竞态测试。GPU 如需启用须实际实测，不从 CPU证据推断 GPU稳定/速度。
 ### 6.4A 输入与模型安全边界（严格执行）
 - Multipart options 必须从实际有界字段 bytes 严格 UTF-8 解码；不使用 Starlette 的 latin-1 fallback 来接受非法UTF8，charset仅UTF-8。拒绝重复 Content-Type/Content-Encoding/Content-Length、重复或歧义 part headers/name、非法 boundary 或 body终止/trailing content；合法escaped pair/原生Unicode接受，孤立surrogate/非法UTF8→HTTP400，合法结构字段不满足限额→业务422。身份/总大小准入在解析前。
-- ZIP/7z: 不向宿主路径解包。归档 canonical relative path 唯一（目录也参与重复检测），拒绝NUL/control、绝对/drive/URL/backslash/穿越root、symlink/hardlink/特殊文件及嵌套归档；仍允许有效 archive内相对依赖含`../`但归一化后不能超根，包依赖必须唯一可解析。合法未引用 license/readme无需当作mesh加载。压缩展开以实际 bounded streaming read/CRC而非只信declared size；超实际总/单文件预算立即停止。7z 使用有界子进程及RLIMIT/Windows Job Object、现有6秒parent timeout、限制内存/CPU/临时空间；parent stdout增量读取、最多64MiB+1MiB协议开销，超量 kill+reap，不能 subprocess.run 无限缓冲后校验。最小继承env、无主资产凭据及网络、服务容器低权限只读，不能仅因子进程隔离自称完整沙箱。
+- ZIP/7z: 不向宿主路径解包。归档 canonical relative path 唯一（目录也参与重复检测），拒绝NUL/control、绝对/drive/URL/backslash/穿越root、symlink/hardlink/特殊文件；未引用的安全嵌套归档原样保留但绝不递归解包或执行；仍允许有效 archive内相对依赖含`../`但归一化后不能超根，包依赖必须唯一可解析。合法未引用 license/readme无需当作mesh加载。压缩展开以实际 bounded streaming read/CRC而非只信declared size；超实际总/单文件预算立即停止。7z 使用有界子进程及RLIMIT/Windows Job Object、现有6秒parent timeout、限制内存/CPU/临时空间；parent stdout增量读取、最多64MiB+1MiB协议开销，超量 kill+reap，不能 subprocess.run 无限缓冲后校验。最小继承env、无主资产凭据及网络、服务容器低权限只读，不能仅因子进程隔离自称完整沙箱。
 - GLB 先验证 header/chunks、accessor/bufferView 范围/stride/count/indices、禁止外部资源及未经支持扩展；URDF和DAE XML明确禁止DTD/entity/external、验证embedded视觉资源；OBJ/PLY不向外网拉取mtllib/material/texture/URI，禁止XML嵌套外部visual引用；resolver所有依赖只从已审核归档/内部bytes，Render默认deny egress（仅可选专属derivative cache允许）。
 - Native parser cache实际存在进程内按内容digest的7z归档缓存（单条约65MiB）与mesh cache（64MiB/128 entries），计入容器内存预算；这些只在已授权调用完整上传、校验同一原始bytes后可复用，不能提供通过digest查询或持久跨队共享的接口，不储存workspace metadata/授权结果，不保证隐藏缓存时序。若企业需要strict tenant隔离，禁用或按可信scope分隔并重新测量。Proxy共享cache仍严格scope/HMAC/内容MAC，默认关闭。专属cache bucket使用TLS与最小IAM（精确prefix Get/Put，无主资产权限，不需广泛List/Delete）、密钥可轮换，跨scope/version/MAC损坏未命中安全回退。
 - URDF/模型导入错误只返回受控有界英文分类及必要经过净化的用户归档相对文件名/关节名，不泄露任意宿主路径、URI控件、凭证、栈、原始异常或跨队标识；日志只有低基数字段和trace id，不记录native异常含用户数据。正式gateway需实测私网R/H直连拒绝、C/R身份隔离、轮换和恶意模型边界，不能假称本机模拟已正式验收。
@@ -455,7 +455,7 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 
 实际native fault probe：dense工作注入50ms compute timeout / 200ms stall budget，约346ms返回HTTP503“Render compute timed out”，无asset-integrity标志；native仍执行时readiness503、新admission503，随后真实llvmpipe恢复，OOMKilled=false。没有在此次故障探针实测客户断线（已有unit cancellation tests），K8s supervisor真实重启仍需G6。以上是本机G1–G5有限证据，不虚构正式上游和生产结果。
 
-**V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的512×360、單幀8-bit RGB／RGBA PNG（每張 ≤8MiB）在任務驗收、已儲存 AI 資產檢視都採相同實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render 規範的嚴格 RGBA 不放寬。
+**V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的靜態 PNG 不限制固定寬高或 RGB/RGBA 色彩模式；每張 ≤8 MiB、每軸 ≤8192、總像素 ≤16,777,216（沿用 Gallery 既有解碼預算），任務驗收與已儲存 AI 資產檢視共用實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render request-aware frame 規範不放寬。
 
 ### 前景儲存、匯入與容量保護（公司聯調修正）
 
@@ -471,3 +471,5 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 
 ### 2026-12-28 GLB 預覽相容性
 2026-12-28 靜態 GLB 預覽相容性：inspect/frame/preview-six/preview-views 及 URDF visual 的合法 core fallback 不再因 optional extension 被一律拒絕。支援 Draco、Meshopt、mesh quantization、texture transform、WebP、GPU instancing、靜態 triangle strip/fan、sparse accessor 的有界 canonical decode；光學 PBR extensions 採 base-color 近似。原檔保持不變。無 core fallback 且未知必需 decoder（例如 BasisU/KTX2）、外部資源、非靜態模型、損壞/超預算仍回報明確 422；decoder 暫時不可用回 503。保留 32 MiB 與既有幾何/texture budget，精確修改與匯出仍遵循原格式契約。
+
+12/30：URDF mesh scale 允许合法非零、有限负分量，镜像时修正 handedness/winding；真实 link/joint 原生名称上限沿用 catalog 255 字元，不改变 ASCII instance ID/alias 64；Compose bufferViews/accessors 复用 compat 8192，保留模型 bytes、实际解码与场景预算。

@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_response import validate_render_data
+from workshop_api.runtime_policy import feature_enabled
 
 from . import file_ops
 from .creation import base_root
@@ -291,15 +292,19 @@ async def native_call(fn, limiter):
         raise
 
 
-def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False):
-    router = APIRouter(prefix="/api/workbench/v1/editor")
-    reader = identity.resolve if hasattr(identity, "resolve") else identity
+def surface_signing_secret():
     # Production uses only the Vault-backed internal secret. A dedicated
-    # local signing key is allowed in explicit development mode to avoid
-    # elevating the intentionally short test-internal transport key.
+    # local signing key is allowed in explicit development mode.
     secret = os.environ.get("WORKSHOP_INTERNAL_API_KEY", "").encode()
     if os.getenv("WORKSHOP_ENV") == "development" and len(secret) < 32:
         secret = os.environ.get("WORKSHOP_SURFACE_SIGNING_KEY", "").encode()
+    return secret
+
+
+def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False):
+    router = APIRouter(prefix="/api/workbench/v1/editor")
+    reader = identity.resolve if hasattr(identity, "resolve") else identity
+    secret = surface_signing_secret()
     if enabled and len(secret) < 32:
         raise RuntimeError("Surface editing requires a configured internal signing key.")
     slots = asyncio.Semaphore(2)
@@ -319,8 +324,12 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
         finally:
             slots.release()
 
-    def gate():
-        if not enabled:
+    async def is_enabled():
+        async with db.transaction() as tx:
+            return await feature_enabled(tx, "surface_edit_enabled", enabled)
+
+    async def gate():
+        if not await is_enabled():
             failure(404, "Surface editing is unavailable.")
         if storage is None or renderer is None:
             failure(503, "Surface editing is temporarily unavailable.")
@@ -353,9 +362,9 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
 
     @router.post("/surface-cut-capability")
     async def capability(body: CutTarget, request: Request, p: Principal = Depends(reader)):
-        if not enabled or not p.can_edit:
+        if not p.can_edit or not await is_enabled():
             return success({"enabled": False})
-        gate()
+        await gate()
         async with admitted():
             async with db.transaction() as s:
                 await recheck_workspace(s, p)
@@ -394,7 +403,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
     @router.post("/surface-cut-source")
     async def source(body: CutSource, request: Request, p: Principal = Depends(reader)):
         """Load a revision-bound orthographic source image without creating an intent."""
-        gate()
+        await gate()
         require_workspace(p, write=True)
         async with admitted():
             async with db.transaction() as s:
@@ -443,7 +452,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
     async def preview(
         body: CutPreview | CutPrismPreview, request: Request, p: Principal = Depends(reader)
     ):
-        gate()
+        await gate()
         workspace = require_workspace(p, write=True)
         async with admitted():
             async with db.transaction() as s:
@@ -490,7 +499,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
 
     @router.post("/surface-cut-apply")
     async def apply(body: CutApply, request: Request, p: Principal = Depends(reader)):
-        gate()
+        await gate()
         workspace = require_workspace(p, write=True)
         fp = fingerprint(body, actor=p.nt, operation="editor/surface-cut-apply")
         async with admitted():
@@ -598,6 +607,8 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                 committing = True
                 async with db.transaction() as s:
                     await recheck_workspace(s, p)
+                    if not await feature_enabled(s, "surface_edit_enabled", enabled, lock=True):
+                        failure(404, "Surface editing is unavailable.")
                     await lock_names(s, workspace)
                     latest = await load_target(s, p, body, lock=True)
                     if latest["file_manifest"] != current["file_manifest"]:

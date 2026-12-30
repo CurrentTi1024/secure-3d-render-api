@@ -75,7 +75,7 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active head is `0019_dispatch_backoff` (formal generation dispatch retry defaults 30/60/90 seconds; 0018 16-photo count and provenance constraints; 0017 immutable original photo/final prompt source provenance; 0016 DBA-managed media policy; 0015 resource links). The schema has 10 tables and 124 columns; baseline `0014_workbench_schema_v24`. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. All roles have no model-download UI. The explicit administrator-only ZIP API remains authorized for retained assets; ordinary members cannot access raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
+The active head is `0020_runtime_policies` (formal generation dispatch retry defaults 30/60/90 seconds; 0018 16-photo count and provenance constraints; 0017 immutable original photo/final prompt source provenance; 0016 DBA-managed media policy; 0015 resource links). The schema has 10 tables and 124 columns; baseline `0014_workbench_schema_v24`. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. All roles have no model-download UI. The explicit administrator-only ZIP API remains authorized for retained assets; ordinary members cannot access raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
 
 ## Verification
 
@@ -119,3 +119,5 @@ Historical design files remain available through Git history, not as competing
 designs. See [AGENTS.md](AGENTS.md) for branch and documentation maintenance rules.
 
 Historical immutable migrations and archival records support controlled migration, not alternate production runtimes.
+
+- [12/30 限制決議與整改追蹤](docs/v2.4/Workbench_Restrictions_Decisions_20261230.md)：73 項風險收益、實際修改、留存安全邊界及外部協議驗收。

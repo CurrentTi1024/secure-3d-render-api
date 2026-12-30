@@ -456,7 +456,7 @@ def test_derivative_six_rejects_invalid_preview_before_storage(attack):
     assert error.value.status_code == 502
 
 
-def test_derivative_six_rejects_extra_missing_wrong_dimension():
+def test_derivative_six_rejects_extra_missing_but_accepts_other_dimensions():
     from workshop_api.platform.metadata import VIEWS
     from workshop_api.platform.surface_cut_transport import decode_surface_views
 
@@ -465,10 +465,11 @@ def test_derivative_six_rejects_extra_missing_wrong_dimension():
     for malformed in (
         {**views, "extra": image},
         {k: v for k, v in views.items() if k != "bottom"},
-        {**views, "bottom": png("black", (1000, 700))},
     ):
         with pytest.raises(HTTPException):
             decode_surface_views({"views": malformed})
+    varied = {**views, "bottom": png("black", (1000, 700))}
+    assert decode_surface_views({"views": varied})["bottom"] == base64.b64decode(varied["bottom"])
 
 
 

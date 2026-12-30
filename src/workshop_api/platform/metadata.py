@@ -1,7 +1,6 @@
 """Production V2.4 metadata and protected preview routes; SQL schema is explicit."""
 
 import asyncio
-import base64
 import hashlib
 import io
 import json
@@ -40,10 +39,10 @@ from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
-from ..render_response import _png as verify_render_png
 from ..render_response import valid_number, validate_render_data
 from ..robot_library_import import _detect
 from ..robot_validation import InvalidRobotUpload
+from ..runtime_policy import JOB_TIMINGS, feature_enabled, read_interactive_retry_base
 from .identity import (
     Principal,
     fresh_identity,
@@ -75,7 +74,7 @@ class Body(BaseModel):
 
 class Page(Body):
     page: StrictInt = Field(default=1, ge=1, le=MAX_PAGE)
-    pageSize: Literal[9, 18, 36] = 9
+    pageSize: StrictInt = Field(default=9, ge=1, le=36)
 
 
 class ConfigQuery(Page):
@@ -360,6 +359,10 @@ def validate_config_value(group, key, value):
         else:
             failure(422, "Unknown or system-managed maintenance setting.")
     elif group == "job_policy":
+        if key in JOB_TIMINGS:
+            if type(value) is not int or not 1 <= value <= JOB_TIMINGS[key][1]:
+                failure(422, "Invalid runtime timing policy.")
+            return value
         if key == "max_dispatch_retries":
             if type(value) is not int or not 0 <= value <= 10:
                 failure(422, "Invalid dispatch retry limit.")
@@ -680,6 +683,13 @@ def _png(data, thumbnail):
         failure(502, "Stored preview is invalid.")
 
 
+def _visible_png(data):
+    try:
+        validate_provider_preview(data, require_visible=True, limit=PNG_LIMIT)
+    except ValueError:
+        failure(502, "Stored preview is invalid.")
+
+
 def _reference(value):
     if value is None:
         return None
@@ -824,9 +834,11 @@ def create_metadata_router(
 
     @router.post("/access/context")
     async def context(_: Body, p: Principal = Depends(reader)):
-        multi_enabled = bool(multi_image_limits is not None and p.can_edit)
         async with db.transaction() as tx:
             media = await read_media_policy(tx)
+            multi_enabled = await feature_enabled(tx, "multi_image_enabled", multi_image_limits is not None and p.can_edit)
+            cut = await feature_enabled(tx, "surface_edit_enabled", surface_cut_enabled and p.can_edit)
+            retry_base = await read_interactive_retry_base(tx)
         effective_multi = media.multi_limits(multi_enabled)
         return success(
             {
@@ -848,9 +860,9 @@ def create_metadata_router(
                     "canSubmitRegistration": p.can_submit_registration,
                 },
                 "libraryAdmin": bool(p.is_admin and p.can_read),
-                "mediaLimits": media.describe(),
+                "mediaLimits": {**media.describe(), "interactiveRetryBaseSeconds": retry_base},
                 "features": {
-                    "surfaceCut": bool(surface_cut_enabled and p.can_edit),
+                    "surfaceCut": cut,
                     "multiImageGeneration": multi_enabled,
                     **({
                         "multiImageMaxImages": effective_multi.max_images,
@@ -1403,17 +1415,10 @@ def create_metadata_router(
 
         def decode_preview():
             if len(names) == len(PREVIEW_VIEWS):
-                if body.source == "workspace" and row["source"] == "ai":
-                    try:
-                        validate_provider_preview(data, require_visible=True)
-                    except ValueError:
-                        failure(502, "Stored preview is invalid.")
-                else:
-                    verify_render_png(
-                        base64.b64encode(data).decode("ascii"),
-                        (512, 360),
-                        catalog_quality=body.source == "library",
-                    )
+                try:
+                    validate_provider_preview(data, require_visible=True, limit=PNG_LIMIT)
+                except ValueError:
+                    failure(502, "Stored preview is invalid.")
                 if not body.thumbnail:
                     # The strict path already decoded and verified the original PNG.
                     return data
@@ -1495,9 +1500,25 @@ def create_metadata_router(
         spool = tempfile.SpooledTemporaryFile(max_size=1024**2, mode="w+b")
         try:
             with ZipFile(spool, "w", compression=ZIP_STORED) as archive:
+                unavailable_previews = []
                 for name, desc in entries:
-                    data = await get_verified(storage, row["bucket"], desc)
+                    try:
+                        data = await get_verified(storage, row["bucket"], desc)
+                    except HTTPException as exc:
+                        # Preview images are useful for collection but a missing
+                        # or unreadable preview must not block valid original
+                        # model/dependency bytes. Declare every omitted view.
+                        # Core files, authorization and revision checks remain
+                        # fail-closed. No changes to persisted manifests.
+                        if not name.startswith("previews/") or exc.status_code not in {502, 503}:
+                            raise
+                        unavailable_previews.append(name)
+                        continue
                     await to_thread.run_sync(archive.writestr, name, data)
+                if unavailable_previews:
+                    report = jsonstr({"unavailablePreviews": unavailable_previews,
+                                      "message": "Original model and dependencies verified; listed previews unavailable."})
+                    await to_thread.run_sync(archive.writestr, "export-status.json", report)
             size = spool.tell()
             if size > 129 * 1024**2:
                 failure(413, "Model archive exceeds the download limit.")
@@ -1736,14 +1757,7 @@ def create_metadata_router(
                 if role == "model":
                     _model_format(data, row["format"])
                 elif len(views) == 7:
-                    await to_thread.run_sync(
-                        lambda: verify_render_png(
-                            base64.b64encode(data).decode("ascii"),
-                            (512, 360),
-                            catalog_quality=True,
-                        ),
-                        limiter=png_slots,
-                    )
+                    await to_thread.run_sync(_visible_png, data, limiter=png_slots)
                 else:
                     await to_thread.run_sync(_png, data, False, limiter=png_slots)
             for role, desc in extras.items():

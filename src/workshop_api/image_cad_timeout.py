@@ -44,19 +44,25 @@ def as_time(value):
     return datetime.fromisoformat(value)
 
 
-def attempt_timing(attempt, source_scope):
+def attempt_timing(attempt, source_scope, *, policy=None):
     ledger = attempt["callback_receipt"]
     if "timing" in ledger:
         return dict(ledger["timing"])
     # Existing in-flight rows recover from the original claim clock, never from
     # restart time. Existing granted rows already have authoritative claimed_at.
     started = attempt["claimed_at"]
-    deadline = started + timedelta(seconds=generation_timeout_seconds(source_scope))
+    # Only legacy rows without a recorded ledger may use the original env
+    # policy. New claim passes a DB snapshot explicitly.
+    seconds = (
+        policy["image_generation_timeout_seconds" if source_scope == "image_video" else "text_generation_timeout_seconds"]
+        if policy is not None else generation_timeout_seconds(source_scope)
+    )
+    deadline = started + timedelta(seconds=seconds)
     timing = {
         "generationDeadlineAt": deadline.isoformat(),
         "deadlineAt": deadline.isoformat(),
-        "graceSeconds": configured_reconcile_grace(),
-        "deliverySeconds": configured_delivery_timeout(),
+        "graceSeconds": policy["reconcile_grace_seconds"] if policy is not None else configured_reconcile_grace(),
+        "deliverySeconds": policy["delivery_timeout_seconds"] if policy is not None else configured_delivery_timeout(),
     }
     if attempt.get("released_at") is not None:
         timing = delivery_timing(timing, attempt["released_at"])

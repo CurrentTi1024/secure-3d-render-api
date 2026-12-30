@@ -20,6 +20,11 @@ from .platform.identity import has_current_admin_role
 from .platform.metadata import assert_name_available, lock_names
 from .preview_views import PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
+from .runtime_policy import (
+    feature_enabled,
+    generation_timing_available,
+    read_prompt_check_timeout,
+)
 from .v24_prompt_check import (
     LOCALES,
     validate_messages,
@@ -307,12 +312,18 @@ class GenerationService:
         async with self.db.transaction() as c:
             return await read_media_policy(c)
 
+    async def multi_enabled(self, conn=None, *, lock=False):
+        if conn is None:
+            async with self.db.transaction() as c:
+                return await self.multi_enabled(c, lock=lock)
+        return await feature_enabled(conn, "multi_image_enabled", self.multi_image_limits is not None, lock=lock)
+
     async def reserve_upload(self, scope, meta):
-        if meta.multi_image and self.multi_image_limits is None:
-            raise err(422, "Multi-image generation is not enabled.")
         owner = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            if meta.multi_image and not await self.multi_enabled(c, lock=True):
+                raise err(422, "Multi-image generation is not enabled.")
             await lock_names(c, scope.team_id)
             cfg = await self.lock_source_protocol(c)
             await run(
@@ -393,7 +404,7 @@ class GenerationService:
             sizes = [part.seek(0, io.SEEK_END) for part in multi_files or ()]
             for part in multi_files or ():
                 part.seek(0)
-        enabled = self.multi_image_limits is not None
+        enabled = await self.multi_enabled()
         duration_us = meta.selection["views"][-1]["ptsUs"] if meta.video_frames else None
         media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled, duration_us=duration_us)
         if meta.image_bundle:
@@ -475,7 +486,7 @@ class GenerationService:
             # of job acceptance; a reduced limit during upload cannot enqueue.
             current_media = await read_media_policy(c, lock=True)
             current_media.check_upload(meta.source_type, sizes, multi=meta.multi_image,
-                                       enabled=self.multi_image_limits is not None, duration_us=duration_us)
+                                       enabled=await self.multi_enabled(c, lock=True), duration_us=duration_us)
             await lock_names(c, scope.team_id)
             await assert_name_available(
                 c, scope.team_id, "SINGLE-" + meta.name, skip_job=reservation.job_id
@@ -586,6 +597,7 @@ class GenerationService:
             raise err(503, "Description quality check is unavailable.")
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
+            deadline = await read_prompt_check_timeout(c)
         if locale is not None and locale not in LOCALES:
             raise err(422, "Invalid generation locale.")
         name_suffix(name)
@@ -594,9 +606,12 @@ class GenerationService:
         except TimeoutError:
             raise err(429, "Description quality check is busy.") from None
         try:
-            verdict = validate_verdict(
-                await self.prompt_checker.check(request_id, messages, locale or "zh-TW")
-            )
+            async with asyncio.timeout(deadline):
+                verdict = validate_verdict(
+                    await self.prompt_checker.check(request_id, messages, locale or "zh-TW")
+                )
+        except TimeoutError:
+            raise err(504, "Description quality check timed out.") from None
         finally:
             self.prompt_check_slots.release()
         if reauthorize is not None:
@@ -743,8 +758,21 @@ class GenerationService:
                 lim=page_size,
                 off=(page - 1) * page_size,
             )
-        items = [make_summary(x, multi_image_enabled=self.multi_image_limits is not None) for x in records]
+            multi_enabled = await self.multi_enabled(c)
+            queued_scopes = {
+                "text" if x["source_type"] == "text" else "image_video"
+                for x in records if x["phase"] == "queued"
+            }
+            timing_paused = {
+                source for source in queued_scopes
+                if not await generation_timing_available(c, source)
+            }
+        items = [make_summary(x, multi_image_enabled=multi_enabled) for x in records]
         for item in items:
+            if item["phase"] == "queued" and (
+                "text" if item["sourceType"] == "text" else "image_video"
+            ) in timing_paused:
+                item["paused"] = True
             if not scope.can_edit or (item["sourceType"] == "text" and not self.text_enabled):
                 item["canRetry"] = False
         return {
@@ -757,7 +785,13 @@ class GenerationService:
         async with self.db.transaction() as c:
             await self.check_scope(c, scope)
             v = await self.get_view(c, scope, jid)
-        result = make_summary(v, True, multi_image_enabled=self.multi_image_limits is not None)
+            multi_enabled = await self.multi_enabled(c)
+            timing_paused = v["phase"] == "queued" and not await generation_timing_available(
+                c, "text" if v["source_type"] == "text" else "image_video",
+            )
+        result = make_summary(v, True, multi_image_enabled=multi_enabled)
+        if timing_paused:
+            result["paused"] = True
         if not scope.can_edit or (result["sourceType"] == "text" and not self.text_enabled):
             result["canRetry"] = False
         return result
@@ -791,7 +825,7 @@ class GenerationService:
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
             if (
-                job["source_type"] == "image" and self.multi_image_limits is None
+                job["source_type"] == "image" and not await self.multi_enabled(c, lock=True)
                 and job["input_payload"].get("mediaContentType") == "application/zip"
             ):
                 raise err(503, "Multi-image generation is temporarily unavailable.")

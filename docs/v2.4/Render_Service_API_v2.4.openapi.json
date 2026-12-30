@@ -2271,7 +2271,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64,
+                "maxLength": 255,
                 "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
               },
               {
@@ -2293,7 +2293,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           }
@@ -2666,7 +2666,7 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 255,
             "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "type": {
@@ -2709,7 +2709,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 1,
@@ -2863,7 +2863,7 @@
           "linkId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 255,
             "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "background": {
@@ -3296,7 +3296,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -3318,7 +3318,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64,
+                "maxLength": 255,
                 "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
               },
               {
@@ -3817,7 +3817,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
@@ -3842,7 +3842,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -3977,7 +3977,7 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             },
             "minItems": 0,
@@ -4002,7 +4002,7 @@
             "propertyNames": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64,
+              "maxLength": 255,
               "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
             }
           },
@@ -4147,7 +4147,7 @@
           "linkId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 255,
             "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
           },
           "localRight": {
@@ -4289,7 +4289,7 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64,
+                        "maxLength": 255,
                         "pattern": "^[^\\x00-\\x1f\\x7f\\uD800-\\uDFFF]+$"
                       },
                       {

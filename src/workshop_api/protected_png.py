@@ -9,6 +9,10 @@ from PIL import Image
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_PROVIDER_PNG = 8 * 1024**2
+# Existing protected-gallery decode envelope. Admission and later display must agree,
+# rather than accepting an output which cannot be safely loaded by the gallery.
+MAX_PREVIEW_PIXELS = 16_777_216
+MAX_PREVIEW_EDGE = 8192
 
 
 def validate_png_container(raw: bytes, *, limit: int = MAX_PROVIDER_PNG) -> None:
@@ -41,27 +45,30 @@ def validate_png_container(raw: bytes, *, limit: int = MAX_PROVIDER_PNG) -> None
     raise ValueError("Missing PNG end.")
 
 
-def validate_provider_preview(raw: bytes, *, require_visible: bool = False) -> None:
-    """Image/Text output contract: 512x360, single 8-bit RGB or RGBA PNG."""
-    validate_png_container(raw)
-    if raw[24:26] not in (b"\x08\x02", b"\x08\x06"):
-        raise ValueError("Invalid provider PNG color mode.")
+def validate_provider_preview(
+    raw: bytes, *, require_visible: bool = False, limit: int = MAX_PROVIDER_PNG
+) -> None:
+    """Check an ordinary static display PNG, independent of nominal view resolution.
+
+    Keep original bytes, CRCs and bounded decode. PNG color type, bit depth and
+    aspect ratio are presentation attributes, not provider delivery requirements.
+    """
+    validate_png_container(raw, limit=limit)
     try:
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
             if (
-                image.size != (512, 360)
-                or image.mode not in ("RGB", "RGBA")
-                or image.n_frames != 1
+                image.n_frames != 1
+                or not 0 < image.width <= MAX_PREVIEW_EDGE
+                or not 0 < image.height <= MAX_PREVIEW_EDGE
+                or image.width * image.height > MAX_PREVIEW_PIXELS
             ):
-                raise ValueError("Invalid provider preview.")
+                raise ValueError("Preview exceeds the protected display decode budget.")
             image.verify()
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
             image.load()
-            if (
-                require_visible
-                and image.mode == "RGBA"
-                and image.getchannel("A").getextrema()[1] == 0
-            ):
+            if require_visible and (
+                "A" in image.getbands() or "transparency" in image.info
+            ) and image.convert("RGBA").getchannel("A").getextrema()[1] == 0:
                 raise ValueError("Invisible provider preview.")
     except (OSError, SyntaxError, Image.DecompressionBombError):
         raise ValueError("Invalid provider preview.") from None

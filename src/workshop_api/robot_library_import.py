@@ -2,15 +2,14 @@
 
 import base64
 import binascii
-import io
 import json
 import struct
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import HTTPException
-from PIL import Image
 
 from workshop_api.preview_views import PREVIEW_VIEWS
+from workshop_api.protected_png import validate_provider_preview
 from workshop_api.render_client_v1 import PostRenderClient
 from workshop_api.render_response import invalid_render, valid_number, validate_render_data
 from workshop_api.robot_validation import (
@@ -21,8 +20,6 @@ from workshop_api.robot_validation import (
     ValidatedRobot,
 )
 
-_PNG = b"\x89PNG\r\n\x1a\n"
-_VIEW_SIZE = (512, 360)
 _MAX_RIG = 256 * 1024
 _MAX_ELEMENTS = 1024
 _SEVENZIP = b"7z\xbc\xaf\x27\x1c"
@@ -82,20 +79,7 @@ def _rig(raw):
 
 def verify_catalog_png(data: bytes):
     """Verify bounded, nonempty, single-frame native catalog PNG bytes."""
-    if not 24 <= len(data) <= MAX_VIEW or not data.startswith(_PNG):
-        raise ValueError("Invalid catalog preview PNG.")
-    try:
-        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            if image.size not in (_VIEW_SIZE, (768, 540)) or image.n_frames != 1:
-                raise ValueError("Invalid catalog preview dimensions or frame count.")
-            image.verify()
-        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            image.load()
-            if image.mode != "RGBA" or image.getchannel("A").getextrema()[1] == 0:
-                raise ValueError("The catalog preview has no visible content.")
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError("Invalid catalog preview PNG.") from exc
-
+    validate_provider_preview(data, require_visible=True, limit=MAX_VIEW)
 
 def _view_png(encoded):
     if not isinstance(encoded, str) or len(encoded) > ((MAX_VIEW + 2) // 3) * 4:

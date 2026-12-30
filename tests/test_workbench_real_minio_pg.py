@@ -179,6 +179,21 @@ def test_real_pg_minio_admin_collection(dsn):
                 assert reply.headers["content-type"] == "application/zip"
                 with ZipFile(io.BytesIO(reply.content)) as zipped:
                     assert zipped.read("model.glb") == model
+                    assert "export-status.json" not in zipped.namelist()
+                # A missing display-only preview does not render the original
+                # model inaccessible to an authorized collector.
+                missing_iso = manifest["views"]["iso"]["key"]
+                await store.delete(bucket, missing_iso)
+                partial = await call(
+                    c, "admin", "asset/download",
+                    {"assetId": str(asset), "expectedRevision": 1}, "TEAM1",
+                )
+                assert partial.headers["content-type"] == "application/zip"
+                with ZipFile(io.BytesIO(partial.content)) as zipped:
+                    assert zipped.read("model.glb") == model
+                    assert "previews/iso.png" not in zipped.namelist()
+                    assert json.loads(zipped.read("export-status.json"))["unavailablePreviews"] == ["previews/iso.png"]
+                await store.put_bytes(bucket, missing_iso, png.getvalue(), "image/png")
                 assert (await call(c, "admin", "role/list", {})).json()["data"]["items"][0][
                     "nt"
                 ] == "admin"

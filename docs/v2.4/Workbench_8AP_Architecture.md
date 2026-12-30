@@ -86,3 +86,9 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 0017／0018 增量：資產 `source_material` 保存正式生成最終文字或實際使用的 Image/Video 圖片（Video 16張影格）與配對最終 mask（資產私有 MinIO 指標）；模型覆寫與軟刪不修改來源，待檢視候選保留至明確決定；明確廢棄依既有政策清理。影片原片僅 Provider 暫存；四個互動路由不變，propagate 回16組，正式 Worker 讀 ZIP/selection 而非 MP4，外部 execute/回調外層不變。
 
 0018：多照片上限 16，沿用既有資料模型與 API，保留獨立總量與像素安全預算。0017 結構圖與 ERD 欄位未改動。
+
+### 12/30 晚間：限制決議與配置邊界
+- **資料流／服務路由不增。** Verify 僅驗完整性及有界可靜態驗證的 GLB/URDF ZIP 內容，不因 Render busy 重畫或觸發 AI 重派。模型/七圖持久化與 attempt fence 不變，實際 native codec、材質與幾何能力由既有 Render 編輯路徑檢查。
+- **營運值與實際服務容量分開。** common_configs.job_policy 設定生成、交付、對帳、PromptCheck、互動 BUSY backoff，workbench_policy 設定裁切、多圖及 editor deadline；新 claim/operation 快照，Provider/Ingress/K8s 仍需實測獨立硬上限。
+- **無狀態影片路由保持原樣。** 影片選擇後背景 upload、前端常駐播放/暫停直接打點、segment mask 預覽、propagate → masked MP4 播放，確認 16 組真實影格+mask 才 job/create；沒有新增 session 或 capture API。
+- 詳見 [73 項限制的十輪決議](Workbench_Restrictions_Decisions_20261230.md)。

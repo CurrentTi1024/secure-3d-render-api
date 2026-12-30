@@ -2,12 +2,22 @@
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = {"web", "api", "image-worker", "text-worker", "render"}
 LOCAL = {"postgres", "minio", "local-prepare", "image-fixture", "text-fixture"}
+# These old settings seed common_configs once. Never advertise them as
+# live runtime API/Worker environment variables.
+MIGRATION_ONLY = {
+    "WORKSHOP_SURFACE_EDIT", "IMAGE_CAD_GENERATION_TIMEOUT_SECONDS",
+    "TEXT_CAD_GENERATION_TIMEOUT_SECONDS", "GENERATION_DELIVERY_TIMEOUT_SECONDS",
+    "GENERATION_RECONCILE_GRACE_SECONDS", "WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS",
+    "IMAGE_CAD_INTERACTIVE_RETRY_BASE_SECONDS", "WORKSHOP_RENDER_FRAME_DEADLINE_SECONDS",
+    "WORKSHOP_RENDER_SAVE_DEADLINE_SECONDS",
+}
 
 
 def config(template, overrides=None):
@@ -59,7 +69,7 @@ def verify(local):
     assert api["environment"]["WORKSHOP_ORIGIN"] == web["environment"]["WORKSHOP_PUBLIC_ORIGIN"]
     assert api["environment"]["WORKSHOP_RENDER_V24_STRICT"] == "1"
     assert api["environment"]["WORKSHOP_SEVEN_VIEWS"] == "1"
-    assert api["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
+    assert not (set(api["environment"]) & MIGRATION_ONLY)
     assert api["environment"]["WORKSHOP_PG_POOL_SIZE"] == "4"
     assert api["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "2"
     assert web["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
@@ -86,19 +96,22 @@ def verify(local):
         assert worker["depends_on"]["api"]["condition"] == "service_healthy"
         assert worker["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
         assert not worker["environment"]["WORKSHOP_FIXTURE_TOKEN"]
+        assert not (set(worker["environment"]) & MIGRATION_ONLY)
     render = services["render"]
     assert int(render["mem_limit"]) >= 2 * 1024**3 and int(render["memswap_limit"]) == int(
         render["mem_limit"]
     )
     assert render["environment"]["WORKER_MAX_INFLIGHT"] == "1"
     assert render["environment"]["RENDER_REQUIRE_ASSET_INTEGRITY"] == "1"
-    assert (
-        render["environment"]["GLB_SURFACE_EDIT"] == api["environment"]["WORKSHOP_SURFACE_EDIT"]
-    )
+    assert render["environment"]["GLB_SURFACE_EDIT"] in {"0", "1"}
     assert render["environment"]["WORKSHOP_INTERNAL_API_KEY"] == api["environment"]["WORKSHOP_INTERNAL_API_KEY"]
     assert {k for k in web["environment"] if k.endswith("_API_KEY")} == {"IMAGE_CAD_BROWSER_API_KEY"}
     assert all(services[n]["environment"]["WORKSHOP_ENV"] == ("development" if local else "production") for n in CORE)
     if local:
+        seeds = services["local-prepare"]["environment"]
+        assert MIGRATION_ONLY <= set(seeds)
+        assert seeds["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
+        assert seeds["IMAGE_CAD_GENERATION_TIMEOUT_SECONDS"] == "600"
         assert api["environment"]["DATABASE_URL"].endswith("@postgres:5432/robotic-3d-workbench")
         assert api["environment"]["MINIO_ENDPOINT_URL"] == "http://minio:9000"
         assert (
@@ -155,7 +168,16 @@ def verify_pool_overrides():
     print("Independent API/image/text pool overrides resolved in both Compose profiles.")
 
 
+def verify_k8s_runtime_policy_boundary():
+    # This example is a runtime Deployment, not the one-time migration Job.
+    manifest = (ROOT / "deploy/v2.4/deployment.example.yaml").read_text(encoding="utf-8")
+    names = set(re.findall(r"\bname:\s*([A-Z][A-Z0-9_]*)\b", manifest))
+    assert not (names & MIGRATION_ONLY), names & MIGRATION_ONLY
+    print("K8s runtime manifest has no migration-only policy environment entries.")
+
+
 if __name__ == "__main__":
+    verify_k8s_runtime_policy_boundary()
     verify(True)
     verify(False)
     verify_pool_overrides()

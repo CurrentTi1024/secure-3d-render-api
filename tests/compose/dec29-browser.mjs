@@ -269,7 +269,7 @@ try{
     await p.getByTestId("media-mode-video").click({timeout});
     await pickFile(p,p.getByTestId("media-upload"),{name:"too-long.mp4",mimeType:"video/mp4",buffer:actualVideo});
     await p.getByText("影片超過 1 秒，請先裁短再上傳。",{exact:true}).waitFor({timeout});
-    assert.equal(await p.getByRole("button",{name:"準備影片",exact:true}).isEnabled(),false);
+    assert.equal(await p.getByRole("button",{name:"重新讀取影片",exact:true}).count(),0);
     assert.equal(calls.filter(c=>c.path.startsWith("/api/image2cad/v1/")).length,before);
     await shot(p,"duration-preflight-db-policy");
     record("Live DB photo size and actual local video duration rejected before any provider API");
@@ -419,16 +419,21 @@ try{
 
   await go(p,"/generate/image");
   await p.getByTestId("media-mode-video").click({timeout});
+  const upload=post(p,"video/upload");
   await pickFile(p,p.getByTestId("media-upload"),{name:"fixture.mp4",mimeType:"video/mp4",buffer:actualVideo});
   await p.locator(".model-name-control input").fill(prefix+"-Video");
-  const upload=post(p,"video/upload");
-  await p.getByRole("button",{name:"準備影片",exact:true}).click({timeout});
-  const video=await read(upload,"video upload");
+  const video=await read(upload,"automatic video upload");
   assert(video.frameCount>=16);
-  const original=p.locator("video").first();
-  await original.evaluate(async(v)=>{await v.play();await new Promise(r=>setTimeout(r,150));v.pause();});
-  await p.getByRole("button",{name:"截取當前幀",exact:true}).click({timeout});
-  await p.locator(".generation-photo").click({timeout});
+  await p.getByTestId("video-play-pause").click({timeout});
+  await p.waitForTimeout(150);
+  await p.getByTestId("video-play-pause").click({timeout});
+  await p.locator('[data-markable="true"]').waitFor({timeout});
+  const markerStage=p.locator(".generation-video-photo");
+  await markerStage.click({timeout});
+  await p.getByTestId("point-undo").click({timeout});
+  assert.equal(await markerStage.locator("i").count(),0);
+  await p.getByTestId("point-redo").click({timeout});
+  assert.equal(await markerStage.locator("i").count(),1);
   const segment=post(p,"video/segment");
   await p.getByRole("button",{name:"分割預覽",exact:true}).click({timeout});
   const mask=await read(segment,"video segmentation");

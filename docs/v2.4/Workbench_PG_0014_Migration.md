@@ -26,4 +26,4 @@ Migration `0018_multi_image_count` changes no table/column inventory. It expands
 
 ### Migration 0019 — Formal dispatch backoff
 
-Current head `0019_dispatch_backoff` changes no tables or columns. Updates the active legacy default pair 5/60 seconds to 30/90; preserves other explicitly configured pairs. Runtime policy uses `max(retryAfterSeconds, min(base × retry_count, max))` without jitter, defaulting to 30/60/90 seconds for the three permitted retries. Interactive segmentation/propagation and provider callback retransmission policies are unchanged.
+0019_dispatch_backoff changes no tables or columns. Updates the active legacy default pair 5/60 seconds to 30/90; preserves other explicitly configured pairs. Runtime policy uses `max(retryAfterSeconds, min(base × retry_count, max))` without jitter, defaulting to 30/60/90 seconds for the three permitted retries. Interactive segmentation/propagation and provider callback retransmission policies are unchanged.

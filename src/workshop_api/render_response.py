@@ -11,6 +11,7 @@ from PIL import Image
 
 from .generated_delivery import InvalidDelivery, _glb
 from .preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS
+from .protected_png import validate_provider_preview
 
 BINARY_ACTIONS = frozenset({"resize", "export", "demo", "urdf"})
 
@@ -118,7 +119,7 @@ def _vector(value, low, high):
 
 
 def _native_name(value):
-    return isinstance(value, str) and 0 < len(value) <= 64 and all(
+    return isinstance(value, str) and 0 < len(value) <= 255 and all(
         ord(c) >= 32 and ord(c) != 127 and not 0xD800 <= ord(c) <= 0xDFFF for c in value
     )
 
@@ -127,11 +128,15 @@ def _alias(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
 
 
-def _png(value, size, *, visible=True, catalog_quality=False):
+def _png(value, size=None, *, visible=True):
     if not isinstance(value, str) or not 0 < len(value) <= 4 * ((4 * 1024**2 + 2) // 3):
         raise invalid_render()
     try:
         raw = base64.b64decode(value, validate=True)
+        if size is None:
+            # Static display pictures do not carry editor/pick coordinates.
+            validate_provider_preview(raw, require_visible=visible, limit=4 * 1024**2)
+            return
         # Canonical 8-bit true-color RGBA, single ordinary PNG. No APNG or data after IEND.
         if not raw.startswith(b"\x89PNG\r\n\x1a\n") or raw[24:26] != b"\x08\x06":
             raise ValueError
@@ -150,7 +155,7 @@ def _png(value, size, *, visible=True, catalog_quality=False):
             raise ValueError
         # Verify CRC and load pixels separately. Dimensions checked before decoding.
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
-            if (im.size != size and not (catalog_quality and im.size == (768, 540))) or im.n_frames != 1 or im.mode != "RGBA":
+            if im.size != size or im.n_frames != 1 or im.mode != "RGBA":
                 raise ValueError
             im.verify()
         with Image.open(io.BytesIO(raw), formats=["PNG"]) as im:
@@ -221,9 +226,7 @@ def _strict_result(op, p, *, interaction_proxy, point_count, options):
             reject(not _vector(p.get("dimensionsMm"), 1e-6, 1e10))
         reject(set(p) != allowed)
         for value in p["views"].values():
-            _png(value, (512,360), catalog_quality=(
-                op == "preview-views" and bool(options and options.get("catalogQuality") is True)
-            ))
+            _png(value)
     elif op == "inspect":
         reject(not _vector(p.get("dimensions"), 1e-6, 1e10))
         allowed = {"dimensions"}
