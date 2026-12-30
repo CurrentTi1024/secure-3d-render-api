@@ -1,23 +1,27 @@
 # Robotic 3D Workbench — Workbench backend V2.4
 
-Current production-oriented code and contract; the sole active design is V2.4.
-The 2026-12-27 dated feature branch introduces /api/workbench/v1, PostgreSQL schema workbench and local user_roles. See the [current verification](docs/v2.4/Workbench_AP_RBAC_20261227_Verification.md). Earlier main CI is historical, not qualification of this branch. Actual company
-SSO, AI providers, ingress/TLS/IAM and target K8s capacity remain external rollout gates.
-Do not treat successful local synthetic tests as production qualification.
+Current production-oriented code and contracts; V2.4 is the sole active design.
+Company SSO, actual AI providers, ingress/TLS/IAM and target K8s capacity remain external rollout gates.
+Successful isolated infrastructure and synthetic-provider tests are not production qualification.
 
-## Current contracts and architecture
+## 文件索引 · Current contracts and architecture
 
-| Domain | Contract | Machine-readable |
-| --- | --- | --- |
-| Image / Video CAD | [API](docs/v2.4/Image2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Image2CAD_API_v2.4.openapi.json) |
-| Text CAD and Prompt Check | [API](docs/v2.4/Text2CAD_API_v2.4.md) | [OpenAPI](docs/v2.4/Text2CAD_API_v2.4.openapi.json) |
-| Render and Editor | [API](docs/v2.4/Render_Service_API_v2.4.md) | [OpenAPI](docs/v2.4/Render_Service_API_v2.4.openapi.json) |
-| Workbench platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
-| GLB surface cut (resource-gated) | [Feature contract](docs/v2.4/surface-cut-feature-contract.md) | [OpenAPI](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
+| Interface | Markdown | Offline HTML | OpenAPI |
+| --- | --- | --- | --- |
+| Image / Video CAD | [API](docs/v2.4/Image2CAD_API_v2.4.md) | [HTML](docs/v2.4/Image2CAD_API_v2.4.html) | [JSON](docs/v2.4/Image2CAD_API_v2.4.openapi.json) |
+| Text CAD and Prompt Check | [API](docs/v2.4/Text2CAD_API_v2.4.md) | [HTML](docs/v2.4/Text2CAD_API_v2.4.html) | [JSON](docs/v2.4/Text2CAD_API_v2.4.openapi.json) |
+| Render and Editor | [API](docs/v2.4/Render_Service_API_v2.4.md) | [HTML](docs/v2.4/Render_Service_API_v2.4.html) | [JSON](docs/v2.4/Render_Service_API_v2.4.openapi.json) |
+| Workbench platform | [API](docs/v2.4/Workshop_Platform_API_v2.4.md) | [HTML](docs/v2.4/Workshop_Platform_API_v2.4.html) | [JSON](docs/v2.4/Workshop_Platform_API_v2.4.openapi.json) |
 
-- [Eight AP architecture](docs/v2.4/Workbench_8AP_Architecture.md), [Complete PG dictionary](docs/v2.4/Workbench_PG_Schema.md), [ERD](docs/v2.4/Workbench_PG_ERD.png), [0014 migration](docs/v2.4/Workbench_PG_0014_Migration.md).
-- [Execution and acceptance](docs/v2.4/Workshop_V2.4_Execution_Plan.md); [final independent review](docs/v2.4/Workshop_V2.4_Independent_Review.md); [machine evidence](docs/v2.4/Workshop_V2.4_Final_Integrated_Verification_20261224.json).
-- [Deployment and legacy reconciliation](deploy/v2.4/README.md), [Image callback rollout](docs/v2.4/Image2CAD_V24_Deployment_Runbook.md), [Text callback and Prompt Check rollout](docs/v2.4/Text2CAD_V24_Deployment_Runbook.md), [operations](docs/v2.4/Operations_and_Observability.md).
+| Topic | Authoritative repository documents |
+| --- | --- |
+| Architecture / ERD | [8 AP architecture](docs/v2.4/Workbench_8AP_Architecture.md) · [PG dictionary](docs/v2.4/Workbench_PG_Schema.md) · [ERD PNG](docs/v2.4/Workbench_PG_ERD.png) · [editable Draw.io](docs/v2.4/Workbench_DB_Schema_ERD.drawio) |
+| Job lifecycle / limits | [Image provider runbook](docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) · [Text provider runbook](docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) · [operations](docs/v2.4/Operations_and_Observability.md) |
+| Deployment / migration | [Deployment](deploy/v2.4/README.md) · [Compose guide](deploy/v2.4/compose.md) · [0014 schema migration](docs/v2.4/Workbench_PG_0014_Migration.md) · [roster import](docs/v2.4/Official_Roster_Import.md) |
+| Specialized feature | [GLB surface cut](docs/v2.4/surface-cut-feature-contract.md) |
+| Acceptance | [12/29 regression matrix](docs/verification/Workbench_20261229_Acceptance.md) · [CI gates](.github/workflows/api-v24.yml) · [development rules](AGENTS.md) |
+
+Frontend and rendering implementation live in [Frontend](https://github.com/CurrentTi1024/secure-3d-render-frontend) and [Render](https://github.com/CurrentTi1024/secure-3d-render).
 
 ## One-command local/company development
 
@@ -71,7 +75,7 @@ python -m workshop_api.bootstrap --scope image_video
 python -m workshop_api.bootstrap --scope text
 ```
 
-The active head is `0019_dispatch_backoff` (formal generation dispatch retry defaults 30/60/90 seconds; 0018 16-photo count and provenance constraints; 0017 immutable original photo/final prompt source provenance; 0016 DBA-managed media policy; 0015 resource links). The schema has 10 tables and 124 columns; baseline `0014_workbench_schema_v24`. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. Authorized Admin ZIP collection includes retained logically deleted assets; normal users cannot access their raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
+The active head is `0019_dispatch_backoff` (formal generation dispatch retry defaults 30/60/90 seconds; 0018 16-photo count and provenance constraints; 0017 immutable original photo/final prompt source provenance; 0016 DBA-managed media policy; 0015 resource links). The schema has 10 tables and 124 columns; baseline `0014_workbench_schema_v24`. Stop old writers; populated databases require verified external backup and drain before applying Alembic. 0014 removes its temporary staging schema before commit; no legacy backup schema remains. Both AI workers use callback_v24, no receipt-mode runtime. Official team ID is the scope key. PromptCheck and GLB cut previews do not persist drafts. All roles have no model-download UI. The explicit administrator-only ZIP API remains authorized for retained assets; ordinary members cannot access raw geometry. The current Workbench contract supersedes historical internal examples in frozen producer documents.
 
 ## Verification
 

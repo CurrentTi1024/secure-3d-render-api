@@ -204,7 +204,7 @@
           "Workshop Jobs"
         ],
         "summary": "Text2CAD 多輪需求引導與最終確認生成",
-        "description": "在每輪短交易驗證工作區、actor、conversationId、requestId、模型名、可信回覆及完整歷史；上游無狀態，多輪 question/confirm 只返回 feedback。最近 confirm + user y + passed=true 才原子建立 URDF Job；通過返回 data.job，原請求重放穩定；失敗不可繞過。",
+        "description": "兩種原生 JSON request：messages + conversationId 為無狀態 PromptCheck；prompt 為獨立正式生成，前端取得合法 passed 後以新 requestId 提交。無對話 PG 表，正式命令冪等。",
         "security": [
           {
             "WorkshopBearer": []
@@ -220,21 +220,35 @@
                     "$ref": "#/components/schemas/TextCreateRequest"
                   },
                   {
-                    "$ref": "#/components/schemas/LegacyTextCreateReplayRequest"
+                    "$ref": "#/components/schemas/FinalTextCreateRequest"
                   }
                 ]
               },
-              "example": {
-                "conversationId": "6db97bd5-4cfb-43c9-b77e-56dc53b009f2",
-                "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
-                "name": "晶圓搬運夾爪",
-                "locale": "zh-TW",
-                "messages": [
-                  {
-                    "role": "user",
-                    "content": "設計一個晶圓搬運夾爪，安裝於機械手臂末端。"
+              "examples": {
+                "question": {
+                  "value": {
+                    "conversationId": "6db97bd5-4cfb-43c9-b77e-56dc53b009f2",
+                    "requestId": "45ba51f1-64f8-4c7d-a7db-ff5a271b2061",
+                    "name": "晶圓搬運夾爪",
+                    "locale": "zh-TW",
+                    "messages": [
+                      {
+                        "role": "user",
+                        "content": "設計一個晶圓搬運夾爪，安裝於機械手臂末端。"
+                      }
+                    ]
                   }
-                ]
+                },
+                "generate": {
+                  "value": {
+                    "requestId": "8049b80e-61d2-46ae-83cf-76c2fd94eaf2",
+                    "name": "晶圓搬運夾爪",
+                    "prompt": "## 建模規格\n\n- 搬運 300 mm 晶圓\n- 邊緣夾持、柔性接觸面\n- 輸出 URDF",
+                    "options": {
+                      "format": "urdf"
+                    }
+                  }
+                }
               }
             }
           }
@@ -290,7 +304,7 @@
                       "$ref": "#/components/schemas/BusinessError"
                     }
                   ],
-                  "description": "裸 JobResult 僅舊已受理歷史重放。新多輪請求以 TextCreateResult 回覆。"
+                  "description": "PromptCheck 回傳 verdict；正式生成回傳獨立 JobResult。"
                 },
                 "examples": {
                   "question": {
@@ -333,12 +347,7 @@
                       "data": {
                         "stage": "passed",
                         "passed": true,
-                        "feedback": "",
-                        "job": {
-                          "jobId": "J001",
-                          "attemptNo": 1,
-                          "phase": "queued"
-                        }
+                        "feedback": ""
                       }
                     }
                   },
@@ -347,6 +356,17 @@
                       "code": 422,
                       "message": "Enter valid generation messages.",
                       "data": null
+                    }
+                  },
+                  "generate": {
+                    "value": {
+                      "code": 0,
+                      "message": "Success",
+                      "data": {
+                        "jobId": "15952105-1387-411f-b5df-e161acfce672",
+                        "attemptNo": 1,
+                        "phase": "queued"
+                      }
                     }
                   }
                 }
@@ -3549,8 +3569,8 @@
               "glb",
               "urdf"
             ],
-            "default": "glb",
-            "description": "新任务固定 urdf；glb 与缺省旧值只为已受理历史任务保留兼容。"
+            "default": "urdf",
+            "description": "正式前端固定 urdf；底層 API 支援 glb 相容。"
           }
         },
         "additionalProperties": false
@@ -3722,7 +3742,7 @@
           "messages"
         ],
         "additionalProperties": false,
-        "description": "新任務固定 URDF ZIP。每輪以原生 messages 送完整歷史；伺服器驗證可信確認與並發。"
+        "description": "無狀態 PromptCheck 回合；完整歷史由前端保存，後端驗證 schema 和權限。"
       },
       "PromptCheckRequest": {
         "type": "object",
@@ -3916,7 +3936,85 @@
         ],
         "additionalProperties": false
       },
-      "LegacyTextCreateReplayRequest": {
+      "TextCreateResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "question"
+              },
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "confirm"
+              },
+              "passed": {
+                "const": false
+              },
+              "feedback": {
+                "type": "string",
+                "maxLength": 32000,
+                "not": {
+                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
+                },
+                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "const": "passed"
+              },
+              "passed": {
+                "const": true
+              },
+              "feedback": {
+                "const": ""
+              }
+            },
+            "required": [
+              "stage",
+              "passed",
+              "feedback"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "FinalTextCreateRequest": {
         "type": "object",
         "properties": {
           "requestId": {
@@ -3987,90 +4085,7 @@
           "prompt"
         ],
         "additionalProperties": false,
-        "deprecated": true,
-        "description": "僅已受理的舊 Job 之精確歷史請求重放；新提交一律拒絕。"
-      },
-      "TextCreateResult": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "stage": {
-                "const": "question"
-              },
-              "passed": {
-                "const": false
-              },
-              "feedback": {
-                "type": "string",
-                "maxLength": 32000,
-                "not": {
-                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
-                },
-                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
-                "minLength": 1,
-                "pattern": "\\S"
-              }
-            },
-            "required": [
-              "stage",
-              "passed",
-              "feedback"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "stage": {
-                "const": "confirm"
-              },
-              "passed": {
-                "const": false
-              },
-              "feedback": {
-                "type": "string",
-                "maxLength": 32000,
-                "not": {
-                  "pattern": "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\ud800-\\udfff]"
-                },
-                "description": "question/confirm：完整 Markdown 非空；passed：\"\"。",
-                "minLength": 1,
-                "pattern": "\\S"
-              }
-            },
-            "required": [
-              "stage",
-              "passed",
-              "feedback"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "stage": {
-                "const": "passed"
-              },
-              "passed": {
-                "const": true
-              },
-              "feedback": {
-                "const": ""
-              },
-              "job": {
-                "$ref": "#/components/schemas/JobResult"
-              }
-            },
-            "required": [
-              "stage",
-              "passed",
-              "feedback",
-              "job"
-            ],
-            "additionalProperties": false
-          }
-        ]
+        "description": "正式生成命令：前端取得合法 passed 後另送。相同 requestId 和 payload 冪等；URDF 預設，GLB 相容。"
       }
     }
   }
