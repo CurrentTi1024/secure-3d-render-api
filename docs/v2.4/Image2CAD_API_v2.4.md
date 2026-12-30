@@ -40,7 +40,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 | 执行重建 | Image Worker ＋ Image2CAD | 平台授予执行权、异步回调、八个指定对象和一个私有回执 |
 | 结果审核 | Workshop Backend | 七视角 PNG、保存或废弃、团队资产可见性 |
 
-**不新增獨立隊列服務、Redis 或消息隊列。** Workbench API、Image Worker、Text Worker 為三個獨立 AP／Deployment，可各自擴縮容；架構詳見 [8 AP 架構](Workbench_8AP_Architecture.md)。現行 PG 為 10 表／124 欄（0019），`generation_jobs` 為業務任務，`job_execute_log` 每行一次正式 attempt，`job_runtime_config` 管活躍名額與 admission；`common_configs` 管有限退避，不新增分發表、不使用歷史滾動速率窗口或 provider_protocol 欄位。Image2CAD、Text2CAD、Render 仍為獨立服務，現行 runtime 僅 callback_v24，正式服務需聯合驗收。
+**不新增獨立隊列服務、Redis 或消息隊列。** Workbench API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一 Workbench Deployment 的三個容器，每 Pod 一組（Compose 為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 [8 AP 架構](Workbench_8AP_Architecture.md)。現行 PG 為 10 表／124 欄（0019），`generation_jobs` 為業務任務，`job_execute_log` 每行一次正式 attempt，`job_runtime_config` 管活躍名額與 admission；`common_configs` 管有限退避，不新增分發表、不使用歷史滾動速率窗口或 provider_protocol 欄位。Image2CAD、Text2CAD、Render 仍為獨立服務，現行 runtime 僅 callback_v24，正式服務需聯合驗收。
 
 ### 1.2 HTTP、路径与调用通道
 

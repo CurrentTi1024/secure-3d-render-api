@@ -173,9 +173,7 @@ Image2CAD 與 Text2CAD 新生成皆交付七個真實 PNG
 </tr>
 </tbody>
 </table>
-<p><strong>不新增獨立隊列服務、Redis 或消息隊列。</strong> Workbench
-API、Image Worker、Text Worker 為三個獨立
-AP／Deployment，可各自擴縮容；架構詳見 <a
+<p><strong>不新增獨立隊列服務、Redis 或消息隊列。</strong> Workbench API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一 Workbench Deployment 的三個容器，每 Pod 一組（Compose 為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 <a
 href="Workbench_8AP_Architecture.md">8 AP 架構</a>。現行 PG 為 10
 表／124 欄（0019），<code>generation_jobs</code>
 為業務任務，<code>job_execute_log</code> 每行一次正式
