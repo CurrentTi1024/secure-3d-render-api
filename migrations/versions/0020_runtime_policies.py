@@ -73,15 +73,15 @@ def upgrade():
         WITH old AS (
           SELECT e.id,e.claimed_at,e.released_at,e.state,
             e.claimed_at+make_interval(secs=>CASE WHEN j.source_type='text'
-              THEN :text_seconds ELSE :image_seconds END) AS generation_deadline
+              THEN CAST(:text_seconds AS double precision) ELSE CAST(:image_seconds AS double precision) END) AS generation_deadline
           FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id
           WHERE e.state IN ('running','verifying') AND e.execution_id IS NOT NULL
             AND e.claimed_at IS NOT NULL AND NOT (e.callback_receipt ? 'timing')
         ), deadlines AS (
           SELECT *,
             CASE WHEN released_at IS NULL THEN generation_deadline
-              ELSE least(generation_deadline,released_at+make_interval(secs=>:delivery)) END AS deadline,
-            coalesce(released_at,claimed_at)+make_interval(secs=>:delivery) AS verify_deadline
+              ELSE least(generation_deadline,released_at+make_interval(secs=>CAST(:delivery AS double precision))) END AS deadline,
+            coalesce(released_at,claimed_at)+make_interval(secs=>CAST(:delivery AS double precision)) AS verify_deadline
           FROM old
         )
         UPDATE workbench.job_execute_log e
