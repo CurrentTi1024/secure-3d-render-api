@@ -2,7 +2,7 @@
 
 For the same five services on one Docker Compose host (local or existing external PG/MinIO), see [Compose deployment](compose.md).
 
-- Apply Alembic head 0015 (0014 baseline plus resource-link rows) with dedicated migration principal and verified backup, with old API/Worker pods stopped. Historical 0001–0012 are immutable. 0012 changes schema workshop -> workbench and replaces old role observations with local user_roles. No automatic promotion, no data copy, no mixed-version rolling cutover. See cutover below.
+- Apply Alembic head `0019_dispatch_backoff` (0014 baseline; 0015 resource links; 0016 DBA media policy; 0017 source provenance; 0018 16-photo support; 0019 dispatch backoff) with dedicated migration principal and verified backup, with old API/Worker pods stopped. Historical 0001–0012 are immutable. 0012 changes schema workshop -> workbench and replaces old role observations with local user_roles. No automatic promotion, no data copy, no mixed-version rolling cutover. See cutover below.
 - python -m workshop_api.preflight prints only counts, table presence and migration head. It detects both public.projects and historical phase-one domain rows; the exact untouched bootstrap runtime row alone is not business data. Nonempty source or modified phase-one seed requires a deployment-owned reviewed reconciliation report, not merely a hash. Configure WORKSHOP_LEGACY_CUTOVER_EVIDENCE with the approved report file's SHA256 and WORKSHOP_LEGACY_CUTOVER_REPORT with its read-only mounted file path (example /var/run/workshop-cutover/reconciliation.json). Both API and Workers must receive the same two values and report. Report is a bounded local JSON document created and reviewed by authorized deployment operators; decline approval unless the actual migration/identity/object and rollback checks have been completed. CLI strict preflight validates exact source and target inventory immediately before opening traffic. Runtime readiness checks the same frozen source counts and target at least the approved baseline, allowing legitimate post-cutover additions but not disappearance below baseline. Count-only inventory cannot prove unchanged content or equivalent mappings: stop/revoke all old writers and reconcile actual record-level mappings independently. No startup bypass is permitted solely by setting an arbitrary digest.
 
 - Set API `DATABASE_URL`, `PG_CA_FILE`, `MINIO_ENDPOINT_URL` (TLS), `MINIO_BUCKET`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_CA_BUNDLE` if needed, `WORKSHOP_ORIGIN`, `WORKSHOP_IDENTITY_FACTORY=company_module:factory`, `RENDER_URL`, `IMAGE_CAD_URL`, `WORKSHOP_INTERNAL_API_KEY`. Factory returns an authoritative async token verifier; no fabricated website token endpoint or demo fallback is included.
@@ -10,7 +10,7 @@ For the same five services on one Docker Compose host (local or existing externa
 - Company browser authentication: same-origin Cookie only; existing OAuth2 Proxy authenticates the user and injects official Bearer server-side. Browser C requests omit Authorization, Workshop API verifies through the identity factory. No manual token input, bridge or alternate browser login. Local synthetic acceptance uses actual OAuth2 Proxy + Dex; company keeps its immutable proxy. Private paths and keys stay server-side.
 - Optional current-user display response headers: configure WORKSHOP_USER_NT_HEADER / WORKSHOP_USER_NAME_HEADER / WORKSHOP_USER_ID_HEADER / WORKSHOP_USER_DEPARTMENT_HEADER to actual same-origin response header names (defaults X-User-NT / X-User-Name / X-User-ID / X-User-Department; company names not confirmed). These are display-only, memory-only; missing fields preserve current values, changed NT forces authoritative context revalidation and old scope cancellation. Never expose response Bearer or token to frontend; no company proxy modification required. See [Platform API](../../docs/v2.4/Workshop_Platform_API_v2.4.md).
 - Official roster import: official Bearer verifies NT, user_id, optional name and department fields; local PG determines role; no token team claim authorizes a workspace. Import an approved authoritative offline roster JSON via `python -m workshop_api.roster_sync --file roster.json --expect-count 75` (dry-run), then add `--apply --operator-nt APPROVED_OPERATOR_NT` for atomic write. Use explicit teamId, teamName, members and optional expectedUpdateTime for a reviewed existing team update; absent teams remain unchanged. No public import endpoint. See [roster import](../../docs/v2.4/Official_Roster_Import.md).
-- Image and Text workers share PG configuration locks/rate windows but use separate source capacities. Keep the receipt adapter only for legacy work/controlled protocol switching. Configure IMAGE_CAD_PROTOCOL and TEXT_CAD_PROTOCOL to match PG provider_protocol. New Text admission requires callback_v24 and TEXT_CAD_PROMPT_CHECK_URL; missing configuration fails closed. See the [Image runbook](../../docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) and [Text runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) for the exact close/drain/switch procedure, shared private service key, private ingress, and Text timeout budget (300s API / >=360s gateway / 390s UI). Do not mix binary releases that differ on the durable PG rate ledger.
+- Image and Text workers share PG atomic admission locks but use separate source capacities. Current runtime supports only callback_v24; IMAGE_CAD_PROTOCOL and TEXT_CAD_PROTOCOL default to callback_v24 and reject other values. No PG provider_protocol column or rolling rate ledger in the current schema. New Text admission requires TEXT_CAD_PROMPT_CHECK_URL; missing configuration fails closed. See the [Image runbook](../../docs/v2.4/Image2CAD_V24_Deployment_Runbook.md) and [Text runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md) for the exact close/drain/switch procedure, shared private service key, private ingress, and Text PromptCheck timeout budget (300s API / >=360s gateway / 390s UI). For Image segmentation and propagation, default 120s processing requires >=155s gateway and 165s browser. Verify both route budgets on the actual company gateway. Do not mix binary releases with incompatible dispatch/schema semantics.
 - API and two Worker roles are three containers in each of four Pods, not three additional services. Initial pool budget: (API 6 + Image Worker 3 + Text Worker 3) × 4 = 48 peak connections; one surge Pod => 60; add migration/observability and reserve for other services before requesting PG capacity. No persisted Render queue. The separate Render service uses private synchronous HTTP.
 - Public ingress via company OAuth2 Proxy directs only explicit Workbench feature prefixes access/job/asset/editor/library/config/runtime/role/team and exact Image2CAD paths `image/segment`, `video/upload`, `video/segment`, `video/propagate`, `video/preview` (all POST under `/api/image2cad/v1/`) to their respective upstream. No entire-AP wildcard. /api/workbench/v1/internal/job-callback is private (X-API-Key + X-Provider-Source); never route internal/reconstruction/Text2CAD/Render or health probes to browser. Frontend serves static assets and React deep links only; dedicated host defaults to /, API feature routes take priority, unknown /api/* returns 404 (never SPA). No mandatory Web path prefix. Local isolated fixture may use explicit local relay; production does not.
 - Example resources are starting measurements, not production capacity claims. Two simultaneous uploads per API process may each spool 250MB; 2Gi /tmp with bounded limits, measure actual CPU/disk/memory under max clips and rolling update. PG and MinIO tests here are disposable local infrastructure, not company production. Do not apply manifest until image digest, official identity/AI integrations, CA/permissions, legacy data mapping, GC/recovery and target capacity tests are verified.
@@ -51,7 +51,7 @@ Before cutover, verify PUBLIC cannot execute the counter, the runtime roles lack
 5. Pin the SHA256 of these exact file bytes and mount read-only; configure both environment variables for API, Workers, and CLI. Use the corporate secret/config management authority (not a browser-supplied report). Rerun strict preflight before first traffic; drift or incomplete proof fails closed. Reconciliation approval is an operator attestation and count consistency check, not cryptographic proof of identity mapping or object integrity.
 6. When target additions occur during normal operations, API/Worker readiness allows counts at or above approved target baseline. The old source counts must remain fixed; any count drift or target disappearance requires investigation and new explicit evidence. The pre-cutover CLI always checks exact counts.
 
-Do not downgrade the current database or deploy pre-callback binaries where durable rate/dispatch records exist. Follow the migration downgrade guards and current protocol-only rollback procedure. Earlier schema revisions remain immutable and support legacy reconciliation without automatically removing business data or public.projects.
+Do not downgrade the current database or deploy pre-callback binaries against the current schema. Follow the migration downgrade guards and restore an approved verified backup and matched prior release when required. Earlier schema revisions remain immutable and support legacy reconciliation without automatically removing business data or public.projects.
 
 ## Deployment example and entry points
 
@@ -97,46 +97,47 @@ K8s 每個 container 指定共同鍵名的獨立值，實例見 `deployment.exam
 
 ## 受控參賽唯讀政策
 
-Migration 0010 後，DBA／授權平台維運人員可更新兩個開關。既有 team_workspaces.read_only 與保留 common_configs(workshop_policy, read_only) 的 value_json.readOnly 皆為布林值、預設 false；非 Admin 有效 OR，已驗證 Admin 不受唯讀限制。Migration 0012 將原授權 FK 替換為本地角色世代 create_time。通用 Web 配置 API 不可查改保留組。不再有 is_active 欄位；淘汰隊伍應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
+現行 0019 schema 中，DBA／授權平台維運人員可更新兩個布林開關：team_workspaces.read_only 與 common_configs(workbench_policy, global_read_only) 的 config_value，皆預設 false；非 Admin 有效 OR，已驗證 Admin 不受唯讀限制。通用 Web 配置 API 不可修改保留政策組。隊伍表不再有 is_active 欄位；淘汰隊伍應設 read_only=true，保持其歷史與資料。不要用此設定模擬官網截止時間。
 
 先在實際公司 DB 以核准操作角色執行**只讀查詢**並確認唯一目標及目前值，禁止把參賽名單或憑證寫入 Git。以下 SQL 為操作示例，不自動執行：
 
 ```sql
-SELECT official_team_id, read_only, update_time, update_nt
+SELECT team_id, read_only, updated_at, updated_by
 FROM workbench.team_workspaces
-WHERE official_team_id = '<APPROVED_TEAM_ID>';
-SELECT config_group, config_key, value_json, revision
+WHERE team_id = '<APPROVED_TEAM_ID>';
+SELECT config_group, config_key, config_value, is_active, updated_at
 FROM workbench.common_configs
-WHERE config_group = 'workshop_policy' AND config_key = 'read_only'
-  AND deleted_at IS NULL;
+WHERE config_group = 'workbench_policy' AND config_key = 'global_read_only'
+  AND is_active = true;
 ```
 
-先以 **ROLLBACK** 演練個別隊伍或全站開關（不修改資料）；核准後再於維護窗口將對應交易最後的 ROLLBACK 改為 COMMIT。確認每次僅更新一筆，若零筆／多筆或舊值不符，取消。範例由可寫轉唯讀，解除時互換 true/false；避免同交易任意修改其他資料或隊伍資格，記錄核准維護單與操作時間。全站設定操作使用現有 common_configs revision、updated_by、updated_at；隊伍操作核對 update_time 與 read_only，更新 update_time、update_nt，不變更 members。
+先以 **ROLLBACK** 演練個別隊伍或全站開關（不修改資料）；核准後再於維護窗口將對應交易最後的 ROLLBACK 改為 COMMIT。確認每次僅更新一筆，若零筆／多筆或舊值不符，取消。範例由可寫轉唯讀，解除時互換 true/false；避免同交易任意修改其他資料或隊伍資格，記錄核准維護單與操作時間。全站、隊伍皆以 updated_at 及目前值為條件避免覆蓋並行修改；更新 updated_at、updated_by，不變更 members。
 
 ```sql
 BEGIN;
 UPDATE workbench.team_workspaces SET read_only = true,
-    update_time = GREATEST(clock_timestamp(),update_time+interval '1 microsecond'),
-    update_nt = '<APPROVED_OPERATOR_NT>'
-WHERE official_team_id = '<APPROVED_TEAM_ID>' AND read_only = false
-  AND update_time = '<APPROVED_CURRENT_UPDATE_TIME>'::timestamptz
-RETURNING official_team_id, read_only, update_time, update_nt;
+    updated_at = GREATEST(clock_timestamp(),updated_at+interval '1 microsecond'),
+    updated_by = '<APPROVED_OPERATOR_NT>'
+WHERE team_id = '<APPROVED_TEAM_ID>' AND read_only = false
+  AND updated_at = '<APPROVED_CURRENT_UPDATED_AT>'::timestamptz
+RETURNING team_id, read_only, updated_at, updated_by;
 ROLLBACK;
 ```
 
 ```sql
 BEGIN;
 UPDATE workbench.common_configs
-SET value_json = '{"readOnly":true}'::jsonb,
-    revision = revision + 1, updated_by = '<APPROVED_OPERATOR_NT>',
-    updated_at = clock_timestamp()
-WHERE config_group = 'workshop_policy' AND config_key = 'read_only'
-  AND deleted_at IS NULL AND value_json = '{"readOnly":false}'::jsonb
-RETURNING config_group, config_key, value_json, revision;
+SET config_value = 'true'::jsonb,
+    updated_by = '<APPROVED_OPERATOR_NT>',
+    updated_at = GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
+WHERE config_group = 'workbench_policy' AND config_key = 'global_read_only'
+  AND is_active = true AND config_value = 'false'::jsonb
+  AND updated_at = '<APPROVED_CURRENT_UPDATED_AT>'::timestamptz
+RETURNING config_group, config_key, config_value, updated_at;
 ROLLBACK;
 ```
 
-全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；已驗證 Admin 共享及明確選定隊伍寫入仍允許，禁止代隊報名；已有執行或核驗、回呼照常完成，未 admission 的非 Admin 或原本地角色已撤銷的排隊任務停留；同一有效本地 Admin 角色世代 的任務仍可派發，解除唯讀後恢復處理。已儲存的歷史預覽與七視角（asset/job preview）仍可用，live editor/open、frame、save 需要 canEdit；凍結後回 HTTP200 code=403，裁切 capability enabled:false。不變更模型、任務結果或配額設定。平台沒有參賽提交寫入端點；外部官網須獨立遵守 canSubmitRegistration。0010 降版在任一唯讀旗標仍啟用時拒絕，避免默默重開寫入；勿以降版解除凍結。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。
+全站或隊伍凍結後確認新生成、儲存、匯入、刪除、提交等操作 HTTP200 code=403；已驗證 Admin 共享及明確選定隊伍寫入仍允許，禁止代隊報名；已有執行或核驗、回呼照常完成，未 admission 的非 Admin 或原本地角色已撤銷的排隊任務停留；同一有效本地 Admin 角色世代 的任務仍可派發，解除唯讀後恢復處理。已儲存的歷史預覽與七視角（asset/job preview）仍可用，live editor/open、frame、save 需要 canEdit；凍結後回 HTTP200 code=403，裁切 capability enabled:false。不變更模型、任務結果或配額設定。平台沒有參賽提交寫入端點；外部官網須獨立遵守 canSubmitRegistration。勿以降版解除凍結；依目前政策列與 audit 欄位修改。不需要取消任務或重啟 Pod。公司 OAuth2 Proxy 的 A 直連只查登入與專用公開 key；前端唯讀隱藏操作，C 寫入必經 PG 政策。
 
 ## 0012 local role and AP cutover
 
@@ -158,8 +159,8 @@ Workbench API 深度 schema/legacy cutover 檢核保留於 lifespan startup 和 
 
 ## 0013 單表名單與 audit cutover
 
-0013 移除 member_nt、is_active、roster_revision、roster_updated_at，改用 canonical members JSONB 與 create_time/update_time/update_nt；資料庫原本 inactive 且有名單或未完成工作時必須阻斷 migration，不能自動讓未授權歷史成員取得資格。部署者先備份、獨立核對並排空/修正真實資格後才重試；舊 inactive 空名單保留且 read_only=true。歷史未知 username/create_time/update_nt 不杜撰。新官方匯入及 admin readonly 都核對 update_time，匯入須實際 operator NT。0013 不可逆，必要時還原已驗證備份。
+0013 移除 member_nt、is_active、roster_revision、roster_updated_at，改用 canonical members JSONB 與 create_time/update_time/update_nt；資料庫原本 inactive 且有名單或未完成工作時必須阻斷 migration，不能自動讓未授權歷史成員取得資格。部署者先備份、獨立核對並排空/修正真實資格後才重試；舊 inactive 空名單保留且 read_only=true。歷史未知 username/create_time/update_nt 不杜撰。0013 的歷史欄位 update_time 已於 0014 統一為 updated_at；現行官方匯入及 admin readonly 核對 updated_at，匯入須實際 operator NT。0013 不可逆，必要時還原已驗證備份。
 
 - GLB surface clipping: deploy matched Workbench API/Render/Frontend releases. `WORKSHOP_SURFACE_EDIT=1` and Render `GLB_SURFACE_EDIT=1` enable the feature; use both flags 0 for rollback. Render requires Linux bounded cgroup memory >=2GiB and WORKER_MAX_INFLIGHT=1 (K8s container memory limit at least 2Gi, CPU limit 1 based on existing verified profile). A flag alone cannot override the capacity gate. Production signs preview IDs with the existing Vault-backed strong internal key (no extra production key). Local development only accepts a dedicated signing key configured in the Compose example.
 
-- Multi-image generation is opt-in only after verified Image2CAD ZIP support: set the non-secret `WORKSHOP_MULTI_IMAGE_ENABLED=1` (default 0) once in the shared `workshop-runtime` ConfigMap (API and image worker inherit it via envFrom; roll Pods to pick up changes). Enable only after all Image2CAD replicas support ZIP; roll backend/worker jointly while provider remains compatible. For rollback, first turn off API + worker admission, roll/drain every enabled worker before rolling back the provider. Wait for already-granted ZIP jobs to finish and reconcile before removing the provider ZIP support. Queued ZIP jobs stay queued, other generation is unaffected. API 2Gi /tmp budget covers bounded two simultaneous 100MiB source archives + generated ZIP staging and existing video path. Migration 0016 seeds four DBA-managed numeric common_configs.workbench_policy keys; no PG table/column changes. `image_max_mb=10` (1..20), `video_max_mb=200` (1..200), `video_max_seconds=180` (1..180), `multi_image_max_count=8` (2..8). MB decimal ×1,000,000; effective multi aggregate min(per-photo bytes×count,100MiB). Update DB directly, no restart, no duplicate size/count/pixel env settings. Pixel, mask and provider safety limits remain independent.
+- Multi-image generation is opt-in only after verified Image2CAD ZIP support: set the non-secret `WORKSHOP_MULTI_IMAGE_ENABLED=1` (default 0) once in the shared `workshop-runtime` ConfigMap (API and image worker inherit it via envFrom; roll Pods to pick up changes). Enable only after all Image2CAD replicas support ZIP; roll backend/worker jointly while provider remains compatible. For rollback, first turn off API + worker admission, roll/drain every enabled worker before rolling back the provider. Wait for already-granted ZIP jobs to finish and reconcile before removing the provider ZIP support. Queued ZIP jobs stay queued, other generation is unaffected. API 2Gi /tmp budget covers bounded two simultaneous 100MiB source archives + generated ZIP staging and existing video path. Migration 0016 seeds four DBA-managed numeric common_configs.workbench_policy keys; no PG table/column changes. `image_max_mb=10` (1..20), `video_max_mb=200` (1..200), `video_max_seconds=180` (1..180), `multi_image_max_count=16` (2..16; 0018). MB decimal ×1,000,000; effective multi aggregate min(per-photo bytes×count,100MiB). Update DB directly, no restart, no duplicate size/count/pixel env settings. Pixel, mask and provider safety limits remain independent.

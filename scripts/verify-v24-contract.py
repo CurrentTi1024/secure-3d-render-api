@@ -40,6 +40,22 @@ assert sha==callback["claim"]["value"]["requestSha256"]
 keys=[execute["output"]["modelKey"],*execute["output"]["views"].values(),execute["output"]["receiptKey"]]
 assert len(set(keys))==9
 assert len(doc["paths"])==13
+# Keep descriptions aligned with the current Markdown execution contract, not
+# the historical 1/2/4-second backoff or indefinite permit retention.
+info = doc["info"]["description"]
+assert "fixed deadline and final 60s reconciliation grace" in info
+assert "releases only its logical permit" in info
+assert "Only verified callbacks or terminal receipt can release" not in info
+for interactive_route in (
+    "/api/image2cad/v1/image/segment",
+    "/api/image2cad/v1/video/segment",
+    "/api/image2cad/v1/video/propagate",
+    "/api/image2cad/v1/video/preview",
+):
+    description = doc["paths"][interactive_route]["post"]["description"]
+    assert "10/20/30" in description and "0–250ms jitter" in description
+    assert "IMAGE_CAD_INTERACTIVE_RETRY_BASE_SECONDS" in description
+    assert "1/2/4" not in description
 negative_count=0
 def negative(schema_name, val):
     global negative_count

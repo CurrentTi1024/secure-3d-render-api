@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — 8 AP 架構與技術重點
 
 **2026-12-30｜V2.4 callback 模式，現行分支源碼核對；10 表 / 124 欄 PG 設計（0019，未增表或欄位）。**
-12/30 凌晨已驗證的 main 基線（不代表後續最新提交）：API `60c0bb1`、Render `63a29ea`、FE `699aa0b`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
+12/30 凌晨已驗證的 main 基線（不代表後續最新提交）：API `60c0bb1`、Render `63a29ea`、FE `699aa0b`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。AP 表示邏輯服務；現行 K8s 範例將 Workbench API、Image Worker、Text Worker 放在同一 Deployment 的三個容器（每 Pod 一組），Compose 則為獨立服務。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
 
 ## 核心痛點及設計
 
@@ -57,7 +57,7 @@ flowchart TB
 
 | AP | 責任 | 對外與私網 |
 |---|---|---|
-| OAuth2 Proxy | 唯一瀏覽器登入入口、同源 cookie、官方 bearer 注入及精確路由 | 預設 / 至前端；WorkBench 公開功能白名單；Image 六個互動路徑 |
+| OAuth2 Proxy | 唯一瀏覽器登入入口、同源 cookie、官方 bearer 注入及精確路由 | 預設 / 至前端；WorkBench 公開功能白名單；Image 五個互動路徑 |
 | Workbench Web | React/Axios/18 locales、工作台、生成導引、組裝、Canvas 2D、PNG/metadata、管理 | 同源、無手動 token，不持模型原檔或內部 key |
 | Workbench Backend | SSO/隊伍與角色授權、PG 任務和資產、MinIO 操作、同步 Render、AI callbacks | `/api/workbench/v1/{feature}/{function}`；internal 不公開 |
 | Image Worker | PG 原子認領、全域/來源/Worker quota、重派、退避、receipt 核對 | 私網 `/api/image2cad/v1/reconstruction/execute` |
@@ -75,13 +75,13 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 
 - 匯入 hotfix 在原分支，Render 354 通過、8 套既有 vendor URDF fixture 可解析；合法 optional 材質擴充 fallback 保留核心幾何/貼圖與原始檔，特殊 extension shading 不保證等效。
 - API 真 HTTP + VTK 驗證 GLB 及 URDF ZIP/7z（GLB visual＋STL collision）七圖與拒絕危險輸入；真 PostgreSQL 16.2 + Alembic + Moto S3-compatible HTTP + VTK 持久化案例通過。此非原生 MinIO 或公司實際失敗檔案的驗證。
-- 10 表／124 欄現行 schema 需部署驗證；此圖中的新 schema 是目標不是已上線實績。公司原生 MinIO、正式 SSO/AI 接口與完整回歸仍須驗收。所有新代碼最終推既有 `feat/workbench-20261227-ap-prefix-rbac`，不新增對外交付分支、不合 main。
+- 12/30 上午 main 的三倉 CI 已通過（API `468d095`、Render `2c60fd2`、FE `9a9364c`）：真 PG／MinIO／Render 與隔離 OAuth2 瀏覽器驗收，CAD 為合成 provider。10 表／124 欄現行 schema 仍須在公司環境部署驗證；公司正式 SSO/AI、gateway 及容量不等同已驗收。日常交付以當日 fix 經 CI 後合併 main 為準。
 
 ### 來源
-- [V2.4 系統架構與 PG](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_V2.4_Architecture_and_PG.md)
-- [Workbench API](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Workshop_Platform_API_v2.4.md)
+- [V2.4 系統架構與 PG](Workshop_V2.4_Architecture_and_PG.md)
+- [Workbench API](Workshop_Platform_API_v2.4.md)
 - [Image2CAD V2.4](Image2CAD_API_v2.4.md)
-- [Text2CAD V2.4](https://github.com/CurrentTi1024/secure-3d-render-api/blob/aa26f5f56ffc50f38a67a4a095d65e87556ba270/docs/v2.4/Text2CAD_API_v2.4.md)
+- [Text2CAD V2.4](Text2CAD_API_v2.4.md)
 
 0017／0018 增量：資產 `source_material` 保存正式生成最終文字或實際使用的 Image/Video 圖片（Video 16張影格）與配對最終 mask（資產私有 MinIO 指標）；模型覆寫與軟刪不修改來源，待檢視候選保留至明確決定；明確廢棄依既有政策清理。影片原片僅 Provider 暫存；四個互動路由不變，propagate 回16組，正式 Worker 讀 ZIP/selection 而非 MP4，外部 execute/回調外層不變。
 
