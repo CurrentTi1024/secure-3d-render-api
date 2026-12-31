@@ -312,7 +312,7 @@ class Frame(Body):
     viewport: tuple[Annotated[StrictInt, Field(ge=64, le=1600)],
                     Annotated[StrictInt, Field(ge=64, le=1600)]] = Field(
         default=(1000, 700),
-        description="[width,height] raster pixels; product <=700000; replay the displayed viewport for pick/measure.",
+        description="[width,height] raster pixels; <=700000 for editing; detailPreview <=1800000; pick/measure replays editing viewport.",
     )
     scene: Scene
     view: Literal["iso", "front", "back", "left", "right", "top", "bottom", "orbit"] = "iso"
@@ -324,6 +324,7 @@ class Frame(Body):
     points: list[tuple[StrictFloat, StrictFloat]] = Field(default_factory=list, max_length=2)
     interactive: StrictBool = False
     exactDisplay: StrictBool = False
+    detailPreview: StrictBool = False
 
 
 class Save(Body):
@@ -366,7 +367,9 @@ def _scene_check(scene):
 
 def _check_frame_input(body):
     width, height = body.viewport
-    if width * height > 700_000:
+    if body.detailPreview and (body.selected or body.points or body.exactDisplay):
+        failure(422, "Detail preview requires an unselected display-only frame.")
+    if width * height > (1_800_000 if body.detailPreview else 700_000):
         failure(422, "Invalid frame viewport.")
     if (body.draftId is None) != (body.draftRevision is None):
         failure(422, "Draft ID and revision must be supplied together.")
@@ -1338,6 +1341,7 @@ def create_editor_router(
                 selected=body.selected or "",
                 points=body.points,
                 viewport=list(body.viewport),
+                **({"detailPreview": True} if body.detailPreview else {}),
                 **(
                     {
                         "interactionProxy": True,
@@ -1376,10 +1380,11 @@ def create_editor_router(
                 result,
                 interaction_proxy=not body.points and not body.exactDisplay,
                 point_count=len(body.points),
-                strict=strict_wire or body.exactDisplay,
+                strict=strict_wire or body.exactDisplay or body.detailPreview,
                 options={
                     **opts, "selected": body.selected or "", "view": body.view,
                     "viewport": list(body.viewport),
+                    "detailPreview": body.detailPreview,
                 },
             )
             if len(body.points) == 1:

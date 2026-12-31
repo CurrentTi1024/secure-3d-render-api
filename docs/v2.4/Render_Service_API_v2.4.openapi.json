@@ -644,7 +644,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 49,
+                "maxProperties": 25,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -812,7 +812,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 49,
+                "maxProperties": 25,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -971,7 +971,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 49,
+                "maxProperties": 25,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -1130,7 +1130,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 49,
+                "maxProperties": 25,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -2489,7 +2489,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           },
           "rigs": {
             "type": "array",
@@ -2500,7 +2500,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 48,
+            "maxItems": 24,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -2519,7 +2519,7 @@
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 48,
+            "maxProperties": 24,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
@@ -2602,7 +2602,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           },
           "rigs": {
             "type": "array",
@@ -2613,7 +2613,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 48,
+            "maxItems": 24,
             "uniqueItems": true
           }
         },
@@ -2631,7 +2631,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           },
           "rigs": {
             "type": "array",
@@ -2642,7 +2642,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 48,
+            "maxItems": 24,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -2741,17 +2741,22 @@
               1000,
               700
             ],
-            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
+            "description": "[width,height] raster pixels; editing <=700000, explicit detailPreview <=1800000, unselected display-only; pick/measure replays editing viewport."
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 48,
+            "maxProperties": 24,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
             "additionalProperties": {
               "$ref": "#/components/schemas/DisplayLodDescriptor"
             }
+          },
+          "detailPreview": {
+            "type": "boolean",
+            "default": false,
+            "description": "Explicit unselected display-only fullscreen detail; no points, selected model or exactDisplay. One PNG; normal editing limit unchanged."
           }
         },
         "required": [
@@ -3569,7 +3574,7 @@
               "$ref": "#/components/schemas/Instance"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           }
         },
         "required": [
@@ -3725,7 +3730,12 @@
               1000,
               700
             ],
-            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
+            "description": "[width,height] raster pixels; editing <=700000, explicit detailPreview <=1800000, unselected display-only; pick/measure replays editing viewport."
+          },
+          "detailPreview": {
+            "type": "boolean",
+            "default": false,
+            "description": "Explicit unselected display-only fullscreen detail; no points, selected model or exactDisplay. One PNG; normal editing limit unchanged."
           }
         },
         "required": [
@@ -4292,7 +4302,7 @@
               "$ref": "#/components/schemas/SourceMeta"
             },
             "minItems": 1,
-            "maxItems": 48,
+            "maxItems": 24,
             "description": "Exactly one entry per scene.instances in the same stable order, including duplicates with different pins."
           },
           "editable": {
@@ -4653,7 +4663,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           },
           "rigs": {
             "type": "array",
@@ -4664,7 +4674,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 48,
+            "maxItems": 24,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -4752,7 +4762,7 @@
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 48,
+            "maxProperties": 24,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },

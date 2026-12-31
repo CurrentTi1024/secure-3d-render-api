@@ -4789,8 +4789,8 @@
               "maxSceneInstances": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 48,
-                "default": 48,
+                "maximum": 24,
+                "default": 24,
                 "description": "Effective verified scene instance capability, including repeated instances; not a configurable browser policy."
               }
             }
@@ -7845,7 +7845,7 @@
               "$ref": "#/components/schemas/Editor_Instance"
             },
             "minItems": 1,
-            "maxItems": 48
+            "maxItems": 24
           }
         },
         "required": [
@@ -8001,7 +8001,12 @@
               1000,
               700
             ],
-            "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
+            "description": "[width,height] raster pixels; editing <=700000, explicit detailPreview <=1800000, unselected display-only; pick/measure replays editing viewport."
+          },
+          "detailPreview": {
+            "type": "boolean",
+            "default": false,
+            "description": "Explicit unselected display-only fullscreen detail; no points, selected model or exactDisplay. One PNG; normal editing limit unchanged."
           }
         },
         "required": [
@@ -8576,7 +8581,7 @@
               "$ref": "#/components/schemas/Editor_SourceMeta"
             },
             "minItems": 1,
-            "maxItems": 48,
+            "maxItems": 24,
             "description": "Exactly one entry per scene.instances in the same stable order, including duplicates with different pins."
           },
           "editable": {
@@ -10679,7 +10684,7 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Viewport",
-            "description": "[width,height] raster pixels; product <=700000; replay the displayed viewport for pick/measure.",
+            "description": "[width,height] raster pixels; <=700000 for editing; detailPreview <=1800000; pick/measure replays editing viewport.",
             "default": [
               1000,
               700
@@ -10785,6 +10790,11 @@
             "type": "boolean",
             "title": "Exactdisplay",
             "default": false
+          },
+          "detailPreview": {
+            "default": false,
+            "title": "Detailpreview",
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -11354,7 +11364,7 @@
               "$ref": "#/components/schemas/Req_Instance"
             },
             "type": "array",
-            "maxItems": 48,
+            "maxItems": 24,
             "title": "Instances"
           }
         },

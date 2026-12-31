@@ -47,12 +47,12 @@ reject("FrameOptions",{**frame,"points":[[0.2,0.2]]})
 reject("FrameOptions",{**frame,"view":"orbit"})
 reject("FrameOptions",{**frame,"span":100})
 reject("FrameOptions",{**frame,"nodes":[]})
-nodes48=[{**frame["nodes"][0],"id":f"model{i}"} for i in range(48)]
-accept("FrameOptions",{**frame,"nodes":nodes48})
-reject("FrameOptions",{**frame,"nodes":[*nodes48,{**nodes48[0],"id":"extra"}]})
+nodes24=[{**frame["nodes"][0],"id":f"model{i}"} for i in range(24)]
+accept("FrameOptions",{**frame,"nodes":nodes24})
+reject("FrameOptions",{**frame,"nodes":[*nodes24,{**nodes24[0],"id":"extra"}]})
 for route in ("frame","preview-six","preview-views","export"):
     schema=paths["/api/render/v1/"+route]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
-    assert schema["maxProperties"] == 49
+    assert schema["maxProperties"] == 25
 reject("ExportOptions",{**frame})
 lod_meta={"sourceSha256":"a"*64,"algorithmVersion":"workbench-static-lod-v1",
           "sourceFaces":125000,"sourceBoundsM":[[-.5,0.,-.5],[.5,1.,.5]],

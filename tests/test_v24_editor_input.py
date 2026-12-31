@@ -113,11 +113,11 @@ def test_existing_catalog_native_name_length_works_in_editor():
         ]})
 
 
-def test_scene_cap_accepts_48_and_rejects_49_independent_of_source_count():
+def test_scene_cap_accepts_24_and_rejects_25_independent_of_source_count():
     from workshop_api.platform.editor import Scene
     from workshop_api.render_request import MAX_SCENE_INSTANCES
 
-    assert MAX_SCENE_INSTANCES == 48
+    assert MAX_SCENE_INSTANCES == 24
     shared = str(uuid4())
     for repeated in (True, False):
         instances = [{"id": f"model{i}", "assetId": shared if repeated else str(uuid4()),
@@ -127,3 +127,17 @@ def test_scene_cap_accepts_48_and_rejects_49_independent_of_source_count():
             Scene.model_validate({"instances": instances + [
                 {"id":"extra","assetId":shared,"assetRevision":0}
             ]})
+
+
+def test_detail_preview_explicit_unselected_display_only():
+    _check_frame_input(frame(viewport=[1600, 1120], detailPreview=True))
+    for kwargs in (
+        {"viewport": [1600, 1120]},
+        {"viewport": [1600, 1120], "detailPreview": True, "selected": "asset"},
+        {"viewport": [1600, 1120], "detailPreview": True, "points": [[.5, .5]]},
+        {"viewport": [1600, 1120], "detailPreview": True, "exactDisplay": True},
+        {"viewport": [1600, 1200], "detailPreview": True},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _check_frame_input(frame(**kwargs))
+        assert exc.value.status_code == 422

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 # Verified Render scene-instance capability; Workbench exposes the same
 # authoritative effective limit to browser clients.
-MAX_SCENE_INSTANCES = 48
+MAX_SCENE_INSTANCES = 24
 _MAX_ASSET_BYTES = 32 * 1024**2
 _MAX_SCENE_BYTES = 64 * 1024**2
 

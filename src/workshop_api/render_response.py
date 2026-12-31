@@ -132,8 +132,9 @@ def _alias(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
 
 
-def _png(value, size=None, *, visible=True):
-    if not isinstance(value, str) or not 0 < len(value) <= 4 * ((4 * 1024**2 + 2) // 3):
+def _png(value, size=None, *, visible=True, detail=False):
+    limit = (8 if detail else 4) * 1024**2
+    if not isinstance(value, str) or not 0 < len(value) <= 4 * ((limit + 2) // 3):
         raise invalid_render()
     try:
         raw = base64.b64decode(value, validate=True)
@@ -212,7 +213,11 @@ def _strict_result(op, p, *, interaction_proxy, point_count, options):
         if "localRight" in p:
             reject(any(not _vector(p[k], -1e10, 1e10) for k in ("localRight", "localUp")))
         size = tuple((options or {}).get("viewport", (1000, 700)))
-        _png(p["image"], size)
+        detail = bool(options and options.get("detailPreview"))
+        if detail:
+            reject(bool(p["selected"]) or "layer" in p or "background" in p or
+                   size[0] * size[1] > 1_800_000)
+        _png(p["image"], size, detail=detail)
         if "layer" in p:
             _png(p["background"], size, visible=False)
             _png(p["layer"], size)

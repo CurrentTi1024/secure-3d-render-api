@@ -104,11 +104,11 @@ check(generate,{**multi,"selection":{"views":[multi_view]}},False)
 request("asset/download", {"assetId": uid, "expectedRevision": 1})
 request("asset/download", {"assetId": uid, "expectedRevision": -1}, False)
 request("asset/list", {"scope": "single", "includeDeleted": True})
-instance48=[{"id":f"model{i}","assetId":uid,"assetRevision":0} for i in range(48)]
-request("editor/frame", {"frameSeq":1,"scene":{"instances":instance48}})
-request("editor/frame", {"frameSeq":1,"scene":{"instances":[*instance48,{"id":"extra","assetId":uid,"assetRevision":0}]}}, False)
-assert doc["components"]["schemas"]["AccessContext"]["properties"]["editorLimits"]["properties"]["maxSceneInstances"]["maximum"] == 48
-assert doc["components"]["schemas"]["Editor_EditorOpenResult"]["properties"]["sources"]["maxItems"] == 48
+instance24=[{"id":f"model{i}","assetId":uid,"assetRevision":0} for i in range(24)]
+request("editor/frame", {"frameSeq":1,"scene":{"instances":instance24}})
+request("editor/frame", {"frameSeq":1,"scene":{"instances":[*instance24,{"id":"extra","assetId":uid,"assetRevision":0}]}}, False)
+assert doc["components"]["schemas"]["AccessContext"]["properties"]["editorLimits"]["properties"]["maxSceneInstances"]["maximum"] == 24
+assert doc["components"]["schemas"]["Editor_EditorOpenResult"]["properties"]["sources"]["maxItems"] == 24
 request("asset/detail", {"assetId": uid, "includeDeleted": True})
 request("team/set-readonly", {"teamId": "T001", "expectedUpdatedAt": "2026-12-28T00:00:00Z",
                              "expectedReadOnly": False, "readOnly": True})

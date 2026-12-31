@@ -136,6 +136,8 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 
 `POST /api/workbench/v1/library/display-prepare` 僅 Admin，可直接準備歷史庫資產，不需原檔重新上傳。Request: `{"assetId":"UUID","expectedRevision":0,"requestId":"UUIDv4"}`；Success data: `{"assetId":"UUID","status":"ready|not_needed|unavailable"}`（實際只返回單一枚舉值）。原件版本過期409、非 Admin 403、找不到404。已存在且實際物件校驗有效的代理時返回ready，不重建；缺失／損壞記錄可在同一 CAS 替換，僅清理同一資產根目錄中的精確已退休顯示物件；未知／跨擁有者路徑不刪除。低面數或非GLB返回not_needed；安全降面或儲存不可完成返回unavailable，原檔仍可用，管理員可明確再次嘗試。既有 library/list（asset/list）和 detail 僅對 Admin 可選回傳 `displayPreparationAvailable`，無新公開檔案連結。組裝上限／私網資源預算不在此處放寬。
 
-### 場景實例有效容量（48）
+### 場景實例有效容量（24）
 
-`access/context.data.editorLimits.maxSceneInstances` 是本版伺服端驗證過的 48 實例技術容量（包含重複使用相同模型的實例）。前端必須讀取有效容量；不另設 DB 欄位、前端預設或不同閾值。Workbench frame/save Scene 與私有 Render multipart 的 distinct source parts 共用 48 的上限；原有 aggregate bytes、geometry、texture、vertex 等獨立資源保護不變。超限返回 422，現有場景不修改；無持久副作用。已保存組裝依賴採每請求 verified bytes 快取，仍逐實例核對 pin、asset revision、owner，並在交付前重新校驗；不同檔案指標各自完整校驗，無跨請求快取權限。
+`access/context.data.editorLimits.maxSceneInstances` 是本版品質優先的 24 實例技術容量（包含重複使用相同模型的實例）。前端必須讀取有效容量；不另設 DB 欄位、前端預設或不同閾值。Workbench frame/save Scene 與私有 Render multipart 的 distinct source parts 共用 24 的上限；原有 aggregate bytes、geometry、texture、vertex 等獨立資源保護不變。超限返回 422，現有場景不修改；無持久副作用。已保存組裝依賴採每請求 verified bytes 快取，仍逐實例核對 pin、asset revision、owner，並在交付前重新校驗；不同檔案指標各自完整校驗，無跨請求快取權限。
+
+**全屏細節預覽（2027-01-01）**：沿用 frame 接口，僅顯式 `detailPreview:true` 可用 64..1600/軸且總像素 ≤1,800,000（前端請求 1600×1120）。僅 display-only、無 selected/points/exactDisplay；私有 Render 必須 interactionProxy=true。回單張 RGBA PNG，正常編輯維持 ≤700,000，選取/量測及原檔契約不變。高畫質失敗保留 1000×700 預覽，不重試。

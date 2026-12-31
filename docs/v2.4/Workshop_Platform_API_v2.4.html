@@ -368,7 +368,7 @@ ISO，依已提交的真實 front 等圖片展示，不偽造。Provider 上傳 
 項目，依陣列順序呈現。非 Library scope
 不返回此欄位。非法連結不呈現；不允許 HTTP(S) 以外 scheme、空 host 或 URL
 credentials。管理員無須新增管理介面，由 DBA 管理資料列。</p>
-<h3 id="editor-capacity-48">有效場景容量</h3><p>access/context.data.editorLimits.maxSceneInstances 回傳48。每個實例均計數，前端只讀取此值；API Scene 與私有 multipart 同步上限。其他資源安全界限不變，超出回422且不修改已保存場景。每請求只讀取同一已驗證 pin 檔案一次，仍逐實例檢查權限。</p><h3 id="fab-environment-0026">Fab 共用環境元件（0026）</h3><ul>
+<h3 id="editor-capacity-24">有效場景容量</h3><p>access/context.data.editorLimits.maxSceneInstances 回傳24。每個實例均計數，前端只讀取此值；API Scene 與私有 multipart 同步上限。其他資源安全界限不變，超出回422且不修改已保存場景。每請求只讀取同一已驗證 pin 檔案一次，仍逐實例檢查權限。</p><h3 id="fab-environment-0026">Fab 共用環境元件（0026）</h3><ul>
 <li><code>asset/list</code> library scope 選填 <code>assetType: robot | fab_static</code>，省略 robot；列表及 facet 計數依類型篩選。非 library 傳此參數 422。</li>
 <li>Admin <code>library/upload</code> multipart 可選同名 assetType，預設 robot；Fab 只接受靜態 GLB、復用上傳／發布／邏輯刪除。型別建立後固定。</li>
 <li>library list/detail 與 editor/open pinned sources 返 assetType 和 instanceResizeAllowed。共用原檔保持 locked=true、editable=false；Fab 只調組裝實例 dimensionsMm；伺服端核對，舊 pin 無類型仍固定，禁止直接覆寫或裁切。</li></ul>
@@ -745,5 +745,6 @@ requestId 不會新建任務。</li>
 <code>canDelete</code>、<code>canCancel</code> boolean
 由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。</li>
 </ul>
-<section><h2>持久互動顯示模型與歷史庫補建</h2><p><code>POST /api/workbench/v1/library/display-prepare</code>（Admin）以既有庫原檔補建可選低面 GLB；request <code>{assetId, expectedRevision, requestId}</code>，data <code>{assetId, status}</code>；status: ready / not_needed / unavailable。非管理員403，版本改變409。Admin 的庫列表／檢視可選 <code>displayPreparationAvailable</code>。不改公開 Image/Text CAD Provider 協議。</p><p>既有代理須驗證實際物件，缺失或損壞可重建，清理只處理同一資產精確退休代理鍵；跨擁有者鍵不刪除。原檔不變，<code>file_manifest.extras[].role=display_glb</code> 只供互動用途，精確操作與工程匯出始終讀原檔。舊資產及代理缺失仍可走原檔。組裝持有獨立原檔與可用代理快照；既有 file_ops 註冊精確 keys、原子提交與清理。</p></section></body>
+<section><h2>持久互動顯示模型與歷史庫補建</h2><p><code>POST /api/workbench/v1/library/display-prepare</code>（Admin）以既有庫原檔補建可選低面 GLB；request <code>{assetId, expectedRevision, requestId}</code>，data <code>{assetId, status}</code>；status: ready / not_needed / unavailable。非管理員403，版本改變409。Admin 的庫列表／檢視可選 <code>displayPreparationAvailable</code>。不改公開 Image/Text CAD Provider 協議。</p><p>既有代理須驗證實際物件，缺失或損壞可重建，清理只處理同一資產精確退休代理鍵；跨擁有者鍵不刪除。原檔不變，<code>file_manifest.extras[].role=display_glb</code> 只供互動用途，精確操作與工程匯出始終讀原檔。舊資產及代理缺失仍可走原檔。組裝持有獨立原檔與可用代理快照；既有 file_ops 註冊精確 keys、原子提交與清理。</p></section><p><strong>全屏細節預覽（2027-01-01）</strong>：沿用 frame，顯式 <code>detailPreview:true</code> 時才可使用最大 1,800,000 像素（前端 1600×1120），僅無選中、無量測的 display-only frame，回單張 PNG；一般編輯仍 700,000 像素。</p>
+</body>
 </html>

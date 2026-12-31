@@ -826,23 +826,30 @@ def test_native_archive_calibration_and_pins(monkeypatch):
                             "dimensionsMm":[float(d)*s for d,s in zip(base,size)],"positionMm":[0.0,0.0,0.0]}
                 rscene = {"schemaVersion":1,"instances":[instance(robot,"standard",[2,1,1])]}
                 api_failure("editor/frame",{"scene":rscene,"frameSeq":901},(403,))
-                assert post("access/context", {})["editorLimits"] == {"maxSceneInstances":48}
+                assert post("access/context", {})["editorLimits"] == {"maxSceneInstances":24}
                 fscene = {"schemaVersion":1,"instances":[
                     {**instance(fab,f"cart{i}",[2,1,1] if i%2==0 else [1,2,1]),
                      "positionMm":[float(i%8*600),0.0,float(i//8*600)]}
-                    for i in range(48)]}
+                    for i in range(24)]}
                 too_many = {"schemaVersion":1,"instances":[*fscene["instances"],instance(fab,"extra",[1,1,1])]}
                 api_failure("editor/frame",{"scene":too_many,"frameSeq":905},(422,))
                 api_failure("editor/save",{"kind":"assembly","name":"Over capacity rejected",
                             "requestId":str(uuid4()),"scene":too_many},(422,))
                 before = frame(fscene,902)
+                detail = post("editor/frame", {"scene": fscene, "frameSeq": 907,
+                              "detailPreview": True, "viewport": [1600, 1120]})
+                png_ok(base64.b64decode(detail["imageBase64"], validate=True), (1600, 1120))
+                assert not ({"layerBase64", "backgroundBase64"} & detail.keys())
+                api_failure("editor/frame", {"scene": fscene, "frameSeq": 908,
+                            "detailPreview": True, "viewport": [1600, 1120],
+                            "selected": "cart0"}, (422,))
                 saved_fab = post("editor/save",{"kind":"assembly","name":"Fab pin test",
                                   "requestId":str(uuid4()),"scene":fscene})
                 pinned_fab = post("editor/open",{"assetId":saved_fab["id"]})
                 assert all(x["assetType"] == "fab_static" and x["instanceResizeAllowed"]
                            for x in pinned_fab["sources"])
                 assert [x["dimensionsMm"] for x in pinned_fab["scene"]["instances"]] == [x["dimensionsMm"] for x in fscene["instances"]]
-                assert len(pinned_fab["scene"]["instances"]) == 48
+                assert len(pinned_fab["scene"]["instances"]) == 24
                 pin_manifest = stored(saved_fab["id"])["file_manifest"]
                 assert len(pin_manifest["dependencies"]) == 1
                 dep_key = pin_manifest["dependencies"][0]["key"]
