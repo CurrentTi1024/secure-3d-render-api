@@ -1,4 +1,4 @@
-"""Authoritative runtime column inventory through migration 0025."""
+"""Authoritative runtime column inventory through migration 0026."""
 
 WORKBENCH_COLUMNS = {
     "team_workspaces": (
@@ -124,6 +124,7 @@ WORKBENCH_COLUMNS = {
         "remark",
     ),
     "robot_library_assets": (
+        "asset_type",
         "id",
         "vendor_id",
         "category_id",

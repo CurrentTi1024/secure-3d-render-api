@@ -796,6 +796,54 @@ def test_native_archive_calibration_and_pins(monkeypatch):
                     for e in catalog["file_manifest"]["extras"]
                 )
 
+                # Fab library types grant only instance resize. Upload stays
+                # administrator-owned; existing standard GLB cannot be retyped
+                # via an idempotent replay or the scene body.
+                def lib_upload(name, asset_type, raw, filename, request_id=None, auth=catalog_auth):
+                    result = client.post("/api/workbench/v1/library/upload", headers=auth,
+                        data={"name":name, "assetType":asset_type, "vendorId":str(vendor),
+                              "categoryId":str(category), "requestId":request_id or str(uuid4()),
+                              "mediaSha256":hashlib.sha256(raw).hexdigest()},
+                        files={"file":(filename,raw,"application/octet-stream")})
+                    assert result.status_code == 200, result.text
+                    return result.json()
+
+                assert lib_upload("Invalid Fab","fab_static",zipped,"asset.zip")["code"] == 422
+                assert lib_upload("Denied Fab","fab_static",glb,"asset.glb",auth=one)["code"] == 403
+                rid = str(uuid4())
+                robot = lib_upload("GLB robot","robot",glb,"asset.glb",rid)["data"]
+                assert lib_upload("GLB robot","fab_static",glb,"asset.glb",rid)["code"] == 409
+                fab = lib_upload("Fab cart","fab_static",glb,"asset.glb")["data"]
+                for item in (robot,fab):
+                    updated = post("library/visibility", {"assetId":item["id"],"expectedRevision":item["revision"],
+                                  "requestId":str(uuid4()),"visible":True},auth=catalog_auth)
+                    item["revision"] = updated["revision"]
+                fab_meta = post("asset/detail", {"assetId":fab["id"],"source":"library"})
+                assert fab_meta["instanceResizeAllowed"] and fab_meta["locked"] and not fab_meta["editable"]
+                base = fab_meta["dimensionsMm"]
+                def instance(item,name,size):
+                    return {"id":name,"name":name,"assetId":item["id"],"assetRevision":item["revision"],
+                            "dimensionsMm":[float(d)*s for d,s in zip(base,size)],"positionMm":[0.0,0.0,0.0]}
+                rscene = {"schemaVersion":1,"instances":[instance(robot,"standard",[2,1,1])]}
+                api_failure("editor/frame",{"scene":rscene,"frameSeq":901},(403,))
+                fscene = {"schemaVersion":1,"instances":[instance(fab,"cartA",[2,1,1]),
+                                                        {**instance(fab,"cartB",[1,2,1]),"positionMm":[100.0,0.0,0.0]}]}
+                before = frame(fscene,902)
+                saved_fab = post("editor/save",{"kind":"assembly","name":"Fab pin test",
+                                  "requestId":str(uuid4()),"scene":fscene})
+                pinned_fab = post("editor/open",{"assetId":saved_fab["id"]})
+                assert all(x["assetType"] == "fab_static" and x["instanceResizeAllowed"]
+                           for x in pinned_fab["sources"])
+                assert [x["dimensionsMm"] for x in pinned_fab["scene"]["instances"]] == [x["dimensionsMm"] for x in fscene["instances"]]
+                assert frame(pinned_fab["scene"],903) == before
+                post("library/delete",{"assetId":fab["id"],"expectedRevision":fab["revision"],
+                                       "requestId":str(uuid4())},auth=catalog_auth)
+                assert frame(pinned_fab["scene"],904) == before
+                with psycopg.connect(dsn,row_factory=dict_row) as conn:
+                    fab_row = conn.execute("SELECT asset_type,file_manifest,is_deleted FROM workbench.robot_library_assets WHERE id=%s",(fab["id"],)).fetchone()
+                assert fab_row["is_deleted"] and fab_row["asset_type"] == "fab_static"
+                assert s3_bytes(fab_row["file_manifest"]["model"]) == glb
+
                 # Retire exact superseded files; logical deletion retains the latest
                 # underlying model bytes and assembly's independent owned copies.
                 from workshop_api.platform.file_ops import manifest_keys

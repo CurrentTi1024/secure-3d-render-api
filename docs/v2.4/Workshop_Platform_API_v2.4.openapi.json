@@ -5175,6 +5175,18 @@
           },
           "isCompetitionRegistered": {
             "type": "boolean"
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "description": "Shared-library assets only; persisted authoritative type."
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean",
+            "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
           }
         },
         "required": [
@@ -5451,6 +5463,18 @@
           },
           "isCompetitionRegistered": {
             "type": "boolean"
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "description": "Shared-library assets only; persisted authoritative type."
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean",
+            "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
           }
         },
         "required": [
@@ -5536,6 +5560,15 @@
           },
           "includeDeleted": {
             "type": "boolean"
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "default": "robot",
+            "description": "Only library scope; optional type filter, default robot."
           }
         },
         "required": [
@@ -5912,6 +5945,15 @@
                 "type": "null"
               }
             ]
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "default": "robot",
+            "description": "Administrator-only creation type; fab_static requires static GLB."
           }
         },
         "required": [
@@ -8179,6 +8221,18 @@
             "minItems": 3,
             "maxItems": 3,
             "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "description": "Shared-library assets only; persisted authoritative type."
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean",
+            "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
           }
         },
         "required": [
@@ -8340,6 +8394,18 @@
             "minItems": 3,
             "maxItems": 3,
             "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "description": "Shared-library assets only; persisted authoritative type."
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean",
+            "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
           }
         },
         "required": [
@@ -9703,6 +9769,21 @@
             ],
             "title": "Scope"
           },
+          "assetType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "robot",
+                  "fab_static"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assettype"
+          },
           "keyword": {
             "type": "string",
             "maxLength": 128,
@@ -9845,6 +9926,15 @@
               }
             ],
             "title": "Referenceurl"
+          },
+          "assetType": {
+            "type": "string",
+            "enum": [
+              "robot",
+              "fab_static"
+            ],
+            "title": "Assettype",
+            "default": "robot"
           }
         },
         "type": "object",

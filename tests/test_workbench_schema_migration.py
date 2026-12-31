@@ -18,13 +18,13 @@ from workshop_api.db import (
 )
 
 
-def test_fresh_migrate_exact_134_and_readiness(dsn):
+def test_fresh_migrate_exact_135_and_readiness(dsn):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for future in [pool.submit(alembic, dsn, "upgrade", "head") for _ in range(2)]:
             future.result()
     with psycopg.connect(dsn) as conn:
         assert conn.execute("""SELECT count(DISTINCT table_name),count(*) FROM information_schema.columns
-            WHERE table_schema='workbench'""").fetchone() == (10, 134)
+            WHERE table_schema='workbench'""").fetchone() == (10, 135)
         assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             WORKBENCH_REVISION,
@@ -167,3 +167,33 @@ def test_populated_0013_backfill_retains_deleted_asset_and_owner(dsn, monkeypatc
             with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
                 conn.execute("INSERT INTO workbench.user_roles(nt,role,priority,updated_by) VALUES (%s,%s,%s,'test')",
                              (f"invalid-{role}-{priority}",role,priority))
+
+
+def test_library_asset_type_backfills_and_enforces_static_glb(dsn):
+    alembic(dsn, "upgrade", "0025_job_delete")
+    vendor, category, legacy = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(dsn) as conn:
+        for ident, group in ((vendor, "vendor"), (category, "category")):
+            conn.execute("""INSERT INTO workbench.common_configs
+                (id,config_group,config_key,config_value,updated_by)
+                VALUES(%s,%s,'fab-test','"Test"'::jsonb,'fixture')""", (ident, group))
+        conn.execute("""INSERT INTO workbench.robot_library_assets
+            (id,vendor_id,category_id,name,format,bucket,created_by,updated_by,status)
+            VALUES(%s,%s,%s,'Legacy robot','urdf','fixture','fixture','fixture','staging')""",
+            (legacy,vendor,category))
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT asset_type FROM workbench.robot_library_assets WHERE id=%s",(legacy,)).fetchone() == ("robot",)
+    for fmt, typ in (("urdf","fab_static"),("zip","fab_static"),("glb","unknown")):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with psycopg.connect(dsn) as conn:
+                conn.execute("""INSERT INTO workbench.robot_library_assets
+                    (id,vendor_id,category_id,name,format,bucket,created_by,updated_by,status,asset_type)
+                    VALUES(%s,%s,%s,'Invalid',%s,'fixture','fixture','fixture','staging',%s)""",
+                    (uuid.uuid4(),vendor,category,fmt,typ))
+    with psycopg.connect(dsn) as conn:
+        conn.execute("""INSERT INTO workbench.robot_library_assets
+            (id,vendor_id,category_id,name,format,bucket,created_by,updated_by,status,asset_type)
+            VALUES(%s,%s,%s,'Environment','glb','fixture','fixture','fixture','staging','fab_static')""",
+            (uuid.uuid4(),vendor,category))
+        assert conn.execute("SELECT count(*) FROM workbench.robot_library_assets WHERE asset_type='fab_static'").fetchone() == (1,)

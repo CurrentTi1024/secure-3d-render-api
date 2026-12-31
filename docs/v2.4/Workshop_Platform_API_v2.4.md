@@ -6,7 +6,7 @@
 
 **2026-12-29 派送終止規則：** 正式生成派送（Image/Video 與 Text 分開配置）：`workbench.job_runtime_config` 按 scope：image_video 的 `max_dispatch_retries=3`、`dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`；text 為 1/60/60。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90 秒（image_video `dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
-唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 134 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。Image2CAD 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD 契約不變；詳見現行 Image2CAD API。歷史外部文件內的 Workbench 示例以本稿為準。
+唯一現行 Workbench 契約：同名 [OpenAPI](Workshop_Platform_API_v2.4.openapi.json)。[8 AP 架構](Workbench_8AP_Architecture.md)，[10 表 135 欄完整 PG 字典](Workbench_PG_Schema.md)，[ERD](Workbench_PG_ERD.png)，[0014 遷移門檻](Workbench_PG_0014_Migration.md)。Image2CAD 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD 契約不變；詳見現行 Image2CAD API。歷史外部文件內的 Workbench 示例以本稿為準。
 
 - 業務 POST /api/workbench/v1/{feature}/{function}；僅私網探針 GET /health/live、/health/ready。Bearer 由官網權威驗證，X-Team-Id 為官方原始 ID，X-Expected-Team-Id 防止 scope 競態。Admin 跨隊需明確選擇；role="admin" 為管理員角色名稱；priority=0 超級管理員、1 普通管理員；無角色記錄的普通使用者 role/priority 均為 null。正式報名作品凍結，不代報名。業務錯誤 HTTP200 code/message/data，HTTP 錯誤由 transport 層處理。
 - Image/Video FE 直連分割服務；按生成才上傳圖片（影片為選定16張影格）及最終選區，不上傳整段影片。Text job/text-create 支援兩互斥形態：{conversationId,requestId,name,messages,locale?} 無狀態品質檢查，奇數交替訊息且結尾 user，≤129 項、合計≤32000 字；返回 {stage:question|confirm|passed,passed,feedback:string}。{requestId,name,prompt,options?:{format:urdf|glb},locale?} 最終提交。前端保存對話，不落庫；品質檢查產品引導，不是安全授權。
@@ -121,3 +121,10 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 - `POST /api/workbench/v1/job/delete` JSON：`{"jobId":"<UUID>","expectedAttemptNo":1,"expectedPhase":"pending_review"}`；上傳失敗可填 0。回傳 data `{"jobId":"<UUID>","deleted":true}`。僅終態（upload_failed、failed、pending_review、saved、discarded），須隊伍寫入權限；已報名資產不可刪。成功立即自任務清單隱藏，保留 PG tombstone、request/attempt IDs 及 callback fence。重送同一刪除不復活。未保存的候選與中間檔交由現有 GC 精確 key 清理，顯式刪除不等待普通 90 日候選保留期但仍遵守 orphan grace；receipt 保持既有留存。已保存資產僅邏輯刪除，檔案及來源保留，組裝獨立 pinned 檔不受影響。
 - `POST /api/workbench/v1/job/cancel` 同 JSON（attemptNo >=1，expectedPhase 必須 queued）；回傳 data `{"jobId":"<UUID>","attemptNo":1,"cancelled":true}`。只取消尚未獲得派送許可的 queued，標記 failed/QUEUE_CANCELLED、不可重試；可隨後刪除。對正在 dispatching/running/verifying 的工作不提供停止，無新增 Provider wire。競爭狀態、attempt 或 expectedPhase 不匹配回 409，已刪除原提交 requestId 不會新建任務。
 - job/list、job/detail 的 `canDelete`、`canCancel` boolean 由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。
+
+
+### Fab 共用環境元件（0026）
+
+- `asset/list` 的 library scope 可附 `assetType: "robot" | "fab_static"`。省略時維持既有 robot 列表；第二類為環境元件。合計與分類／廠商 facet 計數按同 scope 及 assetType；非 library scope 傳 assetType 回 422。
+- 管理員 `library/upload` multipart 選填同名 `assetType`（預設 robot）。Fab 元件僅 GLB，仍以既有驗證、未發布、發布、修訂、邏輯刪除管理。型別上傳後固定；DB 由管理員授權入口設定，非使用者指定。Image/Text producer 契約不變。
+- library list/detail 及 editor/open 中 pinned library sources 返 `assetType`、`instanceResizeAllowed`；後者由伺服端依可信型別及 GLB 推導。原庫 `locked=true, editable=false` 不變。Fab 元件只在組裝 scene instance 以既有 dimensionsMm 調尺寸，伺服端重新核對；robot 仍禁止改尺寸。舊 pin 缺 type 時按 robot 處理；直接覆寫或裁切共用模型仍禁止。

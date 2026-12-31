@@ -102,6 +102,7 @@ async def claim_creation(
     vendor_id=None,
     category_id=None,
     reference_url=None,
+    asset_type="robot",
     view_names=(),
     require_editable_replay=False,
 ):
@@ -193,10 +194,11 @@ async def claim_creation(
             await s.execute(
                 text("""
                 INSERT INTO workbench.robot_library_assets(id,vendor_id,category_id,name,format,
-                bucket,reference_url,created_by,updated_by,status)
-                VALUES(:id,:vendor,:category,:name,:fmt,:bucket,:ref,:actor,:actor,'staging')
+                bucket,reference_url,created_by,updated_by,status,asset_type)
+                VALUES(:id,:vendor,:category,:name,:fmt,:bucket,:ref,:actor,:actor,'staging',:asset_type)
             """),
-                {**params, "vendor": vendor_id, "category": category_id, "ref": reference_url},
+                {**params, "vendor": vendor_id, "category": category_id, "ref": reference_url,
+                 "asset_type": asset_type},
             )
         claim = await file_ops.reserve(
             s,

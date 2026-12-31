@@ -91,7 +91,7 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
     async def scenario():
         db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
         vendor, category = uuid4(), uuid4()
-        published, unlisted = uuid4(), uuid4()
+        published, unlisted, environment = uuid4(), uuid4(), uuid4()
         objects = {}
 
         def desc(key, data, typ):
@@ -128,13 +128,13 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
                         (id,config_group,config_key,config_value,updated_by)
                         VALUES(:id,:group,'regression','"Test"','seed')"""),
                         {"id": id_, "group": group})
-                for asset, status in ((published,"published"), (unlisted,"unlisted")):
+                for asset, status, asset_type in ((published,"published","robot"), (unlisted,"unlisted","robot"), (environment,"published","fab_static")):
                     await tx.execute(text("""INSERT INTO workbench.robot_library_assets
-                        (id,vendor_id,category_id,name,format,bucket,file_manifest,status,created_by,updated_by)
+                        (id,vendor_id,category_id,name,format,bucket,file_manifest,status,created_by,updated_by,asset_type)
                         VALUES(:id,:vendor,:category,:name,'glb','fixture-bucket',CAST(:manifest AS jsonb),
-                               :status,'seed','seed')"""),
-                        {"id": asset, "vendor": vendor, "category": category, "name": status,
-                         "manifest": json.dumps(manifest(asset)), "status": status})
+                               :status,'seed','seed',:asset_type)"""),
+                        {"id": asset, "vendor": vendor, "category": category, "name": status + (" Fab" if asset_type == "fab_static" else ""),
+                         "manifest": json.dumps(manifest(asset)), "status": status, "asset_type": asset_type})
                 # DBA updates the one ordered directory without a UI release.
                 entries = (await tx.execute(text("""SELECT config_value FROM workbench.common_configs
                     WHERE config_group='robot_library_link' AND config_key='links'"""))).scalar_one()
@@ -185,10 +185,19 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
                         result = await data(actor, "asset/list", {"scope":"library"})
                         assert [item["id"] for item in result["items"]] == [str(published)]
                         assert result["items"][0]["availableViews"] == list(PREVIEW_VIEWS)
+                        assert result["items"][0]["assetType"] == "robot"
+                        assert result["items"][0]["locked"] and not result["items"][0]["instanceResizeAllowed"]
+                        fab = await data(actor, "asset/list", {"scope":"library","assetType":"fab_static"})
+                        assert fab["total"] == 1 and [x["id"] for x in fab["items"]] == [str(environment)]
+                        assert fab["items"][0]["assetType"] == "fab_static"
+                        assert fab["items"][0]["instanceResizeAllowed"] and fab["items"][0]["locked"]
+                        assert not fab["items"][0]["editable"]
+                        assert next(v for v in fab["vendors"] if v["id"] == str(vendor))["count"] == 1
                         assert result["resourceLinks"][0]["label"] == "FANUC updated"
                         assert result["resourceLinks"][0]["url"] == "https://example.com/fanuc"
                         assert not ({"abb", "denso"} & {item["key"] for item in result["resourceLinks"]})
                     await data("MEMBER","asset/list",{"scope":"library","includeUnlisted":True},403)
+                    await data("MEMBER","asset/list",{"scope":"single","assetType":"fab_static"},422)
                     await data("MEMBER","asset/download",{"assetId":str(published),"source":"library",
                                                         "expectedRevision":0},403)
                     delete = {"assetId":str(unlisted),"expectedRevision":0,"requestId":str(uuid4())}

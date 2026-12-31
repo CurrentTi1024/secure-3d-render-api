@@ -135,6 +135,7 @@ class RuntimeUpdate(RequestIdBody):
 
 class AssetList(Page):
     scope: Literal["single", "assembly", "library", "published"]
+    assetType: Literal["robot", "fab_static"] | None = None
     keyword: str = Field(default="", max_length=128)
     categoryId: UUID | None = None
     vendorIds: list[UUID] = Field(default_factory=list, max_length=100)
@@ -525,6 +526,11 @@ def _model_format(raw, fmt):
         failure(502, "Stored model format is invalid.")
 
 
+def library_instance_resize_allowed(asset_type, fmt):
+    """Server-owned capability; library storage/edit permissions remain independent."""
+    return asset_type == "fab_static" and fmt == "glb"
+
+
 def _metadata(row, library=False, *, detail=False, show_visibility=False):
     source = "library" if library else row["source"]
     kind = "single" if library else row["kind"]
@@ -548,6 +554,10 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
     if library:
         out.update(
             {
+                "assetType": row.get("asset_type", "robot"),
+                "instanceResizeAllowed": library_instance_resize_allowed(
+                    row.get("asset_type", "robot"), row["format"]
+                ),
                 "vendorId": str(row["vendor_id"]),
                 "categoryId": str(row["category_id"]),
                 "vendor": row.get("vendor_slug"),
@@ -1149,6 +1159,8 @@ def create_metadata_router(
     @_retry_read_snapshot
     async def asset_list(body: AssetList, p: Principal = Depends(reader)):
         needle = body.keyword.strip()
+        if body.assetType is not None and body.scope != "library":
+            failure(422, "Asset type applies to the shared library only.")
         if body.includeUnlisted or body.includeDeleted:
             require_admin(p)
             if body.includeUnlisted and body.scope != "library":
@@ -1157,6 +1169,7 @@ def create_metadata_router(
             "include_unlisted": body.includeUnlisted,
             "include_deleted": body.includeDeleted,
             "key": needle,
+            "asset_type": body.assetType or "robot",
             "category": body.categoryId,
             "vendors": body.vendorIds,
             "all_vendors": not body.vendorIds,
@@ -1178,7 +1191,7 @@ def create_metadata_router(
                 common = """ FROM workbench.robot_library_assets a
                     JOIN workbench.common_configs v ON v.id=a.vendor_id AND v.config_group='vendor'
                     JOIN workbench.common_configs c ON c.id=a.category_id AND c.config_group='category'
-                    WHERE (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted') AND
+                    WHERE a.asset_type=:asset_type AND (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted') AND
                     (CAST(:exclude AS uuid) IS NULL OR a.id<>:exclude) AND
                     (:key='' OR strpos(lower(a.name),lower(:key))>0)"""
                 base = (
@@ -1226,7 +1239,7 @@ def create_metadata_router(
                         await s.execute(
                             text("""SELECT id,config_group,config_key,config_value FROM workbench.common_configs cc
                     WHERE config_group IN ('vendor','category') AND (is_active OR EXISTS
-                      (SELECT 1 FROM workbench.robot_library_assets a WHERE (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted')
+                      (SELECT 1 FROM workbench.robot_library_assets a WHERE a.asset_type=:asset_type AND (:include_deleted OR NOT a.is_deleted) AND (a.status='published' OR (:include_unlisted OR :include_deleted AND a.is_deleted) AND a.status='unlisted')
                        AND (a.vendor_id=cc.id OR a.category_id=cc.id))) ORDER BY config_key,id"""),
                             params,
                         )
@@ -1722,6 +1735,8 @@ def create_metadata_router(
             _check_new_request(body)
             _check_revision(row, body.expectedRevision)
         if body.visible:
+            if row.get("asset_type") == "fab_static" and row["format"] != "glb":
+                failure(422, "Fab environment components must be static GLB models.")
             if storage is None:
                 failure(503, "Object storage is not configured.")
             views = _manifest_views(row, strict=True)
@@ -1769,6 +1784,7 @@ def create_metadata_router(
                     "preview_keys",
                     "model_key",
                     "format",
+                    "asset_type",
                     "vendor_id",
                     "category_id",
                     "bucket",

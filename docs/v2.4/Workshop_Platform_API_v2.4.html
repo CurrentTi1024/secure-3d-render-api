@@ -297,7 +297,7 @@ attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、�
 <p>唯一現行 Workbench 契約：同名 <a
 href="Workshop_Platform_API_v2.4.openapi.json">OpenAPI</a>。<a
 href="Workbench_8AP_Architecture.md">8 AP 架構</a>，<a
-href="Workbench_PG_Schema.md">10 表 134 欄完整 PG 字典</a>，<a
+href="Workbench_PG_Schema.md">10 表 135 欄完整 PG 字典</a>，<a
 href="Workbench_PG_ERD.png">ERD</a>，<a
 href="Workbench_PG_0014_Migration.md">0014 遷移門檻</a>。Image2CAD
 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD
@@ -368,6 +368,10 @@ ISO，依已提交的真實 front 等圖片展示，不偽造。Provider 上傳 
 項目，依陣列順序呈現。非 Library scope
 不返回此欄位。非法連結不呈現；不允許 HTTP(S) 以外 scheme、空 host 或 URL
 credentials。管理員無須新增管理介面，由 DBA 管理資料列。</p>
+<h3 id="fab-environment-0026">Fab 共用環境元件（0026）</h3><ul>
+<li><code>asset/list</code> library scope 選填 <code>assetType: robot | fab_static</code>，省略 robot；列表及 facet 計數依類型篩選。非 library 傳此參數 422。</li>
+<li>Admin <code>library/upload</code> multipart 可選同名 assetType，預設 robot；Fab 只接受靜態 GLB、復用上傳／發布／邏輯刪除。型別建立後固定。</li>
+<li>library list/detail 與 editor/open pinned sources 返 assetType 和 instanceResizeAllowed。共用原檔保持 locked=true、editable=false；Fab 只調組裝實例 dimensionsMm；伺服端核對，舊 pin 無類型仍固定，禁止直接覆寫或裁切。</li></ul>
 <p>裁切入口預設啟用；Render 需 Linux、單 native admission
 及實際有限容器記憶體至少 2GiB。合法且可編輯的保存
 GLB（上傳或已成功生成，包括 Image/Video/Text）進一步由 Render

@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — PostgreSQL DB Schema 獨立設計規格
 
-**2026-12-31（0024 移除多圖開關、廠商連結及 Job policy 歸位）｜0014 基線與現行增量設計；未於公司環境執行。**
-資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 134 欄**（含 generated、3 個 audit 欄），少 111 欄、約 45.3%。數字不是效能實測，也不是為減欄犧牲安全。
+**2026-12-31（0026 共用環境元件分類及實例尺寸）｜0014 基線與現行增量設計；未於公司環境執行。**
+資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 135 欄**（含 generated、3 個 audit 欄），少 110 欄、約 44.9%。數字不是效能實測，也不是為減欄犧牲安全。
 
 本稿取代全部先前提案。維持 Image2CAD、Text2CAD 已約定的 V2.4 API（完整 schema、routes、bucket/key、requestId/dispatchId/executionId、claim 和 callback）不變。Workbench 自有 API、SQLAlchemy model、前端和 worker 的內部欄位須同步。不得操作公司電腦、正式 DB；實施經測試後按已約定日期分支交付。
 
@@ -17,11 +17,11 @@
 | `assets` | 45 | 18 | 使用者模型／組裝，只有最新已保存內容（含邏輯刪除保留） |
 | `team_assets` | 0 | 5 | 隊伍與資產關聯；現在一資產僅一隊 |
 | `file_ops` | 27 | 16 | 已提交的檔案寫入／清理工作；不保存草稿 |
-| `robot_library_assets` | 39 | 17 | 共享 Robot Library；與使用者資產隔離 |
+| `robot_library_assets` | 39 | 18 | 共享機器人及 Fab 環境元件庫；與使用者資產隔離 |
 | `common_configs` | 15 | 10 | 通用字典與可調整政策；配置項為資料列 |
 | prompt_check_conversations | 12 | 0 | 前端歷史與通過判斷，不落 PG |
 | surface_cut_intents | 12 | 0 | stateless preview；正式保存時查 revision 並重新執行 |
-| **總計** | **245** | **134** | **11 → 10 表** |
+| **總計** | **245** | **135** | **11 → 10 表** |
 
 原 asset_write_ops 改名統一為 file_ops。未新增 grant、roster、文件逐檔、草稿、版本、assembly_items、GC 日誌、dispatch log、逾時表。job_execute_log 保留為 durable 執行控制資料，不是 console log。
 
@@ -181,6 +181,7 @@ erDiagram
     timestamptz created_at
     timestamptz updated_at
     text updated_by
+    text asset_type
   }
   COMMON_CONFIGS {
     uuid id PK
@@ -306,7 +307,7 @@ erDiagram
 | `dispatch_retry_base_seconds` | integer NULL | 否 | image_video / text；線性退避基數；1–86400 秒 | `30 / 60` | 同一 scope 單列維護；不重複 common config |
 | `dispatch_retry_max_seconds` | integer NULL | 否 | image_video / text；退避上限且不得低於基數；1–86400 秒 | `90 / 60` | 同一 scope 單列維護；不重複 common config |
 
-其他 scope 為 NULL；缺失、舊停用及不合法設定與既有 fail-closed 規則相同。舊 job_policy 政策資料列移除；PromptCheck 與互動退避非正式 Job，移入 workbench_policy。新 claim 取快照，既有授權時限不因修改而變動。維護、廣義公開字典仍屬 common_configs。現行 10 表 / 134 欄，無新增資料表。
+其他 scope 為 NULL；缺失、舊停用及不合法設定與既有 fail-closed 規則相同。舊 job_policy 政策資料列移除；PromptCheck 與互動退避非正式 Job，移入 workbench_policy。新 claim 取快照，既有授權時限不因修改而變動。維護、廣義公開字典仍屬 common_configs。現行 10 表 / 135 欄，無新增資料表。
 
 ### 3.6 assets（18 欄） — 隊伍模型及組裝
 
@@ -368,9 +369,9 @@ erDiagram
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
 
-### 3.9 robot_library_assets（17 欄） — Robot Library 資產
+### 3.9 robot_library_assets（18 欄） — Robot Library 資產
 
-每列是一筆管理員維護的共用機器人資產；廠商、分類分別引用通用字典。公開狀態和邏輯刪除分開，保留歷史已保存資產檔。
+每列是一筆管理員維護的共用機器人或 Fab 靜態環境元件；廠商和分類分別引用通用字典。公開與邏輯刪除分開，保留已保存資產原檔。
 
 | 欄位 | PostgreSQL 型別／約束 | 必填（DB） | 簡短說明 | 單欄示例 | 必要性／命名審查 |
 |---|---|:---:|---|---|---|
@@ -391,6 +392,7 @@ erDiagram
 | `created_at` | timestamptz DEFAULT now() | 是 | 建立時間，UTC instant | `2026-12-28T00:00:00+00:00` | 建立時間；不與狀態變更時間混用 |
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
+| `asset_type` | text NOT NULL DEFAULT robot CHECK | 是 | robot：標準模型尺寸鎖定；fab_static：僅 GLB，僅組裝實例可縮放 | `fab_static` | 分組與伺服端派生實例尺寸能力，不等同廠商、分類或模型編輯權限 |
 
 ### 3.10 common_configs（10 欄） — 通用配置
 
@@ -625,7 +627,7 @@ erDiagram
 - 容易誤判為重複但不可刪：admission 與 lease 識別、dispatch 與 execution ID、admitted/claimed/released 時點、busy 起始與最近、前端與 provider fingerprint、計畫 keys 與已驗證 manifest、source/kind/format、state/soft-delete/參賽 flag、created_by/updated_by、audit 三欄。各欄的相異語義見資料字典。
 - 唯二可推導的 generated 常量 vendor_group/category_group 保留以讓 PG 本身強制 typed FK，不需人工維護；不是為了查詢而新增冗餘資料。
 - 額外安全判斷：`lease_token` 與 `lease_until` 同時為空或非空；已授權的 `execution_id` 應對應 `claimed_at`；終態 `due_at=NULL`；成功已保存資產 manifest 非空；source_material 若有值須符合 J5A 且為 AI 資產；`is_competition_registered=true` 僅 saved assembly 且 is_deleted=false；`file_ops` asset/library write command 的 request_id 與 request_fingerprint 在合適類型時同時存在。目標 DB 以 CHECK 或交易層落實跨表規則。生成／輸入／檔案狀態的可空不是 UI 選填。
-- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 134 欄；角色名稱與優先權為獨立概念。
+- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 135 欄；角色名稱與優先權為獨立概念。
 
 ## 4. 身分、唯讀、模型與元資料
 
@@ -836,7 +838,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 | 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 由權威終態／delivering 或平台固定兜底終止交易單次 release；source/global row locks。Readonly 及當前角色／成員於首次 claim 重驗；未知在固定最終截止前保留邏輯額度，不代表實際算力停止。 |
 | 4 交易、MinIO 保存與清理 | 重複 bucket 語義、草稿、GC full scan、過期欄、人為清理後更新时间被污染 | bucket/key 不改外約；candidate+atomic pointer swap；cleanup_keys exact；無 expires_at/gc_after，daily once、orphan grace 共用；不刪 active 及任何邏輯刪除已保存資產、typed indexed owner join；partial delete retry，stdout log，不落 GC stats。 |
 | 5 安全及業務相容 | admin 例外可能越權、跨隊 FK 消失、報名 freeze 假成功、PromptCheck 混安全功能 | Team_asset owner 唯一、同交易授權；管理員即時重驗，已報名不可改，官網正式結果需 CAS/補償；PromptCheck 不落 PG，明確產品前端 gate；provider API 及 format allowlist 不改，真實舊六視角保留。 |
-| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 134 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
+| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 135 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
 
 **審查結論：可作為實施定稿。** 六輪是對最新設計、現有 source evidence 的桌面推演和修正，不等於六次已跑 migration 或實機壓測。重點不是欄位越少越好，而是**同一事實只有一個權威來源，任何欄位都能指向真實業務或故障處理機制**。仍需正式上線驗收。
 
@@ -888,7 +890,7 @@ WHERE config_group = 'robot_library_link' AND config_key = 'links';
 
 - 生成成功回調：確認 job source type，text 取正式 job 最終 prompt；image／video 從已驗證原件（單圖、內部多圖 ZIP 或16張影片影格 ZIP）及 selection 複製各圖片與其正式配對 mask 至資產專屬候選 `source/` 路徑，按原始順序記錄 descriptor（0018 的配對保存）。驗證完整性後，以既有 file_ops／交易 fence 同步提交資產指標與 pending_review、attempt succeeded；任何複製/驗證失敗不得先宣告成功，舊回調不得覆寫已提交來源，重送冪等。新增驗證與資料庫約束，不改 claim/callback 外層 wire；影片正式輸入改為 16 組影格／mask。
 - 正式保存、改名、裁切、模型覆蓋、邏輯刪除維持同一 source_material（歷史原始輸入不隨模型工作內容更動）。來源不混入 file_manifest，不進一般退休模型檔清單；GC 必須保護仍被 asset source_material 引用的精確 keys，包括邏輯刪除資產，不掃 MinIO 全桶。一般瀏覽器 API 不回傳原始儲存 keys。
-- 成功但未決定的 pending_review 候選保留模型、預覽與來源，可回工作台續用；正式輸入 ZIP／selection 在來源原子保存後按每日 GC 安全期清理。關頁不取消正式 Job，失敗仍可重試期間保護必要輸入。明確廢棄的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳 ZIP、selection／mask、失敗候選依原政策清理；保留的最終 source 圖及 mask 不列為 retired keys。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 134 欄。
+- 成功但未決定的 pending_review 候選保留模型、預覽與來源，可回工作台續用；正式輸入 ZIP／selection 在來源原子保存後按每日 GC 安全期清理。關頁不取消正式 Job，失敗仍可重試期間保護必要輸入。明確廢棄的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳 ZIP、selection／mask、失敗候選依原政策清理；保留的最終 source 圖及 mask 不列為 retired keys。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 135 欄。
 
 三輪設計核對：① 最小資料粒度與欄位互斥，僅一個 tagged JSONB；② 儲存失敗、回調重送及 GC 的原子性/精確 key 保護；③ 向前相容、隊伍權限與隱私，外部影片輸入明確同版切換、不曝光 object key，舊圖像缺失明確記錄。以上為設計核對，實際 migration、真 PG/MinIO 與回調壓測以測試報告為準。
 
@@ -908,7 +910,7 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 
 ### 0020 — 營運策略動態化（無新增表／欄位）
 
-使用現有 `workbench.common_configs` 和 `workbench.job_runtime_config`，維持十張表；0023 後 133 欄、0025 後 134 欄。前台值是 JSONB typed value（整數、布爾、MIME array 等）；正式 Job 政策使用 scope 列的 integer 欄位；DBA 修改後新操作生效，不需重啟。既有有效配置不覆寫。部署遷移 Job 須提供現有自訂 timeout env 供一次性搬移，並於上線前比對；舊 claim 使用既有 callback_receipt.timing，不隨配置更改重新計算。Provider 仍有獨立硬截止，需共同調整。
+使用現有 `workbench.common_configs` 和 `workbench.job_runtime_config`，維持十張表；0023 後 133 欄、0025 後 134 欄、0026 後 135 欄。前台值是 JSONB typed value（整數、布爾、MIME array 等）；正式 Job 政策使用 scope 列的 integer 欄位；DBA 修改後新操作生效，不需重啟。既有有效配置不覆寫。部署遷移 Job 須提供現有自訂 timeout env 供一次性搬移，並於上線前比對；舊 claim 使用既有 callback_receipt.timing，不隨配置更改重新計算。Provider 仍有獨立硬截止，需共同調整。
 
 | group | key | 預設 | 單位／生效 |
 |---|---|---:|---|
@@ -930,4 +932,8 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 
 ### 0025 — 任務邏輯刪除
 
-`generation_jobs.is_deleted boolean NOT NULL DEFAULT false`；顯式刪除終態任務後隱藏清單、禁止重試及復活，保留原 request ID、attempt 關聯及 callback fences 供精確 GC。正式已保存資產只作邏輯刪除。現行十張表、134 欄。
+`generation_jobs.is_deleted boolean NOT NULL DEFAULT false`；顯式刪除終態任務後隱藏清單、禁止重試及復活，保留原 request ID、attempt 關聯及 callback fences 供精確 GC。正式已保存資產只作邏輯刪除。0025 遷移後十張表、134 欄。
+
+### 0026 — 共用 Fab 環境元件
+
+只新增 `robot_library_assets.asset_type` 一欄，既有機器人自動填入 `robot`，Fab 環境元件為 `fab_static` 且格式必須 GLB。管理員以現行上傳及發布流程維護，不新增表或資產檔案種類。使用者組裝僅改 scene instance 的 dimensionsMm，原庫模型及 manifest 不變；組裝依賴快照存可信 assetType，舊 pin 缺型別仍鎖定。現行 schema 十表 135 欄。

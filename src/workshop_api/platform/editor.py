@@ -51,6 +51,7 @@ from .metadata import (
     AssetAddress,
     Body,
     _metadata,
+    library_instance_resize_allowed,
     _png,
     _reference,
     assert_name_available,
@@ -465,6 +466,7 @@ def create_editor_router(
         requestId: UUID = Form(),
         mediaSha256: str = Form(max_length=64),
         referenceUrl: str | None = Form(default=None, max_length=2048),
+        assetType: Literal["robot", "fab_static"] = Form(default="robot"),
         p: Principal = Depends(reader),
     ):
         require_admin(p, write=True)
@@ -474,9 +476,14 @@ def create_editor_router(
         if storage is None:
             failure(503, "Object storage is not configured.")
         fmt = detect_upload(data)
-        digest = hashlib.sha256(
-            jsonstr([p.nt, name, str(vendorId), str(categoryId), mediaSha256, ref]).encode()
-        ).hexdigest()
+        if assetType == "fab_static" and fmt != "glb":
+            failure(422, "Fab environment components must be static GLB models.")
+        # Default robot request retains the historical digest for existing
+        # idempotent replays. An explicit fab_static upload binds its type.
+        fingerprint_input = [p.nt, name, str(vendorId), str(categoryId), mediaSha256, ref]
+        if assetType != "robot":
+            fingerprint_input.append(assetType)
+        digest = hashlib.sha256(jsonstr(fingerprint_input).encode()).hexdigest()
         ident = _id(ASSET_NS, "library", p.nt, str(requestId))
         claim, replay = await claim_creation(
             db,
@@ -491,6 +498,7 @@ def create_editor_router(
             vendor_id=vendorId,
             category_id=categoryId,
             reference_url=ref,
+            asset_type=assetType,
             view_names=preview_names,
         )
         if replay is not None:
@@ -748,6 +756,10 @@ def create_editor_router(
             if not isinstance(meta.get("rig"), dict):
                 meta = {**meta, "rig": await render("rig", {"file": raw})}
             validate_render_data("rig", meta["rig"], strict=strict_wire)
+        if library:
+            # Pin the type in the trusted dependency metadata. Historical
+            # pins without a type stay fixed; no browser property grants it.
+            meta["assetType"] = row.get("asset_type", "robot")
         return meta, preset, scale
 
     async def source(p, n):
@@ -871,9 +883,9 @@ def create_editor_router(
                     )
                 ):
                     failure(422, "Model calibration baseline is unavailable.")
-                if record["source"] == "library" and any(
-                    abs(x - y) > 1e-4 for x, y in zip(n.dimensionsMm, dims)
-                ):
+                if (record["source"] == "library"
+                    and not library_instance_resize_allowed(meta.get("assetType"), record["format"])
+                    and any(abs(x - y) > 1e-4 for x, y in zip(n.dimensionsMm, dims))):
                     failure(403, "Standard library model dimensions cannot be changed.")
                 if record["format"] == "glb":
                     scale = [x / y for x, y in zip(n.dimensionsMm, base)]
@@ -969,6 +981,12 @@ def create_editor_router(
                         "calibrated": md.get("calibrated", False),
                         "locked": dep["source"] == "library",
                         "editable": False,
+                        **({
+                            "assetType": md.get("assetType", "robot"),
+                            "instanceResizeAllowed": library_instance_resize_allowed(
+                                md.get("assetType"), dep["format"]
+                            ),
+                        } if dep["source"] == "library" else {}),
                         "links": rig.get("links", []),
                         "controls": rig.get("controls", []),
                         "jointPreset": dep["jointPreset"],
