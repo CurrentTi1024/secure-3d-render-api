@@ -14,6 +14,7 @@ import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from time import monotonic
 from typing import BinaryIO
 from urllib.parse import urlsplit
@@ -108,6 +109,7 @@ class ObjectData:
     data: bytes
     content_type: str
     etag: str
+    last_modified: datetime | None = None
 
 
 class WorkbenchObjectStore:
@@ -290,7 +292,7 @@ class WorkbenchObjectStore:
                     raise ValueError("Existing object digest differs from assigned content.")
                 if collected is None:
                     return etag
-                return ObjectData(bytes(collected), media, etag)
+                return ObjectData(bytes(collected), media, etag, obj.get("LastModified"))
             finally:
                 body.close()
         except ClientError as error:

@@ -1,6 +1,6 @@
 """Runtime config snapshots; use real disposable PostgreSQL in CI."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import psycopg
@@ -245,3 +245,100 @@ def test_formal_runtime_consolidation_preserves_existing_dba_scope_values(dsn):
         assert c.execute("SELECT dispatch_retry_base_seconds FROM workbench.job_runtime_config WHERE scope='text'").fetchone() == (43,)
         assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE config_group='job_policy'").fetchone() == (0,)
         assert c.execute("SELECT config_group,config_value FROM workbench.common_configs WHERE config_key='prompt_check_timeout_seconds'").fetchone() == ("workbench_policy",777)
+
+
+
+def test_runtime_migration_missing_destination_rolls_back(dsn):
+    alembic(dsn, "upgrade", "0022_vendor_links")
+    with psycopg.connect(dsn) as conn:
+        conn.execute("""UPDATE workbench.common_configs SET config_value='1111'
+            WHERE config_group='job_policy' AND config_key='text_generation_timeout_seconds'""")
+        conn.execute("DELETE FROM workbench.job_runtime_config WHERE scope='text'")
+    failed = alembic(dsn, "upgrade", "head", ok=False)
+    assert failed.returncode != 0 and "exactly global, image_video and text" in failed.stderr
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("""SELECT config_value FROM workbench.common_configs
+            WHERE config_group='job_policy' AND config_key='text_generation_timeout_seconds'""").fetchone()[0] == 1111
+        assert conn.execute("""SELECT count(*) FROM information_schema.columns WHERE table_schema='workbench'
+            AND table_name='job_runtime_config' AND column_name='generation_timeout_seconds'""").fetchone()[0] == 0
+        conn.execute("""INSERT INTO workbench.job_runtime_config
+            (scope,max_active,worker_max_active,admission_open,updated_by) VALUES ('text',2,NULL,true,'dba')""")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT generation_timeout_seconds FROM workbench.job_runtime_config WHERE scope='text'").fetchone()[0] == 1111
+
+
+
+def test_missing_maintenance_policy_never_falls_back_to_physical_gc(dsn, caplog):
+    from workshop_api.platform.garbage import _config, collect_asset_garbage
+    alembic(dsn, "upgrade", "head")
+    async def scenario():
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+        try:
+            assert (await _config(db))[2:] == (24,24,30,90)
+            async with db.transaction() as tx:
+                await run(tx,"UPDATE workbench.common_configs SET config_value='720' WHERE config_group='maintenance' AND config_key='job_input_retry_hours'")
+            assert (await _config(db))[3] == 720
+            for update in ("UPDATE workbench.common_configs SET is_active=false", "UPDATE workbench.common_configs SET is_active=true, config_value='\"invalid\"'::jsonb"):
+                async with db.transaction() as tx:
+                    await run(tx,update+" WHERE config_group='maintenance' AND config_key='job_input_retry_hours'")
+                with pytest.raises(ValueError, match="job_input_retry_hours"):
+                    await _config(db)
+                assert await collect_asset_garbage(db,object()) == 0
+            assert "workbench_gc_run_failed" in caplog.text
+        finally:
+            await db.dispose()
+    asyncio.run(scenario())
+
+def test_final_receipt_after_worker_outage_uses_trusted_write_time_and_fence(dsn):
+    from workshop_api.image_cad_timeout import close_at
+    alembic(dsn, "upgrade", "head")
+    async def scenario():
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+        scope = Scope("tester", "TEAM", True, member_verified=True)
+        svc = GenerationService(db, type("Store", (), {"bucket":"workbench-test"})(),
+                                text_enabled=True, text_callback_enabled=True)
+        worker = GenerationV24Worker(svc, object(), scope="text")
+        try:
+            async with db.transaction() as tx:
+                await run(tx,"""INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
+                    VALUES('TEAM','TEAM','[{"nt":"tester","username":"Test"}]'::jsonb,'tester')""")
+            async def begin(label):
+                job = await svc.create_text(scope,uuid4(),label,"test model",{"format":"urdf"})
+                claim = await worker.claim()
+                assert str(claim.values["job_id"]) == job["jobId"]
+                body = worker.payload(claim)
+                assert await worker.mark_sent(claim,body)
+                ids = dict(requestId=body["requestId"],dispatchId=body["dispatchId"],executionId=str(uuid4()))
+                start = {**ids, "event":"claim","requestSha256":digest({k:v for k,v in body.items() if k!="dispatchId"})}
+                assert (await apply_callback(db,start,source_scope="text"))["granted"]
+                async with db.transaction() as tx:
+                    await run(tx,"""UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
+                        callback_receipt=jsonb_set(callback_receipt,'{timing,deadlineAt}',to_jsonb(clock_timestamp()-interval '61 seconds')) WHERE id=:id""",id=claim.id)
+                recovery = await worker.claim()
+                assert recovery.id == claim.id
+                cutoff=close_at(recovery.values["callback_receipt"]["timing"])
+                terminal={**ids,"event":"failed","errorCode":"GENERATION_FAILED","errorMessage":"Provider stopped."}
+                return recovery,cutoff,terminal,start
+            claim,cutoff,event,start=await begin("early receipt")
+            for value in (event,start):
+                with pytest.raises(HTTPException) as exc:
+                    await apply_callback(db,value,source_scope="text")
+                assert exc.value.status_code==409
+            with pytest.raises(HTTPException) as exc:
+                await apply_callback(db,event,source_scope="text",receipt_written_at=cutoff-timedelta(seconds=1),worker_fence=uuid4())
+            assert exc.value.status_code==409
+            good=await apply_callback(db,event,source_scope="text",receipt_written_at=cutoff-timedelta(seconds=1),worker_fence=claim.fence)
+            assert good["applied"]
+            assert await apply_callback(db,event,source_scope="text")==good
+            late,cutoff,event,_=await begin("late receipt")
+            with pytest.raises(HTTPException) as exc:
+                await apply_callback(db,event,source_scope="text",receipt_written_at=cutoff+timedelta(seconds=1),worker_fence=late.fence)
+            assert exc.value.status_code==409
+            await worker.defer_or_revoke(late)
+            async with db.transaction() as tx:
+                record=await row(tx,"SELECT state,callback_receipt FROM workbench.job_execute_log WHERE id=:id",id=late.id)
+                assert record["state"]=="failed" and record["callback_receipt"]["platformTimeout"]
+        finally:
+            await db.dispose()
+    asyncio.run(scenario())

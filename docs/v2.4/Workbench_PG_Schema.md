@@ -742,8 +742,8 @@ stateDiagram-v2
 | heartbeat_seconds | 30 秒 | AP env JOB_WORKER_HEARTBEAT_SECONDS |
 | dispatch_grant_window_seconds | 45 秒 | AP env JOB_DISPATCH_GRANT_WINDOW_SECONDS |
 | execute_deadline_seconds | 40 秒 | Worker 現行固定值 |
-| image_video_max_dispatch_retries / text_max_dispatch_retries | 3 / 1 次（0–10） | job_runtime_config 各來源；不包含首次派送 |
-| image_video_dispatch_retry_base_seconds / image_video_dispatch_retry_max_seconds；text_dispatch_retry_base_seconds / text_dispatch_retry_max_seconds | 30/90；60/60 秒 | job_runtime_config 各來源，來源獨立 |
+| max_dispatch_retries（image_video / text scope） | 3 / 1 次（0–10） | job_runtime_config 各來源；不包含首次派送 |
+| dispatch_retry_base_seconds / dispatch_retry_max_seconds（image_video / text scope） | 30/90；60/60 秒 | job_runtime_config 各來源，來源獨立 |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | job_runtime_config global |
 | 正式生成／交付／確認寬限 | Image 600s / Text 1800s / 交付120s / 寬限60s，claim 時快照 | job_runtime_config：來源 generation_timeout_seconds；global delivery_timeout_seconds / reconcile_grace_seconds |
 

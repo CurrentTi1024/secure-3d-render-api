@@ -46,22 +46,22 @@ async def _config(db):
             ).all()
         )
 
-    def bounded(key, default, minimum, maximum):
-        value = values.get(key, default)
+    def bounded(key, minimum, maximum):
+        value = values.get(key)
         if type(value) is not int or not minimum <= value <= maximum:
             raise ValueError("Invalid GC configuration: " + key)
         return value
 
-    raw = values.get("gc_run_time", "00:00")
+    raw = values.get("gc_run_time")
     if not isinstance(raw, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", raw):
         raise ValueError("Invalid GC run time")
     return (
         time.fromisoformat(raw),
         values.get("gc_last_success_date"),
-        bounded("orphan_grace_hours", 24, 1, 720),
-        bounded("job_input_retry_hours", 24, 1, 720),
-        bounded("receipt_retention_days", 30, 1, 3650),
-        bounded("discarded_retention_days", 90, 1, 3650),
+        bounded("orphan_grace_hours", 1, 720),
+        bounded("job_input_retry_hours", 1, 720),
+        bounded("receipt_retention_days", 1, 3650),
+        bounded("discarded_retention_days", 1, 3650),
     )
 
 

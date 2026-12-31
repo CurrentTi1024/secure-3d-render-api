@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import BinaryIO, Protocol
 from uuid import UUID, uuid4
@@ -12,7 +12,14 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from .access_policy import global_read_only
-from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
+from .generation_input import (
+    MAX_SELECTION,
+    canonical,
+    digest,
+    name_suffix,
+    pack_multi_image,
+    validate_image,
+)
 from .media_policy import read_media_policy
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
@@ -49,6 +56,7 @@ class ObjectData:
     data: bytes
     content_type: str
     etag: str
+    last_modified: datetime | None = None
 
 
 class GenerationStorage(Protocol):
@@ -136,6 +144,18 @@ async def job_policy(conn, source_scope):
     return policy
 
 
+async def admission_policy_available(conn, source_scope):
+    if not await generation_timing_available(conn, source_scope):
+        return False
+    try:
+        await job_policy(conn, source_scope)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            return False
+        raise
+    return True
+
+
 def err(code, message):
     return HTTPException(code, message)
 
@@ -209,7 +229,7 @@ _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.cr
  AND (EXISTS(SELECT 1 FROM workbench.team_workspaces w WHERE w.team_id=j.team_id AND w.read_only)
  OR coalesce((SELECT (config_value#>>'{}')::boolean FROM workbench.common_configs WHERE config_group='workbench_policy' AND config_key='global_read_only' AND is_active),true))))) paused,
  CASE WHEN coalesce(a.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(e.updated_at,j.created_at),coalesce(op.updated_at,j.created_at)) THEN coalesce(a.updated_by,j.updated_by) WHEN coalesce(e.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(op.updated_at,j.created_at)) THEN coalesce(e.updated_by,j.updated_by) WHEN coalesce(op.updated_at,j.created_at)>=j.updated_at THEN coalesce(op.updated_by,j.updated_by) ELSE j.updated_by END updated_by,
- (coalesce(e.state='failed',false) AND e.error_code IS DISTINCT FROM 'QUEUE_CANCELLED' AND j.input_state='ready' AND NOT (j.source_type='video' AND coalesce(j.input_payload->>'mediaContentType','')<>'application/zip') AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>coalesce((SELECT config_value#>>'{}' FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)::int,24)))) can_retry,
+ (coalesce(e.state='failed',false) AND e.error_code IS DISTINCT FROM 'QUEUE_CANCELLED' AND j.input_state='ready' AND NOT (j.source_type='video' AND coalesce(j.input_payload->>'mediaContentType','')<>'application/zip') AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>(SELECT CASE WHEN jsonb_typeof(config_value)='number' AND (config_value#>>'{}') ~ '^[0-9]{1,3}$' THEN CASE WHEN (config_value#>>'{}')::int BETWEEN 1 AND 720 THEN (config_value#>>'{}')::int END END FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)))) can_retry,
  (coalesce(e.state IN ('failed','succeeded'),op.state='failed',false)
    AND NOT EXISTS(SELECT 1 FROM workbench.job_execute_log dx WHERE dx.job_id=j.id AND dx.state NOT IN ('failed','succeeded'))
    AND NOT EXISTS(SELECT 1 FROM workbench.file_ops f WHERE f.target_type='job_input' AND f.target_id=j.id AND f.state='writing')
@@ -410,7 +430,16 @@ class GenerationService:
                 )
             finally:
                 packed.close()
-        ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
+        ext, mime, normalized = await asyncio.to_thread(validate_image, file, meta.selection, return_mask=True)
+        if normalized != meta.selection["maskBase64"]:
+            selection = {**meta.selection, "maskBase64": normalized}
+            raw = canonical(selection)
+            if len(raw) > MAX_SELECTION:
+                raise err(422, "Selection is too large.")
+            # Fingerprint stays bound to the original client request, whereas
+            # the actual object hash describes the canonical provider payload.
+            meta = replace(meta, selection=selection, selection_raw=raw,
+                           selection_sha=hashlib.sha256(raw).hexdigest())
         media.check_image_types((mime,))
         return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us, (mime,))
 
@@ -763,7 +792,7 @@ class GenerationService:
             }
             timing_paused = {
                 source for source in queued_scopes
-                if not await generation_timing_available(c, source)
+                if not await admission_policy_available(c, source)
             }
         items = [make_summary(x) for x in records]
         for item in items:
@@ -785,7 +814,7 @@ class GenerationService:
         async with self.db.transaction() as c:
             await self.check_scope(c, scope)
             v = await self.get_view(c, scope, jid)
-            timing_paused = v["phase"] == "queued" and not await generation_timing_available(
+            timing_paused = v["phase"] == "queued" and not await admission_policy_available(
                 c, "text" if v["source_type"] == "text" else "image_video",
             )
         result = make_summary(v, True)

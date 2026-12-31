@@ -25,6 +25,12 @@ RETIRED = ("reconcile_after_seconds","reconcile_interval_seconds","max_dispatch_
 
 def upgrade():
     db = op.get_bind()
+    # Migration must never delete an old policy unless its destination exists.
+    db.execute(text("LOCK TABLE workbench.job_runtime_config IN SHARE ROW EXCLUSIVE MODE"))
+    db.execute(text("LOCK TABLE workbench.common_configs IN SHARE ROW EXCLUSIVE MODE"))
+    scopes = db.execute(text("SELECT scope FROM workbench.job_runtime_config ORDER BY scope")).scalars().all()
+    if list(scopes) != ["global", "image_video", "text"]:
+        raise RuntimeError("Generation runtime configuration must contain exactly global, image_video and text scopes before migration; correct missing/extra rows and retry.")
     for key, comment in {**GLOBAL, **SOURCE}.items():
         op.execute(f"ALTER TABLE workbench.job_runtime_config ADD COLUMN {key} integer")
         op.execute(f"COMMENT ON COLUMN workbench.job_runtime_config.{key} IS '{comment} NULL outside applicable scope or unavailable; do not duplicate in Common Config.'")
@@ -39,8 +45,10 @@ def upgrade():
             value = result["config_value"]
             if type(value) is not int or not -(2**31) <= value < 2**31:
                 raise RuntimeError(f"Correct invalid job policy before migration: {old_key}")
-            db.execute(text(f"UPDATE workbench.job_runtime_config SET {column}=:value WHERE scope=:scope"),
-                       {"value":value,"scope":scope})
+            changed = db.execute(text(f"UPDATE workbench.job_runtime_config SET {column}=:value WHERE scope=:scope"),
+                                 {"value":value,"scope":scope})
+            if changed.rowcount != 1:
+                raise RuntimeError(f"Cannot safely migrate job policy {old_key}: missing destination {scope}")
         db.execute(text("DELETE FROM workbench.common_configs WHERE config_group='job_policy' AND config_key=:key"), {"key":old_key})
     for col in GLOBAL:
         move("global",col,col)

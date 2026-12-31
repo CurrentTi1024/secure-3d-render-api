@@ -4,7 +4,7 @@ import asyncio
 import logging
 import math
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -170,7 +170,8 @@ def validate_event(data, source_scope="image_video"):
     return event
 
 
-async def apply_callback(db, data, *, source_scope, manual_audit=None):
+async def apply_callback(db, data, *, source_scope, manual_audit=None,
+                         receipt_written_at=None, worker_fence=None):
     event = validate_event(data, source_scope)
     ids = {k: data[k] for k in IDS}
     request_id, dispatch_id, execution_id = (
@@ -245,6 +246,9 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                     or ledger.get("claim", {}).get("digest") != fingerprint
                 ):
                     conflict()
+                replay_now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+                if replay_now >= close_at(attempt_timing(latest, source_scope)):
+                    conflict()
                 return ack
             now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
             if (
@@ -310,6 +314,22 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
             conflict()
         if prev in TERMINAL and event in TERMINAL:
             conflict()
+        now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
+        timing = attempt_timing(latest, source_scope)
+        # Ordinary direct callbacks cannot win a race only because the worker
+        # has not yet persisted the timeout. A trusted final GET may recover
+        # a terminal receipt written before close; never trust client time.
+        if receipt_written_at is not None:
+            if (event not in TERMINAL or not isinstance(receipt_written_at, datetime)
+                    or receipt_written_at.tzinfo is None
+                    or receipt_written_at > close_at(timing)):
+                conflict()
+            if worker_fence is not None and (
+                    latest["lease_token"] != worker_fence or latest["lease_until"] is None
+                    or latest["lease_until"] <= now):
+                conflict()
+        elif manual_audit is None and now >= close_at(timing):
+            conflict()
         applied = prev not in TERMINAL and not (prev == "delivering" and event == "running")
         state = event if applied else prev
         ack = {**ids, "event": event, "applied": applied, "state": state}
@@ -326,8 +346,6 @@ async def apply_callback(db, data, *, source_scope, manual_audit=None):
                 id=request_id,
             )
             return ack
-        now = (await row(c, "SELECT clock_timestamp() AS now"))["now"]
-        timing = attempt_timing(latest, source_scope)
         due = latest["due_at"]
         if event == "delivering":
             timing = delivery_timing(timing, now)

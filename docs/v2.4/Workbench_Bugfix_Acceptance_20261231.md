@@ -45,3 +45,31 @@
 
 ### 11 個型號端到端原廠資料
 UR5e、UR7e、UR8 Long、UR18g-950；TM30SFT、TM30S、TM25SXFT、TM25SFT、TM16；FANUC R-2000iD/210FH、R-2000iC/210WE（手寫型號推定候選，不能冒稱公司原檔）。每輪獨立資料庫／S3 bucket，五輪 55/55 真實頁面導入＋獨立資料稽核；每次 7 視角、全屏、關節變化、未發布不可見、發布後會員可見、原件 hash 不變。原廠模型及 screenshots 不提交 source repo；獨立驗收包含每輪 UR/TM/FANUC 所選視角的實際頁面截圖、關節圖、CSV 和 SHA 稽核。
+
+## 18:27 後五位獨立評審與追加全量驗收
+
+評審基準：API 42317206、Frontend e0ee1033、Render 3872b4b1；三倉精確 commit 的 CI 分別為 52945069174、52944510396、52942987512，均成功。五位不同專長評審核查獨立證據後共同決議，不以 CI 通過取代實際業務邊界。
+
+| 評審範圍 | 決議／風險 |
+|---|---|
+| API 契約 | Image/Text 既有 provider wire 不改；L8 0/1 的無歧義 mask 可無損轉成 0/255；不盲猜灰階閾值。Text 新 UI 預設 URDF ZIP，既有 GLB 格式兼容保留、包內安全附件原檔保留。 |
+| 任務與並發 | 限定排隊取消、終態刪除；截止後不可用晚到直接回呼重啟；可信 MinIO receipt 必須在截止內寫入，重鎖驗證；GC 設定無效不清理。 |
+| 3D 幾何 | 七角成對預覽同意；原點防跳位不得直接解除；固定 authored anchor 需要貫穿 Render/組裝/量測/保存/reopen，尚需獨立功能驗收。可選材質擴展已驗，不宣稱所有幾何擴展可裁。 |
+| UI/UX | 左鍵旋轉、右鍵平移、滾輪縮放及 Canvas2D 暫態與真 Render 對應；多圖無獨立開關；檢查 hover/disabled/連續操作、刪除過期確認、mask 放大。 |
+| DB 與發布 | 0023 必須確定三 runtime scope 齊全才搬移；失敗回滾不丟舊設定；單行廠商連結、共用配置無重複、三倉同版本部署。 |
+
+| 追加事項 | 驗收入口與預期 | 最新修訂驗收狀態 |
+|---|---|---|
+| 多圖預設可用 | context → 單/多/影片、16 張；刪除舊 DB/環境開關；唯讀仍無生成權限 | 前端 Chromium 多圖 suite 通過，PG 既有專項通過 |
+| 單圖 422 | 實際 multipart HTTP → Workbench → PostgreSQL；PNG/JPEG、EXIF、0/1、0/255、灰階、空遮罩等 | 先復現 0/1 拒絕，後證實無損轉換、SHA 及入隊；原公司錯誤原因仍未確認 |
+| 廠商連結 | 單一 JSON 陣列、更新 DB 後列表即反映、不破壞 ID/順序/停用 | PG 既有專項、待新提交全量 CI |
+| Job runtime | Image/Text 個別 retry、timeout；缺 scope 遷移原子中止；無效 GC policy 不刪檔 | 真 PG regression 通過 |
+| 3D editor | 旋轉、平移、wheel、reopen、renderer stale race | 上一精確提交 Chromium/VTK 已驗；本輪全量回歸 |
+| Surface cut preview | ISO 首項；七角同角度前後對照、失敗回退、token | 上一精確提交真 Render 14 PNG；邊緣改原點及未驗幾何擴展不冒稱支援 |
+| 任務管理 | 權限、狀態、取消、刪除、已保存軟刪、GC、並發及晚期回呼 | PG 追加截止、receipt timestamp、租約防護已驗；真 MinIO 由新 CI 驗 |
+| TextCAD 驗收 | 分配的一模型七圖，實際 bytes/type/hash/ZIP 入口/依賴；其他安全附件原樣保留，不固定 PNG 尺寸 | 真正上游未接入；隔離 provider、實際資料／Render CI，獨立釐清契約 |
+| 全平台視覺與交互 | 路由、權限、圖片影片、任務、editor、資料庫、S3、真實 Render、導覽及 UI 全量 | 新精確 SHA 端到端 release gate；不將單元或 mock 當公司生產驗收 |
+
+必須分開標示真實公司環境、真實開發服務與合成 provider。公司 Windows 不操作；公司 422 具體 response、原始 GLB 與同事實際生成服務仍不可由公開開發環境取得。新提交的三倉 CI 必須重新查詢，通過且未解決設計邊界明確列出才合併。
+
+- 最新隔離 PostgreSQL 全量：631 passed、12 skipped（未接外部整合服務），4 subtests passed；Browser 多圖／單圖 0/1 預覽放大及任務刪除過期確認已通過。Docker 在本地隔離環境不可用，正式 Compose/MinIO 由新遠端 CI 驗證。

@@ -136,8 +136,18 @@ def mask_png(encoded, width, height, *, nonempty=True):
         with Image.open(io.BytesIO(raw)) as img:
             img.load()
             bins = img.histogram()
-            if sum(bins[1:255]) or (nonempty and not bins[255]):
-                raise ValueError()
+            # A SAM binary mask may be encoded 0/1 rather than 0/255.
+            # Only the unambiguous binary representation is losslessly
+            # normalized. Never threshold probability/grayscale masks.
+            if not sum(bins[1:255]) and (not nonempty or bins[255]):
+                return encoded
+            if bins[1] and not sum(bins[2:]):
+                normalized = io.BytesIO()
+                img.point([0] + [255] * 255).save(normalized, format="PNG")
+                if normalized.tell() > MAX_MASK:
+                    raise ValueError()
+                return base64.b64encode(normalized.getvalue()).decode("ascii")
+            raise ValueError()
     except (ValueError, OSError, Image.DecompressionBombError):
         raise bad("Invalid binary mask.") from None
 
@@ -291,7 +301,7 @@ def validate_metadata(fields, multi_image_limits=None):
     )
 
 
-def validate_image(file, sel, *, rgb_frame=False):
+def validate_image(file, sel, *, rgb_frame=False, return_mask=False):
     try:
         file.seek(0)
         with Image.open(file) as img:
@@ -313,8 +323,9 @@ def validate_image(file, sel, *, rgb_frame=False):
             oriented.load()
             if oriented.size != (sel["width"], sel["height"]):
                 raise ValueError()
-        mask_png(sel["maskBase64"], sel["width"], sel["height"])
-        return ("png", "image/png") if fmt == "PNG" else ("jpg", "image/jpeg")
+        normalized = mask_png(sel["maskBase64"], sel["width"], sel["height"])
+        result = ("png", "image/png") if fmt == "PNG" else ("jpg", "image/jpeg")
+        return (*result, normalized) if return_mask else result
     except (ValueError, OSError, Image.DecompressionBombError):
         raise bad("Image or mask dimensions do not match.") from None
     finally:
@@ -347,7 +358,7 @@ def pack_multi_image(meta, files, limits, spool_dir=None):
             for i, (file, view) in enumerate(zip(files, views, strict=True)):
                 geometry = ({**view, "width": meta.selection["width"], "height": meta.selection["height"]}
                             if meta.video_frames else view)
-                ext, _ = validate_image(file, geometry, rgb_frame=meta.video_frames)
+                ext, _, normalized = validate_image(file, geometry, rgb_frame=meta.video_frames, return_mask=True)
                 name = f"{i:03d}.{ext}"
                 entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                 entry.create_system = 3
@@ -364,7 +375,7 @@ def pack_multi_image(meta, files, limits, spool_dir=None):
                         member.write(chunk)
                 if not size or sha.hexdigest() != view["mediaSha256"]:
                     raise bad("Multi-image file SHA-256 does not match selection.")
-                final_views.append({**view, "fileName": name})
+                final_views.append({**view, "maskBase64": normalized, "fileName": name})
                 file.seek(0)
         size = packed.tell()
         # Local ZIP overhead only; source media are already bounded independently.

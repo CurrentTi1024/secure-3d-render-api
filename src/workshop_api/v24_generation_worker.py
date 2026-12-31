@@ -330,7 +330,11 @@ class GenerationV24Worker(CallbackWorkerBase):
                         )
                     ):
                         raise ValueError("Invalid receipt identity.")
-                    await apply_callback(self.db, data, source_scope=self.scope)
+                    if getattr(stored, "last_modified", None) is None:
+                        raise ValueError("Missing trusted receipt timestamp.")
+                    await apply_callback(self.db, data, source_scope=self.scope,
+                                         receipt_written_at=stored.last_modified,
+                                         worker_fence=claim.fence)
                 except (FileNotFoundError, ValueError, HTTPException, OSError, TimeoutError):
                     LOG.warning("generation_receipt_unresolved source=%s", self.scope)
                     await self.defer_or_revoke(claim)

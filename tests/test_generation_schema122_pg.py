@@ -7,6 +7,7 @@ import io
 import json
 import os
 import struct
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import httpx
@@ -230,7 +231,7 @@ class MemoryStore:
         current = self.objects.get(key)
         if current and current.data != raw:
             raise OSError("immutable conflict")
-        self.objects[key] = ObjectData(raw, content_type, sha256)
+        self.objects[key] = current or ObjectData(raw, content_type, sha256, datetime.now(timezone.utc))
         return sha256
 
     async def verify(self, bucket, key, sha256, size, content_type):
@@ -853,8 +854,8 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             assert revoked["dispatch_retry_count"]==1 and revoked["dispatch_id"] is None
             # Leave this queued job in its new future retry window.
             # Race final timeout settlement against a valid provider callback.
-            # The PG job/attempt lock is the single linearization point: either
-            # provider fails first, or platform revokes first (409); never revive.
+            # A new direct callback after the fixed cutoff must lose even
+            # if it obtains the PG lock before the timeout sweeper.
             race_job = await create("race-terminal")
             race_row = await get_attempt(race_job)
             await due_now(race_row["id"])
@@ -874,11 +875,8 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             state = await get_attempt(race_job)
             assert state["state"]=="failed" and state["released_at"] is not None and state["due_at"] is None
             assert outcomes[0] is None
-            if isinstance(outcomes[1],HTTPException):
-                assert outcomes[1].status_code==409 and state["callback_receipt"]["platformTimeout"]
-            else:
-                assert outcomes[1]["applied"] and state["error_code"]=="GENERATION_FAILED"
-                assert not state["callback_receipt"].get("platformTimeout")
+            assert isinstance(outcomes[1],HTTPException)
+            assert outcomes[1].status_code==409 and state["callback_receipt"]["platformTimeout"]
             # An invalid hot policy pauses admission rather than killing the
             # worker; a reserved but unsent epoch settles without calling AI.
             bad_job = await create("invalid-runtime-policy")

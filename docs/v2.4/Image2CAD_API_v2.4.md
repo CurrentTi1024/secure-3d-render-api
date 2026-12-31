@@ -5,9 +5,11 @@
 
 **Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設 Image/Video 600s；Text 1800s）；目前 claim ACK 未帶截止時間，Workbench DB 值與 Provider 硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
 
-**2026-12-29 派送終止規則：** 正式生成派送（Image/Video 與 Text 分開配置）：`workbench.job_runtime_config` 按 scope：image_video 的 `max_dispatch_retries=3`、`dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`；text 為 1/60/60。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90 秒（image_video `dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+**2026-12-29 派送終止規則：** 正式生成派送（Image/Video 與 Text 分開配置）：`workbench.job_runtime_config` 按 scope：image_video 的 `max_dispatch_retries=3`、`dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`；text 為 1/60/60。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90 秒（image_video `dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0023 遷移整合至 runtime scope），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1 个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
+
+**2026-12-31 Workbench 輸入相容：** Image/Video 的原始 L8 二值遮罩仍建議 Provider 輸出 PNG 0/255。若上游產生無歧義且非空的 L8 0/1 遮罩，Workbench 在儲存 selection 前無損轉為 0/255；單圖、多圖及影片影格一致。保持原始 request fingerprint 以供幂等，selectionSha256 對最終實際 UTF-8 JSON 重算，Provider execute payload 仍是原協議。非二值灰階、空 mask、錯尺寸仍拒絕，不猜閾值。
 
 ## 0. V2.3 → V2.4 变更总览
 
@@ -1648,7 +1650,7 @@ curl -X POST "$ORIGIN/api/workbench/v1/job/create" \
 }
 ```
 
-Workshop PG 锁当前 attempt 及配额配置，先核对 attempt、dispatchId、不可变摘要及未释放状态。若已持久授权给同一仍存活 executionId 且 claim 内容完全相同，幂等返回原 grant ACK（即使原 dispatch_deadline 已过），这不是新授权。若尚无授权者，必须有已提交 sent_at 且数据库时钟未超过 dispatch_deadline，才原子保存 executionId/claim 摘要/claimed_at。不同执行实例、不同内容、旧 epoch、已撤销、delivering（已释放）或终态全部 409，不可计算。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。
+Workshop PG 锁当前 attempt 及配额配置，先核对 attempt、dispatchId、不可变摘要及未释放状态。若已持久授权给同一仍存活 executionId 且 claim 内容完全相同，幂等返回原 grant ACK（即使原 dispatch_deadline 已过，仍须在固定生成截止及宽限内），这不是新授权。若尚无授权者，必须有已提交 sent_at 且数据库时钟未超过 dispatch_deadline，才原子保存 executionId/claim 摘要/claimed_at。不同执行实例、不同内容、旧 epoch、已撤销、delivering（已释放）或终态全部 409，不可计算。授权 ACK 在 PG commit 后发送。授权和撤销共用锁顺序，二者不会同时成功。
 
 **成功（HTTP 200）：**
 
@@ -1970,7 +1972,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | job_runtime_config | 各來源最大自动重派次数、线性退避，global BUSY 告警及 cooldown；与前端互动重试分离。 |
 | assets / team_assets / file_ops | staging、pending_review、saved/discarded；独立 owner 关系，经过八对象实际验证才发布。清理仅 exact keys，保护已保存资产及新 attempt。 |
 
-事务锁顺序为全域只读配置（首次 claim/admission）→ global runtime → source runtime → Job → 当前 attempt；必要时重验 team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 claim 时重派；已授权任务按 Image 600s／Text 1800s 生成期限、最多 120s（不延長原期限）的交付、最终 60s 对账宽限及成功 callback 后 120s 验证期限处理。两个 receipt 精确读取均失败时，PG 原子终止并释放逻辑名额，不能视为物理算力停止。回调与 timeout 同一 PG 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API 与消息格式不变。
+事务锁顺序为全域只读配置（首次 claim/admission）→ global runtime → source runtime → Job → 当前 attempt；必要时重验 team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 claim 时重派；已授权任务按 Image 600s／Text 1800s 生成期限、最多 120s（不延長原期限）的交付、最终 60s 对账宽限及成功 callback 后 120s 验证期限处理。两个 receipt 精确读取均失败时，PG 原子终止并释放逻辑名额，不能视为物理算力停止。回调与 timeout 在同一 PG 锁内核对固定截止：宽限结束后拒绝新直接事件；已接受的完全相同事件可幂等重放。最终对账仅接受从同一次 MinIO GET 取得、LastModified 不晚于固定结束时间的权威终态 receipt，重新核对当前 dispatch/execution 和 Worker 租约；PG/MinIO 须同步时钟（S3 时间精度为秒）。已 platformTimeout 禁止复活。晚到匹配终态仅清理旧 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API 与消息格式不变。
 
 无效 job_runtime_config 正式策略暂停新派送；未送出的 reservation 或已过授权窗口且未 claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID 终止。已授权任务的 callback、对账和固定截止终止不依赖该退避配置。
 

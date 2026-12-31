@@ -70,9 +70,17 @@ SET config_value = '["image/png"]'::jsonb,
 WHERE config_group = 'workbench_policy' AND config_key = 'image_file_types';
 ```
 
-## 2026-12-31 驗證證據與合併門檻
+## 2026-12-31 驗證證據與合併門檻（前次 0021 基準）
 
 - 全新隔離 PostgreSQL migration 0021 及 64 項專項測試通過（真實資料庫、seed、DBA 值保留、source retry、超時、併發、防止重派、重啟、更新政策）。
 - 一次重複使用專項資料庫的全套測試有 7 項狀態污染失敗；因此按正式 CI 的新資料庫隔離方式分開驗收。獨立無外部依賴的後端全套 587 passed、48 skipped；跳過的整合項須由真實 PG/MinIO/Render CI 補驗。不把 mock 或 skipped 當成正式供應商測試結果。
 - 前端 114 項本地檢查通過；Chromium 實測多圖、影片播放/PTS、即時格式修改、編輯器、BUSY、文字、路由。ERD 125 欄、11 條關係線，HTML 無 JS 錯誤。
 - 三倉以同一 fix 分支的精確 commit 進行遠端驗收，API CI 固定前端及 Render SHA。未通過不合併。公司實際 CAD provider 推理／配置調整不由本地 fixture 證明。
+
+
+### 0025 修訂與五方共同評審
+
+- 最新審查基準：API 42317206、Frontend e0ee1033、Render 3872b4b1，三個精確 fix commit CI 均通過；0025 schema 10 表、134 欄。此處不把舊驗收計數標為最新。
+- Runtime scope 遷移前必須驗證 global / image_video / text 三列齊全，否則整個 0023 交易回滾、保留舊配置。每日 GC 缺失、停用或不合法任一排程／保留期配置時不執行物理清理並告警；不以代碼默認縮短留存。gc_last_success_date 是系統狀態，首次可無。
+- 新正式 Image/Video/Text 策略由各 scope runtime 唯一控制；排隊頁面同時反映期限／退避政策不可用。已授權的執行仍走固定期限回收。
+- 後續修訂必須從新提交重新執行三倉驗收；公司實際服務不可用時明確未驗收。

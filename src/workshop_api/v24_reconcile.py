@@ -76,7 +76,10 @@ async def resolve(
             data.get(k) != v for k, v in ids.items()
         ):
             raise ValueError("Receipt identity/state mismatch; investigate before resolution.")
-        return await apply_callback(db, data, source_scope=source_scope)
+        if getattr(receipt, "last_modified", None) is None:
+            raise ValueError("Missing trusted receipt timestamp.")
+        return await apply_callback(db, data, source_scope=source_scope,
+                                    receipt_written_at=receipt.last_modified)
     audit = {"operator": operator, "evidenceId": evidence_id, "source": "manual_confirmed_stop"}
     return await apply_callback(
         db,
