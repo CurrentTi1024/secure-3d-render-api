@@ -17,6 +17,7 @@ from pydantic import Field, StrictBool, StrictFloat, StrictInt
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from workshop_api.mount_points import recommended_mounts
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import RenderPickMiss, render_deadline, render_foreground
 from workshop_api.render_request import MAX_SCENE_INSTANCES
@@ -1208,6 +1209,7 @@ def create_editor_router(
                             ),
                         } if dep["source"] == "library" else {}),
                         "links": rig.get("links", []),
+                        "mountPoints": recommended_mounts(rig.get("links", [])),
                         "controls": rig.get("controls", []),
                         "jointPreset": dep["jointPreset"],
                         **display_stats(md),
@@ -1226,6 +1228,7 @@ def create_editor_router(
                 dimensionsMm=md["dimensionsMm"],
                 baseDimensionsMm=md["baseDimensionsMm"],
                 links=rig.get("links", []),
+                mountPoints=recommended_mounts(rig.get("links", [])),
                 controls=rig.get("controls", []),
                 jointPreset=preset,
                 **display_stats(md),
@@ -1454,6 +1457,7 @@ def create_editor_router(
             "up": "up",
             "localRight": "localRight",
             "localUp": "localUp",
+            "selectedWorldPose": "selectedWorldPose",
             "selected": "selected",
             "linkId": "linkId",
             "distance": "distanceMm",

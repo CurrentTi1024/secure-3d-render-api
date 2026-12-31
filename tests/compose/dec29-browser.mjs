@@ -141,9 +141,9 @@ function articulatedZIP(){
 raw=sys.stdin.buffer.read()
 urdf="""<robot name="fixture"><link name="base"><visual><geometry><box size=".2 .2 .2"/></geometry></visual></link>
 <link name="arm"><visual><geometry><mesh filename="visual/arm.glb"/></geometry></visual><collision><geometry><mesh filename="collision/arm.stl"/></geometry></collision></link>
-<link name="tool"><visual><geometry><mesh filename="visual/arm.glb" scale=".5 .5 .5"/></geometry></visual></link>
+<link name="flange"><visual><geometry><mesh filename="visual/arm.glb" scale=".5 .5 .5"/></geometry></visual></link>
 <joint name="hinge" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 .24"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="10" velocity="1"/></joint>
-<joint name="tool_mount" type="fixed"><parent link="arm"/><child link="tool"/><origin xyz="0 0 .20"/></joint></robot>"""
+<joint name="tool_mount" type="fixed"><parent link="arm"/><child link="flange"/><origin xyz="0 0 .20"/></joint></robot>"""
 # A valid closed tetrahedral collision mesh; visual GLB remains independent.
 verts=[(0.,0.,0.),(.1,0.,0.),(0.,.1,0.),(0.,0.,.1)]
 faces=[(0,2,1),(0,1,3),(1,2,3),(2,0,3)]
@@ -822,6 +822,121 @@ try{
   await slider.waitFor({timeout});
   assert(Math.abs(Number(await slider.inputValue()))>.1);
   record("Actual articulated URDF with GLB/STL joint slider, FK raster change, save and reopen",{assetId:articulated.id});
+
+  // Real browser installation gates: verified attachment preview uses the same
+  // scene / viewport as an ordinary frame. Only acknowledged preview is committed.
+  // The fixture is a real native URDF with named flange, GLB visual & STL collision.
+  await go(p,"/editor/new");
+  const sceneButtons=()=>p.locator(".stage-scene-instance button[aria-pressed]");
+  const mountStart=p.getByTestId("mount-start");
+  const mountStatus=p.getByTestId("mount-status");
+  const mountConfirm=p.getByTestId("mount-confirm");
+  const mountCancel=p.getByTestId("mount-cancel");
+  const addNative=async label=>{
+    await p.locator(".stage-source-list button").filter({hasText:"SINGLE-"+label}).first().click({timeout});
+    await p.getByRole("button",{name:"加入到場景",exact:true}).click({timeout});
+    await readyEditor(p);
+  };
+  await addNative(prefix+"-Extended");
+  assert.equal(await mountStart.count(),0,"GLB-only scene has no mount target");
+  await shot(p,"mount-01-no-target");
+  await addNative(prefix+"-Joint");
+  await sceneButtons().first().click({timeout});
+  await readyEditor(p);
+  await mountStart.waitFor({timeout});
+  await shot(p,"mount-02-ready");
+  const baselineMount=await frameAfter(p,async()=>{
+    const x=p.locator("fieldset.stage-axis-fieldset").filter({hasText:"位置 · mm"}).locator("input").first();
+    await x.fill("340"); await x.press("Tab");
+  },rq=>rq.scene.instances[0].positionMm[0]===340);
+  const childId=baselineMount.request.scene.instances[0].id;
+  const parentId=baselineMount.request.scene.instances[1].id;
+  const mountedChild=rq=>rq.scene.instances.find(x=>x.id===childId);
+  const isMounted=rq=>mountedChild(rq)?.parentId===parentId&&mountedChild(rq)?.linkId==="flange";
+  const mountPreview=await frameAfter(p,()=>mountStart.click({timeout}),isMounted);
+  assert.match(await p.getByTestId("mount-point").innerText(),/末端法蘭/);
+  assert.match(await p.getByTestId("mount-target").innerText(),/Joint/);
+  assert.deepEqual(mountedChild(mountPreview.request).positionMm,[0,0,0]);
+  assert.deepEqual(mountedChild(mountPreview.request).rotationDeg,[0,0,0]);
+  assert.notEqual(mountPreview.hash,baselineMount.hash);
+  assert(mountPreview.data.selectedWorldPose);
+  await shot(p,"mount-03-flange-preview");
+  const cancelled=await frameAfter(p,()=>mountCancel.click({timeout}),rq=>!mountedChild(rq)?.parentId&&mountedChild(rq)?.positionMm[0]===340);
+  assert.equal(cancelled.hash,baselineMount.hash,"cancel restores committed raster");
+  await shot(p,"mount-04-cancelled");
+  await frameAfter(p,()=>mountStart.click({timeout}),isMounted);
+  await mountConfirm.click({timeout});
+  await mountStatus.waitFor({timeout});
+  assert.match(await mountStatus.innerText(),/已安裝/);
+  await readyEditor(p);
+  await shot(p,"mount-05-attached");
+  await frameAfter(p,()=>sceneButtons().nth(1).click({timeout}),rq=>rq.selected===parentId&&isMounted(rq));
+  const parentJoint=p.getByRole("slider",{name:"hinge"});
+  const movedJoint=await frameAfter(p,()=>parentJoint.press("Home",{timeout}),rq=>rq.selected===parentId&&isMounted(rq)&&rq.scene.instances[1].joints.hinge<-.1);
+  await shot(p,"mount-06-arm-joint-moved");
+  const movedPose=await frameAfter(p,()=>sceneButtons().first().click({timeout}),rq=>rq.selected===childId&&isMounted(rq));
+  const pose=movedPose.data.selectedWorldPose;
+  assert(pose&&pose.positionMm.length===3&&pose.rotationDeg.length===3);
+  assert.notDeepEqual(pose.positionMm,mountPreview.data.selectedWorldPose.positionMm,"child follows joint");
+  const detachment=await frameAfter(p,()=>p.getByTestId("mount-detach").click({timeout}),rq=>!mountedChild(rq)?.parentId);
+  const detached=mountedChild(detachment.request);
+  for(let i=0;i<3;i++) {
+    assert(Math.abs(detached.positionMm[i]-pose.positionMm[i])<1e-3);
+    assert(Math.abs(detached.rotationDeg[i]-pose.rotationDeg[i])<1e-3);
+  }
+  await shot(p,"mount-07-detached-world-pose");
+  await frameAfter(p,()=>p.getByRole("button",{name:"復原",exact:true}).click({timeout}),isMounted);
+  await shot(p,"mount-08-undo-detach");
+  await p.locator(".stage-editor-footer input").fill(prefix+"-Mounted");
+  const mountSave=post(p,"editor/save");
+  await p.locator(".stage-editor-footer button").last().click({timeout});
+  const mountSaved=await read(mountSave,"mounted scene save");
+  const mountedAssemblyId=mountSaved.id||mountSaved.assetId;
+  assert(mountedAssemblyId);
+  assert.equal(sql(`SELECT format='assembly_json' AND file_manifest->'model' IS NOT NULL AND jsonb_array_length(file_manifest->'dependencies')=2 FROM workbench.assets WHERE id='${mountedAssemblyId}'`),"t");
+  const reopened=await call(member,"editor/open",{assetId:mountedAssemblyId,source:"workspace"});
+  assert.equal(reopened.scene.instances.find(x=>x.id===childId).linkId,"flange");
+  assert.equal(reopened.scene.instances.find(x=>x.id===childId).parentId,parentId);
+  await go(p,"/editor/assemblies/"+mountedAssemblyId);
+  await readyEditor(p);
+  await sceneButtons().first().click({timeout});
+  await readyEditor(p);
+  assert.match(await mountStatus.innerText(),/已安裝/);
+  await shot(p,"mount-09-saved-reopened");
+  // Two real URDF instances make the target choice explicit. Use an unknown
+  // semantic mount via advanced link selection; ordinary users see plain flange.
+  await go(p,"/editor/new");
+  await addNative(prefix+"-Extended");
+  await addNative(prefix+"-Joint");
+  await addNative(prefix+"-Joint");
+  await sceneButtons().first().click({timeout});
+  await readyEditor(p);
+  await mountStart.click({timeout});
+  const targets=p.getByTestId("mount-target");
+  await targets.waitFor({timeout});
+  assert.equal(await targets.evaluate(el=>el.tagName),"SELECT");
+  const targetOptions=targets.locator("option");
+  assert((await targetOptions.count())>=2);
+  await shot(p,"mount-10-multiple-targets");
+  const targetValue=await targetOptions.last().getAttribute("value");
+  assert(targetValue);
+  await targets.selectOption(targetValue,{timeout});
+  await readyEditor(p);
+  await p.getByTestId("mount-other").locator("summary").click({timeout});
+  const manual=p.getByTestId("mount-custom-point");
+  await manual.waitFor({timeout});
+  await frameAfter(p,()=>manual.selectOption("arm",{timeout}),rq=>
+    rq.scene.instances[0]?.parentId===targetValue&&rq.scene.instances[0]?.linkId==="arm");
+  await shot(p,"mount-11-advanced-other-link");
+  await mountConfirm.click({timeout});
+  assert.match(await mountStatus.innerText(),/已安裝/);
+  // Return to previous persisted scene: this unsaved scenario must not mutate it.
+  p.once("dialog",dialog=>dialog.accept());
+  await go(p,"/editor/assemblies/"+mountedAssemblyId);
+  await readyEditor(p);
+  const reopenedAgain=await call(member,"editor/open",{assetId:mountedAssemblyId,source:"workspace"});
+  assert.equal(reopenedAgain.scene.instances.find(x=>x.id===childId).linkId,"flange");
+  record("Native GLB-to-URDF flange preview/cancel/attach/FK/detach/undo/save/reopen, multi-target manual mount",{mountedAssemblyId,childId,parentId});
 
   // Use the actual workspace catalog action dialogs on a retained generated model.
   await go(p,"/models");

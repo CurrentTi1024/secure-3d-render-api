@@ -81,7 +81,7 @@ def test_private_native_metadata_and_extra_roles():
     assert list(_library_extras(r,required=True))==['metadata']
     native={'format':'glb','dimensions_mm':[1,2,3],'rig':None,'render_model':None,
             'secret':'must not project'}
-    assert _library_meta(json.dumps(native),'glb')=={'dimensionsMm':[1,2,3],'links':[], 'controls':[], 'jointPreset':{}}
+    assert _library_meta(json.dumps(native),'glb')=={'dimensionsMm':[1,2,3],'links':[], 'controls':[], 'jointPreset':{}, 'mountPoints': []}
     for change in [{'dimensions_mm':[1,0,3]},{'rig':{}},{'format':'zip'}, {'approximate':True}]:
         with pytest.raises(HTTPException):
             _library_meta(json.dumps(native|change),'glb')

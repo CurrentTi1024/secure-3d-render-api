@@ -36,6 +36,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from ..access_policy import POLICY_GROUP
 from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
+from ..mount_points import recommended_mounts
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_request import MAX_SCENE_INSTANCES
@@ -461,7 +462,8 @@ def _rig_meta(rig, preset):
         )
     ):
         failure(502, "Stored model joint preset is invalid.")
-    return {"links": links, "controls": controls, "jointPreset": preset}
+    return {"links": links, "controls": controls, "jointPreset": preset,
+            "mountPoints": recommended_mounts(links)}
 
 
 def _unique_json(pairs):

@@ -141,3 +141,9 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 `access/context.data.editorLimits.maxSceneInstances` 是本版品質優先的 24 實例技術容量（包含重複使用相同模型的實例）。前端必須讀取有效容量；不另設 DB 欄位、前端預設或不同閾值。Workbench frame/save Scene 與私有 Render multipart 的 distinct source parts 共用 24 的上限；原有 aggregate bytes、geometry、texture、vertex 等獨立資源保護不變。超限返回 422，現有場景不修改；無持久副作用。已保存組裝依賴採每請求 verified bytes 快取，仍逐實例核對 pin、asset revision、owner，並在交付前重新校驗；不同檔案指標各自完整校驗，無跨請求快取權限。
 
 **全屏細節預覽（2027-01-01）**：沿用 frame 接口，僅顯式 `detailPreview:true` 可用 64..1600/軸且總像素 ≤1,800,000（前端請求 1600×1120）。僅 display-only、無 selected/points/exactDisplay；私有 Render 必須 interactionProxy=true。回單張 RGBA PNG，正常編輯維持 ≤700,000，選取/量測及原檔契約不變。高畫質失敗保留 1000×700 預覽，不重試。
+
+### 末端工具安裝（2027-01-01）
+
+- `asset/detail`、`editor/open` 的模型與來源 metadata 增加選填 `mountPoints:[{linkId,kind}]`；kind 為 `flange`、`left_flange`、`right_flange`。由已驗證的原生 link 名稱推導，未知或歧義為空；既有 `links` 不移除，手動與歷史安裝不受影響。這是推薦位置而非機械相容性認證。
+- `editor/frame` 一般選中且無 points 的回應增加選填 `selectedWorldPose:{positionMm,rotationDeg}`，世界毫米／Euler XYZ 度數。解除安裝僅採用目前場景、selected、frameSeq 一致的結果，原子清除 parentId/linkId 並使用世界位姿；子節點相對位姿不變。不可在超出既有保存範圍時截斷座標。
+- 安裝在既有 scene 使用 parentId/linkId 及相對位姿；預覽不持久化，取消不改變原有裝配。無新路由、DB 表或外部 CAD 契約。

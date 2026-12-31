@@ -746,5 +746,7 @@ requestId 不會新建任務。</li>
 由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。</li>
 </ul>
 <section><h2>持久互動顯示模型與歷史庫補建</h2><p><code>POST /api/workbench/v1/library/display-prepare</code>（Admin）以既有庫原檔補建可選低面 GLB；request <code>{assetId, expectedRevision, requestId}</code>，data <code>{assetId, status}</code>；status: ready / not_needed / unavailable。非管理員403，版本改變409。Admin 的庫列表／檢視可選 <code>displayPreparationAvailable</code>。不改公開 Image/Text CAD Provider 協議。</p><p>既有代理須驗證實際物件，缺失或損壞可重建，清理只處理同一資產精確退休代理鍵；跨擁有者鍵不刪除。原檔不變，<code>file_manifest.extras[].role=display_glb</code> 只供互動用途，精確操作與工程匯出始終讀原檔。舊資產及代理缺失仍可走原檔。組裝持有獨立原檔與可用代理快照；既有 file_ops 註冊精確 keys、原子提交與清理。</p></section><p><strong>全屏細節預覽（2027-01-01）</strong>：沿用 frame，顯式 <code>detailPreview:true</code> 時才可使用最大 1,800,000 像素（前端 1600×1120），僅無選中、無量測的 display-only frame，回單張 PNG；一般編輯仍 700,000 像素。</p>
+<section><h2>裝配操作（2027-01-01）</h2><ul><li>平台模型詳情與 editor/open 可回 <code>mountPoints:[{linkId,kind}]</code>，kind 為 flange、left_flange、right_flange。由已校驗的 native link 名稱推導推薦位置；未知或歧義為空，原 links 保留手動選擇。Render rig 介面保持不變。</li><li>一般選中 frame 可回 <code>selectedWorldPose:{positionMm,rotationDeg}</code>，以世界毫米及 Euler XYZ 度數表示該次實際解析的位姿；pick/measurement 不回此欄。只使用場景、選中項及 frameSeq 相符的最新結果解除安裝，清除 parentId/linkId 並在單次編輯保存世界位姿，子節點相對位姿不變。超出既有可保存範圍不得 clamp。</li><li>安裝預覽仍透過既有場景和 frame，預設連桿相對零位姿，可微調；無新 API/DB 表或原檔輸出。</li></ul></section>
+
 </body>
 </html>

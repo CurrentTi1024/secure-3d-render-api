@@ -1674,4 +1674,5 @@ pose/camera 送 Render，保持中間態直至對應最新權威 PNG
 </ul>
 
 </main><section><h2>持久靜態 GLB 私網代理</h2><p><code>POST /api/render/v1/lod-build</code>：私網 X-API-Key，原始 asset GLB 與 options.sourceSha256；status=ready 時回來源座標／原面數及 lod.faces/sha256/bytes/base64，not_needed/unavailable 保留原件。軟目標100k、品質回退250k。</p><p>frame/preview 的 <code>displayLods</code> 只允許 interactionProxy=true 且沒有 points；原模型定位及原始面數不變。精確量測、裁切與輸出不接受代理。遇明確兩類代理錯誤僅一次退原檔，其餘不重試。</p></section><p><strong>全屏細節預覽（2027-01-01）</strong>：沿用 frame，顯式 <code>detailPreview:true</code> 時才可使用最大 1,800,000 像素（前端 1600×1120），僅無選中、無量測的 display-only frame，回單張 PNG；一般編輯仍 700,000 像素。</p>
+<section><h2>裝配操作（2027-01-01）</h2><ul><li>平台模型詳情與 editor/open 可回 <code>mountPoints:[{linkId,kind}]</code>，kind 為 flange、left_flange、right_flange。由已校驗的 native link 名稱推導推薦位置；未知或歧義為空，原 links 保留手動選擇。Render rig 介面保持不變。</li><li>一般選中 frame 可回 <code>selectedWorldPose:{positionMm,rotationDeg}</code>，以世界毫米及 Euler XYZ 度數表示該次實際解析的位姿；pick/measurement 不回此欄。只使用場景、選中項及 frameSeq 相符的最新結果解除安裝，清除 parentId/linkId 並在單次編輯保存世界位姿，子節點相對位姿不變。超出既有可保存範圍不得 clamp。</li><li>安裝預覽仍透過既有場景和 frame，預設連桿相對零位姿，可微調；無新 API/DB 表或原檔輸出。</li></ul></section>
 </body></html>

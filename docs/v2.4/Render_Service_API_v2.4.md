@@ -487,3 +487,8 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 既有 frame/preview-views/preview-six 在 interactionProxy=true 且無 pick points 情況可額外帶 `displayLods:{alias:{sourceSha256,algorithmVersion,sourceFaces,sourceBoundsM,sourceAnchorM,sourceDimensionsMm,sourceCornersM,proxyFaces,proxySha256}}`；每個 alias 必須存在 static uploaded GLB，marker/SHA/真實代理資源預檢一致；原始面數仍按 L0 計算，不誤認代理是精確模型。精確操作禁止上述參數及代理標記（即使未帶 descriptor）。業務 422 `Display LOD rebuild required` 或 `Invalid display LOD metadata` 時 Workbench 一次回驗證過 L0；其他錯誤不重試。持久化資產、權限和精確鍵清理在 Workbench，Render 不連 PG。舊部署先更新所有 Render pods；API 舊資產無 LOD 仍可使用既有动态显示流程。
 
 **全屏細節預覽（2027-01-01）**：沿用 frame 接口，僅顯式 `detailPreview:true` 可用 64..1600/軸且總像素 ≤1,800,000（前端請求 1600×1120）。僅 display-only、無 selected/points/exactDisplay；私有 Render 必須 interactionProxy=true。回單張 RGBA PNG，正常編輯維持 ≤700,000，選取/量測及原檔契約不變。高畫質失敗保留 1000×700 預覽，不重試。
+
+### 裝配操作（相容性追加）
+* R rig 維持原 links/controls 介面，C 模型詳情/editor/open 回傳 `mountPoints`，每項 `{linkId,kind}`。kind 為 `flange`、`left_flange`、`right_flange`。這只是依明確原生 link 名稱判斷的推薦位置；未知或歧義時為空，所有既有 `links` 仍可手動選取。不可用最後關節或 TCP 推測法蘭，不改變舊裝配的 linkId。
+* R frame / C editor/frame 的選中且非 pick/measurement 帧回傳可選 `selectedWorldPose:{positionMm,rotationDeg}`。positionMm 為世界毫米，rotationDeg 為原生 Euler XYZ 度數。由當次已解析的世界矩陣求得，與渲染、縮放及 FK 一致。僅使用當前場景與選中物件對應的最新 frameSeq；解除安裝將該世界位姿與清除 parentId/linkId 在一次編輯中套用，子節點維持其原生相對座標。超出既有 scene transform 範圍時不得 clamp。
+* 安裝操作使用既有 Scene parentId/linkId；預覽預設連桿相對零位姿，使用者可調整。確認前不保存，取消不改變原場景。不新增 DB 表/路由，不傳遞模型二進制資料。

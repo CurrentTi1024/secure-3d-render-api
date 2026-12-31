@@ -5612,6 +5612,33 @@
           "displayPreparationAvailable": {
             "type": "boolean",
             "description": "Admin catalog-only; optional historical/unprepared static GLB can benefit from display LOD; false or absent means no management action."
+          },
+          "mountPoints": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linkId",
+                "kind"
+              ],
+              "properties": {
+                "linkId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flange",
+                    "left_flange",
+                    "right_flange"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -8375,6 +8402,33 @@
           "instanceResizeAllowed": {
             "type": "boolean",
             "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
+          },
+          "mountPoints": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linkId",
+                "kind"
+              ],
+              "properties": {
+                "linkId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flange",
+                    "left_flange",
+                    "right_flange"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -8548,6 +8602,33 @@
           "instanceResizeAllowed": {
             "type": "boolean",
             "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
+          },
+          "mountPoints": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linkId",
+                "kind"
+              ],
+              "properties": {
+                "linkId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flange",
+                    "left_flange",
+                    "right_flange"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -8738,6 +8819,37 @@
             },
             "minItems": 3,
             "maxItems": 3
+          },
+          "selectedWorldPose": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "positionMm",
+              "rotationDeg"
+            ],
+            "properties": {
+              "positionMm": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -10000000000000000000,
+                  "maximum": 10000000000000000000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rotationDeg": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "description": "Authoritative selected-instance world transform in mm and Euler XYZ degrees; ordinary frames only."
           }
         },
         "required": [
@@ -8782,7 +8894,24 @@
           "localUp": [
             "localRight"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "selectedWorldPose"
+              ]
+            },
+            "then": {
+              "properties": {
+                "selected": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "Editor_EditorPick": {
         "type": "object",

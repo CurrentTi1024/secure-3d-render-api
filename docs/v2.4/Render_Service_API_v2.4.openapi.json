@@ -3130,6 +3130,37 @@
             "minimum": 1,
             "maximum": 1500000,
             "description": "Ordinary display <=1M; exactDisplay original geometry <=1.5M, approximate=false and rendered=original; request-aware validator enforces."
+          },
+          "selectedWorldPose": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "positionMm",
+              "rotationDeg"
+            ],
+            "properties": {
+              "positionMm": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -10000000000000000000,
+                  "maximum": 10000000000000000000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rotationDeg": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "description": "Authoritative selected-instance world transform in mm and Euler XYZ degrees; ordinary frames only."
           }
         },
         "required": [
@@ -3170,7 +3201,24 @@
             "localRight"
           ]
         },
-        "description": "Mode-aware checks required in runtime: 0 points display requires all display stats, complete actual PNG, valid axis basis; 1 point exact genuine hit; 2 points response RenderMeasure only. Cannot infer miss from invalid response."
+        "description": "Mode-aware checks required in runtime: 0 points display requires all display stats, complete actual PNG, valid axis basis; 1 point exact genuine hit; 2 points response RenderMeasure only. Cannot infer miss from invalid response.",
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "selectedWorldPose"
+              ]
+            },
+            "then": {
+              "properties": {
+                "selected": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "RenderMeasure": {
         "type": "object",
@@ -4100,6 +4148,33 @@
           },
           "instanceResizeAllowed": {
             "type": "boolean"
+          },
+          "mountPoints": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linkId",
+                "kind"
+              ],
+              "properties": {
+                "linkId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flange",
+                    "left_flange",
+                    "right_flange"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -4269,6 +4344,33 @@
           },
           "instanceResizeAllowed": {
             "type": "boolean"
+          },
+          "mountPoints": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "linkId",
+                "kind"
+              ],
+              "properties": {
+                "linkId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flange",
+                    "left_flange",
+                    "right_flange"
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -4459,6 +4561,37 @@
             },
             "minItems": 3,
             "maxItems": 3
+          },
+          "selectedWorldPose": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "positionMm",
+              "rotationDeg"
+            ],
+            "properties": {
+              "positionMm": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -10000000000000000000,
+                  "maximum": 10000000000000000000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rotationDeg": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "description": "Authoritative selected-instance world transform in mm and Euler XYZ degrees; ordinary frames only."
           }
         },
         "required": [
@@ -4503,7 +4636,24 @@
           "localUp": [
             "localRight"
           ]
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "selectedWorldPose"
+              ]
+            },
+            "then": {
+              "properties": {
+                "selected": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       },
       "EditorPick": {
         "type": "object",

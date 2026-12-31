@@ -50,6 +50,8 @@ def validate_render_data(op, payload, *, interaction_proxy=False, point_count=No
         from .platform.display_lod import decode_receipt
         decode_receipt(payload, (options or {}).get("sourceSha256"))
         return payload
+    if op == "frame" and "selectedWorldPose" in payload:
+        _world_pose(payload, point_count, options)
     if strict:
         return _strict_result(op, payload, interaction_proxy=interaction_proxy, point_count=point_count, options=options)
     if op == "frame":
@@ -182,6 +184,16 @@ def _stats(payload, *, maximum, exact=False):
         raise invalid_render()
 
 
+def _world_pose(p, point_count, options):
+    pose = p["selectedWorldPose"]
+    if (not p.get("selected") or point_count in (1, 2) or not isinstance(pose, dict)
+            or (options is not None and "selected" in options and p["selected"] != options["selected"])
+            or set(pose) != {"positionMm", "rotationDeg"}
+            or not _vector(pose["positionMm"], -1e19, 1e19)
+            or not _vector(pose["rotationDeg"], -180, 180)):
+        raise invalid_render()
+
+
 def _strict_result(op, p, *, interaction_proxy, point_count, options):
     def reject(condition):
         if condition:
@@ -193,7 +205,7 @@ def _strict_result(op, p, *, interaction_proxy, point_count, options):
             reject(set(p) != {"distance"} or not valid_number(p.get("distance")) or p["distance"] < 0)
             return p
         required = {"view", "azimuth", "elevation", "image", "span", "center", "right", "up", "selected"}
-        allowed = required | stats | {"linkId", "background", "layer", "localRight", "localUp"}
+        allowed = required | stats | {"linkId", "background", "layer", "localRight", "localUp", "selectedWorldPose"}
         reject(not required <= p.keys() or bool(p.keys() - allowed))
         reject(p["view"] not in (*PREVIEW_VIEWS, "orbit") or
                not _number_between(p["azimuth"], -360, 360) or
