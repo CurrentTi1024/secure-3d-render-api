@@ -49,6 +49,7 @@ TESTS = (
     "tests/test_provider_delivery.py",
     "tests/test_workbench_file_ops_boundaries.py",
     "tests/test_v23_native_archives_e2e.py",
+    "tests/test_display_lod.py",
     "tests/test_workbench_health_probes.py",
     "tests/test_workbench_worker_health.py",
     "tests/test_v24_prompt_check.py",

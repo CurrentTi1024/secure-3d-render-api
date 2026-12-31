@@ -16,7 +16,7 @@ def v(schema):
 for schema in doc["components"]["schemas"].values():
     Draft202012Validator.check_schema(schema)
 paths=doc["paths"]
-assert sum("post" in p for p in paths.values())==12 and {k for k,p in paths.items() if "get" in p}=={"/health","/health/live","/health/ready"}
+assert sum("post" in p for p in paths.values())==13 and {k for k,p in paths.items() if "get" in p}=={"/health","/health/live","/health/ready"}
 count=0;opts_count=0
 for p,methods in paths.items():
     for op in methods.values():
@@ -48,6 +48,22 @@ reject("FrameOptions",{**frame,"view":"orbit"})
 reject("FrameOptions",{**frame,"span":100})
 reject("FrameOptions",{**frame,"nodes":[]})
 reject("ExportOptions",{**frame})
+lod_meta={"sourceSha256":"a"*64,"algorithmVersion":"workbench-static-lod-v1",
+          "sourceFaces":125000,"sourceBoundsM":[[-.5,0.,-.5],[.5,1.,.5]],
+          "sourceAnchorM":[0.,0.,0.],"sourceDimensionsMm":[1000.,1000.,1000.],
+          "sourceCornersM":[[x,y,z] for x in (-.5,.5) for y in (0.,1.) for z in (-.5,.5)],
+          "proxyFaces":100000,"proxySha256":"b"*64}
+accept("LodBuildOptions",{"sourceSha256":"a"*64})
+reject("LodBuildOptions",{"sourceSha256":"a"*64,"target":10000})
+accept("DisplayLodDescriptor",lod_meta)
+reject("DisplayLodDescriptor",{**lod_meta,"proxyFaces":250001})
+alias=frame["nodes"][0]["asset"]
+dopts={**frame,"interactionProxy":True,"points":[],"displayLods":{alias:lod_meta}}
+accept("FrameOptions",dopts)
+reject("FrameOptions",{**dopts,"interactionProxy":False})
+reject("FrameOptions",{**dopts,"points":[[.1,.1]],"span":100,"center":[0,0,0]})
+reject("ExportOptions",{"nodes":frame["nodes"],"displayLods":{alias:lod_meta}})
+
 reject("ResizeOptions",{"dimensions":[0,1,1]})
 reject("RenderFrameResult",{"distance":-1})
 reject("EditorPick",{"frameSeq":2,"hit":{"instanceId":"a"}})
@@ -86,4 +102,4 @@ for route,methods in paths.items():
     else:
         expected="RenderApiKey" if route.startswith("/api/render/v1/") else "WorkshopBearer"
         assert methods["post"]["security"]==[{expected:[]}],route
-print(f"PASS: 12 POST + 3 private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")
+print(f"PASS: 13 POST + 3 private health GET, {len(doc['components']['schemas'])} schemas, {count} request/response examples and {opts_count} nested multipart JSON examples, {negative_count} negative and {positive_count} additional positive cases.")

@@ -80,6 +80,7 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 | `/api/workbench/v1/library/reference` | POST | Bearer |
 | `/api/workbench/v1/library/visibility` | POST | Bearer |
 | `/api/workbench/v1/library/update` | POST | Bearer |
+| `/api/workbench/v1/library/display-prepare` | POST | Bearer（Admin） |
 | `/api/workbench/v1/library/delete` | POST | Bearer |
 | `/api/workbench/v1/role/list` | POST | Bearer |
 | `/api/workbench/v1/role/create` | POST | Bearer |
@@ -128,3 +129,9 @@ WHERE config_group = 'workbench_policy' AND config_key = 'image_max_mb';
 - `asset/list` 的 library scope 可附 `assetType: "robot" | "fab_static"`。省略時維持既有 robot 列表；第二類為環境元件。合計與分類／廠商 facet 計數按同 scope 及 assetType；非 library scope 傳 assetType 回 422。
 - 管理員 `library/upload` multipart 選填同名 `assetType`（預設 robot）。Fab 元件僅 GLB，仍以既有驗證、未發布、發布、修訂、邏輯刪除管理。型別上傳後固定；DB 由管理員授權入口設定，非使用者指定。Image/Text producer 契約不變。
 - library list/detail 及 editor/open 中 pinned library sources 返 `assetType`、`instanceResizeAllowed`；後者由伺服端依可信型別及 GLB 推導。原庫 `locked=true, editable=false` 不變。Fab 元件只在組裝 scene instance 以既有 dimensionsMm 調尺寸，伺服端重新核對；robot 仍禁止改尺寸。舊 pin 缺 type 時按 robot 處理；直接覆寫或裁切共用模型仍禁止。
+
+### Fab / GLB 持久互動畫質代理與舊庫補建
+
+原 `file_manifest.model` 始終是原檔；需要時 `extras` 增加 `role:display_glb`、`displayLod`（原始 SHA、原面數、原始座標／bounds／corners、演算法版本、proxy SHA／面數）。原件保留，不以 proxy 取代精確選取／量測／裁切／工程匯出。一般編輯 frame 僅解析來自授權且已驗證的代理；只有私網 Render 明確回報 `Display LOD rebuild required` 或 `Invalid display LOD metadata` 時一次重讀並驗證原檔、使用既有降階流程；其他錯誤不重試。組裝保存固定原檔及可用代理的獨立副本，舊 manifest 無代理時兼容原檔，合法原件不因代理不可建立而拒絕。一次性的已存 workspace GLB 補建由既有 file_ops 依原SHA與演算法版本去重，無新增表、無變更 Image/Text Provider。
+
+`POST /api/workbench/v1/library/display-prepare` 僅 Admin，可直接準備歷史庫資產，不需原檔重新上傳。Request: `{"assetId":"UUID","expectedRevision":0,"requestId":"UUIDv4"}`；Success data: `{"assetId":"UUID","status":"ready|not_needed|unavailable"}`（實際只返回單一枚舉值）。原件版本過期409、非 Admin 403、找不到404。已存在且實際物件校驗有效的代理時返回ready，不重建；缺失／損壞記錄可在同一 CAS 替換，僅清理同一資產根目錄中的精確已退休顯示物件；未知／跨擁有者路徑不刪除。低面數或非GLB返回not_needed；安全降面或儲存不可完成返回unavailable，原檔仍可用，管理員可明確再次嘗試。既有 library/list（asset/list）和 detail 僅對 Admin 可選回傳 `displayPreparationAvailable`，無新公開檔案連結。組裝上限／私網資源預算不在此處放寬。

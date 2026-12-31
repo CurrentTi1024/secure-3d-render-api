@@ -22,7 +22,7 @@ from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_response import validate_render_data
 from workshop_api.runtime_policy import feature_enabled
 
-from . import file_ops
+from . import display_lod, file_ops
 from .creation import base_root
 from .editor import (
     MIME,
@@ -180,7 +180,8 @@ def editable_asset(row, p):
         or row["source"] not in ("ai", "upload")
         or (row["source"] == "ai") != (row["attempt_id"] is not None)
         or row["assembly_dependencies"]
-        or row["extra_files"]
+        or any(not isinstance(d, dict) or d.get("role") != display_lod.ROLE
+               for d in row["extra_files"])
         or row["joint_preset"]
         or row["scale_xyz"] != [1, 1, 1]
     ):
@@ -593,13 +594,18 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                     "dimensionsMm": display["dimensionsMm"],
                     "baseDimensionsMm": display["dimensionsMm"],
                 }
-                model, keys, manifest, _ = await _write_set(
+                async def lod_render(action, files, **options):
+                    return await native_call(lambda: renderer.call(action, files, **options), limiter=threads)
+
+                lod = await display_lod.optional_build(lod_render, derivative, stats["originalTriangles"])
+                model, keys, manifest, extras = await _write_set(
                     storage,
                     current["bucket"],
                     prefix,
                     "glb",
                     derivative,
                     views,
+                    [lod] if lod else [],
                     guard=guard,
                     view_names=PREVIEW_VIEWS,
                 )
@@ -615,7 +621,7 @@ def create_surface_cut_router(db, identity, storage, renderer, *, enabled=False)
                         failure(409, "The model has changed.")
                     await file_ops.assert_writing(s, claim)
                     revision = latest["revision"] + 1
-                    canonical = _canonical_manifest(manifest, [], [])
+                    canonical = _canonical_manifest(manifest, extras, [])
                     previous = _canonical_manifest(
                         current["file_manifest"],
                         current["extra_files"],

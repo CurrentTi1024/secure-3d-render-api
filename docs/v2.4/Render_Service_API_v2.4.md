@@ -479,3 +479,9 @@ Render deploy 新旧 private action 保持 preview-six 兼容，先升级所有 
 - 原有 ROS→Render 世界基準不變。內嵌 GLB visual 可源自符合 glTF Y-up 的轉換或舊 raw ROS-Z-up 資產。只有完整可比的真實 collision STL 證據、多個連桿一致支持 inverse Y-up→Z-up、沒有矛盾時自動修正；否則保留原先 convention 並記錄診斷，不阻斷上傳、不變更模型原始 bytes、不新增 API/DB 欄位。Standalone GLB 不適用此 URDF 局部修正。七視角、編輯 frame/rig 與組裝 export 共用 articulation。已持久化的舊 PNG 不會因部署自動變更，需確認原件後重新渲染。
 - 單模型／未選組件拖曳為相機操作：水平拖右減 azimuth、向下增加 elevation；相機 center 與畫面希望平移的世界位移方向相反。組裝已選 instance 為物件操作，使用既有 view right/up 將滑鼠方向轉成模型 pose，保留 joint 與 attachment 局部坐標語義。
 - 指標移動時僅在 Canvas 2D 對現有 raster / selected-layer 做 requestAnimationFrame 合成，平移為像素正交映射、旋轉為暫態 affine 近似，沒有傳原始模型到瀏覽器或逐指標派送 native render；放開指標後正式 pose/camera 送 Render，保持中間態直至對應最新權威 PNG 解碼完成才原子覆蓋。取消、視窗尺寸/模式/視角切換及陳舊回應不保留錯誤中間影像。
+
+### 私網持久靜態 GLB 互動代理
+
+`POST /api/render/v1/lod-build` 僅可信 Workbench 私網 X-API-Key，multipart `asset` 為原始 GLB，`options={"sourceSha256":"..."}`；每檔既有真實 SHA/size header 。Render 軟目標 100k、必要品質回退 250k，無法安全降面保留原件，不新增使用者拒絕門檻。回資料 `{sourceSha256,algorithmVersion,sourceFaces,sourceBoundsM,sourceAnchorM,sourceDimensionsMm,sourceCornersM,status,lod}`；`status=ready` 才有 `lod:{faces,sha256,bytes,base64}`，not_needed 或 unavailable 時 lod=null。版本 workbench-static-lod-v1，原始 GLB JSON marker 禁當作原檔。
+
+既有 frame/preview-views/preview-six 在 interactionProxy=true 且無 pick points 情況可額外帶 `displayLods:{alias:{sourceSha256,algorithmVersion,sourceFaces,sourceBoundsM,sourceAnchorM,sourceDimensionsMm,sourceCornersM,proxyFaces,proxySha256}}`；每個 alias 必須存在 static uploaded GLB，marker/SHA/真實代理資源預檢一致；原始面數仍按 L0 計算，不誤認代理是精確模型。精確操作禁止上述參數及代理標記（即使未帶 descriptor）。業務 422 `Display LOD rebuild required` 或 `Invalid display LOD metadata` 時 Workbench 一次回驗證過 L0；其他錯誤不重試。持久化資產、權限和精確鍵清理在 Workbench，Render 不連 PG。舊部署先更新所有 Render pods；API 舊資產無 LOD 仍可使用既有动态显示流程。

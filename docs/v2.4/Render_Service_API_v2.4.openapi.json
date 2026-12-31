@@ -2184,6 +2184,151 @@
           }
         }
       }
+    },
+    "/api/render/v1/lod-build": {
+      "post": {
+        "operationId": "lodBuild",
+        "summary": "lod-build",
+        "servers": [
+          {
+            "url": "https://render.internal.example.invalid",
+            "description": "Private only; Workshop API identity"
+          }
+        ],
+        "security": [
+          {
+            "RenderApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "string",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/LodBuildOptions"
+                    }
+                  },
+                  "asset": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Original unmarked GLB; integrity headers required as for other parts."
+                  }
+                },
+                "required": [
+                  "options",
+                  "asset"
+                ],
+                "additionalProperties": false
+              },
+              "encoding": {
+                "options": {
+                  "contentType": "text/plain"
+                }
+              },
+              "description": "Exactly one asset part named asset plus options JSON and exact integrity headers."
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or HTTP200 business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "OK"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LodBuildResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "401": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "403": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "404": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "405": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "408": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "413": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "415": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "422": {
+            "description": "Gateway-only transport failure, not an application business endpoint response; application validation errors use HTTP200/code422."
+          },
+          "429": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "500": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "502": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          },
+          "503": {
+            "description": "Transport failure; gateway response may be non-JSON",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Capacity retry hint; asset-integrity marker requires exact 1."
+              },
+              "X-Render-Reject-Reason": {
+                "schema": {
+                  "const": "asset-integrity"
+                },
+                "description": "Only actual precompute spool/hash/size integrity mismatch; one bounded retry allowed."
+              }
+            }
+          },
+          "504": {
+            "description": "Transport failure; gateway response may be non-JSON"
+          }
+        },
+        "description": "Private source-bound optional static display GLB. Valid source original is never replaced. Soft 100k target with 250k quality fallback; no safe result returns not_needed or unavailable. Max raw source 32 MiB; optional derivative 24 MiB; JSON envelope no more than 34 MiB."
+      }
     }
   },
   "components": {
@@ -2371,6 +2516,16 @@
           "catalogQuality": {
             "type": "boolean",
             "description": "Optional private catalog preview only. True requires exactly one node; outputs 768x540 RGBA or bounded 512x360 fallback."
+          },
+          "displayLods": {
+            "type": "object",
+            "maxProperties": 24,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DisplayLodDescriptor"
+            }
           }
         },
         "required": [
@@ -2410,6 +2565,28 @@
               "properties": {
                 "nodes": {
                   "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "displayLods"
+              ],
+              "properties": {
+                "displayLods": {
+                  "minProperties": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
                 }
               }
             }
@@ -2565,6 +2742,16 @@
               700
             ],
             "description": "[width,height] raster pixels, product <=700000; exact pick/measure replays the displayed frame viewport."
+          },
+          "displayLods": {
+            "type": "object",
+            "maxProperties": 24,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DisplayLodDescriptor"
+            }
           }
         },
         "required": [
@@ -2654,6 +2841,31 @@
               "properties": {
                 "interactionProxy": {
                   "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "displayLods"
+              ],
+              "properties": {
+                "displayLods": {
+                  "minProperties": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                },
+                "points": {
+                  "maxItems": 0
                 }
               }
             }
@@ -3869,6 +4081,15 @@
             "minItems": 3,
             "maxItems": 3,
             "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          },
+          "assetType": {
+            "enum": [
+              "robot",
+              "fab_static"
+            ]
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4029,6 +4250,15 @@
             "minItems": 3,
             "maxItems": 3,
             "description": "Optional authoritative uncalibrated neutral reference extents, only when verified; do not fabricate for old pins."
+          },
+          "assetType": {
+            "enum": [
+              "robot",
+              "fab_static"
+            ]
+          },
+          "instanceResizeAllowed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4519,6 +4749,16 @@
                 "maximum": 1
               }
             }
+          },
+          "displayLods": {
+            "type": "object",
+            "maxProperties": 24,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DisplayLodDescriptor"
+            }
           }
         },
         "required": [
@@ -4578,6 +4818,28 @@
                 "center"
               ]
             }
+          },
+          {
+            "if": {
+              "required": [
+                "displayLods"
+              ],
+              "properties": {
+                "displayLods": {
+                  "minProperties": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "interactionProxy"
+              ],
+              "properties": {
+                "interactionProxy": {
+                  "const": true
+                }
+              }
+            }
           }
         ]
       },
@@ -4592,6 +4854,277 @@
           "alive"
         ],
         "additionalProperties": false
+      },
+      "DisplayLodDescriptor": {
+        "type": "object",
+        "properties": {
+          "sourceSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "algorithmVersion": {
+            "const": "workbench-static-lod-v1"
+          },
+          "sourceFaces": {
+            "type": "integer",
+            "minimum": 100001,
+            "maximum": 1500000
+          },
+          "sourceBoundsM": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "Canonical local floor-centered metres; min/max."
+          },
+          "sourceAnchorM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            },
+            "description": "Authored original floor-center metres."
+          },
+          "sourceDimensionsMm": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "sourceCornersM": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8000,
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "Original local per-visual AABB corners, count multiple of 8, finite and consistent with bounds."
+          },
+          "proxyFaces": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 250000
+          },
+          "proxySha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "sourceSha256",
+          "algorithmVersion",
+          "sourceFaces",
+          "sourceBoundsM",
+          "sourceAnchorM",
+          "sourceDimensionsMm",
+          "sourceCornersM",
+          "proxyFaces",
+          "proxySha256"
+        ],
+        "additionalProperties": false,
+        "description": "Private trusted Workbench source manifest metadata, never supplied by browser; source SHA must bind original, proxy SHA actual bytes, marker and geometry verified; strict proxyFaces < sourceFaces."
+      },
+      "LodBuildOptions": {
+        "type": "object",
+        "properties": {
+          "sourceSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "sourceSha256"
+        ],
+        "additionalProperties": false
+      },
+      "LodBuildResult": {
+        "type": "object",
+        "properties": {
+          "sourceSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "algorithmVersion": {
+            "const": "workbench-static-lod-v1"
+          },
+          "sourceFaces": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1500000
+          },
+          "sourceBoundsM": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "Canonical local floor-centered metres; min/max."
+          },
+          "sourceAnchorM": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            },
+            "description": "Authored original floor-center metres."
+          },
+          "sourceDimensionsMm": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "sourceCornersM": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8000,
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "Original local per-visual AABB corners, count multiple of 8, finite and consistent with bounds."
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_needed",
+              "unavailable"
+            ]
+          },
+          "lod": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "faces": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 250000
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 28,
+                    "maximum": 25165824
+                  },
+                  "base64": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "contentMediaType": "model/gltf-binary",
+                    "maxLength": 33554432
+                  }
+                },
+                "required": [
+                  "faces",
+                  "sha256",
+                  "bytes",
+                  "base64"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sourceSha256",
+          "algorithmVersion",
+          "sourceFaces",
+          "sourceBoundsM",
+          "sourceAnchorM",
+          "sourceDimensionsMm",
+          "sourceCornersM",
+          "status",
+          "lod"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "ready"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "lod": {
+                  "type": "object",
+                  "properties": {
+                    "faces": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 250000
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 28,
+                      "maximum": 25165824
+                    },
+                    "base64": {
+                      "type": "string",
+                      "contentEncoding": "base64",
+                      "contentMediaType": "model/gltf-binary",
+                      "maxLength": 33554432
+                    }
+                  },
+                  "required": [
+                    "faces",
+                    "sha256",
+                    "bytes",
+                    "base64"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "lod": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
       }
     }
   }

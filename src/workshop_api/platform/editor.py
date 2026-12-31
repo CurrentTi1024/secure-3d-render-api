@@ -15,6 +15,7 @@ from anyio import CapacityLimiter, WouldBlock, move_on_after, to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import Field, StrictBool, StrictFloat, StrictInt
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import RenderPickMiss, render_deadline, render_foreground
@@ -27,7 +28,7 @@ from workshop_api.robot_library_import import (
 )
 from workshop_api.runtime_policy import read_editor_timeout
 
-from . import file_ops
+from . import display_lod, file_ops
 from .creation import (
     _stock_options,
     assert_creation,
@@ -50,8 +51,8 @@ from .metadata import (
     VIEWS,
     AssetAddress,
     Body,
+    Mutation,
     _metadata,
-    library_instance_resize_allowed,
     _png,
     _reference,
     assert_name_available,
@@ -60,6 +61,7 @@ from .metadata import (
     fingerprint,
     get_verified,
     jsonstr,
+    library_instance_resize_allowed,
     lock_names,
     normalized_name,
     success,
@@ -180,11 +182,18 @@ async def _write_set(
             await guard(view_keys[v])
         manifest[v] = await _put(storage, bucket, view_keys[v], views[v], "image/png")
     extras = []
-    for role, filename, data, mime in extra:
+    for role, filename, data, mime, *metadata in extra:
         if guard:
             await guard(prefix + "/" + filename)
-        desc = await _put(storage, bucket, prefix + "/" + filename, data, mime)
-        extras.append({**desc, "role": role})
+        try:
+            desc = await _put(storage, bucket, prefix + "/" + filename, data, mime)
+        except HTTPException:
+            if role != display_lod.ROLE:
+                raise
+            # Registered failed proxy key is retired by the same file transaction;
+            # original model and required previews remain authoritative.
+            continue
+        extras.append({**desc, "role": role, **(metadata[0] if metadata else {})})
     return model_key, view_keys, manifest, extras
 
 
@@ -283,6 +292,10 @@ class Instance(Body):
     parentId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$|^$")
     linkId: str | None = Field(default=None, max_length=255)
     pin: Pin | None = None
+
+
+class LibraryPrepareDisplay(Mutation):
+    assetId: UUID
 
 
 class Scene(Body):
@@ -385,7 +398,7 @@ def create_editor_router(
 
     async def acquire_render_io(request: Request, _principal: Principal = Depends(reader)):
         # Save/import use a bounded longer budget than interactive frame/open.
-        foreground = request.url.path.endswith(("/save", "/import", "/upload"))
+        foreground = request.url.path.endswith(("/save", "/import", "/upload", "/display-prepare"))
         async with db.transaction() as tx:
             budget = await read_editor_timeout(tx, foreground=foreground)
         deadline = monotonic() + budget
@@ -516,6 +529,10 @@ def create_editor_router(
             additions = [("metadata", "metadata.json", v.metadata_json, "application/json")]
             if v.render_glb:
                 additions.append(("derived_glb", "render.glb", v.render_glb, MIME["glb"]))
+            if fmt == "glb":
+                lod = await display_lod.optional_build(render, data, validated_meta.get("originalTriangles"))
+                if lod:
+                    additions.append(lod)
             model, views, manifest, extras = await _write_set(
                 storage,
                 claim.bucket,
@@ -650,6 +667,12 @@ def create_editor_router(
                     if v.render_glb
                     else []
                 )
+            if detected == "glb":
+                lod = await display_lod.optional_build(render, data, meta.get("originalTriangles"))
+                if lod:
+                    if deps:
+                        lod = (lod[0], "dependencies/source.display.glb", *lod[2:])
+                    additions.append(lod)
             model, views, manifest, extras = await _write_set(
                 storage,
                 claim.bucket,
@@ -719,6 +742,9 @@ def create_editor_router(
                 except (ValueError, KeyError, TypeError):
                     failure(502, "Stored model metadata is invalid.")
         if "dimensionsMm" not in meta or "baseDimensionsMm" not in meta:
+            if raw is None:
+                raw = await load_verified(storage, row["bucket"], row["file_manifest"]["model"],
+                                          content_type=MIME[row["format"]])
             # Geometry validation during user editor operation only, not AI generation.
             rig = None
             if row["format"] != "glb":
@@ -762,7 +788,152 @@ def create_editor_router(
             meta["assetType"] = row.get("asset_type", "robot")
         return meta, preset, scale
 
-    async def source(p, n):
+    async def ensure_legacy_display(p, row, raw, meta, *, library=False, request_id=None, repair=None):
+        """One CAS-protected optional backfill, no mutation of original asset or audit time.
+
+        Workspace legacy use is automatic only once per immutable source + algorithm.
+        The explicit catalog action retains administrator control and request replay.
+        All exact keys use the existing per-owner file operation retirement protocol.
+        """
+        original = row["file_manifest"]["model"]
+        prior = display_lod.descriptor(row["extra_files"], original)
+        if prior and repair is None:
+            return prior, None
+        if repair is not None and (prior != repair or not display_lod.valid_descriptor(repair, original)):
+            return None, None
+        replaced = [d for d in row["extra_files"]
+                    if isinstance(d,dict) and d.get("role")==display_lod.ROLE]
+        faces = meta.get("originalTriangles")
+        if row["format"] != "glb" or type(faces) is not int or faces <= 100_000:
+            return None, None
+        # A new operation may replace malformed optional records, but never trust
+        # their arbitrary object paths for deletion. A valid old proxy is replaced
+        # only after real content verification failed or Render rejected its metadata.
+        previous_fingerprint = display_lod.digest(jsonstr(replaced).encode()) if replaced else "initial"
+        if library:
+            if request_id is None or not p.is_admin:
+                return None, None
+            scope, table, target_type = "library", "robot_library_assets", "library_asset"
+        else:
+            if not p.can_edit:
+                return None, None
+            scope, table, target_type = "workspace", "assets", "asset"
+            request_id = uuid5(ASSET_NS, jsonstr(["legacy-display", str(row["id"]),
+                    original["sha256"], display_lod.VERSION, previous_fingerprint]))
+        fp = hashlib.sha256(jsonstr(["display", str(row["id"]), original["sha256"],
+                                     display_lod.VERSION, previous_fingerprint]).encode()).hexdigest()
+        claim = None
+        committed = False
+        async def lock_and_read(s):
+            if library:
+                await recheck_admin(s, p, write=True)
+            else:
+                await recheck_workspace(s, p, write=True)
+                await lock_names(s, require_workspace(p, write=True))
+            return await asset_row(s, p, row["id"], scope, allow_admin_unlisted=library, lock=True)
+        try:
+            root = base_root(original["key"], row["id"])
+            async with db.transaction() as s:
+                current = await lock_and_read(s)
+                if current["revision"] != row["revision"] or current["file_manifest"]["model"] != original:
+                    return None, None
+                if [d for d in current["extra_files"]
+                    if isinstance(d,dict) and d.get("role")==display_lod.ROLE] != replaced:
+                    return None, None
+                if await s.scalar(text("""SELECT EXISTS(
+                    SELECT 1 FROM workbench.file_ops WHERE target_type=:type AND target_id=:id
+                    AND (request_id=:rid OR state='writing'))"""),
+                    {"type":target_type,"id":row["id"],"rid":request_id}):
+                    return None, None
+                claim = await file_ops.reserve(
+                    s, target_type=target_type, target_id=row["id"], actor=p.nt,
+                    request_id=request_id, fingerprint=fp, expected_revision=row["revision"],
+                    bucket=row["bucket"], root=root)
+            candidate = await display_lod.optional_build(render, raw, faces)
+            if candidate is None:
+                return None, None
+            _, filename, data, mime, annotations = candidate
+            key = claim.prefix + "/" + filename
+            await file_ops.register_key(db, claim, key)
+            written = await _put(storage, claim.bucket, key, data, mime)
+            new = {**written, "role":display_lod.ROLE, **annotations}
+            if not display_lod.valid_descriptor(new, original):
+                return None, None
+            async with db.transaction() as s:
+                latest = await lock_and_read(s)
+                if (latest["revision"] != current["revision"]
+                        or latest["canonical_manifest"] != current["canonical_manifest"]):
+                    return None, None
+                await file_ops.assert_writing(s, claim)
+                updated = {**latest["canonical_manifest"],
+                           "extras":[*(d for d in latest["extra_files"] if d not in replaced), new]}
+                # Only the derived artifact changes; original bytes, revision, user
+                # edit timestamps remain unchanged and old pins stay authoritative.
+                await s.execute(text(f"""UPDATE workbench.{table}
+                    SET file_manifest=CAST(:manifest AS jsonb) WHERE id=:id"""),
+                    {"id":row["id"],"manifest":jsonstr(updated)})
+                removed = {old_key for d in replaced
+                           if (old_key := display_lod.safe_retire_key(d, original)) is not None}
+                removed -= file_ops.manifest_keys(updated)
+                await file_ops.commit_keys(s, claim, previous_keys=removed, current_keys={key})
+            committed = True
+            return new, data
+        except (HTTPException, SQLAlchemyError, OSError, ValueError):
+            # Legacy preparation is optional, never break a valid original path.
+            return None, None
+        finally:
+            if claim is not None and not committed:
+                try:
+                    await asyncio.shield(file_ops.fail(db, claim, code="DISPLAY_LOD_UNAVAILABLE",
+                        message="Optional display derivative was not committed."))
+                except Exception:
+                    pass
+
+    @router.post("/library/display-prepare", dependencies=[Depends(acquire_render_io)])
+    async def library_prepare_display(body: LibraryPrepareDisplay, p: Principal = Depends(reader)):
+        require_admin(p, write=True)
+        if body.requestId.version != 4:
+            failure(422, "A new operation requires a UUIDv4 request ID.")
+        async with db.transaction() as s:
+            await recheck_admin(s, p, write=True)
+            row = await asset_row(s, p, body.assetId, "library", allow_admin_unlisted=True)
+            if row["revision"] != body.expectedRevision:
+                failure(409, "The model has changed. Refresh before preparing its display.")
+        if row["format"] != "glb":
+            return success({"assetId":str(body.assetId),"status":"not_needed"})
+        original = row["file_manifest"]["model"]
+        raw = await load_verified(storage, row["bucket"], original, content_type=MIME["glb"])
+        # Admin-only explicit preparation; no reupload of original source.
+        # Public catalog can have no active team. Probe its stored metadata.
+        meta, _, _ = await source_meta(row, True, raw, str(row["id"]))
+        prior = display_lod.descriptor(row["extra_files"], original)
+        repair = None
+        if prior:
+            if display_lod.known_unusable(prior):
+                repair = prior
+            else:
+                try:
+                    await load_verified(storage,row["bucket"],prior,content_type=MIME["glb"])
+                except HTTPException as exc:
+                    if exc.status_code == 503:
+                        return success({"assetId":str(body.assetId),"status":"unavailable"})
+                    repair = prior
+        desc, _ = await ensure_legacy_display(p, row, raw, meta, library=True, request_id=body.requestId,repair=repair)
+        status = "ready" if desc else ("not_needed" if meta.get("originalTriangles",0)<=100_000 else "unavailable")
+        return success({"assetId":str(body.assetId),"status":status})
+
+    async def source_payload(bucket, desc, proxy, fmt, display):
+        if fmt == "glb" and display and proxy and not display_lod.known_unusable(proxy):
+            try:
+                return await load_verified(storage, bucket, proxy, content_type=MIME["glb"]), True
+            except HTTPException as exc:
+                # A transient object-store connection failure is not evidence of
+                # damaged bytes. Avoid needless repairs and keep original fallback.
+                if exc.status_code in (404,502):
+                    display_lod.mark_unusable(proxy)
+        return await load_verified(storage, bucket, desc, content_type=MIME[fmt]), False
+
+    async def source(p, n, *, display=False):
         if n.pin:
             a = await read_scene_row(p, n.pin.assemblyId)
             if a["format"] != "assembly_json":
@@ -779,9 +950,10 @@ def create_editor_router(
             )
             if not dep:
                 failure(404, "Pinned model not found.")
-            raw = await load_verified(
-                storage, a["bucket"], dep, content_type=MIME[dep["format"]]
-            )
+            proxy = dep.get("displayDerivative")
+            if not (proxy in a["extra_files"] and display_lod.valid_descriptor(proxy, dep)):
+                proxy = None
+            raw, using_proxy = await source_payload(a["bucket"], dep, proxy, dep["format"], display)
             return (
                 raw,
                 dep["format"],
@@ -790,6 +962,7 @@ def create_editor_router(
                 dep["scale"],
                 dep["source"] == "library",
                 ("workspace", a["id"], a["revision"], dep),
+                proxy, a["bucket"], using_proxy,
             )
         async with db.transaction() as s:
             await recheck_workspace(s, p, write=False)
@@ -806,13 +979,15 @@ def create_editor_router(
             failure(409, "The source model has changed. Refresh the model.")
         if row["format"] == "assembly_json":
             failure(422, "Open the assembly and add its component models.")
-        raw = await load_verified(
-            storage,
-            row["bucket"],
-            row["file_manifest"]["model"],
-            content_type=MIME[row["format"]],
-        )
-        meta, preset, scale = await source_meta(row, library, raw, require_workspace(p))
+        original = row["file_manifest"]["model"]
+        proxy = display_lod.descriptor(row["extra_files"], original) if row["format"] == "glb" else None
+        raw, using_proxy = await source_payload(row["bucket"], original, proxy, row["format"], display)
+        meta, preset, scale = await source_meta(row, library, None if using_proxy else raw, require_workspace(p))
+        if display and not library and not using_proxy:
+            repair = proxy if display_lod.known_unusable(proxy) else None
+            prepared, new_raw = await ensure_legacy_display(p, row, raw, meta, repair=repair)
+            if prepared and new_raw:
+                proxy, raw, using_proxy = prepared, new_raw, True
         return (
             raw,
             row["format"],
@@ -826,11 +1001,13 @@ def create_editor_router(
                 row["revision"],
                 row["file_manifest"]["model"],
             ),
+            proxy, row["bucket"], using_proxy,
         )
 
-    async def resolve(p, scene):
+    async def resolve(p, scene, *, display=False):
         _scene_check(scene)
         payloads, rigs, nodes, records, snapshots, wire_aliases = {}, [], [], {}, {}, {}
+        display_lods = {}
         for n in scene.instances:
             cache = (
                 str(n.assetId),
@@ -840,12 +1017,14 @@ def create_editor_router(
             )
             alias = "src_" + hashlib.sha256(jsonstr(cache).encode()).hexdigest()[:24]
             if alias not in records:
-                raw, fmt, meta, preset, base_scale, library, snapshot = await source(p, n)
+                raw, fmt, meta, preset, base_scale, library, snapshot, proxy, bucket, using_proxy = await source(p, n, display=display)
                 snapshots[alias] = snapshot
                 # Authorization and verification occurred independently above.
                 # Wire aliases may share equal bytes, but logical metadata stays separate.
                 digest = hashlib.sha256(fmt.encode("ascii") + b"\x00")
                 digest.update(raw)
+                if using_proxy:
+                    digest.update(b"\x00display\x00" + bytes.fromhex(proxy["displayLod"]["sourceSha256"]))
                 wire = "src_" + digest.hexdigest()[:60]
                 if wire in payloads and payloads[wire] != raw:
                     failure(502, "A verified model identity is ambiguous.")
@@ -856,6 +1035,8 @@ def create_editor_router(
                     if sum(map(len, payloads.values())) > 64 * 1024**2:
                         failure(413, "The scene exceeds 64 MiB.")
                 wire_aliases[alias] = wire
+                if using_proxy:
+                    display_lods[wire] = proxy["displayLod"]
                 raw = payloads[wire]
                 records[alias] = {
                     "raw": raw,
@@ -867,6 +1048,8 @@ def create_editor_router(
                     "assetId": str(n.assetId),
                     "assetRevision": n.assetRevision,
                     "instanceIds": [],
+                    "_displayDescriptor": proxy,
+                    "_displayBucket": bucket,
                 }
             record = records[alias]
             record["instanceIds"].append(n.id)
@@ -928,7 +1111,13 @@ def create_editor_router(
             for alias, rec in records.items()
             for instance_id in rec["instanceIds"]
         }
-        return payloads, {"nodes": nodes, "rigs": rigs}, records, instance_sources
+        opts = {"nodes": nodes, "rigs": rigs}
+        if display_lods:
+            opts["displayLods"] = display_lods
+            if not display_lod.display_options_fit({**opts, "interactionProxy": True,
+                                                    "cacheScope": render_cache_scope(require_workspace(p))}):
+                return await resolve(p, scene, display=False)
+        return payloads, opts, records, instance_sources
 
     @router.post("/editor/open", dependencies=[Depends(acquire_render_io)])
     async def editor_open(body: AssetAddress, request: Request, p: Principal = Depends(reader)):
@@ -1091,7 +1280,8 @@ def create_editor_router(
             row = await read_scene_row(p, body.draftId)
             if row["revision"] != body.draftRevision:
                 failure(409, "The draft has changed. Refresh before editing.")
-        files, opts, records, snapshots = await resolve(p, body.scene)
+        interactive = not body.points and not body.exactDisplay
+        files, opts, records, snapshots = await resolve(p, body.scene, display=interactive)
         if body.points or body.exactDisplay:
             # Known original counts permit a cheap explicit rejection instead
             # of loading an oversized mesh into the exact picker. Unknown old
@@ -1109,10 +1299,8 @@ def create_editor_router(
                     422,
                     "The exact selection or measurement exceeds geometry capacity. Isolate a smaller subset or optimize the model.",
                 )
-        try:
-            result = await render(
-                "frame",
-                files,
+        async def draw(files, opts):
+            options = dict(
                 **opts,
                 view=body.view,
                 azimuth=body.azimuth,
@@ -1131,6 +1319,30 @@ def create_editor_router(
                     else {}
                 ),
             )
+            if opts.get("displayLods") and not display_lod.display_options_fit(options):
+                failure(422, display_lod.REBUILD_MESSAGE)
+            return await render("frame",files,**options)
+        try:
+            try:
+                result = await draw(files, opts)
+            except HTTPException as exc:
+                if not (interactive and opts.get("displayLods")
+                        and exc.status_code == 422 and exc.detail in display_lod.FALLBACK_MESSAGES):
+                    raise
+                # One explicitly requested rebuild from original, never L1->L2
+                # accumulated drift; no retry for arbitrary transport failures.
+                display_lod.LOG.warning("display_lod_fallback reason=%s sources=%d",
+                                        exc.detail, len(opts["displayLods"]))
+                # A generic error in a scene with several LOD sources cannot identify
+                # a single broken artifact. Only one distinct alias is unambiguous.
+                if exc.detail == display_lod.BAD_LOD_MESSAGE and len(opts["displayLods"]) == 1:
+                    sha = next(iter(opts["displayLods"].values()))["proxySha256"]
+                    for record in records.values():
+                        d = record.get("_displayDescriptor")
+                        if d and d.get("sha256") == sha:
+                            display_lod.mark_unusable(d)
+                files, opts, records, snapshots = await resolve(p, body.scene, display=False)
+                result = await draw(files, opts)
             validate_render_data(
                 "frame",
                 result,
@@ -1330,6 +1542,10 @@ def create_editor_router(
                     extra = [("derived_glb", "render.glb", derived, MIME["glb"])]
                 views = _views(display, preview_names)
                 meta.update(display_stats(display))
+            if fmt == "glb":
+                lod = await display_lod.optional_build(render, raw, meta.get("originalTriangles"))
+                if lod:
+                    extra.append(lod)
             return raw, fmt, views, extra, [], meta, scale, joints, snapshots
 
         # The authority is the assembly JSON plus immutable native/full-resolution
@@ -1489,6 +1705,7 @@ def create_editor_router(
                 snapshots,
             ) = await prepare_save(p, body)
             deps = []
+            pinned_proxies = []
             for i, rec in enumerate(records):
                 await guard(prefix + f"/dependencies/{i}.{rec['format']}")
                 dep = await _put(
@@ -1498,7 +1715,26 @@ def create_editor_router(
                     rec["raw"],
                     MIME[rec["format"]],
                 )
-                deps.append({**dep, **{k: v for k, v in rec.items() if k != "raw"}})
+                record = {**dep, **{k: v for k, v in rec.items() if k != "raw" and not k.startswith("_")}}
+                proxy = rec.get("_displayDescriptor")
+                if proxy and not display_lod.known_unusable(proxy):
+                    try:
+                        derived = await load_verified(storage, rec["_displayBucket"], proxy, content_type=MIME["glb"])
+                    except HTTPException:
+                        pass
+                    else:
+                        if display_lod.digest(derived) == proxy["sha256"]:
+                            key = prefix + f"/dependencies/{i}.display.glb"
+                            await guard(key)
+                            try:
+                                stored = await _put(storage, storage.bucket, key, derived, MIME["glb"])
+                            except HTTPException:
+                                pass
+                            else:
+                                pinned = {**stored, "role": display_lod.ROLE, "displayLod": proxy["displayLod"]}
+                                record["displayDerivative"] = pinned
+                                pinned_proxies.append(pinned)
+                deps.append(record)
             model, keys, manifest, extra_files = await _write_set(
                 storage,
                 storage.bucket,
@@ -1510,6 +1746,7 @@ def create_editor_router(
                 guard=guard,
                 view_names=preview_names,
             )
+            extra_files.extend(pinned_proxies)
             p = await fresh_identity(identity, request, p, write=True)
             async with db.transaction() as s:
                 await recheck_workspace(s, p)

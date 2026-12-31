@@ -46,6 +46,10 @@ def validate_render_data(op, payload, *, interaction_proxy=False, point_count=No
     invalid = invalid_render()
     if not isinstance(payload, dict):
         raise invalid
+    if op == "lod-build":
+        from .platform.display_lod import decode_receipt
+        decode_receipt(payload, (options or {}).get("sourceSha256"))
+        return payload
     if strict:
         return _strict_result(op, payload, interaction_proxy=interaction_proxy, point_count=point_count, options=options)
     if op == "frame":

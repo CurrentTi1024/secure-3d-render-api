@@ -4307,6 +4307,118 @@
           }
         ]
       }
+    },
+    "/api/workbench/v1/library/display-prepare": {
+      "post": {
+        "operationId": "library_display_prepare",
+        "summary": "library/display-prepare",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Req_LibraryPrepareDisplay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Business success or error envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LibraryDisplayPrepareResult"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "401": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "404": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "405": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "408": {
+            "description": "Request body receive deadline exceeded; backend rejects incomplete or slow body. No business handler started."
+          },
+          "413": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "415": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "429": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "500": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "502": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "503": {
+            "description": "Transport response; gateway errors may not be JSON"
+          },
+          "504": {
+            "description": "Transport response; gateway errors may not be JSON"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Expected-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "Admin-only optional persisted display LOD preparation from existing exact GLB. No original reupload or public model replacement; asset revision must match. Ready/unavailable/not_needed are successful outcomes."
+      }
     }
   },
   "components": {
@@ -5187,6 +5299,10 @@
           "instanceResizeAllowed": {
             "type": "boolean",
             "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
+          },
+          "displayPreparationAvailable": {
+            "type": "boolean",
+            "description": "Admin catalog-only; optional historical/unprepared static GLB can benefit from display LOD; false or absent means no management action."
           }
         },
         "required": [
@@ -5475,6 +5591,10 @@
           "instanceResizeAllowed": {
             "type": "boolean",
             "description": "Derived server capability for Fab static GLB scene instances only; original remains locked."
+          },
+          "displayPreparationAvailable": {
+            "type": "boolean",
+            "description": "Admin catalog-only; optional historical/unprepared static GLB can benefit from display LOD; false or absent means no management action."
           }
         },
         "required": [
@@ -11528,6 +11648,56 @@
           "mediaSha256"
         ],
         "additionalProperties": false
+      },
+      "LibraryDisplayPrepareResult": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_needed",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "assetId",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "Req_LibraryPrepareDisplay": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Requestid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expectedrevision"
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Assetid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "assetId"
+        ],
+        "title": "LibraryPrepareDisplay"
       }
     }
   }

@@ -121,3 +121,5 @@ designs. See [AGENTS.md](AGENTS.md) for branch and documentation maintenance rul
 Historical immutable migrations and archival records support controlled migration, not alternate production runtimes.
 
 - [12/30 限制決議與整改追蹤](docs/v2.4/Workbench_Restrictions_Decisions_20261230.md)：73 項風險收益、實際修改、留存安全邊界及外部協議驗收。
+
+Fab 靜態環境資產與持久互動 GLB： [Workbench 介面](docs/v2.4/Workshop_Platform_API_v2.4.md) ｜ [Render 私網介面](docs/v2.4/Render_Service_API_v2.4.md)（可選 `lod-build`，Admin `library/display-prepare` 補建舊檔）。

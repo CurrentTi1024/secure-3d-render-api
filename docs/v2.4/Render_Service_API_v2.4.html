@@ -1673,4 +1673,4 @@ pose/camera 送 Render，保持中間態直至對應最新權威 PNG
 解碼完成才原子覆蓋。取消、視窗尺寸/模式/視角切換及陳舊回應不保留錯誤中間影像。</li>
 </ul>
 
-</main></body></html>
+</main><section><h2>持久靜態 GLB 私網代理</h2><p><code>POST /api/render/v1/lod-build</code>：私網 X-API-Key，原始 asset GLB 與 options.sourceSha256；status=ready 時回來源座標／原面數及 lod.faces/sha256/bytes/base64，not_needed/unavailable 保留原件。軟目標100k、品質回退250k。</p><p>frame/preview 的 <code>displayLods</code> 只允許 interactionProxy=true 且沒有 points；原模型定位及原始面數不變。精確量測、裁切與輸出不接受代理。遇明確兩類代理錯誤僅一次退原檔，其餘不重試。</p></section></body></html>

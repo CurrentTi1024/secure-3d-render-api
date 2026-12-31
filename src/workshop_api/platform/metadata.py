@@ -501,6 +501,11 @@ def _library_extras(row, *, required=False):
         if not isinstance(desc, dict):
             failure(502, "Stored model extra files are invalid.")
         role = desc.get("role")
+        # Display-only derivative is optional; its independently verified bytes
+        # are resolved only by ordinary editor frames. Missing/corrupt derivative
+        # must not block catalog detail/publication of valid original data.
+        if role == "display_glb":
+            continue
         if role not in ("metadata", "derived_glb") or role in found:
             failure(502, "Stored model extra files are invalid.")
         expected, limit = (
@@ -531,7 +536,7 @@ def library_instance_resize_allowed(asset_type, fmt):
     return asset_type == "fab_static" and fmt == "glb"
 
 
-def _metadata(row, library=False, *, detail=False, show_visibility=False):
+def _metadata(row, library=False, *, detail=False, show_visibility=False, prepare_display=False):
     source = "library" if library else row["source"]
     kind = "single" if library else row["kind"]
     out = {
@@ -580,6 +585,16 @@ def _metadata(row, library=False, *, detail=False, show_visibility=False):
             {},
         )
         out.update(_stats(metadata_entry, strict=detail))
+        if prepare_display:
+            from .display_lod import descriptor, known_unusable
+            faces = metadata_entry.get("originalTriangles")
+            manifest = row.get("file_manifest") or {}
+            proxy = descriptor(row["extra_files"], manifest.get("model") if isinstance(manifest,dict) else None)
+            out["displayPreparationAvailable"] = (
+                row["format"] == "glb" and not row["is_deleted"]
+                and (type(faces) is not int or faces > 100_000)
+                and (proxy is None or known_unusable(proxy))
+            )
     else:
         d = row.get("dimensions")
         if d is None:
@@ -1305,6 +1320,7 @@ def create_metadata_router(
                         normalized_asset_projection(r, library=body.scope == "library"),
                         body.scope == "library",
                         show_visibility=body.includeUnlisted or body.includeDeleted,
+                        prepare_display=p.is_admin,
                     )
                     for r in rows
                 ],
@@ -1336,6 +1352,7 @@ def create_metadata_router(
             body.source == "library",
             detail=True,
             show_visibility=body.includeUnlisted or body.includeDeleted,
+            prepare_display=p.is_admin,
         )
         if body.source == "library":
             # Ingest metadata is private and only the approved scalar rig/dimensions are projected.
@@ -1479,6 +1496,10 @@ def create_metadata_router(
         )
         for group in ("extras", "dependencies"):
             for index, desc in enumerate(manifest.get(group, [])):
+                # This engineering archive retains exact models/URDF and optional
+                # exact derivatives, not disposable interaction geometry.
+                if group == "extras" and isinstance(desc, dict) and desc.get("role") == "display_glb":
+                    continue
                 if not _desc_valid(desc):
                     failure(502, "Stored archive metadata is invalid.")
                 basename = desc["key"].rsplit("/", 1)[-1]

@@ -24,7 +24,7 @@ from .render_response import (
 )
 
 _ACTIONS = (
-    frozenset({"frame", "preview-six", "preview-views", "inspect", "rig", "health"})
+    frozenset({"frame", "preview-six", "preview-views", "inspect", "rig", "health", "lod-build"})
     | BINARY_ACTIONS
 )
 _MIB = 1024**2
@@ -33,6 +33,7 @@ _JSON_LIMIT = {
     "frame": 5 * _MIB,  # Legacy private frame, without V2.4 selection layers.
     "preview-six": 8 * _MIB,  # Set of 512x360 PNGs plus base64.
     "preview-views": 8 * _MIB,  # Seven real 512x360 PNGs plus base64.
+    "lod-build": 34 * _MIB,  # <=24 MiB proxy + bounded metadata, Base64 JSON.
     "inspect": 43 * _MIB,  # Optional <=32 MiB interaction proxy, base64-encoded.
     "rig": 8 * _MIB,  # Bounded URDF links, joints and identifiers.
     "health": 16 * 1024,
@@ -225,6 +226,8 @@ def error_payload(code, message):
             "Display triangle budget exceeded",
             "Derived GLB exceeds 32 MiB limit",
             "Display proxy cannot be used for pick, measurement or export",
+            "Display LOD rebuild required",
+            "Invalid display LOD metadata",
         }:
             return HTTPException(422, message)
         if message == "No surface":
