@@ -1,11 +1,11 @@
 # Text2CAD V2.4 deployment (separate source; shared PG authority)
 
-Current release requires Alembic head `0021_media_file_types` (10 Workbench tables / 125 columns), `TEXT_CAD_PROTOCOL=callback_v24`, and `TEXT_CAD_PROMPT_CHECK_URL` before admission. The historical 0006/0009 migrations are traversed by `upgrade head`; the current schema has no PromptCheck conversation table, provider_protocol column, or rolling rate ledger. Text2CAD needs no PG and the platform stores the final accepted generation prompt, not the dialogue. No extra scheduler or external queue.
+Current release requires Alembic head `0024_db_multi_image` (10 Workbench tables / 133 columns), `TEXT_CAD_PROTOCOL=callback_v24`, and `TEXT_CAD_PROMPT_CHECK_URL` before admission. The historical 0006/0009 migrations are traversed by `upgrade head`; the current schema has no PromptCheck conversation table, provider_protocol column, or rolling rate ledger. Text2CAD needs no PG and the platform stores the final accepted generation prompt, not the dialogue. No extra scheduler or external queue.
 
 ## Upgrade and activation
 
 - Before migration stop new submissions, drain existing accepted and queued work while the old compatible workers still run, then close admission and stop all old API/Worker writers. If admission is closed immediately, queued jobs remain queued; do not mistake that for a complete drain. Do not directly rewrite job states or release an unknown granted execution.
-- Apply the pinned release `alembic upgrade head` with dedicated migration principal and verified backup; confirm `0021_media_file_types` in preflight. Roll matched API and both Worker binaries together. Only `callback_v24` is supported; do not start old receipt-mode binaries against the new schema. Historical six-view/GLB assets are retained.
+- Apply the pinned release `alembic upgrade head` with dedicated migration principal and verified backup; confirm `0024_db_multi_image` in preflight. Roll matched API and both Worker binaries together. Only `callback_v24` is supported; do not start old receipt-mode binaries against the new schema. Historical six-view/GLB assets are retained.
 - 配置 TEXT_CAD_URL、TEXT_CAD_PROMPT_CHECK_URL 為核准固定 HTTPS origins。WORKSHOP API 與 Text Worker 呼叫 execute / 多輪 PromptCheck 注入 X-API-Key: <WORKSHOP_INTERNAL_API_KEY>；Text 模型服務回呼使用共同私網密鑰及 X-Provider-Source: text。私網服務之間使用唯一 X-API-Key 頭；production（預設）須 32..512 ASCII URL-safe [A-Za-z0-9_-]，正式環境僅有兩個互不相同的值：WORKSHOP_INTERNAL_API_KEY（私網服務共用）與 IMAGE_CAD_BROWSER_API_KEY（公開 A-only）。明確 development 才可各自使用 test-internal、test-browser 或強密鑰，禁止互換。Vault 同步/注入的 Secret 僅在實際必要服務透過 secretKeyRef 使用，不提交正式密鑰、不送瀏覽器、不記錄 header 值。回呼另需 X-Provider-Source: image_video 或 text，共同密鑰核驗、來源列舉及 PG source fence（共用密鑰不識別個別服務）；無效/重複/不匹配回 HTTP403。固定私網 HTTPS、精確路由、NetworkPolicy、官網 Bearer/portal gate 仍必要。來源 IP 或 CIDR 不再作應用認證。 必須在同事的實際服務與安全邊界聯調後開啟。密鑰輪換先停止新 admission／排空既有計算與回呼，再切換兩端密鑰並恢復；不能混用舊/新密鑰。
 - Keep `text.admission_open=false` during coordination. Read effective active PG policy rows and compare with Provider hard-stop configuration, then restore intended positive Text/global aggregate capacities and open admission via authorized `runtime/update` (scope, requestId, expectedUpdatedAt, changes). There is no providerProtocol runtime update field. Preserve other source settings; do not relax caps just because more Pods appeared.
 - Callback Text worker admits only within shared global and Text source active quotas; there is no per-Text-worker quota or rolling-start ledger. The bounded short outbound HTTP dispatch does not hold a PG connection until job completion. API-key RPM/TPM and physical compute capacity remain Provider responsibilities; coordinate the shared key budgets.
@@ -28,7 +28,7 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 
 | 配置 | 預設 | 意義 |
 |---|---:|---|
-| `common_configs.job_policy.prompt_check_timeout_seconds` | 300 秒 | API 實際處理 deadline，修改 DB 即生效 |
+| `common_configs.workbench_policy.prompt_check_timeout_seconds` | 300 秒 | API 實際處理 deadline，修改 DB 即生效 |
 | `access/context.runtimeLimits.promptCheckTimeoutMs` | 390000 ms | API 依 DB 數值加 90 秒傳輸裕量；前端直接使用，不另配置 |
 | 外部 OAuth2 Gateway / Ingress | 預設至少 360 秒；全範圍建議至少 960 秒 | 以實際 PG 值及傳輸裕量設置，900 秒處理上限需逐段驗證；非業務限制 |
 | 本機 OAuth2 Proxy fixture | 420 秒 | 實際 `--upstream-timeout`；CI 驗收預設 300 秒配置，不是完整 900 秒範圍的證據 |
@@ -40,13 +40,13 @@ API 的 Docker `WORKSHOP_API_STOP_GRACE_PERIOD` 預設 `420s`；K8s 範例 `term
 
 ### 生成派送上限與卡住任務的安全處理（2026-12-29）
 
-正式生成派送（Image/Video 與 Text 分開配置）：`workbench.common_configs` 的 `job_policy` 下 Image/Video：`image_video_max_dispatch_retries=3`、`image_video_dispatch_retry_base_seconds=30`、`image_video_dispatch_retry_max_seconds=90`；Text：`text_max_dispatch_retries=1`、`text_dispatch_retry_base_seconds=60`、`text_dispatch_retry_max_seconds=60`。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 Image/Video 30/60/90 秒、Text 60 秒（線性、無抖動，尊重較長的 retryAfterSeconds），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+正式生成派送（Image/Video 與 Text 分開配置）：`workbench.job_runtime_config` 按 scope：image_video 的 `max_dispatch_retries=3`、`dispatch_retry_base_seconds=30`、`dispatch_retry_max_seconds=90`；text 為 1/60/60。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 Image/Video 30/60/90 秒、Text 60 秒（線性、無抖動，尊重較長的 retryAfterSeconds），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 查看真實 DB：
 
 ```sql
 SELECT scope,max_active,worker_max_active,admission_open,cooldown_until FROM workbench.job_runtime_config;
-SELECT config_key,config_value,is_active FROM workbench.common_configs WHERE config_group='job_policy';
+SELECT * FROM workbench.job_runtime_config ORDER BY scope;
 SELECT j.source_type,e.id AS request_id,e.job_id,e.state,e.dispatch_retry_count,e.dispatch_id,e.execution_id,e.claimed_at,e.released_at,e.due_at FROM workbench.job_execute_log e JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE e.state IN ('queued','dispatching','running','verifying') ORDER BY e.due_at;
 ```
 
@@ -55,7 +55,7 @@ SELECT j.source_type,e.id AS request_id,e.job_id,e.state,e.dispatch_retry_count,
 
 ### 2026-12-30 平台逾時兜底
 
-12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（job_runtime_config 各來源列的 generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
 
 ## Provider 實體容量驗收（12/30）

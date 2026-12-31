@@ -868,7 +868,7 @@ try{
   await adminCard.getByTestId("library-delete").waitFor({timeout});
   await call(admin,"library/visibility",{assetId:libraryId,expectedRevision:lib.revision,requestId:randomUUID(),visible:true});
   // DB-only external link edit, isolated container verified by Compose labels.
-  assert.match(sql("UPDATE workbench.common_configs SET config_value=jsonb_build_object('label','Fixture Resource Link','url','https://example.test/robot'),updated_at=clock_timestamp() WHERE config_group='robot_library_link' AND config_key='fanuc' RETURNING config_key"),/fanuc/);
+  assert.match(sql("UPDATE workbench.common_configs SET config_value=(SELECT jsonb_agg(CASE WHEN entry->>'key'='fanuc' THEN entry||jsonb_build_object('label','Fixture Resource Link','url','https://example.test/robot') ELSE entry END ORDER BY ord) FROM jsonb_array_elements(config_value) WITH ORDINALITY AS t(entry,ord)),updated_at=clock_timestamp() WHERE config_group='robot_library_link' AND config_key='links' RETURNING config_key"),/links/);
   await go(p,"/library");
   const card=p.locator(".library-result-list li").filter({hasText:prefix+"-Library"});
   await card.waitFor({timeout});

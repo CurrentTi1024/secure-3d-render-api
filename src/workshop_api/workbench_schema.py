@@ -1,4 +1,4 @@
-"""Authoritative runtime column inventory through migration 0020."""
+"""Authoritative runtime column inventory through migration 0024."""
 
 WORKBENCH_COLUMNS = {
     "team_workspaces": (
@@ -62,6 +62,14 @@ WORKBENCH_COLUMNS = {
         "created_at",
         "updated_at",
         "updated_by",
+        "delivery_timeout_seconds",
+        "reconcile_grace_seconds",
+        "busy_alert_seconds",
+        "busy_cooldown_seconds",
+        "generation_timeout_seconds",
+        "max_dispatch_retries",
+        "dispatch_retry_base_seconds",
+        "dispatch_retry_max_seconds",
     ),
     "assets": (
         "id",

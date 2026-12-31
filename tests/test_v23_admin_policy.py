@@ -111,7 +111,7 @@ class RosterDB:
             )])
         if "FROM workbench.common_configs" in sql and "config_key=ANY" in sql:
             policy = {"interactive_retry_base_seconds": 10, "surface_edit_enabled": True,
-                      "multi_image_enabled": True, "prompt_check_timeout_seconds":300, "editor_frame_timeout_seconds":60, "editor_save_timeout_seconds":90}
+                      "prompt_check_timeout_seconds":300, "editor_frame_timeout_seconds":60, "editor_save_timeout_seconds":90}
             return Result([{"config_key": key, "config_value": policy[key]}
                            for key in values["keys"] if key in policy])
         if "FROM workbench.user_roles" in sql:

@@ -98,9 +98,7 @@ class GenerationV24Worker(CallbackWorkerBase):
                     invalid_policy = True
             limit = cfg["max_dispatch_retries"] if cfg is not None else 0
             retries = current["dispatch_retry_count"]
-            unsent = current["callback_receipt"].get("sentDispatchId") != str(
-                current["dispatch_id"]
-            )
+            unsent = current["callback_receipt"].get("sentDispatchId") != str(current["dispatch_id"])
             revoke = current["execution_id"] is None and (
                 busy is not None or rejected or current["dispatch_deadline"] <= now
                 or ((invalid_policy or retries > limit) and unsent)
@@ -342,10 +340,6 @@ class GenerationV24Worker(CallbackWorkerBase):
                   or claim.values["dispatch_retry_count"] > claim.runtime["max_dispatch_retries"]):
                 # A legacy exhausted queued attempt or a lowered live limit
                 # must not cause another execute request.
-                await self.defer_or_revoke(claim)
-            elif self.multi_image_paused(claim):
-                # A deployment rollback must not send a new unsupported ZIP.
-                # Let an ungranted dispatch expire/requeue; granted jobs reconcile above.
                 await self.defer_or_revoke(claim)
             elif claim.values["callback_receipt"].get("sentDispatchId") != str(
                 claim.values["dispatch_id"]

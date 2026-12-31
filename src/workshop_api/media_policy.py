@@ -50,9 +50,7 @@ class MediaPolicy:
                 "imageFileTypes": describe_types(self.image_file_types, IMAGE_TYPES),
                 "videoFileTypes": describe_types(self.video_file_types, VIDEO_TYPES)}
 
-    def multi_limits(self, enabled):
-        if not enabled:
-            return None
+    def multi_limits(self):
         return MultiImageLimits(
             max_images=self.multi_max_count,
             max_bytes=min(self.image_max_bytes*self.multi_max_count, MAX_MULTI_BYTES),
@@ -62,7 +60,7 @@ class MediaPolicy:
         if any(kind not in self.image_file_types for kind in media_types):
             raise HTTPException(422, "Image file type is not enabled by the current upload policy.")
 
-    def check_upload(self, source, sizes, *, multi=False, enabled=False, duration_us=None):
+    def check_upload(self, source, sizes, *, multi=False, duration_us=None):
         if source == "video":
             if len(sizes) != VIDEO_FRAME_COUNT:
                 raise HTTPException(422, "Exactly 16 extracted video frames are required.")
@@ -74,9 +72,9 @@ class MediaPolicy:
                 raise HTTPException(422, "Video frame timestamps exceed the current duration limit.")
             return
         if multi:
-            limits = self.multi_limits(enabled)
-            if limits is None or not 2 <= len(sizes) <= limits.max_images:
-                raise HTTPException(422, "Multi-image count exceeds the current limit or is disabled.")
+            limits = self.multi_limits()
+            if not 2 <= len(sizes) <= limits.max_images:
+                raise HTTPException(422, "Multi-image count exceeds the current limit.")
             if sum(sizes) > limits.max_bytes:
                 raise HTTPException(413, "Multi-image media exceeds the current upload limit.")
         elif len(sizes) != 1:

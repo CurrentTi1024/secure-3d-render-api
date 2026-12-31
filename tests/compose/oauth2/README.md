@@ -209,8 +209,7 @@ exercises all actual storage and renderer contracts and permission boundaries.
 
 Local prerequisites: Docker Compose, Node 24, Google Chrome/Chromium, FFmpeg,
 a built disposable MinIO image tagged `workshop-v2-minio:2025-10-15`, and the
-pinned sibling checkouts. Set `WORKSHOP_MULTI_IMAGE_ENABLED=1` for this
-isolated fixture, start a fresh project using `start.py`, and run the script
+pinned sibling checkouts. Start a fresh project using `start.py`, and run the browser script
 with `WORKSHOP_COMPOSE_FIXTURE=1`, `WORKSHOP_E2E_ORIGIN` (HTTP 127.0.0.1),
 `WORKSHOP_OAUTH2_PROJECT` (the disposable Compose name),
 `WORKSHOP_E2E_FRONTEND`, `WORKSHOP_E2E_VIDEO` (small H.264 MP4 with >=16

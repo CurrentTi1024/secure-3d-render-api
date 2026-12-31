@@ -172,11 +172,11 @@ def test_dispatch_callback_retry_schema122():
             # freeze; even a bad mutable backoff setting cannot reject terminal.
             async with db.transaction() as c:
                 await run(c,"DELETE FROM workbench.user_roles WHERE nt=:actor",actor=actor)
-                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key='text_dispatch_retry_base_seconds'")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=0 WHERE scope='text'")
             ack = await apply_callback(db, event, source_scope="text")
             assert ack == await apply_callback(db, event, source_scope="text")
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value='60'::jsonb WHERE config_group='job_policy' AND config_key='text_dispatch_retry_base_seconds'")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=60 WHERE scope='text'")
                 await run(c,"""UPDATE workbench.team_workspaces SET read_only=false,
                     members='[{"nt":"test_nt","username":"Test"}]'::jsonb WHERE team_id=:team""",team=team)
             assert (await service.detail(scope, jid))["phase"] == "failed"
@@ -668,9 +668,7 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             zero = await create("no-retry")
             zero_attempt = await get_attempt(zero)
             async with db.transaction() as c:
-                await run(c, """INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)
-                    VALUES(gen_random_uuid(),'job_policy',:key,'0'::jsonb,'test')
-                    ON CONFLICT(config_group,config_key) DO UPDATE SET config_value='0'::jsonb,is_active=true,updated_at=clock_timestamp()""",key=source_scope+"_max_dispatch_retries")
+                await run(c, "UPDATE workbench.job_runtime_config SET max_dispatch_retries=0 WHERE scope=:scope",scope=source_scope)
                 assert (await job_policy(c,source_scope))["max_dispatch_retries"] == 0
             await due_now(zero_attempt["id"])
             assert await worker.tick()
@@ -680,7 +678,7 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             assert (await get_attempt(zero))["state"] == "failed"
             assert (await get_attempt(zero))["dispatch_retry_count"] == 0
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value=to_jsonb(CAST(:count AS integer)) WHERE config_group='job_policy' AND config_key=:key",count=retry_count,key=source_scope+"_max_dispatch_retries")
+                await run(c,"UPDATE workbench.job_runtime_config SET max_dispatch_retries=:count WHERE scope=:scope",count=retry_count,scope=source_scope)
             # Competing Image and Text Workers share one global permit.
             other_scope = "image_video" if source_scope == "text" else "text"
             other = await create("other-source", other_scope)
@@ -770,10 +768,10 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             # Invalid mutable backoff must not strand already-granted timeout
             # recovery or logical capacity. Restore config before new dispatch.
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key=:key",key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=0 WHERE scope=:scope",scope=source_scope)
             assert await worker.tick()
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value=to_jsonb(CAST(:base AS integer)) WHERE config_group='job_policy' AND config_key=:key",base=base,key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=:base WHERE scope=:scope",base=base,scope=source_scope)
             assert len(calls) == before
             stopped = await get_attempt(timeout_job)
             assert stopped["state"]=="failed" and stopped["released_at"] is not None
@@ -887,14 +885,14 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             bad_row = await get_attempt(bad_job)
             await due_now(bad_row["id"])
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key=:key",key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=0 WHERE scope=:scope",scope=source_scope)
             assert await worker.claim() is None
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value=to_jsonb(CAST(:base AS integer)) WHERE config_group='job_policy' AND config_key=:key",base=base,key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=:base WHERE scope=:scope",base=base,scope=source_scope)
             reserved = await worker.claim()
             assert reserved.id == bad_row["id"]
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value='0'::jsonb WHERE config_group='job_policy' AND config_key=:key",key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=0 WHERE scope=:scope",scope=source_scope)
                 # Force takeover of the unsent reservation after worker crash.
                 await run(c,"UPDATE workbench.job_execute_log SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id",id=reserved.id)
             before = len(calls)
@@ -902,7 +900,7 @@ def test_dispatch_budget_exhaustion_fairness_and_restart(source_scope, failure):
             assert len(calls) == before
             assert (await get_attempt(bad_job))["error_code"] == "DISPATCH_POLICY_INVALID"
             async with db.transaction() as c:
-                await run(c,"UPDATE workbench.common_configs SET config_value=to_jsonb(CAST(:base AS integer)) WHERE config_group='job_policy' AND config_key=:key",base=base,key=source_scope+"_dispatch_retry_base_seconds")
+                await run(c,"UPDATE workbench.job_runtime_config SET dispatch_retry_base_seconds=:base WHERE scope=:scope",base=base,scope=source_scope)
         finally:
             # Isolate shared release-test database without erasing other test data.
             async with db.transaction() as c:

@@ -23,7 +23,7 @@ from .internal_auth import configured_key, validate_key
 from .platform.file_ops import commit_keys, fail, source_material_keys
 from .protected_png import validate_provider_preview
 from .provider_artifact import validate_provider_model
-from .runtime_policy import feature_enabled, read_generation_timeouts
+from .runtime_policy import read_generation_timeouts
 from .source_material import prepare_source
 
 
@@ -229,7 +229,6 @@ class CallbackWorkerBase:
         self.worker_id = worker_id or uuid4()
         self.scope = scope
         self.maintenance = maintenance
-        self.multi_image_enabled = getattr(service, "multi_image_limits", None) is not None
 
     async def claim(self):
         token = uuid4()
@@ -342,12 +341,9 @@ class CallbackWorkerBase:
                    WHERE (CASE WHEN j.source_type='text' THEN 'text' ELSE 'image_video' END)=:scope
                    AND ((NOT :site_frozen AND NOT w.read_only) OR EXISTS(SELECT 1 FROM workbench.user_roles g WHERE g.nt=lower(e.created_by) AND g.role='admin' AND g.priority IN (0,1) FOR SHARE SKIP LOCKED))
                    AND e.state='queued' AND j.input_state='ready' AND e.due_at<=clock_timestamp()
-                   AND (:multi_enabled OR NOT (j.source_type='image'
-                        AND coalesce(j.input_payload->>'mediaContentType','')='application/zip'))
                    ORDER BY e.due_at,e.id FOR UPDATE OF j SKIP LOCKED FOR SHARE OF w SKIP LOCKED LIMIT 1""",
                     scope=self.scope,
                     site_frozen=site_frozen,
-                    multi_enabled=await feature_enabled(c, "multi_image_enabled", self.multi_image_enabled, lock=True),
                 )
                 if not selected:
                     return None
@@ -373,13 +369,6 @@ class CallbackWorkerBase:
                 id=selected["id"],
             )
             return Claim(r, 240, 30, 60, cfg)
-
-    def multi_image_paused(self, claim):
-        return (
-            not self.multi_image_enabled
-            and claim.values["source_type"] == "image"
-            and claim.values["input_payload"].get("mediaContentType") == "application/zip"
-        )
 
     def payload(self, claim):
         c = claim.values

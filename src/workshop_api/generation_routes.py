@@ -96,7 +96,7 @@ def generation_router(
             media = await service.media_policy()
             parser = MultipartInput(
                 request.headers.get("content-type", ""), spool_dir=service.spool_dir,
-                multi_image_limits=media.multi_limits(await service.multi_enabled()),
+                multi_image_limits=media.multi_limits(),
                 image_max_bytes=media.image_max_bytes,
             )
             async with asyncio.timeout(180):

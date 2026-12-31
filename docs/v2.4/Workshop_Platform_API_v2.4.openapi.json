@@ -4200,7 +4200,7 @@
               "multiImageGeneration"
             ],
             "additionalProperties": false,
-            "description": "Deployment feature capability; enabled limits returned only when multiImageGeneration=true. Feature never grants workspace rights.",
+            "description": "Multi-image is standard capability; multiImageGeneration reflects workspace edit permission only. Enabled limits returned when editable. No DB/env feature flag.",
             "allOf": [
               {
                 "if": {
@@ -4313,10 +4313,13 @@
                 "description": "DB video_max_seconds, seconds, default180; client prechecks local metadata, server decodes independently."
               },
               "interactiveRetryBaseSeconds": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "minimum": 1,
                 "maximum": 30,
-                "description": "DB job_policy.interactive_retry_base_seconds; seed 10; null when absent/invalid; new interactive operation snapshots"
+                "description": "DB workbench_policy.interactive_retry_base_seconds; seed 10; null when absent/invalid; new interactive operation snapshots"
               },
               "imageFileTypes": {
                 "type": "array",
@@ -4498,8 +4501,7 @@
               "vendor",
               "category",
               "workbench_policy",
-              "maintenance",
-              "job_policy"
+              "maintenance"
             ]
           },
           "key": {
@@ -5387,7 +5389,7 @@
             "items": {
               "$ref": "#/components/schemas/ResourceLink"
             },
-            "description": "Robot Library only; active common_configs robot_library_link entries ordered by sort_order,config_key,id."
+            "description": "Robot Library only; active entries in common_configs robot_library_link/links ordered by array position."
           }
         },
         "required": [
@@ -9788,8 +9790,7 @@
               "vendor",
               "category",
               "workbench_policy",
-              "maintenance",
-              "job_policy"
+              "maintenance"
             ],
             "title": "Group"
           },
@@ -11153,7 +11154,7 @@
           "file"
         ],
         "additionalProperties": false,
-        "description": "Optional multi-image variant, disabled until configured provider supports the deterministic backend ZIP contract. No top-level mediaSha256."
+        "description": "Multi-image variant, supported by default using the deterministic backend ZIP contract. No top-level mediaSha256."
       },
       "Job_VideoFrameSelection": {
         "type": "object",

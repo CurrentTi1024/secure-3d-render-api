@@ -236,17 +236,16 @@
 <header id="title-block-header">
 <h1 class="title">Workshop_Platform_API_v2.4</h1>
 </header>
-<h1 id="robotic-3d-workbench-v24--內部-api">Robotic 3D Workbench V2.4 —
+<h1 id="robotic-3d-workbench-v2.4-內部-api">Robotic 3D Workbench V2.4 —
 內部 API</h1>
 <p><strong>2026-12-30 平台兜底終止：</strong> 12/30 現行 Workbench
 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定
 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（PG
-common_configs.job_policy 的
-image_generation_timeout_seconds／text_generation_timeout_seconds，新
-claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering
-不延長期限，最多為 min(原期限, delivering
-時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確
-receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60）
+job_runtime_config 各來源列的 generation_timeout_seconds，新 claim
+取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為
+min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到
+deadline 查精確 receipt，缺失／不合法到固定
+deadline+reconcile_grace_seconds（預設60）
 再查一次（單次讀取整體10秒；Worker
 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效
 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清
@@ -277,13 +276,14 @@ failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回�
 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60
 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。</p>
 <p><strong>2026-12-29 派送終止規則：</strong> 正式生成派送（Image/Video
-與 Text 分開配置）：<code>workbench.common_configs</code> 的
-<code>job_policy</code> 下
-Image/Video：<code>image_video_max_dispatch_retries=3</code>、<code>image_video_dispatch_retry_base_seconds=30</code>、<code>image_video_dispatch_retry_max_seconds=90</code>；Text：<code>text_max_dispatch_retries=1</code>、<code>text_dispatch_retry_base_seconds=60</code>、<code>text_dispatch_retry_max_seconds=60</code>。
-僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video
-Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次
-execute，退避預設 30/60/90
-秒（<code>job_policy/busy_base_seconds=30</code>、<code>busy_max_seconds=90</code>，線性、無抖動，尊重較長的
+與 Text 分開配置）：<code>workbench.job_runtime_config</code> 按
+scope：image_video 的
+<code>max_dispatch_retries=3</code>、<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>；text
+為 1/60/60。 僅未取得 PG claim 的 BUSY
+或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次
+execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90
+秒（image_video
+<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>，線性、無抖動，尊重較長的
 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以
 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging
 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422
@@ -297,7 +297,7 @@ attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、�
 <p>唯一現行 Workbench 契約：同名 <a
 href="Workshop_Platform_API_v2.4.openapi.json">OpenAPI</a>。<a
 href="Workbench_8AP_Architecture.md">8 AP 架構</a>，<a
-href="Workbench_PG_Schema.md">10 表 125 欄完整 PG 字典</a>，<a
+href="Workbench_PG_Schema.md">10 表 133 欄完整 PG 字典</a>，<a
 href="Workbench_PG_ERD.png">ERD</a>，<a
 href="Workbench_PG_0014_Migration.md">0014 遷移門檻</a>。Image2CAD
 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD
@@ -307,7 +307,7 @@ href="Workbench_PG_0014_Migration.md">0014 遷移門檻</a>。Image2CAD
 <li>業務 POST /api/workbench/v1/{feature}/{function}；僅私網探針 GET
 /health/live、/health/ready。Bearer 由官網權威驗證，X-Team-Id 為官方原始
 ID，X-Expected-Team-Id 防止 scope 競態。Admin
-跨隊需明確選擇；role="admin" 為管理員角色名稱；priority=0 超級管理員、1
+跨隊需明確選擇；role=“admin” 為管理員角色名稱；priority=0 超級管理員、1
 普通管理員；無角色記錄的普通使用者 role/priority 均為
 null。正式報名作品凍結，不代報名。業務錯誤 HTTP200
 code/message/data，HTTP 錯誤由 transport 層處理。</li>
@@ -351,7 +351,7 @@ scope/asset/revision，apply 再次驗證；取消不需持久 API。</li>
 runtime keys 見 PG 字典 0020；config/runtime 更新
 expectedUpdatedAt，runtime 只調
 maxActive、workerMaxActive、admissionOpen；role/list 與 role/create 回傳
-role="admin" 加 priority；role/delete
+role=“admin” 加 priority；role/delete
 expectedCreatedAt；team/set-readonly
 teamId+expectedUpdatedAt+expectedReadOnly。統一
 createdAt/updatedAt/updatedBy。</li>
@@ -364,8 +364,8 @@ ISO，依已提交的真實 front 等圖片展示，不偽造。Provider 上傳 
 契約及鍵名不改。</p>
 <p>Library scope 的 asset/list 回傳
 <code>resourceLinks: [{id,key,label,url}]</code>，從 common_configs 的
-<code>robot_library_link</code> 讀取 active 項目，依
-sort_order、config_key、id 排序。非 Library scope
+<code>robot_library_link/links</code> 單列 JSON 陣列讀取 active
+項目，依陣列順序呈現。非 Library scope
 不返回此欄位。非法連結不呈現；不允許 HTTP(S) 以外 scheme、空 host 或 URL
 credentials。管理員無須新增管理介面，由 DBA 管理資料列。</p>
 <p>裁切入口預設啟用；Render 需 Linux、單 native admission
@@ -395,8 +395,8 @@ id="多照片同一物件生成選擇性啟用">多照片同一物件生成（�
 (1..180)、<code>multi_image_max_count=16</code> (2..16)；MB 十進位
 ×1,000,000 bytes，DBA 調整不須部署或新增 CRUD
 界面。<code>features.multiImageGeneration</code>
-為部署／可編輯工作區能力；預設 false。為 true 時才回
-<code>multiImageMaxImages</code>（DB
+僅反映工作區編輯權限；多圖為預設標準能力，無 DB 或環境變數開關。為 true
+時才回 <code>multiImageMaxImages</code>（DB
 count）、<code>multiImageMaxBytes=min(imageMaxBytes×count,104857600)</code>。預設單張
 10MB、影片 200MB／180s、16 張合計至多 100MiB（並非每張皆可達
 10MB）。前端每次進入 Image/Video to CAD 先讀取 context，再渲染

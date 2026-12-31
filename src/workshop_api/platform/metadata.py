@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import wraps
 from typing import Literal
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zipfile import ZIP_STORED, ZipFile
 
 from anyio import CapacityLimiter, to_thread
@@ -34,7 +34,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..access_policy import POLICY_GROUP
-from ..job_policy_defaults import scoped_dispatch_keys
 from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
@@ -109,7 +108,7 @@ class Mutation(RequestIdBody):
 
 class ConfigUpsert(RequestIdBody):
     id: UUID | None = None
-    group: Literal["vendor", "category", "workbench_policy", "maintenance", "job_policy"]
+    group: Literal["vendor", "category", "workbench_policy", "maintenance"]
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")
     value: StrictStr | StrictInt | StrictBool
     sortOrder: StrictInt = Field(default=0, ge=0, le=100000)
@@ -343,6 +342,10 @@ def validate_config_value(group, key, value):
             else failure(422, "Enter a valid configuration display name.")
         )
     if group == "workbench_policy":
+        if key in JOB_TIMINGS:
+            if type(value) is not int or not 1 <= value <= JOB_TIMINGS[key]:
+                failure(422, "Invalid foreground runtime timing policy.")
+            return value
         if key != "global_read_only" or type(value) is not bool:
             failure(422, "Invalid workbench policy.")
     elif group == "maintenance":
@@ -363,28 +366,6 @@ def validate_config_value(group, key, value):
                 failure(422, "Invalid maintenance setting.")
         else:
             failure(422, "Unknown or system-managed maintenance setting.")
-    elif group == "job_policy":
-        if key in JOB_TIMINGS:
-            if type(value) is not int or not 1 <= value <= JOB_TIMINGS[key][1]:
-                failure(422, "Invalid runtime timing policy.")
-            return value
-        keys_by_scope = [scoped_dispatch_keys(scope) for scope in ("image_video", "text")]
-        if key in {keys["max_dispatch_retries"] for keys in keys_by_scope}:
-            if type(value) is not int or not 0 <= value <= 10:
-                failure(422, "Invalid dispatch retry limit.")
-            return value
-        if (
-            key
-            not in {
-                "busy_alert_seconds",
-                "busy_cooldown_seconds",
-                *(keys["busy_base_seconds"] for keys in keys_by_scope),
-                *(keys["busy_max_seconds"] for keys in keys_by_scope),
-            }
-            or type(value) is not int
-            or not 1 <= value <= 86400
-        ):
-            failure(422, "Invalid job policy.")
     else:
         failure(422, "Unknown configuration group.")
     return value
@@ -733,6 +714,32 @@ def resource_link(row):
     return {"id": str(row["id"]), "key": row["config_key"], "label": label, "url": url}
 
 
+def resource_links(value):
+    """One ordered directory; preserve the existing public response contract."""
+    if not isinstance(value, list):
+        return []
+    links = []
+    seen_ids, seen_keys = set(), set()
+    for entry in value:
+        if not isinstance(entry, dict) or entry.get("is_active", True) is not True:
+            continue
+        key = entry.get("key")
+        if not isinstance(key, str) or not key.strip():
+            continue
+        try:
+            ident = (str(UUID(entry["id"])) if "id" in entry else
+                     str(uuid5(NAMESPACE_URL, "workbench-robot-library-link:" + key)))
+        except (ValueError, AttributeError, TypeError):
+            continue
+        item = resource_link({"id": ident, "config_key": key,
+                              "config_value": {"label": entry.get("label"), "url": entry.get("url")}})
+        if item and ident not in seen_ids and key not in seen_keys:
+            links.append(item)
+            seen_ids.add(ident)
+            seen_keys.add(key)
+    return links
+
+
 def normalized_asset_projection(row, *, library=False):
     if row is None:
         return None
@@ -820,7 +827,7 @@ def _retry_read_snapshot(handler):
 
 
 def create_metadata_router(
-    db, identity, storage=None, *, surface_cut_enabled=False, multi_image_limits=None
+    db, identity, storage=None, *, surface_cut_enabled=False
 ):
     router = APIRouter(prefix="/api/workbench/v1")
     reader = identity.resolve if hasattr(identity, "resolve") else identity
@@ -842,11 +849,10 @@ def create_metadata_router(
     async def context(_: Body, p: Principal = Depends(reader)):
         async with db.transaction() as tx:
             media = await read_media_policy(tx)
-            multi_enabled = await feature_enabled(tx, "multi_image_enabled", multi_image_limits is not None and p.can_edit)
             cut = await feature_enabled(tx, "surface_edit_enabled", surface_cut_enabled and p.can_edit)
             retry_base = await read_interactive_retry_base(tx)
             transport = await read_browser_transport_limits(tx)
-        effective_multi = media.multi_limits(multi_enabled)
+        effective_multi = media.multi_limits()
         return success(
             {
                 "actorNt": p.nt,
@@ -871,11 +877,11 @@ def create_metadata_router(
                 "runtimeLimits": transport,
                 "features": {
                     "surfaceCut": cut,
-                    "multiImageGeneration": multi_enabled,
+                    "multiImageGeneration": p.can_edit,
                     **({
                         "multiImageMaxImages": effective_multi.max_images,
                         "multiImageMaxBytes": effective_multi.max_bytes,
-                    } if multi_enabled else {}),
+                    } if p.can_edit else {}),
                 },
             }
         )
@@ -976,24 +982,6 @@ def create_metadata_router(
                 key = body.key
                 ident = body.requestId
             value = validate_config_value(body.group, key, body.value)
-            if body.group == "job_policy":
-                for scope in ("image_video", "text"):
-                    scoped = scoped_dispatch_keys(scope)
-                    interval_keys = {scoped["busy_base_seconds"], scoped["busy_max_seconds"]}
-                    if key not in interval_keys:
-                        continue
-                    current = (await tx.execute(text(
-                        "SELECT config_key, config_value FROM workbench.common_configs "
-                        "WHERE config_group='job_policy' AND is_active"
-                    ))).mappings().all()
-                    values = {item["config_key"]: item["config_value"] for item in current}
-                    if body.active:
-                        values[key] = value
-                    else:
-                        values.pop(key, None)
-                    base, cap = (values.get(scoped[k]) for k in ("busy_base_seconds", "busy_max_seconds"))
-                    if type(base) is not int or type(cap) is not int or base > cap:
-                        failure(422, "Busy base interval cannot exceed the maximum interval.")
             if body.id is None:
                 existing = (
                     (
@@ -1255,18 +1243,12 @@ def create_metadata_router(
                         "count": facet_counts.get((r["config_group"], r["id"]), 0),
                     }
 
-                links = (await s.execute(text(
-                    "SELECT id,config_key,config_value FROM workbench.common_configs "
-                    "WHERE config_group=:group AND is_active ORDER BY sort_order,config_key,id"
-                ), {"group": RESOURCE_LINK_GROUP})).mappings().all()
-                resource_links = []
-                for row in links:
-                    if item := resource_link(row):
-                        resource_links.append(item)
-                    else:
-                        _LOG.warning("Ignoring invalid Robot Library resource link key=%s", row["config_key"])
+                directory = (await s.execute(text(
+                    "SELECT config_value FROM workbench.common_configs "
+                    "WHERE config_group=:group AND config_key='links' AND is_active"
+                ), {"group": RESOURCE_LINK_GROUP})).scalar_one_or_none()
                 extra = {
-                    "resourceLinks": resource_links,
+                    "resourceLinks": resource_links(directory),
                     "categories": [
                         option(r) for r in configs if r["config_group"] == "category"
                     ],

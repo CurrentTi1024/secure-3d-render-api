@@ -13,6 +13,7 @@ import zlib
 from uuid import UUID, uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi import HTTPException
 from PIL import Image
@@ -33,7 +34,6 @@ from workshop_api.generation_input import (
     FFprobeDecoder,
     MultiImageLimits,
     MultipartInput,
-    configured_multi_image_limits,
     pack_multi_image,
     validate_image,
 )
@@ -99,20 +99,6 @@ def update_selection(fields, update):
     fields[3] = ("selection", ("metadata.json", json.dumps(value), "application/json"))
 
 
-def test_config_defaults_and_strict_bounds(monkeypatch):
-    monkeypatch.delenv("WORKSHOP_MULTI_IMAGE_ENABLED", raising=False)
-    assert configured_multi_image_limits() is None
-    monkeypatch.setenv("WORKSHOP_MULTI_IMAGE_ENABLED", "1")
-    assert configured_multi_image_limits() == MultiImageLimits()
-    # Stale old environment variables do not override DBA-managed limits.
-    monkeypatch.setenv("WORKSHOP_MULTI_IMAGE_MAX_IMAGES", "9")
-    assert configured_multi_image_limits() == MultiImageLimits()
-    monkeypatch.setenv("WORKSHOP_MULTI_IMAGE_ENABLED", "yes")
-    with pytest.raises(RuntimeError):
-        configured_multi_image_limits()
-
-
-
 def padded_png(size, serial):
     """A real, decodable small PNG with a CRC-valid private ancillary chunk."""
     raw = image("PNG", (3, 2), (serial, 41, 91))
@@ -157,7 +143,7 @@ def test_real_photo_and_aggregate_byte_limits():
     assert (MAX_VIDEO,MAX_DURATION_US,MAX_MASK)==(200_000_000,180_000_000,2*1024**2)
     policy=MediaPolicy(10_000_000,200_000_000,16,180)
     cap=policy.image_max_bytes
-    limits=policy.multi_limits(True)
+    limits=policy.multi_limits()
     assert limits.max_images==16 and limits.max_bytes==104_857_600
     photo=padded_png(cap,1)
     single=stream_boundary([photo],multi=False,image_max_bytes=cap)
@@ -329,20 +315,22 @@ def test_reject_trailing_data_after_closed_multipart():
         parser.close()
 
 
-def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
+def test_http_multi_image_pg_job_manifest_and_idempotency(dsn, monkeypatch):
+    # Old environment variable cannot override a live DBA flag.
+    monkeypatch.setenv("WORKSHOP_MULTI_IMAGE_ENABLED", "0")
     alembic(dsn, "upgrade", "head")
     async def scenario():
         db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
         team, actor = "multi_" + uuid4().hex, "test_nt"
         scope = Scope(actor, team, True, member_verified=True)
         store = MemoryStore()
-        svc = GenerationService(db, store, callback_enabled=True, multi_image_limits=MultiImageLimits())
+        svc = GenerationService(db, store, callback_enabled=True)
 
         async def verifier(token):
             return OfficialClaims(actor, "fixture-user-id") if token == "fixture-token" else None
         identity = OfficialIdentityAdapter(db, verifier)
         app = create_workbench_app(db, origin="https://workbench.invalid", identity=identity,
-            routers=[generation_router(svc, identity_dependency(identity)),create_metadata_router(db,identity,multi_image_limits=MultiImageLimits())])
+            routers=[generation_router(svc, identity_dependency(identity)),create_metadata_router(db,identity)])
         try:
             async with db.transaction() as c:
                 await run(c, """INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
@@ -387,16 +375,12 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 assert updated["features"]["multiImageMaxImages"]==2
                 assert updated["features"]["multiImageMaxBytes"]==2_000_000
                 async with db.transaction() as c:
-                    await run(c,"UPDATE workbench.common_configs SET config_value='false' WHERE config_key='multi_image_enabled'")
                     await run(c,"UPDATE workbench.common_configs SET config_value='25' WHERE config_key='interactive_retry_base_seconds'")
-                disabled=(await client.post(context,json={})).json()["data"]
-                assert not disabled["features"]["multiImageGeneration"]
-                assert disabled["mediaLimits"]["interactiveRetryBaseSeconds"]==25
-                assert (await client.post(endpoint,files=parts(name="DB disabled"))).json()["code"]==422
-                assert (await svc.detail(scope,jid))["paused"] is True
-                async with db.transaction() as c:
-                    await run(c,"UPDATE workbench.common_configs SET config_value='true' WHERE config_key='multi_image_enabled'")
-                assert (await client.post(context,json={})).json()["data"]["features"]["multiImageGeneration"]
+                    assert await row(c,"SELECT id FROM workbench.common_configs WHERE config_key='multi_image_enabled'") is None
+                refreshed=(await client.post(context,json={})).json()["data"]
+                assert refreshed["features"]["multiImageGeneration"]
+                assert refreshed["mediaLimits"]["interactiveRetryBaseSeconds"]==25
+                assert (await svc.detail(scope,jid))["paused"] is False
                 assert (await client.post(endpoint,files=parts(name="Overridden count",count=3))).json()["code"]==422
                 over=parts(name="Oversized")
                 raw=padded_png(1_000_001,8)
@@ -425,8 +409,8 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
             with zipfile.ZipFile(io.BytesIO(zipbytes)) as z:
                 assert len(manifest["views"])==16
                 assert z.namelist() == [item["fileName"] for item in manifest["views"]]
-            disabled = GenerationService(db, store, callback_enabled=True)
-            assert (await disabled.detail(scope, jid))["paused"] is True
+            other = GenerationService(db, store, callback_enabled=True)
+            assert (await other.detail(scope, jid))["paused"] is False
             assert (await svc.detail(scope, jid))["paused"] is False
             assert len(store.objects) == 2
         finally:
@@ -449,12 +433,12 @@ def test_policy_change_during_upload_blocks_enqueue_and_missing_policy_fails_clo
                 return result
 
         store=ChangingStore()
-        svc=GenerationService(db,store,callback_enabled=True,multi_image_limits=MultiImageLimits())
+        svc=GenerationService(db,store,callback_enabled=True)
         async def verifier(token):
             return OfficialClaims("test_nt","fixture-user") if token=="fixture" else None
         identity=OfficialIdentityAdapter(db,verifier)
         app=create_workbench_app(db,origin="https://workbench.invalid",identity=identity,
-            routers=[generation_router(svc,identity_dependency(identity)),create_metadata_router(db,identity,multi_image_limits=MultiImageLimits())])
+            routers=[generation_router(svc,identity_dependency(identity)),create_metadata_router(db,identity)])
         try:
             async with db.transaction() as tx:
                 await run(tx,"""INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
@@ -489,7 +473,6 @@ def test_policy_change_during_upload_blocks_enqueue_and_missing_policy_fails_clo
 
 @pytest.mark.parametrize("previous,expected", [(8,16),(4,4)])
 def test_count_migration_preserves_dba_override_and_expands_source_constraint(dsn, previous, expected):
-    import psycopg
 
     alembic(dsn, "upgrade", "0017_asset_source_material")
     with psycopg.connect(dsn) as conn:
@@ -525,14 +508,14 @@ def test_live_media_type_configuration_and_browser_transport_policy(dsn):
         db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
         team, actor = "types_" + uuid4().hex, "test_nt"
         store = MemoryStore()
-        svc = GenerationService(db, store, callback_enabled=True, multi_image_limits=MultiImageLimits())
+        svc = GenerationService(db, store, callback_enabled=True)
 
         async def verifier(token):
             return OfficialClaims(actor, "fixture-user-id") if token == "fixture-token" else None
         identity = OfficialIdentityAdapter(db, verifier)
         app = create_workbench_app(db, origin="https://workbench.invalid", identity=identity,
             routers=[generation_router(svc, identity_dependency(identity)),
-                     create_metadata_router(db,identity,multi_image_limits=MultiImageLimits())])
+                     create_metadata_router(db,identity)])
         try:
             async with db.transaction() as c:
                 await run(c, """INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
@@ -570,18 +553,18 @@ def test_live_media_type_configuration_and_browser_transport_policy(dsn):
     asyncio.run(scenario())
 
 def test_operator_policy_seed_does_not_overwrite_existing_dba_values(dsn):
-    import psycopg
     alembic(dsn, "upgrade", "0020_runtime_policies")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("UPDATE workbench.common_configs SET config_value='12'::jsonb,updated_by='dba' WHERE config_key='image_max_mb'")
+        c.execute("UPDATE workbench.common_configs SET config_value='true'::jsonb,updated_by='dba' WHERE config_key='multi_image_enabled'")
         c.execute("UPDATE workbench.job_runtime_config SET max_active=5,updated_by='dba' WHERE scope='global'")
     alembic(dsn, "upgrade", "head")
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT config_value,updated_by FROM workbench.common_configs WHERE config_key='image_max_mb'").fetchone()==(12,"dba")
         assert c.execute("SELECT max_active,updated_by FROM workbench.job_runtime_config WHERE scope='global'").fetchone()==(5,"dba")
-        assert c.execute("SELECT config_value,is_active FROM workbench.common_configs WHERE config_key='image_video_max_dispatch_retries'").fetchone()==(3,True)
-        for key,value in (("text_max_dispatch_retries",1),("text_dispatch_retry_base_seconds",60),("text_dispatch_retry_max_seconds",60),("text_generation_timeout_seconds",1800)):
-            assert c.execute("SELECT config_value,is_active FROM workbench.common_configs WHERE config_key=%s",(key,)).fetchone()==(value,True)
-        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE config_key IN ('reconcile_after_seconds','reconcile_interval_seconds','busy_base_seconds','busy_max_seconds') AND NOT is_active").fetchone()[0]==4
-        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE is_active AND config_group IN ('workbench_policy','job_policy','maintenance')").fetchone()[0]==30
+        assert c.execute("SELECT config_value FROM workbench.common_configs WHERE config_key='multi_image_enabled'").fetchone() is None
+        assert c.execute("SELECT max_dispatch_retries,dispatch_retry_base_seconds,dispatch_retry_max_seconds,generation_timeout_seconds FROM workbench.job_runtime_config WHERE scope='image_video'").fetchone()==(3,30,90,600)
+        assert c.execute("SELECT max_dispatch_retries,dispatch_retry_base_seconds,dispatch_retry_max_seconds,generation_timeout_seconds FROM workbench.job_runtime_config WHERE scope='text'").fetchone()==(1,60,60,1800)
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE config_group='job_policy'").fetchone()[0]==0
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE is_active AND config_group IN ('workbench_policy','job_policy','maintenance')").fetchone()[0]==17
         assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE is_active AND config_group IN ('workbench_policy','job_policy','maintenance') AND (remark IS NULL OR btrim(remark)='')").fetchone()[0]==0

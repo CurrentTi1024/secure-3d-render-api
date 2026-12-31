@@ -22,7 +22,7 @@ from workbench_fixtures import dsn as dsn
 
 from workshop_api.app import create_workbench_app, identity_dependency
 from workshop_api.db import WorkbenchDatabase
-from workshop_api.generation_input import MultiImageLimits, digest
+from workshop_api.generation_input import digest
 from workshop_api.generation_routes import generation_router
 from workshop_api.generation_service import (
     GenerationService,
@@ -208,7 +208,6 @@ def test_asset_source_snapshot_pg(dsn, tmp_path, backend, kind):
                 callback_enabled=True,
                 text_enabled=True,
                 text_callback_enabled=True,
-                multi_image_limits=MultiImageLimits(),
             )
             worker = GenerationV24Worker(svc, object(), scope=source)
             if discard:

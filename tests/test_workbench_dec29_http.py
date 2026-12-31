@@ -17,7 +17,7 @@ from workbench_fixtures import dsn as dsn
 
 from workshop_api.app import create_workbench_app
 from workshop_api.db import WorkbenchDatabase
-from workshop_api.generation_input import MultiImageLimits, name_suffix
+from workshop_api.generation_input import name_suffix
 from workshop_api.generation_service import GenerationService, Scope, row, run
 from workshop_api.platform.editor import create_editor_router
 from workshop_api.platform.identity import OfficialClaims, OfficialIdentityAdapter
@@ -26,6 +26,7 @@ from workshop_api.platform.metadata import (
     create_metadata_router,
     normalized_name,
     resource_link,
+    resource_links,
 )
 from workshop_api.platform.roles import create_role_router
 from workshop_api.platform.teams import create_team_router
@@ -38,6 +39,50 @@ from workshop_api.v24_generation_worker import GenerationV24Worker
 def test_resource_link_rejects_unsafe_url(url):
     row = {"id": uuid4(), "config_key": "test", "config_value": {"label": "Robot", "url": url}}
     assert resource_link(row) is None
+
+
+def test_resource_links_array_preserves_ids_and_skips_invalid_entries():
+    uid = str(uuid4())
+    entries = [
+        {"id": uid, "key": "one", "label": "First", "url": "https://example.com/"},
+        {"key": "new", "label": "New", "url": "https://example.com/new"},
+        {"key": "invalid", "label": "Invalid", "url": "https://u:p@example.com/"},
+        {"key": "hidden", "label": "Hidden", "url": "https://example.com/", "is_active": False},
+        {"key": "new", "label": "Duplicate", "url": "https://example.com/"},
+        None,
+    ]
+    result = resource_links(entries)
+    assert [x["key"] for x in result] == ["one", "new"]
+    assert result[0]["id"] == uid
+    assert result == resource_links(entries)
+
+
+def test_consolidate_live_vendor_directory_without_losing_operator_edits(dsn):
+    import psycopg
+
+    alembic(dsn, "upgrade", "0021_media_file_types")
+    with psycopg.connect(dsn) as conn:
+        conn.execute("""UPDATE workbench.common_configs SET sort_order=-1,
+            config_value='{"label":"Custom","url":"https://example.com/custom"}'
+            WHERE config_group='robot_library_link' AND config_key='fanuc'""")
+        conn.execute("""UPDATE workbench.common_configs SET is_active=false
+            WHERE config_group='robot_library_link' AND config_key='abb'""")
+        conn.execute("""INSERT INTO workbench.common_configs
+            (id,config_group,config_key,config_value,updated_by)
+            VALUES(gen_random_uuid(),'robot_library_link','links',
+            '{"label":"Existing links","url":"https://example.com/"}','fixture')""")
+        original = conn.execute("""SELECT id::text,config_key,config_value,is_active
+            FROM workbench.common_configs WHERE config_group='robot_library_link'
+            ORDER BY sort_order,config_key,id""").fetchall()
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute("""SELECT config_key,config_value FROM workbench.common_configs
+            WHERE config_group='robot_library_link'""").fetchall()
+        assert len(rows) == 1 and rows[0][0] == "links"
+        assert rows[0][1] == [
+            {"id": ident, "key": key, **value, "is_active": active}
+            for ident, key, value, active in original
+        ]
 
 
 def test_links_permissions_and_case_insensitive_roles(dsn):
@@ -90,15 +135,19 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
                                :status,'seed','seed')"""),
                         {"id": asset, "vendor": vendor, "category": category, "name": status,
                          "manifest": json.dumps(manifest(asset)), "status": status})
-                # DBA can update user-visible labels and ordering without a UI release.
+                # DBA updates the one ordered directory without a UI release.
+                entries = (await tx.execute(text("""SELECT config_value FROM workbench.common_configs
+                    WHERE config_group='robot_library_link' AND config_key='links'"""))).scalar_one()
+                by_key = {entry["key"]: entry for entry in entries}
+                fanuc = by_key.pop("fanuc")
+                fanuc.update(label="FANUC updated", url="https://example.com/fanuc")
+                by_key["abb"]["is_active"] = False
+                by_key["denso"]["url"] = "https://u:p@example.com/"
+                entries = [fanuc, *by_key.values()]
                 await tx.execute(text("""UPDATE workbench.common_configs
-                   SET config_value='{"label":"FANUC updated","url":"https://example.com/fanuc"}',
-                       sort_order=-1 WHERE config_group='robot_library_link' AND config_key='fanuc'"""))
-                await tx.execute(text("""UPDATE workbench.common_configs
-                   SET is_active=false WHERE config_group='robot_library_link' AND config_key='abb'"""))
-                await tx.execute(text("""UPDATE workbench.common_configs
-                   SET config_value='{"label":"Invalid","url":"https://u:p@example.com/"}'
-                   WHERE config_group='robot_library_link' AND config_key='denso'"""))
+                    SET config_value=CAST(:entries AS jsonb)
+                    WHERE config_group='robot_library_link' AND config_key='links'"""),
+                    {"entries": json.dumps(entries)})
 
             # Direct DB entry cannot create duplicate grants by case.
             with pytest.raises(IntegrityError):
@@ -108,7 +157,7 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
 
             identity = OfficialIdentityAdapter(db, verify)
             app = create_workbench_app(db, origin="https://workbench.invalid", identity=identity,
-                routers=[create_metadata_router(db,identity,Storage(), multi_image_limits=MultiImageLimits()),
+                routers=[create_metadata_router(db,identity,Storage()),
                          create_role_router(db,identity),
                          create_team_router(db,identity)])
             async with app.router.lifespan_context(app):
@@ -164,7 +213,8 @@ def test_links_permissions_and_case_insensitive_roles(dsn):
 
 
 
-def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
+def test_worker_admits_multi_image_and_single_in_fifo_and_reconciles(dsn,monkeypatch):
+    monkeypatch.setenv("WORKSHOP_MULTI_IMAGE_ENABLED","0")
     alembic(dsn, "upgrade", "head")
 
     async def scenario():
@@ -172,8 +222,7 @@ def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
         store = SimpleNamespace(bucket="fixture-bucket")
         scope = Scope("member","TEAM",True,member_verified=True)
         disabled_service = GenerationService(db,store,callback_enabled=True)
-        enabled_service = GenerationService(db,store,callback_enabled=True,
-                                            multi_image_limits=MultiImageLimits())
+        enabled_service = GenerationService(db,store,callback_enabled=True)
 
         class NoDispatch:
             async def execute(self, payload, source_type):
@@ -211,16 +260,13 @@ def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
                 single = await seed(tx, False)
                 await run(tx, """UPDATE workbench.job_execute_log SET due_at=clock_timestamp()-interval '5 seconds'
                     WHERE job_id=:job""",job=multi)
-            selected = await disabled.claim()
-            assert selected.values["job_id"] == single  # earlier ZIP must not starve ordinary jobs
-            async with db.transaction() as tx:
-                attempt = await row(tx,"SELECT * FROM workbench.job_execute_log WHERE job_id=:job",job=multi)
-                assert attempt["state"] == "queued" and attempt["admitted_at"] is None
             dispatch = await enabled.claim()
             assert dispatch.values["job_id"] == multi
             assert enabled.payload(dispatch)["input"]["mediaKey"].endswith("source.zip")
-            # Simulate an enabled worker crash after admission but before sending,
-            # then roll provider capability back. New worker must not send it.
+            selected = await disabled.claim()
+            assert selected.values["job_id"] == single
+            # A process crash after admission still follows the same bounded
+            # ungranted-expiry retry mechanism, independent of source format.
             async with db.transaction() as tx:
                 await run(tx, """UPDATE workbench.job_execute_log SET due_at=clock_timestamp(),
                     lease_until=clock_timestamp()-interval '1 second',
@@ -229,12 +275,11 @@ def test_worker_rollback_pauses_only_ungranted_multi_image(dsn):
             async with db.transaction() as tx:
                 q = await row(tx,"SELECT * FROM workbench.job_execute_log WHERE id=:id",id=dispatch.id)
                 assert q["state"] == "queued" and q["admitted_at"] is None and q["dispatch_id"] is None
-                await run(tx,"UPDATE workbench.job_execute_log SET due_at=clock_timestamp() WHERE id=:id",
-                          id=dispatch.id)
-            assert await disabled.claim() is None
+                assert q["dispatch_retry_count"] == dispatch.values["dispatch_retry_count"]+1
+                await run(tx,"UPDATE workbench.job_execute_log SET due_at=clock_timestamp() WHERE id=:id",id=dispatch.id)
             resumed = await enabled.claim()
             assert resumed.id == dispatch.id and resumed.values["dispatch_id"] != dispatch.values["dispatch_id"]
-            # Already-granted work must remain eligible for reconciliation after disable.
+            # Already-granted work remains eligible for reconciliation.
             async with db.transaction() as tx:
                 await run(tx, """UPDATE workbench.job_execute_log SET state='running',
                     execution_id=:execution,claimed_at=clock_timestamp(),due_at=clock_timestamp(),

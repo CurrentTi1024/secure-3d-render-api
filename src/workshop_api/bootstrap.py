@@ -19,7 +19,6 @@ import httpx
 
 from .app import create_workbench_app, identity_dependency
 from .db import WorkbenchDatabase, configured_database_profile
-from .generation_input import configured_multi_image_limits
 from .generation_routes import generation_router
 from .generation_service import GenerationService
 from .internal_auth import configured_key
@@ -152,7 +151,6 @@ def make_generation(db, objects, *, prompt_checker=None):
         text_callback_enabled=True,
         callback_enabled=True,
         prompt_checker=prompt_checker,
-        multi_image_limits=configured_multi_image_limits(),
     )
 
 
@@ -206,7 +204,6 @@ def create_app():
         generation_router(generation, identity_dependency(identity)),
         create_metadata_router(
             db, identity, objects, surface_cut_enabled=surface_cut_enabled,
-            multi_image_limits=generation.multi_image_limits,
         ),
         create_role_router(db, identity),
         create_team_router(db, identity),

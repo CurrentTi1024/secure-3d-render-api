@@ -4,7 +4,6 @@ import base64
 import hashlib
 import io
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -180,17 +179,6 @@ class MultiImageLimits:
             and _number(self.max_pixels, MAX_PIXELS, MAX_MULTI_PIXELS)
         ):
             raise ValueError("Invalid multi-image limits.")
-
-
-def configured_multi_image_limits():
-    enabled = os.getenv("WORKSHOP_MULTI_IMAGE_ENABLED", "0")
-    if enabled not in {"0", "1"}:
-        raise RuntimeError("Invalid WORKSHOP_MULTI_IMAGE_ENABLED.")
-    if enabled == "0":
-        return None
-    # Only provider capability is a deployment flag. Business upload/count
-    # limits come from the live PG policy, never duplicated in environment.
-    return MultiImageLimits()
 
 
 def validate_metadata(fields, multi_image_limits=None):

@@ -13,7 +13,6 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
-from .job_policy_defaults import scoped_dispatch_keys
 from .media_policy import read_media_policy
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
@@ -21,8 +20,8 @@ from .platform.metadata import assert_name_available, lock_names
 from .preview_views import PREVIEW_VIEWS, available_views
 from .protected_png import validate_provider_preview
 from .runtime_policy import (
-    feature_enabled,
     generation_timing_available,
+    read_formal_rows,
     read_prompt_check_timeout,
 )
 from .v24_prompt_check import (
@@ -120,21 +119,18 @@ async def verified_same(old, reauthorize, *, write=False):
 async def job_policy(conn, source_scope):
     # Only the selected source's values govern admission and retry. Unrelated
     # bad settings must not pause another source or invalidate a granted job.
-    keys = {**scoped_dispatch_keys(source_scope),
-            "busy_alert_seconds": "busy_alert_seconds",
-            "busy_cooldown_seconds": "busy_cooldown_seconds"}
-    configs = await rows(
-        conn,
-        "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active",
-    )
-    values = {item["config_key"]: item["config_value"] for item in configs}
-    policy = {}
-    for internal, key in keys.items():
-        value = values.get(key)
-        low, high = (0, 10) if internal == "max_dispatch_retries" else (1, 86400)
+    shared, source = await read_formal_rows(conn, source_scope)
+    policy = {
+        "max_dispatch_retries": source["max_dispatch_retries"],
+        "busy_base_seconds": source["dispatch_retry_base_seconds"],
+        "busy_max_seconds": source["dispatch_retry_max_seconds"],
+        "busy_alert_seconds": shared["busy_alert_seconds"],
+        "busy_cooldown_seconds": shared["busy_cooldown_seconds"],
+    }
+    for key, value in policy.items():
+        low, high = (0, 10) if key == "max_dispatch_retries" else (1, 86400)
         if type(value) is not int or not low <= value <= high:
             raise err(503, "Generation policy is invalid.")
-        policy[internal] = value
     if policy["busy_base_seconds"] > policy["busy_max_seconds"]:
         raise err(503, "Generation policy is invalid.")
     return policy
@@ -173,7 +169,7 @@ def manifest_views(manifest):
     )
 
 
-def make_summary(r, detail=False, *, multi_image_enabled=True):
+def make_summary(r, detail=False):
     phase = r["phase"]
     data = snapshot(r["id"], r["attempt_no"], phase, r["error_code"])
     data.update(
@@ -192,10 +188,6 @@ def make_summary(r, detail=False, *, multi_image_enabled=True):
         if phase in {"pending_review", "saved"} and not r.get("is_deleted")
         else []
     )
-    if r.get("multi_image") and not multi_image_enabled:
-        data["canRetry"] = False
-        if phase == "queued":
-            data["paused"] = True
     if detail:
         if phase in {"failed", "upload_failed"}:
             data["errorMessage"] = r["error_message"]
@@ -203,7 +195,6 @@ def make_summary(r, detail=False, *, multi_image_enabled=True):
 
 
 _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.created_by,j.created_at,j.input_state,
- (j.source_type='image' AND coalesce(j.input_payload->>'mediaContentType','')='application/zip') multi_image,
  coalesce(e.attempt_no,0) attempt_no,greatest(j.updated_at,coalesce(e.updated_at,j.updated_at),coalesce(a.updated_at,j.updated_at),coalesce(op.updated_at,j.updated_at)) last_update,
  CASE WHEN e.id IS NULL THEN CASE WHEN op.state='failed' THEN 'upload_failed' ELSE 'uploading' END
  WHEN e.state='queued' THEN 'queued' WHEN e.state='failed' THEN 'failed'
@@ -237,7 +228,6 @@ class GenerationService:
         callback_enabled=False,
         text_callback_enabled=False,
         prompt_checker=None,
-        multi_image_limits=None,
     ):
         self.db, self.storage, self.spool_dir = db, storage, spool_dir
         self.upload_slots = asyncio.Semaphore(2)
@@ -245,7 +235,6 @@ class GenerationService:
         self.callback_enabled = callback_enabled
         self.text_callback_enabled = text_callback_enabled
         self.prompt_checker = prompt_checker
-        self.multi_image_limits = multi_image_limits
         self.prompt_check_slots = asyncio.Semaphore(4)
 
     async def lock_source_protocol(self, c, source_scope="image_video"):
@@ -307,18 +296,10 @@ class GenerationService:
         async with self.db.transaction() as c:
             return await read_media_policy(c)
 
-    async def multi_enabled(self, conn=None, *, lock=False):
-        if conn is None:
-            async with self.db.transaction() as c:
-                return await self.multi_enabled(c, lock=lock)
-        return await feature_enabled(conn, "multi_image_enabled", self.multi_image_limits is not None, lock=lock)
-
     async def reserve_upload(self, scope, meta):
         owner = uuid4()
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
-            if meta.multi_image and not await self.multi_enabled(c, lock=True):
-                raise err(422, "Multi-image generation is not enabled.")
             await lock_names(c, scope.team_id)
             cfg = await self.lock_source_protocol(c)
             await run(
@@ -399,12 +380,11 @@ class GenerationService:
             sizes = [part.seek(0, io.SEEK_END) for part in multi_files or ()]
             for part in multi_files or ():
                 part.seek(0)
-        enabled = await self.multi_enabled()
         duration_us = meta.selection["views"][-1]["ptsUs"] if meta.video_frames else None
-        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, enabled=enabled, duration_us=duration_us)
+        media.check_upload(meta.source_type, sizes, multi=meta.multi_image, duration_us=duration_us)
         if meta.image_bundle:
             packed, size, meta = await asyncio.to_thread(
-                pack_multi_image, meta, multi_files or (), media.multi_limits(enabled), self.spool_dir,
+                pack_multi_image, meta, multi_files or (), media.multi_limits(), self.spool_dir,
             )
             try:
                 # These names are produced by pack_multi_image from decoded image
@@ -489,7 +469,7 @@ class GenerationService:
             # of job acceptance; a reduced limit during upload cannot enqueue.
             current_media = await read_media_policy(c, lock=True)
             current_media.check_upload(meta.source_type, sizes, multi=meta.multi_image,
-                                       enabled=await self.multi_enabled(c, lock=True), duration_us=duration_us)
+                                       duration_us=duration_us)
             current_media.check_image_types(media_types)
             await lock_names(c, scope.team_id)
             await assert_name_available(
@@ -762,7 +742,6 @@ class GenerationService:
                 lim=page_size,
                 off=(page - 1) * page_size,
             )
-            multi_enabled = await self.multi_enabled(c)
             queued_scopes = {
                 "text" if x["source_type"] == "text" else "image_video"
                 for x in records if x["phase"] == "queued"
@@ -771,7 +750,7 @@ class GenerationService:
                 source for source in queued_scopes
                 if not await generation_timing_available(c, source)
             }
-        items = [make_summary(x, multi_image_enabled=multi_enabled) for x in records]
+        items = [make_summary(x) for x in records]
         for item in items:
             if item["phase"] == "queued" and (
                 "text" if item["sourceType"] == "text" else "image_video"
@@ -789,11 +768,10 @@ class GenerationService:
         async with self.db.transaction() as c:
             await self.check_scope(c, scope)
             v = await self.get_view(c, scope, jid)
-            multi_enabled = await self.multi_enabled(c)
             timing_paused = v["phase"] == "queued" and not await generation_timing_available(
                 c, "text" if v["source_type"] == "text" else "image_video",
             )
-        result = make_summary(v, True, multi_image_enabled=multi_enabled)
+        result = make_summary(v, True)
         if timing_paused:
             result["paused"] = True
         if not scope.can_edit or (result["sourceType"] == "text" and not self.text_enabled):
@@ -828,11 +806,6 @@ class GenerationService:
                 raise err(404, "Job not found.")
             if job["source_type"] == "text" and not self.text_enabled:
                 raise err(503, "Text generation is temporarily unavailable.")
-            if (
-                job["source_type"] == "image" and not await self.multi_enabled(c, lock=True)
-                and job["input_payload"].get("mediaContentType") == "application/zip"
-            ):
-                raise err(503, "Multi-image generation is temporarily unavailable.")
             if job["source_type"] == "video" and job["input_payload"].get("mediaContentType") != "application/zip":
                 raise err(410, "Legacy video input cannot be retried; select frames again.")
             if ("text" if job["source_type"] == "text" else "image_video") != source_scope:

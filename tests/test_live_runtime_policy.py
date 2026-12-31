@@ -130,7 +130,7 @@ def test_real_claim_and_replay_use_live_pg_policy_on_new_attempt_only(dsn):
             before = await read_attempt(claim)
             assert (before["due_at"]-before["claimed_at"]).total_seconds() == 1800
             async with db.transaction() as tx:
-                await run(tx,"UPDATE workbench.common_configs SET config_value='0' WHERE config_key='text_generation_timeout_seconds'")
+                await run(tx,"UPDATE workbench.job_runtime_config SET generation_timeout_seconds=0 WHERE scope='text'")
                 # Bad text config doesn't stop image scope.
                 assert (await read_generation_timeouts(tx,"image_video"))["image_generation_timeout_seconds"] == 600
             second_job = await create("Second")
@@ -146,9 +146,9 @@ def test_real_claim_and_replay_use_live_pg_policy_on_new_attempt_only(dsn):
             assert failed["error_message"] == "x"*512
             assert failed["callback_receipt"]["failed"]["payload"]["errorMessage"] == failure["errorMessage"]
             async with db.transaction() as tx:
-                await run(tx,"UPDATE workbench.common_configs SET config_value='1234' WHERE config_key='text_generation_timeout_seconds'")
-                await run(tx,"UPDATE workbench.common_configs SET config_value='75' WHERE config_key='delivery_timeout_seconds'")
-                await run(tx,"UPDATE workbench.common_configs SET config_value='13' WHERE config_key='reconcile_grace_seconds'")
+                await run(tx,"UPDATE workbench.job_runtime_config SET generation_timeout_seconds=1234 WHERE scope='text'")
+                await run(tx,"UPDATE workbench.job_runtime_config SET delivery_timeout_seconds=75 WHERE scope='global'")
+                await run(tx,"UPDATE workbench.job_runtime_config SET reconcile_grace_seconds=13 WHERE scope='global'")
             second, second_claim, _ = await dispatch(worker_b,second_job)
             await apply_callback(db,second_claim,source_scope="text")
             next_record = await read_attempt(second)
@@ -201,6 +201,11 @@ def test_live_policy_read_fails_only_the_affected_scope():
             }
 
         async def execute(self, sql, args):
+            if "job_runtime_config" in str(sql):
+                scope = args["scope"]
+                key = "image_generation_timeout_seconds" if scope == "image_video" else "text_generation_timeout_seconds"
+                return Result([{"scope": "global", **{k:self.data[k] for k in ("delivery_timeout_seconds","reconcile_grace_seconds")}},
+                               {"scope": scope, "generation_timeout_seconds":self.data[key]}])
             assert "config_key=ANY" in str(sql)
             return Result([{"config_key": key, "config_value": self.data[key]} for key in args["keys"] if key in self.data])
 
@@ -222,3 +227,21 @@ def test_live_policy_read_fails_only_the_affected_scope():
         assert await read_interactive_retry_base(conn) == 30
 
     asyncio.run(scenario())
+
+
+def test_formal_runtime_consolidation_preserves_existing_dba_scope_values(dsn):
+    alembic(dsn, "upgrade", "0021_media_file_types")
+    with psycopg.connect(dsn) as c:
+        c.execute("UPDATE workbench.common_configs SET config_value='5'::jsonb WHERE config_key='image_video_max_dispatch_retries'")
+        c.execute("UPDATE workbench.common_configs SET config_value='43'::jsonb WHERE config_key='text_dispatch_retry_base_seconds'")
+        c.execute("UPDATE workbench.common_configs SET config_value='99'::jsonb WHERE config_key='busy_cooldown_seconds'")
+        c.execute("UPDATE workbench.common_configs SET is_active=false WHERE config_key='image_generation_timeout_seconds'")
+        c.execute("UPDATE workbench.common_configs SET config_value='777'::jsonb WHERE config_key='prompt_check_timeout_seconds'")
+        c.execute("UPDATE workbench.job_runtime_config SET max_active=7,updated_by='dba' WHERE scope='global'")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT max_active,busy_cooldown_seconds,updated_by FROM workbench.job_runtime_config WHERE scope='global'").fetchone() == (7,99,"dba")
+        assert c.execute("SELECT max_dispatch_retries,generation_timeout_seconds FROM workbench.job_runtime_config WHERE scope='image_video'").fetchone() == (5,None)
+        assert c.execute("SELECT dispatch_retry_base_seconds FROM workbench.job_runtime_config WHERE scope='text'").fetchone() == (43,)
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE config_group='job_policy'").fetchone() == (0,)
+        assert c.execute("SELECT config_group,config_value FROM workbench.common_configs WHERE config_key='prompt_check_timeout_seconds'").fetchone() == ("workbench_policy",777)

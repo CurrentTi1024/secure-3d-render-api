@@ -18,14 +18,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render
-          ref: ba3769897ee44ab2d78c76b64cc46dc6b7a39d13
+          ref: 3872b4b153f6681f35d87fa7c592cb3b25ba0f05
           path: .ci/render
           persist-credentials: false
       - name: Checkout coordinated Workbench frontend
         uses: actions/checkout@v4
         with:
           repository: CurrentTi1024/secure-3d-render-frontend
-          ref: aef7b7afa2bda739f4d75bdd554661c1fd2717da
+          ref: 979ce92dce77206aebc7e09bec5eb18293586bf9
           path: .ci/frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -109,7 +109,6 @@ jobs:
         shell: bash
         env:
           WORKSHOP_COMPOSE_FIXTURE: "1"
-          WORKSHOP_MULTI_IMAGE_ENABLED: "1"
           WORKSHOP_E2E_ORIGIN: http://127.0.0.1:52980
           WORKSHOP_OAUTH2_PROJECT: workshop-dec29-browser
           IMAGE_CAD_BROWSER_API_KEY: test-browser

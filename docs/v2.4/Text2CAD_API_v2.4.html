@@ -236,18 +236,17 @@
 <header id="title-block-header">
 <h1 class="title">Text2CAD_API_v2.4</h1>
 </header>
-<h1 id="text2cad-开发接口规范--v24">Text2CAD 开发接口规范 · V2.4</h1>
+<h1 id="text2cad-开发接口规范-v2.4">Text2CAD 开发接口规范 · V2.4</h1>
 <p>2026-12-26 ｜ HTTP API v1 ｜
 平台联合开发契约候选（未切换正式服务）</p>
 <p><strong>2026-12-30 平台兜底終止：</strong> 12/30 現行 Workbench
 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定
 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（PG
-common_configs.job_policy 的
-image_generation_timeout_seconds／text_generation_timeout_seconds，新
-claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering
-不延長期限，最多為 min(原期限, delivering
-時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確
-receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60）
+job_runtime_config 各來源列的 generation_timeout_seconds，新 claim
+取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為
+min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到
+deadline 查精確 receipt，缺失／不合法到固定
+deadline+reconcile_grace_seconds（預設60）
 再查一次（單次讀取整體10秒；Worker
 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效
 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清
@@ -278,13 +277,14 @@ failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回�
 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60
 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。</p>
 <p><strong>2026-12-29 派送終止規則：</strong> 正式生成派送（Image/Video
-與 Text 分開配置）：<code>workbench.common_configs</code> 的
-<code>job_policy</code> 下
-Image/Video：<code>image_video_max_dispatch_retries=3</code>、<code>image_video_dispatch_retry_base_seconds=30</code>、<code>image_video_dispatch_retry_max_seconds=90</code>；Text：<code>text_max_dispatch_retries=1</code>、<code>text_dispatch_retry_base_seconds=60</code>、<code>text_dispatch_retry_max_seconds=60</code>。
-僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video
-Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次
-execute，退避預設 30/60/90
-秒（<code>job_policy/busy_base_seconds=30</code>、<code>busy_max_seconds=90</code>，線性、無抖動，尊重較長的
+與 Text 分開配置）：<code>workbench.job_runtime_config</code> 按
+scope：image_video 的
+<code>max_dispatch_retries=3</code>、<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>；text
+為 1/60/60。 僅未取得 PG claim 的 BUSY
+或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次
+execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90
+秒（image_video
+<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>，線性、無抖動，尊重較長的
 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以
 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging
 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422
@@ -303,8 +303,13 @@ attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、�
 ZIP，多輪需求引導後明確確認才建立 Job。Text2CAD
 無資料庫要求；前端在頁面記憶體保存對話，平台不落
 PG，不新增隊列或獨立分發服務。</p>
-<h2 id="0-v23--v24-变更总览">0. V2.3 → V2.4 变更总览</h2>
+<h2 id="v2.3-v2.4-变更总览">0. V2.3 → V2.4 变更总览</h2>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>项目</th>
@@ -345,14 +350,14 @@ Job</td>
 <tr class="even">
 <td>PG</td>
 <td>九张业务表</td>
-<td>現行 10 表 / 125 欄；共用
+<td>現行 10 表 / 133 欄；共用
 attempt/callback/配額字段。不新增對話或分發表</td>
 </tr>
 </tbody>
 </table>
 <p>设计原则：最小必要设计，生产级可靠性。只新增对安全、一致性、故障恢复、真实业务有必要的接口或字段；代码与文档、真实测试必须保持一致。</p>
-<h2 id="1-模块职责与公共规范">1. 模块职责与公共规范</h2>
-<h3 id="11-模块定位">1.1 模块定位</h3>
+<h2 id="模块职责与公共规范">1. 模块职责与公共规范</h2>
+<h3 id="模块定位">1.1 模块定位</h3>
 <p>用户在 Text2CAD
 输入文字（例如“制作一个用于搬运晶圆的双指平行夹爪，具有可调整开合关节”）与模型名称，不选择格式，新任务固定
 URDF ZIP（含运动定义及相依
@@ -365,8 +370,14 @@ Service
 API key；Workshop 管任务、配额、权限、持久化结果与审核；Render Service
 用於平台使用者交互；交付驗收僅檢查檔案結構/完整性，Text2CAD 不需呼叫
 Render。</p>
-<h3 id="12-http路径与调用通道">1.2 HTTP、路径与调用通道</h3>
+<h3 id="http路径与调用通道">1.2 HTTP、路径与调用通道</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>通道</th>
@@ -445,7 +456,7 @@ Render；不使用 /api/workbench/v1/job/* public wildcard。</p>
 <p>K8s
 NetworkPolicy／私網入口只提供網路隔離，必須與應用密鑰認證同時存在；禁止假稱來源
 IP 即可信身份。</p>
-<h3 id="13-序列化幂等传输">1.3 序列化／幂等／传输</h3>
+<h3 id="序列化幂等传输">1.3 序列化／幂等／传输</h3>
 <p>JSON UTF-8、lowerCamelCase、拒绝重复
 key/未知字段/NaN/Infinity、无孤立 surrogate 或非法控制字符；语法错误
 HTTP400，明确合法语法但业务字段无效 HTTP200/code422。时间 UTC
@@ -462,8 +473,7 @@ Unicode 重新 normalization；去除 dispatchId。Provider
 prompt。使用规范 JSON 的 UTF-8 SHA-256，小写十六进制。Text prompt 允许
 Unicode/换行/tab；明确拒绝 DEL、NUL、其他
 C0、surrogate；平台在初次请求时 trim 后保存原正文，不修改模型意图。</p>
-<h3 id="14-统一响应http-和前端-axios">1.4 统一响应、HTTP 和前端
-Axios</h3>
+<h3 id="统一响应http-和前端-axios">1.4 统一响应、HTTP 和前端 Axios</h3>
 <div class="sourceCode" id="cb1"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="st">&quot;Success&quot;</span><span class="fu">,</span><span class="dt">&quot;data&quot;</span><span class="fu">:{}}</span></span></code></pre></div>
 <p>业务失败均 HTTP200 + 非0 code、英文 message、data:null（422 参数、409
@@ -472,9 +482,12 @@ HTTP400/401/413/415/429/500/502/503/504 为 transport，前端 axios
 error；HTTP200 code非0 warning 返回英文原文。POST preview 成功 raw
 image/png，否则 JSON envelope，必须按 MIME 分流。所有响应
 no-store，禁止原始模型/私密路径/凭据返回浏览器。后端日志不打印完整
-prompt、key、秘密或模型文件。</p>
-<h3 id="15-初始资源与超时预算">1.5 初始资源与超时预算</h3>
+prompt、key、秘密或模型文件。 ### 1.5 初始资源与超时预算</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>项</th>
@@ -527,7 +540,7 @@ connect/read），Gateway route ≥360 秒，前端 text-create 单独 390
 </tr>
 </tbody>
 </table>
-<h3 id="16-部署资源与发布门槛">1.6 部署资源与发布门槛</h3>
+<h3 id="部署资源与发布门槛">1.6 部署资源与发布门槛</h3>
 <p>API-key 限额和租户/API 调度由 Text2CAD Service 实现并负责。Workshop
 的配置限制正在执行的 Text job 总量，不强制同一 Text Pod
 只能生成一笔，也不要求 Worker 和 Pod 一一对应。一个 Text job
@@ -540,7 +553,7 @@ provider 职责，不要求 Workshop 新建表。Workshop 不共享/存储 API
 密钥。所有用户任务不是无限制系统命令；生成脚本在隔离低权限沙箱执行，禁止网络/主机访问，限制
 CPU、内存、磁盘和超时；模型与 ZIP
 进行实际结构检查。禁止在模型文件内保留外部资源地址、路径逃逸或生成脚本。未完成同事端正式多副本联测和权限边界前不開放正式部署。</p>
-<h3 id="17-坐标及实际模型验收">1.7 坐标及实际模型验收</h3>
+<h3 id="坐标及实际模型验收">1.7 坐标及实际模型验收</h3>
 <p>与 Image2CAD V2.4 一致：GLB Y-up 世界 +X右 +Y上 +Z前。URDF ROS Z-up
 到 GLB 世界 (x,y,z)→(x,z,-y) 一次变换。六正交 front +Z/back -Z/left
 -X/right +X/top +Y/bottom -Y，top/bottom up -Z；iso 正交相机沿正
@@ -548,8 +561,8 @@ CPU、内存、磁盘和超时；模型与 ZIP
 mimic
 关系求正向运动学，七图必须对应同一默认姿势与真实模型，而非六图复制或 LLM
 生成示意图。双方使用实际不对称手臂/夹爪验证视角、尺寸和关节；服务端不提供假几何。</p>
-<h2 id="2-完整状态与时序">2. 完整状态与时序</h2>
-<h3 id="21-端到端时序">2.1 端到端时序</h3>
+<h2 id="完整状态与时序">2. 完整状态与时序</h2>
+<h3 id="端到端时序">2.1 端到端时序</h3>
 <pre class="mermaid"><code>sequenceDiagram
     participant F as Browser
     participant P as Workshop API
@@ -593,7 +606,7 @@ mimic
 后释放短 HTTP 请求，但 PG Text permit
 保持到真实停止或平台固定兜底截止；不能因 accepted 即释放 API-key
 对应的生成容量。</p>
-<h3 id="22-状态与并发">2.2 状态与并发</h3>
+<h3 id="状态与并发">2.2 状态与并发</h3>
 <pre class="mermaid"><code>stateDiagram-v2
     [*] --&gt; queued
     queued --&gt; dispatching: atomic reserve dispatchId
@@ -613,27 +626,24 @@ queued/dispatching/running/verifying/succeeded/failed; delivering is a
 callback_receipt event; user phase remains running through verification.
 active = admitted_at present and released_at NULL. Effective new Text
 headroom = min(global cap - global active, text cap - Text active),
-max(0,...), gated by admission_open and cooldown. A Text job can use
+max(0,…), gated by admission_open and cooldown. A Text job can use
 several LLM calls; provider owns its API-key scheduler. No per-Text-Pod
-"one" check, no worker per-task lifetime connection, no binding a job to
+“one” check, no worker per-task lifetime connection, no binding a job to
 a specific HTTP replica. Worker limits are I/O executor throughput
 safeguards only; Text business permits do not stay assigned to an
 arbitrary Worker process as capacity policy. Actual PG admission/release
-remains atomic independent of how many Worker replicas.</p>
-<h3 id="23-业务-phase-与审核">2.3 业务 phase 与审核</h3>
-<p>新建 Text 无上传阶段（公共 list 仍可查询其它来源）。队列
+remains atomic independent of how many Worker replicas. ### 2.3 业务
+phase 与审核 新建 Text 无上传阶段（公共 list 仍可查询其它来源）。队列
 queued；预占/生成/交付/核验 running；核验成功 pending_review；用户决定
 saved/discarded；确定失败 failed。前端只按 Job API 查询
 PG，在活跃任务时轮询；不打 provider 状态接口，不扫
 MinIO。保存/废弃与计算并发无关。用户重试只在权威终态允许，旧 attempt
 不可写新资产键。源任务 input_payload 已在 PG，不重复上传；不得将 prompt
-当成 MinIO key。</p>
-<h3 id="24-存储协议">2.4 存储协议</h3>
-<p>Text 无媒体输入对象；PG input_payload 为
-<code>{prompt,options}</code>，实际输出路径由平台明确分配，私有 bucket
-下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为 model.glb，URDF 为
-robot.zip，7 个 views.<em>.png 与 attempt 专属 receiptKey
-一共9个互不相同的
+当成 MinIO key。 ### 2.4 存储协议 Text 无媒体输入对象；PG input_payload
+为 <code>{prompt,options}</code>，实际输出路径由平台明确分配，私有
+bucket 下采用现有队伍唯一 ID namespace。modelKey 后缀 GLB 为
+model.glb，URDF 为 robot.zip，7 个 views.<em>.png 与 attempt 专属
+receiptKey 一共9个互不相同的
 key。所有结果写入前验证权限、身份和当前执行上下文。条件创建
 If-None-Match:</em>；同键已有必须 hash/bytes/MIME
 完全相同，禁止覆盖冲突；模型服务无 Delete/List/非 AI
@@ -658,8 +668,14 @@ opaque extras/chunks；Render 原生
 codec/材質/幾何在實際使用時檢查。尚未支援的 required extension
 可能在編輯時得到清楚能力錯誤。生成成功不代表所有編輯能力可用。多個主
 URDF 仍須確定入口，不隨意猜測。</p>
-<h2 id="3-text2cad-service2-个接口">3. Text2CAD Service：2 个接口</h2>
+<h2 id="text2cad-service2-个接口">3. Text2CAD Service：2 个接口</h2>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>ID</th>
@@ -683,13 +699,18 @@ URDF 仍須確定入口，不隨意猜測。</p>
 </tr>
 </tbody>
 </table>
-<h3
-id="321--post-apitext2cadv1generationexecute--快速分发文本模型生成">3.2.1
+<h3 id="post-apitext2cadv1generationexecute-快速分发文本模型生成">3.2.1
 · POST <code>/api/text2cad/v1/generation/execute</code> ·
 快速分发文本模型生成</h3>
 <p><strong>通道 B | application/json | 私網 Text2CAD Service |
-X-API-Key: &lt;WORKSHOP_INTERNAL_API_KEY&gt;</strong></p>
+X-API-Key: <WORKSHOP_INTERNAL_API_KEY></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -760,6 +781,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb4-1"><a href="
 <span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：ExecuteResult</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -843,14 +870,12 @@ ACK、ACK 丢失或重复请求均不能重启计算。如果未取得 grant
 dispatchId；其它情况永远不能只凭短超时或 429 释放已授权 permit。短 ACK
 非最终结果，也不等所有 LLM 请求完成。真实长期任务由 D callback
 更新。</p>
-<h3
-id="322--post-apitext2cadv1generationprompt-check--多輪需求引導">3.2.2 ·
+<h3 id="post-apitext2cadv1generationprompt-check-多輪需求引導">3.2.2 ·
 POST <code>/api/text2cad/v1/generation/prompt-check</code> ·
 多輪需求引導</h3>
 <p><strong>通道 B2 | application/json | 私網 Text2CAD Service |
-X-API-Key:
-&lt;WORKSHOP_INTERNAL_API_KEY&gt;，不接觸瀏覽器。</strong></p>
-<h4 id="3221-接口">3.2.2.1 接口</h4>
+X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不接觸瀏覽器。</strong></p>
+<h4 id="接口">3.2.2.1 接口</h4>
 <table>
 <thead>
 <tr class="header">
@@ -888,7 +913,7 @@ X-API-Key:
 <p>前端維護完整對話，每輪將歷史送至 Workshop Backend，再由後端傳給
 PromptCheck。上游不保留 Session、不需連 PG；每輪由 Workshop API 注入
 X-API-Key，不接收瀏覽器登入 Token。</p>
-<h4 id="3222-request">3.2.2.2 Request</h4>
+<h4 id="request">3.2.2.2 Request</h4>
 <table>
 <thead>
 <tr class="header">
@@ -963,7 +988,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="
 <span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">{</span><span class="dt">&quot;role&quot;</span><span class="fu">:</span> <span class="st">&quot;user&quot;</span><span class="fu">,</span> <span class="dt">&quot;content&quot;</span><span class="fu">:</span> <span class="st">&quot;A. 12 吋（300 mm）&quot;</span><span class="fu">}</span></span>
 <span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  <span class="ot">]</span></span>
 <span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h4 id="3223-response">3.2.2.3 Response</h4>
+<h4 id="response">3.2.2.3 Response</h4>
 <p>遵循既有 HTTP / code / message / data 結構。</p>
 <table>
 <thead>
@@ -1008,6 +1033,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="
 </tbody>
 </table>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>stage</th>
@@ -1032,14 +1063,14 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="
 <tr class="odd">
 <td>passed</td>
 <td>true</td>
-<td>""</td>
+<td>“”</td>
 <td>已確認且最終檢查通過</td>
 </tr>
 </tbody>
 </table>
 <p>上述組合為唯一合法狀態。</p>
-<h4 id="3224-feedback-markdown-範例">3.2.2.4 Feedback Markdown 範例</h4>
-<h5 id="41-單選question">4.1 單選（question）</h5>
+<h4 id="feedback-markdown-範例">3.2.2.4 Feedback Markdown 範例</h4>
+<h5 id="單選question">4.1 單選（question）</h5>
 <p>以下整段即為 feedback，標題、說明、選項與補充文字皆屬同一段
 Markdown。</p>
 <div class="sourceCode" id="cb10"><pre
@@ -1067,7 +1098,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb11-1"><a href=
 <span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>前端顯示單選元件及底部自由輸入框。選擇 A 時回傳單筆 user
 訊息：<code>A. 12 吋（300 mm）</code>，也可自由補充。</p>
-<h5 id="42-多選question">4.2 多選（question）</h5>
+<h5 id="多選question">4.2 多選（question）</h5>
 <div class="sourceCode" id="cb12"><pre
 class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="fu">##### 您有哪些夾持設計需求？</span></span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -1096,7 +1127,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href=
 <pre class="text"><code>A. 避免碰觸晶圓表面
 B. 柔性接觸面
 採用邊緣夾持</code></pre>
-<h5 id="43-自由回答question">4.3 自由回答（question）</h5>
+<h5 id="自由回答question">4.3 自由回答（question）</h5>
 <div class="sourceCode" id="cb15"><pre
 class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">##### 請補充末端安裝介面</span></span>
 <span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -1107,7 +1138,7 @@ class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb15-1">
 <span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>若尚未確定，也可直接說明。</span></code></pre></div>
 <p>沒有 single 或 multi 區塊，則全部按普通 Markdown
 呈現，只使用底部輸入框。</p>
-<h5 id="44-最終規格confirm">4.4 最終規格（confirm）</h5>
+<h5 id="最終規格confirm">4.4 最終規格（confirm）</h5>
 <div class="sourceCode" id="cb16"><pre
 class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">## 建模規格</span></span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -1130,7 +1161,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href=
 <p>前端依 stage 顯示「確認生成（Y）／需要調整（N）」。無須由 AI
 生成按鈕或 confirm 標記。feedback 僅包含完整建模規格，不附加 y/n
 操作提示，不得將未知尺寸擅自寫為已確認。</p>
-<h5 id="45-最終通過passed">4.5 最終通過（passed）</h5>
+<h5 id="最終通過passed">4.5 最終通過（passed）</h5>
 <p>使用者確認最近一次規格後，前端追加 user 訊息 <code>y</code>。Text2CAD
 確認符合要求後：</p>
 <div class="sourceCode" id="cb18"><pre
@@ -1148,7 +1179,7 @@ final prompt 投影至 Worker。不得將 y 或整段歷史送入生成。</p>
 <p>使用者點「需要調整（N）」才展開輸入框。填寫後合併成一條 user
 訊息，例如 <code>n\n請增加防滑墊</code>，再附帶完整歷史送出。Text2CAD
 繼續 question 或重新 confirm。</p>
-<h4 id="3225-markdown-轉換規則">3.2.2.5 Markdown 轉換規則</h4>
+<h4 id="markdown-轉換規則">3.2.2.5 Markdown 轉換規則</h4>
 <ul>
 <li>只定義兩種自訂 fenced code
 block：<code>single</code>、<code>multi</code>；其餘均為標準
@@ -1162,7 +1193,7 @@ user 訊息。</li>
 項目、表格、程式碼不轉成選項；語法不符合時降級為普通內容，仍可自由回覆。</li>
 <li>不執行 Markdown 內的 HTML、腳本或不安全連結；採安全渲染。</li>
 </ul>
-<h4 id="3226-狀態機">3.2.2.6 狀態機</h4>
+<h4 id="狀態機">3.2.2.6 狀態機</h4>
 <pre class="mermaid"><code>stateDiagram-v2
     [*] --&gt; question
     question --&gt; question: 資訊不足
@@ -1174,7 +1205,7 @@ user 訊息。</li>
 <p>即便首輪描述已足夠完整，也可直接回到
 confirm，不可跳過使用者確認。收到 y 前不得回傳
 passed；需求變更後必須重新確認。</p>
-<h4 id="3227-locale18-種">3.2.2.7 Locale（18 種）</h4>
+<h4 id="locale18-種">3.2.2.7 Locale（18 種）</h4>
 <p>Request 指定語系後，feedback
 的問題、選項、敘述、最終建模規格均以該語系輸出。固定協議值（role、stage、single、multi、A/B/C、y/n）不翻譯，錯誤
 message 使用英文。</p>
@@ -1260,7 +1291,7 @@ message 使用英文。</p>
 </tr>
 </tbody>
 </table>
-<h4 id="3228-邊界與錯誤處理">3.2.2.8 邊界與錯誤處理</h4>
+<h4 id="邊界與錯誤處理">3.2.2.8 邊界與錯誤處理</h4>
 <ul>
 <li>保留 V2.4 原有請求 JSON ≤1 MiB、回應 JSON ≤64 KiB。多輪 messages
 最多 129 筆（最多 64 assistant／65 user），content Unicode 字元總量上限
@@ -1277,9 +1308,15 @@ message 使用英文。</p>
 <li>PromptCheck 不占用 CAD 生成配額，不持有長時間 PG transaction，不啟動
 CAD Worker；生成服務接口和回呼保持既有契約。</li>
 </ul>
-<h2 id="4-workshop-backend7-个接口6-公共任务--1-内部-callback">4.
-Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
+<h2 id="workshop-backend7-个接口6-公共任务-1-内部-callback">4. Workshop
+Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>ID</th>
@@ -1334,12 +1371,18 @@ Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 </tbody>
 </table>
 <h3
-id="421--post-apiworkbenchv1jobtext-create--多輪建模需求確認與建立任務">4.2.1
+id="post-apiworkbenchv1jobtext-create-多輪建模需求確認與建立任務">4.2.1
 · POST <code>/api/workbench/v1/job/text-create</code> ·
 多輪建模需求確認與建立任務</h3>
 <p><strong>通道 C | application/json | Authorization:
 Bearer</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -1487,8 +1530,7 @@ Markdown 問題、單選／多選與自由輸入，confirm 左側顯示最終規
 展開補充文字，Y 送出 y；合法 passed 後另送正式生成請求並收到真實
 JobResult 才導向任務中心。等待小機器人動效，18 語系，前端預設
 390s／Gateway ≥360s，模式不保存會話。</p>
-<h3
-id="422--post-apiworkbenchv1joblist--公共任务中心分页筛选与状态统计">4.2.2
+<h3 id="post-apiworkbenchv1joblist-公共任务中心分页筛选与状态统计">4.2.2
 · POST <code>/api/workbench/v1/job/list</code> ·
 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -1502,6 +1544,12 @@ total 与 summary，8 个状态数均返回。示例为完整匹配页；total �
 summary.running 一致。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1638,7 +1686,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb30-1"><a href=
 <span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported page size.&quot;</span><span class="fu">,</span></span>
 <span id="cb30-4"><a href="#cb30-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb30-5"><a href="#cb30-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="423--post-apiworkbenchv1jobdetail--公共任务详情">4.2.3 · POST
+<h3 id="post-apiworkbenchv1jobdetail-公共任务详情">4.2.3 · POST
 <code>/api/workbench/v1/job/detail</code> · 公共任务详情</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
@@ -1675,6 +1723,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb31-1"><a href=
 <span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>JobDetail</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1801,7 +1855,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb33-1"><a href=
 <span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Job not found.&quot;</span><span class="fu">,</span></span>
 <span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="424--post-apiworkbenchv1jobretry--原任务安全重试">4.2.4 · POST
+<h3 id="post-apiworkbenchv1jobretry-原任务安全重试">4.2.4 · POST
 <code>/api/workbench/v1/job/retry</code> · 原任务安全重试</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
@@ -1814,6 +1868,12 @@ attempt）；前端若收到小于已见 attemptNo
 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1852,6 +1912,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb34-1"><a href=
 <span id="cb34-5"><a href="#cb34-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>JobResult</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1911,8 +1977,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb36-1"><a href=
 <span id="cb36-3"><a href="#cb36-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Generation input expired.&quot;</span><span class="fu">,</span></span>
 <span id="cb36-4"><a href="#cb36-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb36-5"><a href="#cb36-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="425--post-apiworkbenchv1jobpreview--读取指定执行版本的单张预览">4.2.5
+<h3 id="post-apiworkbenchv1jobpreview-读取指定执行版本的单张预览">4.2.5
 · POST <code>/api/workbench/v1/job/preview</code> ·
 读取指定执行版本的单张预览</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -1930,6 +1995,12 @@ bytes。成功 HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON
 业务错误。浏览器 POST Blob，Content-Type 分流，及时 revoke。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1976,8 +2047,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb38-1"><a href=
 <span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Preview not ready or attempt changed.&quot;</span><span class="fu">,</span></span>
 <span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="426--post-apiworkbenchv1jobdecide--保存或废弃指定执行">4.2.6 ·
-POST <code>/api/workbench/v1/job/decide</code> · 保存或废弃指定执行</h3>
+<h3 id="post-apiworkbenchv1jobdecide-保存或废弃指定执行">4.2.6 · POST
+<code>/api/workbench/v1/job/decide</code> · 保存或废弃指定执行</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
 <p>仅当前 pending_review；同一事务锁 job/asset，持久记录决定的
@@ -1992,6 +2063,12 @@ actor、同 workspace、同 requestId 且同 payload
 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2044,6 +2121,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb39-1"><a href=
 <span id="cb39-7"><a href="#cb39-7" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>AssetDecision</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2091,13 +2174,19 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb41-1"><a href=
 <span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="427--post-apiworkbenchv1internaljob-callback--公共内部启动授权及执行结果回调">4.2.7
+id="post-apiworkbenchv1internaljob-callback-公共内部启动授权及执行结果回调">4.2.7
 · POST <code>/api/workbench/v1/internal/job-callback</code> ·
 公共内部启动授权及执行结果回调</h3>
 <p><strong>通道 D | application/json | Text2CAD → Workshop
-API；X-API-Key: &lt;WORKSHOP_INTERNAL_API_KEY&gt; ＋ X-Provider-Source:
+API；X-API-Key: <WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source:
 text</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2291,36 +2380,37 @@ UUID/摘要无法代替身份。拒絕宣告 text 來源的回呼對 image/video
 claim 或
 terminal；共用密鑰只能認證私網信任域，不能識別個別服務，仍需網路隔離與
 PG 來源、dispatch、execution 檢查。receipt recovery
-同樣以共用私網密鑰及既定來源核驗。</p>
-<ol type="1">
-<li>claim 仅当前未撤销 epoch、发送记录、摘要一致，首次需在 grant
-deadline 内；同活跃已授权且未释放实例完全相同重送可在原 deadline 后重放
-grant；其它 409/禁止开跑。已授权计算未知，不得自动换 ID
-或重新分发。</li>
-<li>running 至多一个可选进度快照。delivering 只在真正结束计算且释放
-provider 对应的生成资源后发送；如果还在使用 key、tool
+同樣以共用私網密鑰及既定來源核驗。 1. claim 仅当前未撤销
+epoch、发送记录、摘要一致，首次需在 grant deadline
+内；同活跃已授权且未释放实例完全相同重送可在原 deadline 后重放
+grant；其它 409/禁止开跑。已授权计算未知，不得自动换 ID 或重新分发。 2.
+running 至多一个可选进度快照。delivering 只在真正结束计算且释放 provider
+对应的生成资源后发送；如果还在使用 key、tool
 或生成处理，不提前释放。真实 stop 可使 PG permit 一次释放，但用户仍看到
-running 直至交付完成验收。</li>
-<li>terminal 严格 wire schema 不合法→422/no
+running 直至交付完成验收。 3. terminal 严格 wire schema 不合法→422/no
 release；身份与结构合法且当前执行真实停止→事务保存真实终态、release
 once、安排 verify 后立即 ACK。语义错误（例如分配键/角色不匹配、重复 key
 不同元数据、实际 hash/MIME/模型内容不符）不能发布，进入
 DELIVERY_INVALID；对任何未经分配的 key 不发 HEAD/GET。终态 callback ACK
-仅说明状态已提交，不是八对象验收完成。</li>
-<li>重送按 id+event+规范摘要（文件按 key 加规范内容 tie-breaker
+仅说明状态已提交，不是八对象验收完成。 4. 重送按
+id+event+规范摘要（文件按 key 加规范内容 tie-breaker
 排序），完全相同返回原持久 ACK。只允许同授权实例的迟到
 running/delivering applied=false，不倒退状态。矛盾 terminal、不同
 executionId 或旧 attempt 409；claim 不可在 terminal/delivering 后返回
-grant。</li>
-<li>transport、429/503 的同事件重送采用 5/10/20/40/60
+grant。 5. transport、429/503 的同事件重送采用 5/10/20/40/60
 秒+jitter；永久404/409/403停止重试并告警；422只修复可安全修复的原请求，确知已停止且无矛盾
 receipt/既存 terminal 时可真实 failed/DELIVERY_INVALID，绝不新建
 executionId。持久 terminal receipt
-后可停止直接重送，由平台异常核对；否则只要上游活着持续有界退避直到有效终态，失败告警，不因计时虚报释放。</li>
-</ol>
-<h2 id="5-嵌套数据结构及验证边界">5. 嵌套数据结构及验证边界</h2>
+后可停止直接重送，由平台异常核对；否则只要上游活着持续有界退避直到有效终态，失败告警，不因计时虚报释放。</p>
+<h2 id="嵌套数据结构及验证边界">5. 嵌套数据结构及验证边界</h2>
 <h3 id="textoptions">TextOptions</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2341,6 +2431,12 @@ executionId。持久 terminal receipt
 </table>
 <h3 id="textinput">TextInput</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2360,13 +2456,19 @@ executionId。持久 terminal receipt
 <td>options</td>
 <td>TextOptions</td>
 <td>是</td>
-<td>新任务固定 {"format":"urdf"}；历史任务保留原受理规范
+<td>新任务固定 {“format”:“urdf”}；历史任务保留原受理规范
 payload，不添加私有品质记录到上游 input</td>
 </tr>
 </tbody>
 </table>
-<h3 id="output--outputviews">Output / OutputViews</h3>
+<h3 id="output-outputviews">Output / OutputViews</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2404,6 +2506,12 @@ payload，不添加私有品质记录到上游 input</td>
 </table>
 <h3 id="artifact">Artifact</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2448,6 +2556,12 @@ DELIVERY_INVALID。内部 receipt 对账函数同样必须由该来源的 Worker
 传入可信来源，不绕过来源校验。</p>
 <h3 id="jobsummary">JobSummary</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2594,9 +2708,9 @@ failed / saved / discarded</td>
 </tr>
 </tbody>
 </table>
-<h2 id="6-双方生产实现机制设计要求不是已完成-v24-代码">6.
+<h2 id="双方生产实现机制设计要求不是已完成-v2.4-代码">6.
 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
-<h3 id="61-部署与并发配置">6.1 部署与并发配置</h3>
+<h3 id="部署与并发配置">6.1 部署与并发配置</h3>
 <pre class="mermaid"><code>flowchart LR
     B[Browser] --&gt; P[Workshop API]
     P &lt;--&gt; DB[(PG jobs / attempt / job_runtime_config)]
@@ -2614,6 +2728,11 @@ failed / saved / discarded</td>
     T2 --&gt;|trusted callback D| P
     P &lt;--&gt; MIO</code></pre>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>PG scope</th>
@@ -2659,17 +2778,21 @@ Pod</td>
 <p>用户下修总量时不终止在途任务，不超发新的任务；提升额度前需验证
 provider key 容量。按 PG 当前时刻，以同一 global/source
 锁统一计量。正式生成统一使用 callback_v24。</p>
-<h3 id="62-pg-设计现行10张业务表不新增分发表">6.2 PG
+<h3 id="pg-设计现行10张业务表不新增分发表">6.2 PG
 设计：现行10张业务表，不新增分发表</h3>
 <p>以 <a
-href="Workbench_PG_Schema.md">Workbench_PG_Schema.md</a>（0021，10 表 /
-125 欄）为权威。<code>generation_jobs.id</code> 是业务
+href="Workbench_PG_Schema.md">Workbench_PG_Schema.md</a>（0023，10 表 /
+133 欄）为权威。<code>generation_jobs.id</code> 是业务
 Job；<code>request_id</code> 是前端提交幂等
 ID；<code>job_execute_log.id</code> 是正式 attempt，兼为生成服务
 <code>requestId</code>。自动重派不新增 attempt（仅在无 claim 时更新
 <code>dispatch_id</code>、<code>dispatch_retry_count</code>）；手动重试才新增
 attempt 和独立储存键。</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>表</th>
@@ -2694,8 +2817,8 @@ Image/Video）、admission_open、cooldown_until。现行无滚动分发窗口�
 provider_protocol。</td>
 </tr>
 <tr class="even">
-<td>common_configs</td>
-<td>job_policy 的最大自动重派次数、线性退避、BUSY 告警及
+<td>job_runtime_config</td>
+<td>各來源最大自动重派次数、线性退避，global BUSY 告警及
 cooldown；与前端互动重试分离。</td>
 </tr>
 <tr class="odd">
@@ -2716,18 +2839,22 @@ team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 c
 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧
 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API
 与消息格式不变。</p>
-<p>无效 job_policy 暂停新派送；未送出的 reservation 或已过授权窗口且未
-claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID 终止。已授权任务的
-callback、对账和固定截止终止不依赖该退避配置。</p>
+<p>无效 job_runtime_config 正式策略暂停新派送；未送出的 reservation
+或已过授权窗口且未 claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID
+终止。已授权任务的 callback、对账和固定截止终止不依赖该退避配置。</p>
 <p>当前模型端 <code>claim</code> 及终态必须严格匹配
 source、requestId、dispatchId、executionId；同事件、同 digest 重放原
 ACK，不同内容或旧 epoch 拒绝。Worker lease token
 仅管理本平台处理所有权，不表示 provider 物理停止。<code>due_at</code>
 是最早工作时点，现行空闲扫查
 60s，实际派发可因轮询与配额稍后；无固定等待下一分钟的额外规则。</p>
-<h3 id="63-workshop-worker--backend-异常">6.3 Workshop Worker / Backend
+<h3 id="workshop-worker-backend-异常">6.3 Workshop Worker / Backend
 异常</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>情景</th>
@@ -2780,7 +2907,7 @@ cutoff 平台 failed/release，不聲稱 provider 真實停止</td>
 </tr>
 </tbody>
 </table>
-<h3 id="64-text2cad-同事实现清单">6.4 Text2CAD 同事实现清单</h3>
+<h3 id="text2cad-同事实现清单">6.4 Text2CAD 同事实现清单</h3>
 <ul>
 <li>提供私网 POST /api/text2cad/v1/generation/prompt-check，独立检查 I/O
 并发与 API Key 配额；返回 stage/passed/feedback（Markdown
@@ -2806,8 +2933,12 @@ prompt 不可越权。真实 provider
 可以按自身能力选择现有持久执行系统；即便 provider 重启也不能用旧
 executionId 重新执行已授予任务，必须依约定终态恢复或人工对账。</li>
 </ul>
-<h3 id="65-可观测性及容量验收">6.5 可观测性及容量验收</h3>
+<h3 id="可观测性及容量验收">6.5 可观测性及容量验收</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>Workshop</th>
@@ -2837,9 +2968,13 @@ executionId 重新执行已授予任务，必须依约定终态恢复或人工�
 prompt、密钥、原始模型。没有真实 key/实际模型 provider
 压测的数据不得宣称已达到特定 RPS/容量。等同 Image V2.4 外部安全
 gate，正式启用须实际私网身份及故障恢复验收。</p>
-<h3 id="66-三仓实施对照待设计审查后实施">6.6
+<h3 id="三仓实施对照待设计审查后实施">6.6
 三仓实施对照（待设计审查后实施）</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>仓库</th>
@@ -2868,15 +3003,19 @@ Provider 生成不依赖平台 Render；Workbench Verify 不新增原生 Render
 </tr>
 </tbody>
 </table>
-<h2 id="7-迁移与联合验收冻结前">7. 迁移与联合验收（冻结前）</h2>
-<h3 id="71-版本与切换">7.1 版本与切换</h3>
+<h2 id="迁移与联合验收冻结前">7. 迁移与联合验收（冻结前）</h2>
+<h3 id="版本与切换">7.1 版本与切换</h3>
 <p>現行 runtime 僅支援 callback_v24，不再持有舊 provider
 協議欄位或滾動分發窗口。歷史資產格式與合法正式 Job receipt 保留相容。新
 Text 提交需配置可用 Text provider；PromptCheck
 私網端點單獨配置、獨立容量與傳輸超時。正式部署前由同事完成實際
 API、回調、MinIO、資源配額及硬截止驗收。切換前暫停新派送、排空已授權工作，變更配置後恢復。</p>
-<h3 id="72-必测矩阵">7.2 必测矩阵</h3>
+<h3 id="必测矩阵">7.2 必测矩阵</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>场景</th>

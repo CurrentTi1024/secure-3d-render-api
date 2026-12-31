@@ -236,18 +236,17 @@
 <header id="title-block-header">
 <h1 class="title">Image2CAD_API_v2.4</h1>
 </header>
-<h1 id="image2cad-开发接口规范--v24">Image2CAD 开发接口规范 · V2.4</h1>
+<h1 id="image2cad-开发接口规范-v2.4">Image2CAD 开发接口规范 · V2.4</h1>
 <p>2026-12-29 ｜ HTTP API v1 ｜
 平台设计确认／联合开发契约（未切换正式服务）</p>
 <p><strong>2026-12-30 平台兜底終止：</strong> 12/30 現行 Workbench
 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定
 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（PG
-common_configs.job_policy 的
-image_generation_timeout_seconds／text_generation_timeout_seconds，新
-claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering
-不延長期限，最多為 min(原期限, delivering
-時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確
-receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60）
+job_runtime_config 各來源列的 generation_timeout_seconds，新 claim
+取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為
+min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到
+deadline 查精確 receipt，缺失／不合法到固定
+deadline+reconcile_grace_seconds（預設60）
 再查一次（單次讀取整體10秒；Worker
 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效
 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清
@@ -278,13 +277,14 @@ failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回�
 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60
 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。</p>
 <p><strong>2026-12-29 派送終止規則：</strong> 正式生成派送（Image/Video
-與 Text 分開配置）：<code>workbench.common_configs</code> 的
-<code>job_policy</code> 下
-Image/Video：<code>image_video_max_dispatch_retries=3</code>、<code>image_video_dispatch_retry_base_seconds=30</code>、<code>image_video_dispatch_retry_max_seconds=90</code>；Text：<code>text_max_dispatch_retries=1</code>、<code>text_dispatch_retry_base_seconds=60</code>、<code>text_dispatch_retry_max_seconds=60</code>。
-僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video
-Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次
-execute，退避預設 30/60/90
-秒（<code>job_policy/busy_base_seconds=30</code>、<code>busy_max_seconds=90</code>，線性、無抖動，尊重較長的
+與 Text 分開配置）：<code>workbench.job_runtime_config</code> 按
+scope：image_video 的
+<code>max_dispatch_retries=3</code>、<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>；text
+為 1/60/60。 僅未取得 PG claim 的 BUSY
+或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次
+execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90
+秒（image_video
+<code>dispatch_retry_base_seconds=30</code>、<code>dispatch_retry_max_seconds=90</code>，線性、無抖動，尊重較長的
 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以
 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging
 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422
@@ -303,10 +303,15 @@ PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG
 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4
 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git
 历史提供，不在当前工作树维护。</p>
-<h2 id="0-v23--v24-变更总览">0. V2.3 → V2.4 变更总览</h2>
+<h2 id="v2.3-v2.4-变更总览">0. V2.3 → V2.4 变更总览</h2>
 <p><strong>设计原则：最小必要设计，生产级可靠性。</strong>
 优先复用现有架构与表结构；只引入对业务、并发一致性、安全或故障恢复有明确必要性的字段、接口及组件。每项新增复杂性必须有可验证的功能、边界和测试，不用省略异常处理来换取表面精简。</p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>项目</th>
@@ -375,8 +380,8 @@ V2.3 Worker 轮询已移除的 receipt。圖片 A 不變；視頻 A 於 2026-12-
 selection 改 propagationId；C 調用路徑不變，job/preview 的 view 新增
 iso，任务详情提供实际视角可见性，前端七视角 UI 适配。第 7
 节列出双方落地和统一切换要求。所有示例采用合成 ID 和占位地址。</p>
-<h2 id="1-模块职责与公共规范">1. 模块职责与公共规范</h2>
-<h3 id="11-模块定位">1.1 模块定位</h3>
+<h2 id="模块职责与公共规范">1. 模块职责与公共规范</h2>
+<h3 id="模块定位">1.1 模块定位</h3>
 <p>Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通过六张正交
 PNG＋一张等角 PNG
 检查生成结果，满意才保存。图片、视频的交互分割与正式生成分开，互動暫存到期後仍能提交已确认的完整输入。Text2CAD
@@ -384,6 +389,11 @@ PNG＋一张等角 PNG
 Image2CAD 與 Text2CAD 新生成皆交付七個真實 PNG
 視角，以各自契約為準。</p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>模块</th>
@@ -426,7 +436,7 @@ admission；<code>common_configs</code>
 管有限退避，不新增分發表、不使用歷史滾動速率窗口或 provider_protocol
 欄位。Image2CAD、Text2CAD、Render 仍為獨立服務，現行 runtime 僅
 callback_v24，正式服務需聯合驗收。</p>
-<h3 id="12-http路径与调用通道">1.2 HTTP、路径与调用通道</h3>
+<h3 id="http路径与调用通道">1.2 HTTP、路径与调用通道</h3>
 <p><strong>业务接口全部 POST，禁止 GET。</strong> 路径沿用此份 V2.1
 已约定的
 <code>/api/workbench/v1/{module}/{function}</code>，不在本次改接口前缀；URL
@@ -438,6 +448,11 @@ callback_v24，正式服務需聯合驗收。</p>
 预览枚举与可用视角元数据，2026-12-28 視頻 job/create 的 selection 改用
 propagationId。不得混用 V2.3 provider receipt 与 V2.4 callback。</p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>通道</th>
@@ -529,7 +544,7 @@ X-Workspace-Id
 NT，不得代替成員報名。所有 A/B/C/D 回應
 no-store。正式開啟前須聯調真實網關隔離、密鑰注入、直接訪問拒絕、偽造／錯誤密鑰、跨來源回呼拒絕、DoS
 與計算配額。</p>
-<h3 id="13-序列化幂等传输">1.3 序列化／幂等／传输</h3>
+<h3 id="序列化幂等传输">1.3 序列化／幂等／传输</h3>
 <ul>
 <li>JSON
 UTF-8、lowerCamelCase、大小写敏感，拒绝未声明字段、错误类型、重复 JSON
@@ -542,7 +557,8 @@ UTC RFC3339（Z）。</li>
 传真实二进制，不是路径字符串；只有多圖片變體可重複 file part，順序與
 selection.views 一一對應；selection 为 <code>application/json</code>
 分段，元数据先于 file 以便发现错误时停止写。浏览器 FormData 自动生成
-boundary，不手工设置。示例 @filename 仅表示文件分段。本地模型例使用
+boundary，不手工设置。示例 <span class="citation"
+data-cites="filename">@filename</span> 仅表示文件分段。本地模型例使用
 uuidv4 幂等 ID；执行编号也是平台生成的 uuidv4，查询沿用。</li>
 <li>同一操作的 requestId 保持不变，真正新操作换值；不同内容同 ID 返回
 HTTP 200 + 业务 code=409，不允许偷偷换号重投。名称先
@@ -557,15 +573,19 @@ requestId。重试判断须先查原幂等结果再检查最新状态，避免�
 <li>文件不按扩展名判断，校验真实解码、格式与大小；服务端及网关流式计数，超限立即拒绝并回收临时对象，不能只信
 Content-Length。禁止跨请求共享解码缓冲无上限增长，所有服务设置连接、读取、整体处理时限。</li>
 </ul>
-<h3 id="14-统一响应http-和前端-axios">1.4 统一响应、HTTP 和前端
-Axios</h3>
+<h3 id="统一响应http-和前端-axios">1.4 统一响应、HTTP 和前端 Axios</h3>
 <p>除 job/preview 的成功 PNG 與 video/preview 的成功 MP4
 外，业务处理成功或失败一律 HTTP 200 application/json，只有
 code、message、data 三个顶层字段。成功
-code=0、message="Success"、data=规定对象；非零失败 code、英文
+code=0、message=“Success”、data=规定对象；非零失败 code、英文
 message、data=null。查询失败任务本身可成功，code=0、data.phase=failed。不可将
 HTTP 200 理解为生成成功。</p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>层级</th>
@@ -625,7 +645,7 @@ Cache-Control: private, no-store、nosniff；创建/替换 Blob URL
 后释放旧对象。禁止曝光原模型 Key、签名 URL 或私有凭证。业务日志仅输出
 requestId、jobId、状态、时延/大小及错误码，不输出
 Token、模型、点集或原片。</p>
-<h4 id="141-互動提取-mask-busy-與前端退避">1.4.1 互動提取 Mask BUSY
+<h4 id="互動提取-mask-busy-與前端退避">1.4.1 互動提取 Mask BUSY
 與前端退避</h4>
 <p>適用四個
 POST：<code>/api/image2cad/v1/image/segment</code>、<code>/api/image2cad/v1/video/segment</code>、<code>/api/image2cad/v1/video/propagate</code>、<code>/api/image2cad/v1/video/preview</code>（已發布預覽
@@ -643,6 +663,10 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb1-1"><a href="
 HTTP429，也不是正式生成的 execute
 <code>code=0,data.state=busy</code>。</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>情況</th>
@@ -690,7 +714,7 @@ file/points/prompts/videoId/propagationId 及
 requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment
 無 requestId 的純計算依既有契約重送相同快照。</p>
 <p>互動退避設定由 Workbench PG
-<code>common_configs.job_policy.interactive_retry_base_seconds</code>（預設10）經
+<code>common_configs.workbench_policy.interactive_retry_base_seconds</code>（預設10）經
 <code>access/context</code> 回傳控制，線性 base × 重試次數，保留 0–250ms
 jitter；獨立於正式 job 派發重試設定。</p>
 <p><code>video/upload</code>、<code>job/create</code>、其他
@@ -700,7 +724,7 @@ Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Wo
 重試。模型端應將互動與生成的容量限制分開並在共享 GPU
 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多
 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。</p>
-<h3 id="15-初始资源与超时预算">1.5 初始资源与超时预算</h3>
+<h3 id="初始资源与超时预算">1.5 初始资源与超时预算</h3>
 <p>標註前端提供保留點、排除點、擦除、撤銷、重做及清空；本地草稿不得靜默截斷。現行
 Provider 64 點／64 幀是待移除的舊 wire
 邊界，送出前如超出則明確告知並保留點位。待同事服務以實際需求及
@@ -710,6 +734,10 @@ Provider 已驗收。</p>
 接收上限、网关实测共同确认；不是已测吞吐承诺。二进制字节上限按未压缩请求/响应计，避免
 gzip 绕过。</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>对象</th>
@@ -838,7 +866,7 @@ receipt，errorCode=GENERATION_TIMEOUT。GLB
 即使未能立即停止舊推理，仍必須維持真實本地槽位並拒絕新超量請求（BUSY）；用戶可手動重試新
 attempt，不沿用舊輸出路徑。公司實際模型端必須同步落實這三個硬截止，不新增接口或
 PG 欄位。</p>
-<h3 id="16-上传缓冲部署资源与发布前验收">1.6
+<h3 id="上传缓冲部署资源与发布前验收">1.6
 上传缓冲、部署资源与发布前验收</h3>
 <p>每请求原件/结构化 selection 与 HTTP multipart parser
 的额外占用均必须计入限制。建议先做流式
@@ -855,7 +883,7 @@ bytes/数量、头长度、并发与总临时字节。空间不足或达到并�
 attempt
 之前拒绝，不泄露上游异常；清理失败要监控。服务器实际支持的媒体容量取网关、API、模型与
 Render 所有真实限额的最小可验值，不能只调一个上限。</p>
-<h3 id="17-时间坐标和输入完整性">1.7 时间、坐标和输入完整性</h3>
+<h3 id="时间坐标和输入完整性">1.7 时间、坐标和输入完整性</h3>
 <p>图片方向经 EXIF 校正；归一化 x/y
 基于校正后有效像素矩形，原点左上，0≤x,y≤1，至少一个正点，完整点集。二值
 mask 背景 0、目标 255，不含原图内容。实际 PNG
@@ -884,8 +912,13 @@ Pod（2026-12-29，現行設計；正式模型端尚未聯調）：</strong> K8s
 只保留不可變原片及不可變傳播結果，不維護最新
 revision、可變選取狀態、跨請求 GPU session 或跨 Pod 鎖。影片只需四個
 POST；內部推理 session 在每個請求的 finally 關閉。</p>
-<h4 id="171-pipeline">1.7.1 Pipeline</h4>
+<h4 id="pipeline">1.7.1 Pipeline</h4>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>呼叫</th>
@@ -938,8 +971,7 @@ propagationId 和 selected</td>
     D-&gt;&gt;M: 精確讀取已發布 MP4
     D--&gt;&gt;F: video/mp4
     Note over F: 完整影格/遮罩+預覽可播放、使用者確認後才可正式生成</code></pre>
-<h4 id="172-共用資料登入與不可變發布">1.7.2
-共用資料、登入與不可變發布</h4>
+<h4 id="共用資料登入與不可變發布">1.7.2 共用資料、登入與不可變發布</h4>
 <ul>
 <li>模型服務使用自己的私有暫存 bucket 或隔離 prefix；例如
 <code>video-sources/{videoId}/source</code>，不可變 source manifest 含
@@ -1049,6 +1081,11 @@ mask、傳播預覽或 PromptCheck 對話。</li>
 </ul>
 <h4 id="各階段離開中斷與資產保留">各階段離開／中斷與資產保留</h4>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>使用者停止階段</th>
@@ -1100,7 +1137,7 @@ keys，不依 Provider TTL</td>
 </tr>
 </tbody>
 </table>
-<h4 id="173-真實部署必驗">1.7.3 真實部署必驗</h4>
+<h4 id="真實部署必驗">1.7.3 真實部署必驗</h4>
 <ol type="1">
 <li>upload A、segment B、propagate C、preview D；停止或重啟 A 或 B
 不影響其他 Pod；切換 model/decode 版本須支援 source
@@ -1121,8 +1158,8 @@ list、方向、長片、不同解析度、追蹤丟失、MP4
 CPU/GPU/Memory/MinIO
 容量、延遲；此文件與合成測試不代表真實模型服務已驗證。</li>
 </ol>
-<h4 id="174-同一物體多張圖片2026-12-29上游模型驗證前預設關閉">1.7.4
-同一物體、多張圖片（2026-12-29；上游模型驗證前預設關閉）</h4>
+<h4 id="同一物體多張圖片平台標準能力實際-provider-仍需聯合驗收">1.7.4
+同一物體、多張圖片（平台標準能力；實際 Provider 仍需聯合驗收）</h4>
 <p>使用者可選 2–16 張同一物體不同角度的
 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有
 <code>image/segment</code>，傳該圖片、完整正負點及自己的
@@ -1167,13 +1204,10 @@ video_max_seconds；原片實際大小／時長由前置 Provider
 原件總量固定硬上限100MiB，禁止靠 Provider
 作業務上限。解碼面積初始≤67,108,864
 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask
-解碼≤2MiB、multipart/metadata/ZIP
-開銷獨立。<code>WORKSHOP_MULTI_IMAGE_ENABLED</code>
-預設0；保留內部安全像素配置，不使用重複的尺寸／數量
-env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間
-Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback
-排空/對帳。SAM3D Objects
-原生單張圖+Mask，多視角融合須模型團隊實作驗證。</li>
+解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。多圖為平台標準能力，無 DB
+或環境變數開關；工作區寫入權限與動態媒體政策仍適用。Provider
+全副本需支持既定多圖 ZIP 契約，與單圖／影片共用正式派發機制。SAM3D
+Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。</li>
 <li>DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式
 job/create 依現行 DB 值。<code>0016</code> 種子與 <code>0018</code> DB
 約束保護範圍；政策缺列、停用或異常型別時
@@ -1210,8 +1244,8 @@ claim 的正式執行權才能讀完整 ZIP，先驗 archive
 SHA，再逐一驗證固定檔名、成員數、總大小、實際檔案 SHA/尺寸與
 mask，逐張解碼／融合；不能用選第一張或無聲忽略其他張的方式交付成功。</li>
 </ul>
-<h2 id="2-完整状态与时序">2. 完整状态与时序</h2>
-<h3 id="21-浏览器到生成非同步-callback">2.1 浏览器到生成：非同步
+<h2 id="完整状态与时序">2. 完整状态与时序</h2>
+<h3 id="浏览器到生成非同步-callback">2.1 浏览器到生成：非同步
 Callback</h3>
 <pre class="mermaid"><code>sequenceDiagram
     participant F as Browser
@@ -1301,7 +1335,7 @@ Callback</h3>
 请求短时结束后可处理其他调度事务，逻辑 AI 名额仍由 PG 持有；没有 1:1
 Worker／AI Pod 绑定。生成的执行所有权由 Workshop PG 授权，不由 K8s IP 或
 Worker 内存决定。</p>
-<h3 id="22-分发权威状态及名额不是用户审核状态">2.2
+<h3 id="分发权威状态及名额不是用户审核状态">2.2
 分发、权威状态及名额（不是用户审核状态）</h3>
 <pre class="mermaid"><code>stateDiagram-v2
     [*] --&gt; queued
@@ -1318,6 +1352,11 @@ Worker 内存决定。</p>
     succeeded --&gt; [*]
     failed --&gt; [*]</code></pre>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>内部状态 / 事件</th>
@@ -1385,11 +1424,16 @@ running。正常由 provider 確認停止後終態化；無終態證據到平台
 則撤銷授權、標 failed
 並釋放邏輯名額，不聲稱物理計算已停止。已确证的失败仍可由用户按既有 retry
 创建新 attempt。运行中浏览器离开不取消生成。</p>
-<h3 id="23-工作台业务-phase-与并发">2.3 工作台业务 phase 与并发</h3>
+<h3 id="工作台业务-phase-与并发">2.3 工作台业务 phase 与并发</h3>
 <p>浏览器仍使用 V2.3 的八种公开 phase，不暴露
 dispatchId、executionId、receiptKey 或内部诊断。初次上传失败 attemptNo=0
 等既有语义不变：</p>
 <table>
+<colgroup>
+<col style="width: 30%" />
+<col style="width: 40%" />
+<col style="width: 30%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>公开 phase</th>
@@ -1434,7 +1478,7 @@ dispatchId、executionId、receiptKey 或内部诊断。初次上传失败 attem
 <p><strong>准确定义：</strong> AI 活跃名额 =
 <code>job_execute_log.admitted_at IS NOT NULL AND released_at IS NULL</code>。包含
 dispatching、granted、running、未确认是否受理/结束的对账，<strong>不是
-COUNT(status='running')</strong>；delivering 或有效终态已释放，UI
+COUNT(status=‘running’)</strong>；delivering 或有效终态已释放，UI
 仍可显示 running。Worker 领取在 PG
 短事务中锁全域→类别配置，检查全域／类别及 Image Worker
 配额、admission_open 和 cooldown，再 <code>FOR UPDATE SKIP LOCKED</code>
@@ -1443,7 +1487,7 @@ execute_fingerprint。不可在 DB transaction 内调用 HTTP/MinIO。已取得
 grant 的回调独立于原 Worker 的 lease，回调由任一合法 Workshop API
 副本处理。配置降低时在途自然排空，不抢占；扩缩容不改变全域
 cap。第6节详述实现。</p>
-<h3 id="24-minio-协议模型团队只使用平台指定的完整键">2.4 MinIO
+<h3 id="minio-协议模型团队只使用平台指定的完整键">2.4 MinIO
 协议：模型团队只使用平台指定的完整键</h3>
 <p>平台配置私有 bucket、队伍/Job/Asset 归属、ASCII key。team ID
 已经全局唯一，路径不再额外包含 event ID；赛事/官网权限仍由 PG
@@ -1488,6 +1532,12 @@ padding，图像右方向为 forward×up。依据现有 renderer.ANGLES 与 came
 代码；上下相机的 up 均为 -Z，必须与实际编辑器标定一致。不把生成 GLB
 发给浏览器。</p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>view</th>
@@ -1559,8 +1609,14 @@ URDF/model、所有依赖、尺寸/关节预设、assembly
 指针切换。旧对象在无引用且过安全期之后才回收；失败时继续只读原完整
 manifest，重启可对账，用户没有历史版本，并且不会读到半套新旧文件。此处不增
 Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契约实现。</p>
-<h2 id="3-image2cad-service6-个接口">3. Image2CAD Service：6 个接口</h2>
+<h2 id="image2cad-service6-个接口">3. Image2CAD Service：6 个接口</h2>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>编号</th>
@@ -1608,8 +1664,8 @@ Image2CAD API，编辑服务接口和资产更新协议另由工作台内部契�
 </tr>
 </tbody>
 </table>
-<h3 id="321--post-apiimage2cadv1imagesegment--图片点选及修正">3.2.1 ·
-POST <code>/api/image2cad/v1/image/segment</code> · 图片点选及修正</h3>
+<h3 id="post-apiimage2cadv1imagesegment-图片点选及修正">3.2.1 · POST
+<code>/api/image2cad/v1/image/segment</code> · 图片点选及修正</h3>
 <p><strong>通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端
 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）</strong></p>
 <p>每次发送原图与完整正负点，单目标、无会话。浏览器按本地请求序号丢弃迟到响应。成功只返回原尺寸与
@@ -1618,6 +1674,12 @@ Mask，不返回画像、objectId、revision、帧号或置信度。</p>
 envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1643,7 +1705,8 @@ envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <td><code>file</code></td>
 <td>binary</td>
 <td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
+<td>文件分段；示例 <span class="citation" data-cites="xx">@xx</span>
+是文档表示，不是实际字符串</td>
 </tr>
 </tbody>
 </table>
@@ -1654,10 +1717,16 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;points&quot;</span><span class="fu">:</span> <span class="st">&quot;[{</span><span class="ch">\&quot;</span><span class="st">x</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">y</span><span class="ch">\&quot;</span><span class="st">:0.2,</span><span class="ch">\&quot;</span><span class="st">positive</span><span class="ch">\&quot;</span><span class="st">:true}]&quot;</span><span class="fu">,</span></span>
 <span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;file&quot;</span><span class="fu">:</span> <span class="st">&quot;@part.png&quot;</span></span>
 <span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<p>发送方式：form.append("points", JSON.stringify(points))，不可用 Blob
+<p>发送方式：form.append(“points”, JSON.stringify(points))，不可用 Blob
 或带 filename 的文件 part。视频 JSON 接口不变。</p>
 <p><strong>成功 data：<code>ImageMask</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1705,8 +1774,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb9-1"><a href="
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;At least one positive point is required.&quot;</span><span class="fu">,</span></span>
 <span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="322--post-apiimage2cadv1videoupload--视频上传与初始化">3.2.2 ·
-POST <code>/api/image2cad/v1/video/upload</code> · 视频上传与初始化</h3>
+<h3 id="post-apiimage2cadv1videoupload-视频上传与初始化">3.2.2 · POST
+<code>/api/image2cad/v1/video/upload</code> · 视频上传与初始化</h3>
 <p><strong>通道 A | multipart/form-data | OAuth2 Proxy 登入＋前端
 X-API-Key（公開 A-only IMAGE_CAD_BROWSER_API_KEY）</strong></p>
 <p>串流接收影片、真實解碼並發布不可變來源與 PTS 記錄。framePtsUs
@@ -1715,6 +1784,12 @@ durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requ
 同媒體重播，同 ID 不同媒體回409，已過期410。任一 Pod 處理。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1734,7 +1809,8 @@ durationUs。VFR／edit list／方向以真實顯示電影軌為準。owner+requ
 <td><code>file</code></td>
 <td>binary</td>
 <td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
+<td>文件分段；示例 <span class="citation" data-cites="xx">@xx</span>
+是文档表示，不是实际字符串</td>
 </tr>
 </tbody>
 </table>
@@ -1746,6 +1822,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb10-1"><a href=
 <span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>VideoSource</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -1852,8 +1934,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href=
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported video format.&quot;</span><span class="fu">,</span></span>
 <span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="323--post-apiimage2cadv1videosegment--视频关键帧点选及修正">3.2.3 ·
+<h3 id="post-apiimage2cadv1videosegment-视频关键帧点选及修正">3.2.3 ·
 POST <code>/api/image2cad/v1/video/segment</code> ·
 视频关键帧点选及修正</h3>
 <p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
@@ -1866,6 +1947,12 @@ mask。無 requestId、revision、objectId 或 provider
 envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -1899,6 +1986,12 @@ envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 </table>
 <p><strong>VideoPrompt</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -1956,6 +2049,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href=
 <span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：VideoHit</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -2006,8 +2105,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb16-1"><a href=
 <span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Invalid video prompt snapshot.&quot;</span><span class="fu">,</span></span>
 <span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="324--post-apiimage2cadv1videopropagate--双向传播及自动选择16帧">3.2.4
+<h3 id="post-apiimage2cadv1videopropagate-双向传播及自动选择16帧">3.2.4
 · POST <code>/api/image2cad/v1/video/propagate</code> ·
 双向传播及自动选择16帧</h3>
 <p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
@@ -2024,6 +2122,12 @@ mask selected 才 canGenerate=true，反之 selected=[]、reasonCode
 envelope；本接口由前端自動退避最多三次，不送入 Job。</p>
 <p><strong>請求欄位</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -2075,6 +2179,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href=
 <span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：Propagation</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -2257,8 +2367,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb19-1"><a href=
 <span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="325--post-apiimage2cadv1videopreview--播放已發布的-mask-疊加影片">3.2.5
-· POST <code>/api/image2cad/v1/video/preview</code> · 播放已發布的 Mask
+id="post-apiimage2cadv1videopreview-播放已發布的-mask-疊加影片">3.2.5 ·
+POST <code>/api/image2cad/v1/video/preview</code> · 播放已發布的 Mask
 疊加影片</h3>
 <p><strong>通道 A | application/json | OAuth2 Proxy 注入並由模型端驗證
 ID token ＋公開 A-only X-API-Key</strong></p>
@@ -2322,12 +2432,11 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb21-1"><a href=
 <p><strong>互動 BUSY</strong>：未受理且尚未讀寫時回 HTTP 200
 <code>{"code":429,"message":"Image2CAD busy.","data":null}</code>；依
 §1.4.1 最多三次自動退避。身份不合法 HTTP 403。</p>
-<h3
-id="326--post-apiimage2cadv1reconstructionexecute--快速分发一次生成">3.2.6
+<h3 id="post-apiimage2cadv1reconstructionexecute-快速分发一次生成">3.2.6
 · POST <code>/api/image2cad/v1/reconstruction/execute</code> ·
 快速分发一次生成</h3>
 <p><strong>通道 B | application/json | 僅 Workshop Worker
-私網呼叫；X-API-Key: &lt;WORKSHOP_INTERNAL_API_KEY&gt;，不轉發瀏覽器
+私網呼叫；X-API-Key: <WORKSHOP_INTERNAL_API_KEY>，不轉發瀏覽器
 Authorization。</strong></p>
 <ol type="1">
 <li>Worker 先在 PG 原子预占名额，分配唯一 dispatchId
@@ -2356,6 +2465,12 @@ selection.json；不再下載 MP4，不接受舊 masks selection。请求 ACK
 </ol>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2428,6 +2543,11 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb22-1"><a href=
 <span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：ExecuteResult</strong></p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2494,9 +2614,15 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb25-1"><a href=
 <p>code≠0 或 transport 失败不自动释放名额；Worker 对照 PG 当前
 dispatchId 是否已有 grant。仅 schema 合法、IDs 匹配的 busy 且 PG 未授予
 CAS 成立才释放。若授权已提交，迟到的 busy 或旧 ACK 不可改变状态。</p>
-<h2 id="4-workshop-backend7-个接口6-公共任务--1-内部-callback">4.
-Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
+<h2 id="workshop-backend7-个接口6-公共任务-1-内部-callback">4. Workshop
+Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>编号</th>
@@ -2550,8 +2676,7 @@ Workshop Backend：7 个接口（6 公共任务 + 1 内部 Callback）</h2>
 </tr>
 </tbody>
 </table>
-<h3
-id="421--post-apiworkbenchv1jobcreate--确认生成完整输入后才入队">4.2.1 ·
+<h3 id="post-apiworkbenchv1jobcreate-确认生成完整输入后才入队">4.2.1 ·
 POST <code>/api/workbench/v1/job/create</code> ·
 确认生成，完整输入后才入队</h3>
 <p>建立前於同一工作區檢查 SINGLE-
@@ -2559,7 +2684,7 @@ POST <code>/api/workbench/v1/job/create</code> ·
 提示更名，無新任務入列；原 requestId 重放仍可取得已提交結果。</p>
 <p>瀏覽器 FormData 可將 selection 以 application/json Blob
 傳送（Content-Disposition 可帶
-filename="blob"）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶
+filename=“blob”）；檔名只作傳輸裝飾、不解析路徑、不當成第二個檔案。也接受既有不帶
 filename 的 JSON metadata。其他非 file 欄位不得有 filename；selection
 重複、錯誤 JSON、非 application/json 的命名 part、超限均拒絕，metadata
 必須在 file 前。</p>
@@ -2581,6 +2706,12 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 <p><strong>请求字段</strong></p>
 <p><strong>ImageGenerateRequest</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2624,12 +2755,19 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 <td><code>file</code></td>
 <td>binary</td>
 <td>是</td>
-<td>文件分段；示例 @xx 是文档表示，不是实际字符串</td>
+<td>文件分段；示例 <span class="citation" data-cites="xx">@xx</span>
+是文档表示，不是实际字符串</td>
 </tr>
 </tbody>
 </table>
 <p><strong>MultiImageGenerateRequest（同一物體，多圖片）</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2674,10 +2812,15 @@ fence、owner、到期时间和独立暂存键，防止旧请求在超时后提�
 <p>頂層禁止 <code>mediaSha256</code>；每張 SHA 在 views
 元素中。僅單圖必須頂層 scalar SHA；單圖與多圖共用 DB
 動態業務上限，Provider/後端絕對硬上限20 MB／張及影片200 MB／180s，單
-mask 解碼後≤2MiB。部署未開啟多圖功能時回業務不可用，單圖 wire
-不變；影片按下方新契約，不受該開關限制。</p>
+mask 解碼後≤2MiB。多圖為標準能力，單圖 wire 不變；影片按下方新契約。</p>
 <p><strong>VideoGenerateRequest</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2905,6 +3048,12 @@ class="sourceCode bash"><code class="sourceCode bash"><span id="cb30-1"><a href=
 <span id="cb30-5"><a href="#cb30-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">-F</span> <span class="st">&#39;selection=&lt;selection.json;type=application/json&#39;</span> <span class="at">-F</span> file=@part.png</span></code></pre></div>
 <p><strong>成功 data：<code>JobResult</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -2976,8 +3125,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb33-1"><a href=
 <span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Expected valid selection and matching media.&quot;</span><span class="fu">,</span></span>
 <span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="422--post-apiworkbenchv1joblist--公共任务中心分页筛选与状态统计">4.2.2
+<h3 id="post-apiworkbenchv1joblist-公共任务中心分页筛选与状态统计">4.2.2
 · POST <code>/api/workbench/v1/job/list</code> ·
 公共任务中心分页筛选与状态统计</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -2991,6 +3139,12 @@ total 与 summary，8 个状态数均返回。示例为完整匹配页；total �
 summary.running 一致。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3127,7 +3281,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb36-1"><a href=
 <span id="cb36-3"><a href="#cb36-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Unsupported page size.&quot;</span><span class="fu">,</span></span>
 <span id="cb36-4"><a href="#cb36-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb36-5"><a href="#cb36-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="423--post-apiworkbenchv1jobdetail--公共任务详情">4.2.3 · POST
+<h3 id="post-apiworkbenchv1jobdetail-公共任务详情">4.2.3 · POST
 <code>/api/workbench/v1/job/detail</code> · 公共任务详情</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
@@ -3162,6 +3316,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb37-1"><a href=
 <span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>JobDetail</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3289,7 +3449,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb39-1"><a href=
 <span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Job not found.&quot;</span><span class="fu">,</span></span>
 <span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="424--post-apiworkbenchv1jobretry--原任务安全重试">4.2.4 · POST
+<h3 id="post-apiworkbenchv1jobretry-原任务安全重试">4.2.4 · POST
 <code>/api/workbench/v1/job/retry</code> · 原任务安全重试</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
@@ -3302,6 +3462,12 @@ attempt）；前端若收到小于已见 attemptNo
 GPU；终态后若不能安全复用，只能按显式重试策略新 attempt。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3340,6 +3506,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb40-1"><a href=
 <span id="cb40-5"><a href="#cb40-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>JobResult</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3399,8 +3571,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb42-1"><a href=
 <span id="cb42-3"><a href="#cb42-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Generation input expired.&quot;</span><span class="fu">,</span></span>
 <span id="cb42-4"><a href="#cb42-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3
-id="425--post-apiworkbenchv1jobpreview--读取指定执行版本的单张预览">4.2.5
+<h3 id="post-apiworkbenchv1jobpreview-读取指定执行版本的单张预览">4.2.5
 · POST <code>/api/workbench/v1/job/preview</code> ·
 读取指定执行版本的单张预览</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
@@ -3418,6 +3589,12 @@ HTTP200 image/png，不暴露 model key；失败 HTTP200 JSON 业务错误。浏
 POST Blob，Content-Type 分流，及时 revoke。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3464,8 +3641,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb44-1"><a href=
 <span id="cb44-3"><a href="#cb44-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;message&quot;</span><span class="fu">:</span> <span class="st">&quot;Preview not ready or attempt changed.&quot;</span><span class="fu">,</span></span>
 <span id="cb44-4"><a href="#cb44-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb44-5"><a href="#cb44-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
-<h3 id="426--post-apiworkbenchv1jobdecide--保存或废弃指定执行">4.2.6 ·
-POST <code>/api/workbench/v1/job/decide</code> · 保存或废弃指定执行</h3>
+<h3 id="post-apiworkbenchv1jobdecide-保存或废弃指定执行">4.2.6 · POST
+<code>/api/workbench/v1/job/decide</code> · 保存或废弃指定执行</h3>
 <p><strong>通道 C | application/json | 仅此通道要求 Authorization:
 Bearer token</strong></p>
 <p>仅当前 pending_review；同一事务锁 job/asset，持久记录决定的
@@ -3480,6 +3657,12 @@ actor、同 workspace、同 requestId 且同 payload
 actor/范围/动作/名称不一致不能冒用原响应。跨资产相同作用域的决定键也禁止复用。</p>
 <p><strong>请求字段</strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3532,6 +3715,12 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb45-1"><a href=
 <span id="cb45-7"><a href="#cb45-7" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p><strong>成功 data：<code>AssetDecision</code></strong></p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3579,15 +3768,21 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb47-1"><a href=
 <span id="cb47-4"><a href="#cb47-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;data&quot;</span><span class="fu">:</span> <span class="kw">null</span></span>
 <span id="cb47-5"><a href="#cb47-5" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <h3
-id="427--post-apiworkbenchv1internaljob-callback--内部启动授权及执行结果回调">4.2.7
+id="post-apiworkbenchv1internaljob-callback-内部启动授权及执行结果回调">4.2.7
 · POST <code>/api/workbench/v1/internal/job-callback</code> ·
 内部启动授权及执行结果回调</h3>
 <p><strong>通道 D | application/json | 私網 X-API-Key:
-&lt;WORKSHOP_INTERNAL_API_KEY&gt; ＋ X-Provider-Source:
+<WORKSHOP_INTERNAL_API_KEY> ＋ X-Provider-Source:
 image_video，不接收瀏覽器 Bearer；JSON ≤64 KiB。</strong> 平台按
 requestId 查原 attempt 和真实队伍，不接受调用者自报
 teamId。该端点在未满足可信网络隔离时禁止生产开放。</p>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3660,6 +3855,13 @@ succeeded/failed
 存储的各事件摘要（字段校验后规范化）。禁止多余字段、空值、错误类型；未授权者、旧
 dispatchId、跨 attempt、输入摘要不符及矛盾状态均拒绝。</p>
 <table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>阶段</th>
@@ -3705,7 +3907,7 @@ claim，则先在 PG 原子撤销再发 D2，迟到 D1 无权开始计算。不�
 计算完成但平台同时派发 D2 的情形。仅用 requestId
 无法在超时后安全区分撤销
 epoch；只允许断线后人工对账的设计才可省去这两项识别。</p>
-<h4 id="a-claim实际计算前的原子启动门闩">A.
+<h4 id="a.-claim实际计算前的原子启动门闩">A.
 claim：实际计算前的原子启动门闩</h4>
 <p><strong>请求</strong></p>
 <div class="sourceCode" id="cb48"><pre
@@ -3748,8 +3950,13 @@ class="sourceCode json"><code class="sourceCode json"><span id="cb50-1"><a href=
 不再次启动。进程销毁／重启后禁止复用旧
 executionId。若已授权但无法启动，且能确认完全未开始／无后续写入，发送权威
 failed；沒有確證不得提前釋放；平台固定截止撤銷的是邏輯授權。</p>
-<h4 id="b-生成状态及终态">B. 生成状态及终态</h4>
+<h4 id="b.-生成状态及终态">B. 生成状态及终态</h4>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>Event</th>
@@ -3896,7 +4103,7 @@ failed/DELIVERY_INVALID，否则进入人工对账；其他永久错误人工核
 callback ACK 丢失，原事件安全重送。Workshop 只在 callback
 请求事务处理状态及权利，不在事务中下载
 GLB/PNG；提交成功后有界核验任务完成文件校验。异常回执走同一内部状态转移函数，不绕过授权。</p>
-<h2 id="5-嵌套数据结构及验证边界">5. 嵌套数据结构及验证边界</h2>
+<h2 id="嵌套数据结构及验证边界">5. 嵌套数据结构及验证边界</h2>
 <p>字段表中 <code>条件/可选</code> 必须结合接口条件及 OpenAPI JSON
 Schema；例如 canGenerate=true 必須返回 16
 幀，生成成功必须八件，失败任务须
@@ -3934,6 +4141,12 @@ errorCode，列表可重试信息由后端判断。下面列出公共嵌套类�
 </table>
 <h3 id="framemask">FrameMask</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -3967,6 +4180,12 @@ MiB；长度≥12；长度≤2796204</td>
 <h3 id="selectedvideoframe僅-propagate-回應">SelectedVideoFrame（僅
 propagate 回應）</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -3999,6 +4218,12 @@ propagate 回應）</h3>
 </table>
 <h3 id="imageselection">ImageSelection</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4031,6 +4256,12 @@ MiB；长度≥12；长度≤2796204</td>
 </table>
 <h3 id="multiimageselection">MultiImageSelection</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -4065,6 +4296,12 @@ SHA</td>
 <code>000.jpg</code>/<code>001.png</code> 等）；不可由 Web 傳入。</p>
 <h3 id="videoselection">VideoSelection</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>欄位</th>
@@ -4124,6 +4361,12 @@ ID，不作身分驗證或 MinIO key。</td>
 mediaSha256。</p>
 <h3 id="input">Input</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4168,6 +4411,12 @@ source.zip；长度≥1；长度≤1024</td>
 </table>
 <h3 id="output">Output</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4206,6 +4455,12 @@ source.zip；长度≥1；长度≤1024</td>
 </table>
 <h3 id="outputviews">OutputViews</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4261,6 +4516,12 @@ source.zip；长度≥1；长度≤1024</td>
 </table>
 <h3 id="artifact">Artifact</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4299,6 +4560,12 @@ MiB；≥1；≤33554432</td>
 </table>
 <h3 id="jobsummary">JobSummary</h3>
 <table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>字段</th>
@@ -4445,9 +4712,9 @@ failed / saved / discarded</td>
 </tr>
 </tbody>
 </table>
-<h2 id="6-双方生产实现机制设计要求不是已完成-v24-代码">6.
+<h2 id="双方生产实现机制设计要求不是已完成-v2.4-代码">6.
 双方生产实现机制（设计要求，不是已完成 V2.4 代码）</h2>
-<h3 id="61-部署与并发配置不固定-pod-数量">6.1 部署与并发配置（不固定 Pod
+<h3 id="部署与并发配置不固定-pod-数量">6.1 部署与并发配置（不固定 Pod
 数量）</h3>
 <pre class="mermaid"><code>flowchart LR
     B[Browser] --&gt; API[Workshop API replicas N]
@@ -4469,6 +4736,11 @@ failed / saved / discarded</td>
 控制实际资源负载；分割、健康检查、其他非生成接口独立并发／资源限制。视频来源还需§1.7.1–1.7.3
 的跨 Pod 共用 MinIO 驗收，禁止 sticky routing。</p>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>runtime 配置</th>
@@ -4491,7 +4763,7 @@ image，则可调 image=4；以实际容量为准</td>
 <tr class="odd">
 <td>busyBaseSeconds / busyMaxSeconds / busyAlertSeconds /
 busyCooldownSeconds</td>
-<td>common_configs.job_policy：平台共用退避与异常告警及冷却</td>
+<td>job_runtime_config：來源退避与 global 异常告警及冷却</td>
 <td>30 / 90 / 300 / 60；預設三次退避 30/60/90 秒，无 jitter；max(服务
 retryAfterSeconds，min(base×次数, max))，服务较长值优先</td>
 </tr>
@@ -4519,17 +4791,21 @@ Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod
 Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY
 退避，并调配实际部署/运行配置。Text 使用同一 global
 名额及自己的类别资源；当前两类均采用 callback_v24。</p>
-<h3 id="62-pg-设计现行10张业务表不新增分发表">6.2 PG
+<h3 id="pg-设计现行10张业务表不新增分发表">6.2 PG
 设计：现行10张业务表，不新增分发表</h3>
 <p>以 <a
-href="Workbench_PG_Schema.md">Workbench_PG_Schema.md</a>（0021，10 表 /
-125 欄）为权威。<code>generation_jobs.id</code> 是业务
+href="Workbench_PG_Schema.md">Workbench_PG_Schema.md</a>（0023，10 表 /
+133 欄）为权威。<code>generation_jobs.id</code> 是业务
 Job；<code>request_id</code> 是前端提交幂等
 ID；<code>job_execute_log.id</code> 是正式 attempt，兼为生成服务
 <code>requestId</code>。自动重派不新增 attempt（仅在无 claim 时更新
 <code>dispatch_id</code>、<code>dispatch_retry_count</code>）；手动重试才新增
 attempt 和独立储存键。</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>表</th>
@@ -4554,8 +4830,8 @@ Image/Video）、admission_open、cooldown_until。现行无滚动分发窗口�
 provider_protocol。</td>
 </tr>
 <tr class="even">
-<td>common_configs</td>
-<td>job_policy 的最大自动重派次数、线性退避、BUSY 告警及
+<td>job_runtime_config</td>
+<td>各來源最大自动重派次数、线性退避，global BUSY 告警及
 cooldown；与前端互动重试分离。</td>
 </tr>
 <tr class="odd">
@@ -4576,18 +4852,22 @@ team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 c
 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧
 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API
 与消息格式不变。</p>
-<p>无效 job_policy 暂停新派送；未送出的 reservation 或已过授权窗口且未
-claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID 终止。已授权任务的
-callback、对账和固定截止终止不依赖该退避配置。</p>
+<p>无效 job_runtime_config 正式策略暂停新派送；未送出的 reservation
+或已过授权窗口且未 claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID
+终止。已授权任务的 callback、对账和固定截止终止不依赖该退避配置。</p>
 <p>当前模型端 <code>claim</code> 及终态必须严格匹配
 source、requestId、dispatchId、executionId；同事件、同 digest 重放原
 ACK，不同内容或旧 epoch 拒绝。Worker lease token
 仅管理本平台处理所有权，不表示 provider 物理停止。<code>due_at</code>
 是最早工作时点，现行空闲扫查
 60s，实际派发可因轮询与配额稍后；无固定等待下一分钟的额外规则。</p>
-<h3 id="63-workshop-worker--backend-异常处理">6.3 Workshop Worker /
-Backend 异常处理</h3>
+<h3 id="workshop-worker-backend-异常处理">6.3 Workshop Worker / Backend
+异常处理</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>情景</th>
@@ -4662,7 +4942,7 @@ callback/终态 marker。PG 恢复后再对账</td>
 </tr>
 </tbody>
 </table>
-<h3 id="64-image2cad-同事实现清单">6.4 Image2CAD 同事实现清单</h3>
+<h3 id="image2cad-同事实现清单">6.4 Image2CAD 同事实现清单</h3>
 <ul>
 <li>K8s Deployment replicas 由环境决定，不依赖固定4或 Worker
 数；通过内部 Service 接收，普通负载均衡不是 GPU idle scheduler。每 Pod
@@ -4696,8 +4976,12 @@ drain 结束；terminationGracePeriodSeconds
 <li>视频互動按 §1.7.1–1.7.3 共用 MinIO 不可變發布驗收；禁止 sticky
 routing 或 Pod-local authority，不新增 provider PG。</li>
 </ul>
-<h3 id="65-生产可观测性与发布验收">6.5 生产可观测性与发布验收</h3>
+<h3 id="生产可观测性与发布验收">6.5 生产可观测性与发布验收</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>指标</th>
@@ -4743,9 +5027,13 @@ drain，不误报为超发。上线前验证真实内网身份隔离、PG 故障
 Pod/Worker 的 grant/compute/delivery/verify、事务已提交 ACK
 丢失、跨协议混合窗口、运维重复对账及有效 receipt
 竞态。模型服务和部署环境未通过以上门槛则不启用 callback。</p>
-<h3 id="66-与旧代码的变更对照已实施历史迁移指引">6.6
+<h3 id="与旧代码的变更对照已实施历史迁移指引">6.6
 与旧代码的变更对照（已实施；历史迁移指引）</h3>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>现有位置（API main f6fc63e）</th>
@@ -4815,9 +5103,8 @@ iso。此 Render 私有 API 不计入 Image2CAD 本13接口。</td>
 Text2CAD 暂按其已协商 adapter 移交，未来如采用相同 callback 另明确
 provider 输入／URDF输出及接入；不可假定本 Image2CAD GLB schema 等同
 Text2CAD。</p>
-<h2 id="7-迁移与联合验收v24-冻结前">7. 迁移与联合验收（V2.4
-冻结前）</h2>
-<h3 id="71-版本切换和历史资料">7.1 版本切换和历史资料</h3>
+<h2 id="迁移与联合验收v2.4-冻结前">7. 迁移与联合验收（V2.4 冻结前）</h2>
+<h3 id="版本切换和历史资料">7.1 版本切换和历史资料</h3>
 <ul>
 <li>既有 migration、receipt 相容及历史资产必须保留。旧设计由 Git
 历史提供。先协调模型与 Workshop 同时部署 V2.4 支持。Workshop
@@ -4860,8 +5147,13 @@ V2.3 provider 跨协议领任务；回滚必须停新并清空/确认 V2.4
 多副本/真实同事模型接口/明确运行证据齐全才放行。实际 CPU/GPU 容量需干净
 Linux/K8s实测，不能将本机受传输异常的诊断数据作为 SLA。</li>
 </ul>
-<h3 id="72-必测矩阵">7.2 必测矩阵</h3>
+<h3 id="必测矩阵">7.2 必测矩阵</h3>
 <table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
 <thead>
 <tr class="header">
 <th>#</th>

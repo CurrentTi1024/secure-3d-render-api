@@ -1,11 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
-<mxfile host="app.diagrams.net" modified="2026-12-29T00:00:00+08:00" agent="Workbench Schema" version="24.7.17" type="device" compressed="false">
+<mxfile host="app.diagrams.net" modified="2026-12-31T17:48:00+08:00" agent="Workbench Schema" version="24.7.17" type="device" compressed="false">
   <diagram id="58390be311fe" name="01 架構總覽">
     <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1120" math="0" shadow="0" background="#F8FAFC">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 125 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
+        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 133 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
           <mxGeometry x="65" y="34" width="1600" height="65" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="實線＝FK　｜　虛線＝file_ops 多型關聯、執行時授權檢查　｜　詳細頁可編輯每個欄位、型別、必填與說明。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -26,7 +26,7 @@
         <mxCell id="o_job_execute_log" value="&lt;b style=&quot;font-size:17px&quot;&gt;job_execute_log　·　26 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;執行記錄及調度&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一次正式 attempt。Worker Busy/未授權重派不增列；人工重新生成才增列。同時負責派送權、配額、狀態及回調去重。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="890" y="210" width="340" height="155" as="geometry" />
         </mxCell>
-        <mxCell id="o_job_runtime_config" value="&lt;b style=&quot;font-size:17px&quot;&gt;job_runtime_config　·　8 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;生成併發配置&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個 scope，global、image_video、text。可即時調整並發及暫停派送，不持久化一般靜態 AP timeout。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
+        <mxCell id="o_job_runtime_config" value="&lt;b style=&quot;font-size:17px&quot;&gt;job_runtime_config　·　16 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;正式 Job 執行配置&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個 scope，global、image_video、text。可即時調整並發及暫停派送，同列維護正式生成、退避與超時。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="890" y="765" width="340" height="155" as="geometry" />
         </mxCell>
         <mxCell id="o_team_assets" value="&lt;b style=&quot;font-size:17px&quot;&gt;team_assets　·　5 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#92400E&quot;&gt;隊伍資產關聯&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一個隊伍—資產歸屬。現況一資產僅一隊，為未來確定的共享需求保留關聯方式，不預建共享權限。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FEF3C7;strokeColor=#92400E;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
@@ -75,11 +75,11 @@
     </mxGraphModel>
   </diagram>
   <diagram id="c574bfcc24b9" name="02 完整 ERD 與資料字典">
-    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="4140" pageHeight="3000" math="0" shadow="0" background="#F8FAFC">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="4140" pageHeight="3300" math="0" shadow="0" background="#F8FAFC">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 125 欄 · 2026-12-28" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
+        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 133 欄 · 2026-12-31" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
           <mxGeometry x="60" y="25" width="4000" height="68" as="geometry" />
         </mxCell>
         <mxCell id="d_legend" value="PK / FK / UQ 於型別列標示；「是」= NOT NULL（可由 DEFAULT 產生）；「否」= 可空；「生成」= generated；虛線為多型關聯，非實體 FK。每格均為可編輯 Draw.io 元件。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=17;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -277,7 +277,7 @@
         <mxCell id="head_common_configs" value="&lt;b&gt;common_configs  ·  10 欄&lt;/b&gt;　通用配置" style="rounded=0;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#075985;align=left;spacingLeft=10;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
         </mxCell>
-        <mxCell id="purpose_common_configs" value="每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_common_configs">
+        <mxCell id="purpose_common_configs" value="通用字典及前置操作政策；外部廠商 links 單列有序 JSON 陣列。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="0" y="45" width="900" height="30" as="geometry" />
         </mxCell>
         <mxCell id="col_common_configs_0" value="欄位" style="rounded=0;html=1;fillColor=#E2E8F0;strokeColor=#CBD5E1;fontStyle=1;fontSize=12;align=left;spacingLeft=7;" vertex="1" parent="grp_common_configs">
@@ -313,7 +313,7 @@
         <mxCell id="f_common_configs_config_group_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="445" y="150" width="65" height="51" as="geometry" />
         </mxCell>
-        <mxCell id="f_common_configs_config_group_3" value="vendor / category / workbench_policy / maintenance / job_policy / robot_library_link" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+        <mxCell id="f_common_configs_config_group_3" value="vendor / category / workbench_policy / maintenance / robot_library_link" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="510" y="150" width="390" height="51" as="geometry" />
         </mxCell>
         <mxCell id="f_common_configs_config_key_0" value="config_key" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
@@ -911,12 +911,12 @@
           <mxGeometry x="510" y="1305" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_job_runtime_config" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="1085" y="2313" width="900" height="483" as="geometry" />
+          <mxGeometry x="1085" y="2313" width="900" height="899" as="geometry" />
         </mxCell>
-        <mxCell id="head_job_runtime_config" value="&lt;b&gt;job_runtime_config  ·  8 欄&lt;/b&gt;　生成併發配置" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_job_runtime_config">
+        <mxCell id="head_job_runtime_config" value="&lt;b&gt;job_runtime_config  ·  16 欄&lt;/b&gt;　正式 Job 執行配置" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_job_runtime_config">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
         </mxCell>
-        <mxCell id="purpose_job_runtime_config" value="每列是一個 scope，global、image_video、text。可即時調整並發及暫停派送，不持久化一般靜態 AP timeout。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_job_runtime_config">
+        <mxCell id="purpose_job_runtime_config" value="global 共用；image_video / text 分別維護正式生成超時、重派、退避及併發。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_job_runtime_config">
           <mxGeometry x="0" y="45" width="900" height="30" as="geometry" />
         </mxCell>
         <mxCell id="col_job_runtime_config_0" value="欄位" style="rounded=0;html=1;fillColor=#E2E8F0;strokeColor=#CBD5E1;fontStyle=1;fontSize=12;align=left;spacingLeft=7;" vertex="1" parent="grp_job_runtime_config">
@@ -1827,6 +1827,102 @@
         </mxCell>
         <mxCell id="f_assets_source_material_3" value="AI 最終 prompt 或有序圖／配對 mask；影片保留16幀；編輯不覆寫來源，匯入／組裝可空" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_assets">
           <mxGeometry x="510" y="475" width="390" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_delivery_timeout_seconds_0" value="delivery_timeout_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="483" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_delivery_timeout_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="483" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_delivery_timeout_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="483" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_delivery_timeout_seconds_3" value="global：交付、驗證預算，120 秒；1–3600" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="483" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_reconcile_grace_seconds_0" value="reconcile_grace_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="535" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_reconcile_grace_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="535" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_reconcile_grace_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="535" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_reconcile_grace_seconds_3" value="global：最後對帳寬限，60 秒；1–300" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="535" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_alert_seconds_0" value="busy_alert_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="587" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_alert_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="587" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_alert_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="587" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_alert_seconds_3" value="global：BUSY 告警窗口，300 秒；1–86400" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="587" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_cooldown_seconds_0" value="busy_cooldown_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="639" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_cooldown_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="639" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_cooldown_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="639" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_busy_cooldown_seconds_3" value="global：忙碌來源停派，60 秒；1–86400" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="639" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_generation_timeout_seconds_0" value="generation_timeout_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="691" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_generation_timeout_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="691" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_generation_timeout_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="691" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_generation_timeout_seconds_3" value="image_video 600／text 1800 秒；claim 起算" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="691" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_max_dispatch_retries_0" value="max_dispatch_retries" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="743" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_max_dispatch_retries_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="743" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_max_dispatch_retries_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="743" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_max_dispatch_retries_3" value="image_video 3／text 1；未授權重派，0–10" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="743" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_base_seconds_0" value="dispatch_retry_base_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="795" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_base_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="795" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_base_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="795" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_base_seconds_3" value="image_video 30／text 60 秒；線性退避基數" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="795" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_max_seconds_0" value="dispatch_retry_max_seconds" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="0" y="847" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_max_seconds_1" value="integer NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="255" y="847" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_max_seconds_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="445" y="847" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_job_runtime_config_dispatch_retry_max_seconds_3" value="image_video 90／text 60 秒；退避上限" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
+          <mxGeometry x="510" y="847" width="390" height="52" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
