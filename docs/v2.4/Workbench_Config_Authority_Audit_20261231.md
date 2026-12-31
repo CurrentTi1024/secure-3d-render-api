@@ -2,7 +2,7 @@
 
 ## 業務配置由 PG 及 API 決定
 
-資料表 `workbench.common_configs`。Migration 0021 以 ON CONFLICT DO NOTHING seed 30 個業務變數和 3 個容量 scope（加上原有 15 個外部連結），既有 DBA 值及停用狀態保留。修改 `config_value`（JSONB 數字或 MIME array），一併更新 `updated_at` 和 `updated_by`；有效既有 DBA 修改不覆寫；0021 對舊 900 秒的遷移預設更新為 1800 秒，新 claim 才使用、不新增 CRUD、無需 Web/API 重啟。進入生成頁讀現行 `POST /api/workbench/v1/access/context`；資料無效則明確阻擋對應操作。此表列的是 migration 預設，不聲稱公司 DB 實際值。0021 與 0020 均為 forward-only；不能把分開的 DBA 設定無損折回舊的共用設定，拒絕 Alembic downgrade。
+資料表 `workbench.common_configs`。Migration 0021 以 ON CONFLICT DO NOTHING seed 30 個業務變數和 3 個容量 scope（加上原有 15 個外部連結），既有 DBA 值及停用狀態保留。修改 `config_value`（JSONB 數字或 MIME array），一併更新 `updated_at` 和 `updated_by`；有效既有 DBA 修改不覆寫；0021 僅將仍標記 `migration:runtime_policies` 的舊 900 秒 Text 遷移預設更新為 1800 秒，新 claim 才使用、不新增 CRUD、無需 Web/API 重啟。進入生成頁讀現行 `POST /api/workbench/v1/access/context`；資料無效則明確阻擋對應操作。此表列的是 migration 預設，不聲稱公司 DB 實際值。0021 與 0020 均為 forward-only；不能把分開的 DBA 設定無損折回舊的共用設定，拒絕 Alembic downgrade。
 
 | 資料範圍 | group / key | 初始值 | API／前端行為 |
 |---|---|---|---|
@@ -51,7 +51,7 @@
 
 Image2CAD Provider A 依既有協議，最多 20 MB/張原圖、200 MB/180 秒影片、2–16 張照片，原件 bundle 100 MiB；解碼像素、PTS 及真正 MP4/WebM/PNG/JPEG 可解碼性是獨立資源／完整性條件。此處是實際 provider 能力，不能只修改資料列就提高上限或加入 HEIC/MOV；擴充需共同修改／驗收 Provider。正式 Workbench 僅接受影片 16 組影格／mask，不收到原影片；影片 MIME/大小/完整時長為瀏覽器前置政策及 Provider 真實解碼邊界，不能謊稱 Workbench 自己對原影片驗證。對單圖／多圖，Workbench 實際解碼原檔驗證 MIME，且提交時重檢配置。已正式接受的任務維持其快照與授權。
 
-外部 OAuth2 Gateway/Ingress 是 transport 物理層，應預配置足夠 headroom 一次，PromptCheck 建議 >=960s、Editor save/import/upload 至少覆蓋 450s 有效 transport 預算；非動態 DB 業務計時。不縮減原始支援格式、僅 common_configs 增加 nullable remark，無新表、無新任意限制。
+外部 OAuth2 Gateway/Ingress 是 transport 物理層，應預配置足夠 headroom 一次，PromptCheck 預設 300s 時 Gateway 至少 360s、完整支援 900s DB 調整範圍時建議 >=960s（OAuth2 fixture 實際 upstream 420s，只驗收預設場景）、Editor save/import/upload 至少覆蓋 450s 有效 transport 預算；非動態 DB 業務計時。不縮減原始支援格式、僅 common_configs 增加 nullable remark，無新表、無新任意限制。
 
 ## DBA 範例
 
