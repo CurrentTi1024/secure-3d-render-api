@@ -129,6 +129,19 @@ def test_valid_and_invalid_parts(path):
         )
 
 
+def test_asset_type_is_optional_only_for_library_and_cannot_be_duplicated():
+    app, calls = app_and_calls()
+    library, asset_import = PATHS[1], PATHS[0]
+    with TestClient(app) as client:
+        for asset_type in (b"robot", b"fab_static"):
+            selected = (b"assetType", asset_type, None)
+            valid = fields(library) + [selected]
+            assert client.post(library, content=encode(valid), headers=headers()).status_code == 200
+            assert client.post(library, content=encode(valid + [selected]), headers=headers()).status_code == 400
+            assert client.post(asset_import, content=encode(fields(asset_import) + [selected]), headers=headers()).status_code == 400
+        assert calls == [b"glTF", b"glTF"]
+
+
 @pytest.mark.parametrize("path", PATHS)
 def test_slow_body_disconnect_and_slot_release(path, monkeypatch):
     asyncio.run(check_slow_body_disconnect_and_slot_release(path, monkeypatch))

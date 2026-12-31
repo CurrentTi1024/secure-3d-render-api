@@ -150,7 +150,7 @@ TLS、固定 Origin、精確路由、NetworkPolicy
 </tr>
 <tr class="odd">
 <td>资产 alias / 节点</td>
-<td>≤24 parts，≤24实例</td>
+<td>≤48 parts，≤48实例</td>
 </tr>
 <tr class="even">
 <td>exact GLB 单源/场景</td>
@@ -591,7 +591,7 @@ pick/measure</h3>
 <tr class="odd">
 <td>options.nodes</td>
 <td>是</td>
-<td>Node[]，1..24</td>
+<td>Node[]，1..48</td>
 </tr>
 <tr class="even">
 <td>options.rigs</td>
@@ -844,7 +844,7 @@ revision；二者必须都无/null或都为非null合法值</td>
 <td>scene</td>
 <td>Scene</td>
 <td>是</td>
-<td>1..24 instance，空画布前端本地显示</td>
+<td>1..48 instance，空画布前端本地显示</td>
 </tr>
 <tr class="odd">
 <td>view</td>
@@ -1079,7 +1079,7 @@ upper/lower更严格；静态非 rig 不允许joints</td>
 <tr class="even">
 <td>rigs</td>
 <td>string[]</td>
-<td>unique≤24，必须实际被nodes使用且有对应上传文件</td>
+<td>unique≤48，必须实际被nodes使用且有对应上传文件</td>
 </tr>
 </tbody>
 </table>
@@ -1102,7 +1102,7 @@ Scene</h3>
 <tr class="even">
 <td>Scene.instances</td>
 <td>Instance[]</td>
-<td>≤24；frame/save非空，UI空画布不调用</td>
+<td>≤48；frame/save非空，UI空画布不调用</td>
 </tr>
 <tr class="odd">
 <td>Instance.id</td>

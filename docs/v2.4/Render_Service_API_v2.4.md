@@ -36,7 +36,7 @@ POST 所有業務參數在 body，R 與 C 拒絕 query string（HTTP400），無
 |---|---|
 | 每资产上传 | ≤32 MiB （用户 20–40 M 模型可能超限；不自动放宽） |
 | 每场景文件合计 | ≤64 MiB；完整 multipart≤68 MiB；options≤256 KiB |
-| 资产 alias / 节点 | ≤24 parts，≤24实例 |
+| 资产 alias / 节点 | ≤48 parts，≤48实例 |
 | exact GLB 单源/场景 | 1,000,000 / 1,500,000 triangle instances；原始几何精确 pick/measure/export |
 | display GLB 单源/场景原始 | 1,500,000 / 3,000,000；最终显示 triangle instances≤1,000,000；>1M静态源目标≤750k |
 | 纹理 | 场景 decoded pixel 实际上限 32,000,000（重复实例计入） |
@@ -183,7 +183,7 @@ multipart仅一个 file（同 rig，扩展URDF/ZIP/完整未加密7z），默认
 
 | 字段 | 必填 | 类型与说明 |
 |---|---|---|
-| options.nodes | 是 | Node[]，1..24 |
+| options.nodes | 是 | Node[]，1..48 |
 | options.rigs | 否 | 原始扩展URDF/ZIP/7z alias[]，unique，默认[] |
 | options.view | 是 | front/back/left/right/top/bottom/iso/orbit |
 | options.azimuth/elevation | orbit 是 | deg；azimuth±360000，elevation ±89.99 |
@@ -266,7 +266,7 @@ C 只允许官网授权队伍/角色，所有路径 POST、application/json、�
 | draftId/draftRevision | UUID/int | 条件 | 持久模型或组装编辑当前 revision；二者必须都无/null或都为非null合法值 |
 | frameSeq | int | 是 | 0..2^53−1，客户端请求序号 |
 | viewport | [width,height] | 否 | 浏览器实际画布 CSS 像素按比例缩小至预算，64..1600/轴，乘积≤700000；默认[1000,700]；API 原样传 R，pick/measure 重放收到的 frame viewport |
-| scene | Scene | 是 | 1..24 instance，空画布前端本地显示 |
+| scene | Scene | 是 | 1..48 instance，空画布前端本地显示 |
 | view | view | 否 | 默认 iso，含 orbit |
 | azimuth/elevation | number | 否 | 默认0，±360/±89.99 deg |
 | spanMm | number | 否 | 默认0自动，或 .01..10,000,000 |
@@ -328,13 +328,13 @@ CAS 完整文件候选策略如2.4，所有 7图/模型元数据校验合格后�
 | scale | number[3] | optional 默认1，each 0.000001..100000 |
 | parentId/linkId | string/null | 同时出现或均空；parentId按ASCII instance ID；linkId是URDF原生名称，控制字符/非法Unicode排除、≤255、允许点/冒号/合法Unicode等原名，必须真实属于父rig；无循环，不允许 self。过长/不可表示的原生名称在导入/rig验证后明确拒绝，不让用户得到无法编辑的模型。 |
 | joints | object name→SI finite | optional ≤256；原生 joint名称控制字符/孤立surrogate禁止、≤255、保留原名；值±1e6，实际native upper/lower更严格；静态非 rig 不允许joints |
-| rigs | string[] | unique≤24，必须实际被nodes使用且有对应上传文件 |
+| rigs | string[] | unique≤48，必须实际被nodes使用且有对应上传文件 |
 
 ### Workshop Instance / Pin / Scene
 | 字段 | 类型 | 约束 |
 |---|---|---|
 | Scene.schemaVersion | const1 | 默认1 |
-| Scene.instances | Instance[] | ≤24；frame/save非空，UI空画布不调用 |
+| Scene.instances | Instance[] | ≤48；frame/save非空，UI空画布不调用 |
 | Instance.id | string | [A-Za-z0-9_-]{1,64} unique |
 | assetId/assetRevision | UUID/int | 原模型当前revision或合法pin |
 | name | string | ≤137展示名，不是权限或路径 |

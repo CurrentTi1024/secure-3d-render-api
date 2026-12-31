@@ -644,7 +644,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 25,
+                "maxProperties": 49,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -812,7 +812,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 25,
+                "maxProperties": 49,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -971,7 +971,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 25,
+                "maxProperties": 49,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -1130,7 +1130,7 @@
                   "options"
                 ],
                 "minProperties": 2,
-                "maxProperties": 25,
+                "maxProperties": 49,
                 "additionalProperties": {
                   "type": "string",
                   "format": "binary",
@@ -2489,7 +2489,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 48
           },
           "rigs": {
             "type": "array",
@@ -2500,7 +2500,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 24,
+            "maxItems": 48,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -2519,7 +2519,7 @@
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 24,
+            "maxProperties": 48,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
@@ -2602,7 +2602,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 48
           },
           "rigs": {
             "type": "array",
@@ -2613,7 +2613,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 24,
+            "maxItems": 48,
             "uniqueItems": true
           }
         },
@@ -2631,7 +2631,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 48
           },
           "rigs": {
             "type": "array",
@@ -2642,7 +2642,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 24,
+            "maxItems": 48,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -2745,7 +2745,7 @@
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 24,
+            "maxProperties": 48,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
@@ -3569,7 +3569,7 @@
               "$ref": "#/components/schemas/Instance"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 48
           }
         },
         "required": [
@@ -4292,7 +4292,7 @@
               "$ref": "#/components/schemas/SourceMeta"
             },
             "minItems": 1,
-            "maxItems": 24,
+            "maxItems": 48,
             "description": "Exactly one entry per scene.instances in the same stable order, including duplicates with different pins."
           },
           "editable": {
@@ -4653,7 +4653,7 @@
               "$ref": "#/components/schemas/RenderNode"
             },
             "minItems": 1,
-            "maxItems": 24
+            "maxItems": 48
           },
           "rigs": {
             "type": "array",
@@ -4664,7 +4664,7 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "minItems": 0,
-            "maxItems": 24,
+            "maxItems": 48,
             "uniqueItems": true
           },
           "interactionProxy": {
@@ -4752,7 +4752,7 @@
           },
           "displayLods": {
             "type": "object",
-            "maxProperties": 24,
+            "maxProperties": 48,
             "propertyNames": {
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },

@@ -105,6 +105,7 @@ _SHARED_WRITES = frozenset({
     "/api/workbench/v1/config/upsert", "/api/workbench/v1/config/delete", "/api/workbench/v1/runtime/update",
     "/api/workbench/v1/library/upload", "/api/workbench/v1/library/reference", "/api/workbench/v1/library/visibility",
     "/api/workbench/v1/library/update", "/api/workbench/v1/library/delete",
+    "/api/workbench/v1/library/display-prepare",
 })
 
 

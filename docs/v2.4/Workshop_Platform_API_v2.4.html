@@ -368,7 +368,7 @@ ISO，依已提交的真實 front 等圖片展示，不偽造。Provider 上傳 
 項目，依陣列順序呈現。非 Library scope
 不返回此欄位。非法連結不呈現；不允許 HTTP(S) 以外 scheme、空 host 或 URL
 credentials。管理員無須新增管理介面，由 DBA 管理資料列。</p>
-<h3 id="fab-environment-0026">Fab 共用環境元件（0026）</h3><ul>
+<h3 id="editor-capacity-48">有效場景容量</h3><p>access/context.data.editorLimits.maxSceneInstances 回傳48。每個實例均計數，前端只讀取此值；API Scene 與私有 multipart 同步上限。其他資源安全界限不變，超出回422且不修改已保存場景。每請求只讀取同一已驗證 pin 檔案一次，仍逐實例檢查權限。</p><h3 id="fab-environment-0026">Fab 共用環境元件（0026）</h3><ul>
 <li><code>asset/list</code> library scope 選填 <code>assetType: robot | fab_static</code>，省略 robot；列表及 facet 計數依類型篩選。非 library 傳此參數 422。</li>
 <li>Admin <code>library/upload</code> multipart 可選同名 assetType，預設 robot；Fab 只接受靜態 GLB、復用上傳／發布／邏輯刪除。型別建立後固定。</li>
 <li>library list/detail 與 editor/open pinned sources 返 assetType 和 instanceResizeAllowed。共用原檔保持 locked=true、editable=false；Fab 只調組裝實例 dimensionsMm；伺服端核對，舊 pin 無類型仍固定，禁止直接覆寫或裁切。</li></ul>

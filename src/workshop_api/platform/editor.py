@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from workshop_api.preview_views import PREVIEW_VIEWS
 from workshop_api.render_client_v1 import RenderPickMiss, render_deadline, render_foreground
+from workshop_api.render_request import MAX_SCENE_INSTANCES
 from workshop_api.render_response import validate_render_data
 from workshop_api.robot_library_import import (
     InvalidRobotUpload,
@@ -52,6 +53,7 @@ from .metadata import (
     AssetAddress,
     Body,
     Mutation,
+    _desc_valid,
     _metadata,
     _png,
     _reference,
@@ -300,7 +302,7 @@ class LibraryPrepareDisplay(Mutation):
 
 class Scene(Body):
     schemaVersion: Literal[1] = 1
-    instances: list[Instance] = Field(max_length=24)
+    instances: list[Instance] = Field(max_length=MAX_SCENE_INSTANCES)
 
 
 class Frame(Body):
@@ -922,18 +924,37 @@ def create_editor_router(
         status = "ready" if desc else ("not_needed" if meta.get("originalTriangles",0)<=100_000 else "unavailable")
         return success({"assetId":str(body.assetId),"status":status})
 
-    async def source_payload(bucket, desc, proxy, fmt, display):
+    async def source_payload(bucket, desc, proxy, fmt, display, *, pin_cache=None):
+        async def verified(item, mime):
+            if pin_cache is None:
+                return await load_verified(storage, bucket, item, content_type=mime)
+            # Every occurrence is authorized per pin before this function. Only
+            # successfully verified bytes are reused for the exact same object
+            # descriptor within this resolve call; no cross-request auth cache.
+            _check_render_deadline()
+            if storage is None or bucket != storage.bucket or not _desc_valid(item, content_type=mime):
+                return await load_verified(storage, bucket, item, content_type=mime)
+            content = (item["sha256"], item["bytes"], mime)
+            key = (bucket, item["key"], item["etag"], *content)
+            descriptors, contents = pin_cache
+            if key not in descriptors:
+                data = await load_verified(storage, bucket, item, content_type=mime)
+                # Distinct descriptors are verified independently. Intern equal
+                # verified bytes so repeated copies cannot expand our memory cap.
+                descriptors[key] = contents.setdefault(content, data)
+            return descriptors[key]
+
         if fmt == "glb" and display and proxy and not display_lod.known_unusable(proxy):
             try:
-                return await load_verified(storage, bucket, proxy, content_type=MIME["glb"]), True
+                return await verified(proxy, MIME["glb"]), True
             except HTTPException as exc:
                 # A transient object-store connection failure is not evidence of
                 # damaged bytes. Avoid needless repairs and keep original fallback.
                 if exc.status_code in (404,502):
                     display_lod.mark_unusable(proxy)
-        return await load_verified(storage, bucket, desc, content_type=MIME[fmt]), False
+        return await verified(desc, MIME[fmt]), False
 
-    async def source(p, n, *, display=False):
+    async def source(p, n, *, display=False, pin_cache=None):
         if n.pin:
             a = await read_scene_row(p, n.pin.assemblyId)
             if a["format"] != "assembly_json":
@@ -953,7 +974,9 @@ def create_editor_router(
             proxy = dep.get("displayDerivative")
             if not (proxy in a["extra_files"] and display_lod.valid_descriptor(proxy, dep)):
                 proxy = None
-            raw, using_proxy = await source_payload(a["bucket"], dep, proxy, dep["format"], display)
+            raw, using_proxy = await source_payload(
+                a["bucket"], dep, proxy, dep["format"], display, pin_cache=pin_cache
+            )
             return (
                 raw,
                 dep["format"],
@@ -1008,6 +1031,9 @@ def create_editor_router(
         _scene_check(scene)
         payloads, rigs, nodes, records, snapshots, wire_aliases = {}, [], [], {}, {}, {}
         display_lods = {}
+        # Map descriptor identities and intern contents only for this request,
+        # preserving per-instance snapshot checks and source permissions.
+        pin_cache = ({}, {})
         for n in scene.instances:
             cache = (
                 str(n.assetId),
@@ -1017,7 +1043,9 @@ def create_editor_router(
             )
             alias = "src_" + hashlib.sha256(jsonstr(cache).encode()).hexdigest()[:24]
             if alias not in records:
-                raw, fmt, meta, preset, base_scale, library, snapshot, proxy, bucket, using_proxy = await source(p, n, display=display)
+                raw, fmt, meta, preset, base_scale, library, snapshot, proxy, bucket, using_proxy = await source(
+                    p, n, display=display, pin_cache=pin_cache
+                )
                 snapshots[alias] = snapshot
                 # Authorization and verification occurred independently above.
                 # Wire aliases may share equal bytes, but logical metadata stays separate.

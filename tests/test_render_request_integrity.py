@@ -155,3 +155,14 @@ def test_known_glb_model_diagnostics_are_not_erased(message):
     failure = error_payload(422, message)
     assert failure.status_code == 422 and failure.detail == message
     assert error_payload(422, "private /data/file.gltf stack").detail == "Unsupported model or scene."
+
+
+def test_48_distinct_source_parts_and_49_reject_before_transmit():
+    from workshop_api.render_request import MAX_SCENE_INSTANCES
+
+    assert MAX_SCENE_INSTANCES == 48
+    files = {f"m{i}": b"glTF" + i.to_bytes(2,"little") for i in range(MAX_SCENE_INSTANCES)}
+    assert len(verified_render_parts(files)) == 48
+    with pytest.raises(HTTPException) as failure:
+        verified_render_parts({**files,"overflow":b"glTF"})
+    assert failure.value.status_code == 422

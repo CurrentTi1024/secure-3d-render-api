@@ -38,6 +38,7 @@ from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
 from ..protected_png import validate_png_container, validate_provider_preview
+from ..render_request import MAX_SCENE_INSTANCES
 from ..render_response import valid_number, validate_render_data
 from ..robot_library_import import _detect
 from ..robot_validation import InvalidRobotUpload
@@ -900,6 +901,7 @@ def create_metadata_router(
                 "libraryAdmin": bool(p.is_admin and p.can_read),
                 "mediaLimits": {**media.describe(), "interactiveRetryBaseSeconds": retry_base},
                 "runtimeLimits": transport,
+                "editorLimits": {"maxSceneInstances": MAX_SCENE_INSTANCES},
                 "features": {
                     "surfaceCut": cut,
                     "multiImageGeneration": p.can_edit,

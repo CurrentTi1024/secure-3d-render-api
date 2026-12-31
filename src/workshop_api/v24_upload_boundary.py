@@ -16,7 +16,7 @@ FIELDS = {
     "/api/workbench/v1/asset/import": ({"name", "kind", "requestId", "mediaSha256"}, set()),
     "/api/workbench/v1/library/upload": (
         {"name", "vendorId", "categoryId", "requestId", "mediaSha256"},
-        {"referenceUrl"},
+        {"referenceUrl", "assetType"},
     ),
 }
 _TYPE = re.compile(

@@ -111,3 +111,19 @@ def test_existing_catalog_native_name_length_works_in_editor():
             {"id": "attached", "assetId": str(uuid4()), "assetRevision": 0,
              "parentId": "parent", "linkId": native_link + "X"},
         ]})
+
+
+def test_scene_cap_accepts_48_and_rejects_49_independent_of_source_count():
+    from workshop_api.platform.editor import Scene
+    from workshop_api.render_request import MAX_SCENE_INSTANCES
+
+    assert MAX_SCENE_INSTANCES == 48
+    shared = str(uuid4())
+    for repeated in (True, False):
+        instances = [{"id": f"model{i}", "assetId": shared if repeated else str(uuid4()),
+                      "assetRevision": 0} for i in range(MAX_SCENE_INSTANCES)]
+        _scene_check(Scene.model_validate({"instances": instances}))
+        with pytest.raises(ValidationError):
+            Scene.model_validate({"instances": instances + [
+                {"id":"extra","assetId":shared,"assetRevision":0}
+            ]})

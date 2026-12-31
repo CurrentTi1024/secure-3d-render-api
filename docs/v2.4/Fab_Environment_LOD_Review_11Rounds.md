@@ -68,3 +68,12 @@
 - AA：真實廠商機械臂選中前/選中後、拖曳中、鬆手，DPR1/1.25/2、窗口尺寸變化、重複操作、遮擋/拾取與精確量測同一像素相機；不可新增每拖動一幀 API。
 - 原fix全量CI通過與合併後，另開 `feature/fab-environment-lod-20261231`，由三倉共同基線啟動，先設計及實驗，再確定實施、壓測和正式上限。未通過真實聯合驗收不合main。公司服務/Windows不操作。
 
+
+### 48-instance 候選實作
+
+在隔離私有 ASGI、CPU Render、原始近 100 萬面的 48 件混合場景已完成候選測試（1.85s、峰值 RSS 804MiB、受控 503 後恢復，49 件被明確拒絕；Render commit ed6f9b06）。本候選把 API/Render 契約統一為 48 實例及最多 48 distinct multipart model parts，access/context 返 editorLimits；不修改獨立 bytes、geometry、texture 保護。這是隔離環境證據，正式公司多 Pod 與 provider 尚未簽核，必須同版部署三倉、先全數更新 Render Pod 再更新 API/Worker/FE；回滾須考慮既存 48 件組裝與新代理附件格式。
+
+
+雙進程補充驗收：兩個隔離 Render 進程、各 1 in-flight，獨立 2 CPU 上兩個 48 件並發請求約 2.39 / 2.42 s，額外 4 個過載請求立即收到 503、Retry-After 1，恢復後約 1.21 / 1.23 s；共享 1 CPU 約 4.46 / 4.48 s，恢復 2.56 / 2.59 s。6 次 200 圖的 SHA 一致；兩進程總峰值 RSS 1238.5 MiB。建議每 Render Pod 獨立 1 CPU、僅 1 個 in-flight；測試是隔離本地進程，不是公司真實 K8s 或 SLA，不據此提高其他資源上限。
+
+完整 Workbench API 本機回歸（隔離 PG + SeaweedFS S3 相容服務 + 指定 VTK Render 候選）：54 項通過（36.79 s），包含原有模型、權限、精確/LOD 路徑、Fab 上傳發布、48 件 frame/save/open、49 拒絕、已刪除共享源仍可讀已保存 pin、錯誤 pin 拒絕。另以四款原創靜態 Fab GLB（12 地板＋12 推車＋12 貨架＋12 柜子）進行完整 admin 上傳發布與組裝驗收：1 項通過（10.00 s），48 件首次 API frame 319.7 ms、保存重開 API frame 452.2 ms；四個 distinct pinned source 各只下載一次，重開與原圖 SHA256 完全相同（0ab014d98e1b505dfb64807dd8aab5542552a7bcb43df83f6e7439661ce53e74）。本地 MinIO 二進位受 netlink 沙箱限制，這些是實際 S3 相容服務而非 MinIO 原生實測；聯合 GitHub CI 仍要求 MinIO，真實公司服務及 K8s 尚未驗收。

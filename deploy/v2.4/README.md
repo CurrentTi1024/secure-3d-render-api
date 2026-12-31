@@ -182,3 +182,7 @@ SELECT * FROM workbench.job_runtime_config ORDER BY scope;
 ```
 
 第一個查詢必須為 `0026_library_asset_type`；後兩個查詢以公司 DB 實際值為準。DBA 調整後，由生成服務同事核對獨立硬截止；由 Gateway 維運核對互動路由的實際 transport 預算，避免平台允許的處理時間大於實際路徑。這些 SQL 不修改資料，也不代表已完成公司實機驗收。
+
+### Fab LOD / 48-instance coordinated rollout
+
+Deploy the matched Render version to **every Render replica first**, with all pods ready and private contract/48-instance gates verified. Then roll matching API and workers, and frontend last; browser uses the server-reported editorLimits. Do not mix old Render pods with new API's 48-instance or displayLods request shape. Keep existing original model safety limits. Before rolling back, consider persisted display_glb attachments and 48-instance assemblies: old API schemas/manifest allowlists cannot be assumed to accept these artifacts; use a reviewed compatible recovery release or verified backup, never silently discard original geometry or user assemblies. Do not downgrade the database.
