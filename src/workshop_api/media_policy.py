@@ -16,7 +16,23 @@ from .generation_input import (
     MultiImageLimits,
 )
 
-KEYS = ("image_max_mb", "video_max_mb", "multi_image_max_count", "video_max_seconds")
+NUMERIC_KEYS = ("image_max_mb", "video_max_mb", "multi_image_max_count", "video_max_seconds")
+IMAGE_TYPES = {"image/jpeg": (".jpg", ".jpeg"), "image/png": (".png",)}
+VIDEO_TYPES = {"video/mp4": (".mp4",), "video/webm": (".webm",)}
+KEYS = (*NUMERIC_KEYS, "image_file_types", "video_file_types")
+
+
+def file_types(value, supported):
+    # A DBA controls the enabled formats, not the decoder implementation.
+    if not isinstance(value, list) or not value or any(
+        not isinstance(kind, str) or kind not in supported for kind in value
+    ) or len(set(value)) != len(value):
+        raise HTTPException(503, "Generation media type policy is invalid.")
+    return tuple(value)
+
+
+def describe_types(values, aliases):
+    return [{"mimeType": kind, "extensions": list(aliases[kind])} for kind in values]
 
 
 @dataclass(frozen=True)
@@ -25,10 +41,14 @@ class MediaPolicy:
     video_max_bytes: int
     multi_max_count: int
     video_max_seconds: int
+    image_file_types: tuple[str, ...] = tuple(IMAGE_TYPES)
+    video_file_types: tuple[str, ...] = tuple(VIDEO_TYPES)
 
     def describe(self):
         return {"imageMaxBytes": self.image_max_bytes, "videoMaxBytes": self.video_max_bytes,
-                "videoMaxSeconds": self.video_max_seconds}
+                "videoMaxSeconds": self.video_max_seconds,
+                "imageFileTypes": describe_types(self.image_file_types, IMAGE_TYPES),
+                "videoFileTypes": describe_types(self.video_file_types, VIDEO_TYPES)}
 
     def multi_limits(self, enabled):
         if not enabled:
@@ -37,6 +57,10 @@ class MediaPolicy:
             max_images=self.multi_max_count,
             max_bytes=min(self.image_max_bytes*self.multi_max_count, MAX_MULTI_BYTES),
         )
+
+    def check_image_types(self, media_types):
+        if any(kind not in self.image_file_types for kind in media_types):
+            raise HTTPException(422, "Image file type is not enabled by the current upload policy.")
 
     def check_upload(self, source, sizes, *, multi=False, enabled=False, duration_us=None):
         if source == "video":
@@ -63,19 +87,21 @@ class MediaPolicy:
 
 
 async def read_media_policy(conn, *, lock=False):
-    # One SQL snapshot for all four values. A final enqueue transaction obtains
+    # One SQL snapshot for all six values. A final enqueue transaction obtains
     # shared row locks, so concurrent DBA edits linearize with job acceptance.
     rows = (await conn.execute(text("""
         SELECT config_key,config_value FROM workbench.common_configs
         WHERE config_group='workbench_policy' AND is_active
-        AND config_key IN ('image_max_mb','video_max_mb','multi_image_max_count','video_max_seconds')
+        AND config_key IN ('image_max_mb','video_max_mb','multi_image_max_count','video_max_seconds','image_file_types','video_file_types')
         ORDER BY config_key
     """ + (" FOR SHARE" if lock else "")))).mappings().all()
     values = {r["config_key"]:r["config_value"] for r in rows}
-    if set(values) != set(KEYS) or any(type(values[k]) is not int for k in KEYS):
+    if set(values) != set(KEYS) or any(type(values[k]) is not int for k in NUMERIC_KEYS):
         raise HTTPException(503, "Generation media policy is unavailable.")
-    image, video, count, seconds = (values[k] for k in KEYS)
+    image, video, count, seconds = (values[k] for k in NUMERIC_KEYS)
     if not (1 <= image <= MAX_IMAGE//1_000_000 and 1 <= video <= MAX_VIDEO//1_000_000
             and 2 <= count <= MAX_MULTI_IMAGES and 1 <= seconds <= MAX_DURATION_US//1_000_000):
         raise HTTPException(503, "Generation media policy is invalid.")
-    return MediaPolicy(image*1_000_000, video*1_000_000, count, seconds)
+    return MediaPolicy(image*1_000_000, video*1_000_000, count, seconds,
+                       file_types(values["image_file_types"], IMAGE_TYPES),
+                       file_types(values["video_file_types"], VIDEO_TYPES))

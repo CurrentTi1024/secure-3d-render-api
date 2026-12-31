@@ -353,6 +353,8 @@ def test_http_multi_image_pg_job_manifest_and_idempotency(dsn):
                 context = "/api/workbench/v1/access/context"
                 assert (await client.post(context,json={})).json()["data"]["mediaLimits"] == {
                     "imageMaxBytes":10_000_000,"videoMaxBytes":200_000_000,"videoMaxSeconds":180,
+                    "imageFileTypes":[{"mimeType":"image/jpeg","extensions":[".jpg",".jpeg"]},{"mimeType":"image/png","extensions":[".png"]}],
+                    "videoFileTypes":[{"mimeType":"video/mp4","extensions":[".mp4"]},{"mimeType":"video/webm","extensions":[".webm"]}],
                     "interactiveRetryBaseSeconds":10}
                 capabilities=(await client.post(context,json={})).json()["data"]["features"]
                 assert capabilities["multiImageMaxImages"]==16
@@ -516,3 +518,70 @@ def test_count_migration_preserves_dba_override_and_expands_source_constraint(ds
         assert conn.execute("SELECT col_description('workbench.assets'::regclass,attnum) "
                             "FROM pg_attribute WHERE attrelid='workbench.assets'::regclass "
                             "AND attname='source_material'").fetchone()[0].find("1..16")>=0
+
+def test_live_media_type_configuration_and_browser_transport_policy(dsn):
+    alembic(dsn, "upgrade", "head")
+    async def scenario():
+        db = WorkbenchDatabase(dsn, allow_local_plaintext=True)
+        team, actor = "types_" + uuid4().hex, "test_nt"
+        store = MemoryStore()
+        svc = GenerationService(db, store, callback_enabled=True, multi_image_limits=MultiImageLimits())
+
+        async def verifier(token):
+            return OfficialClaims(actor, "fixture-user-id") if token == "fixture-token" else None
+        identity = OfficialIdentityAdapter(db, verifier)
+        app = create_workbench_app(db, origin="https://workbench.invalid", identity=identity,
+            routers=[generation_router(svc, identity_dependency(identity)),
+                     create_metadata_router(db,identity,multi_image_limits=MultiImageLimits())])
+        try:
+            async with db.transaction() as c:
+                await run(c, """INSERT INTO workbench.team_workspaces(team_id,team_name,members,updated_by)
+                    VALUES(:t,:t,'[{"nt":"test_nt","username":"Test"}]'::jsonb,:actor)""", t=team, actor=actor)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                base_url="https://workbench.invalid", headers={"Authorization":"Bearer fixture-token"}) as client:
+                context="/api/workbench/v1/access/context"
+                endpoint="/api/workbench/v1/job/create"
+                before=(await client.post(context,json={})).json()["data"]
+                assert before["runtimeLimits"] == {"promptCheckTimeoutMs":390000,"editorFrameTimeoutMs":75000,"editorSaveTimeoutMs":240000}
+                async with db.transaction() as c:
+                    await run(c,"UPDATE workbench.common_configs SET config_value=CAST(:v AS jsonb) WHERE config_key='image_file_types'",v='["image/png"]')
+                    await run(c,"UPDATE workbench.common_configs SET config_value=CAST(:v AS jsonb) WHERE config_key='video_file_types'",v='["video/webm"]')
+                    await run(c,"UPDATE workbench.common_configs SET config_value='900'::jsonb WHERE config_key='prompt_check_timeout_seconds'")
+                    await run(c,"UPDATE workbench.common_configs SET config_value='300'::jsonb WHERE config_key IN ('editor_frame_timeout_seconds','editor_save_timeout_seconds')")
+                after=(await client.post(context,json={})).json()["data"]
+                assert after["mediaLimits"]["imageFileTypes"]==[{"mimeType":"image/png","extensions":[".png"]}]
+                assert after["mediaLimits"]["videoFileTypes"]==[{"mimeType":"video/webm","extensions":[".webm"]}]
+                assert after["runtimeLimits"] == {"promptCheckTimeoutMs":990000,"editorFrameTimeoutMs":315000,"editorSaveTimeoutMs":450000}
+                blocked=await client.post(endpoint,files=parts(name="Mixed rejected"))
+                assert blocked.json()["code"]==422, blocked.text
+                assert "file type is not enabled" in blocked.json()["message"]
+                assert not store.objects
+                async with db.transaction() as c:
+                    await run(c,"UPDATE workbench.common_configs SET config_value=CAST(:v AS jsonb) WHERE config_key='image_file_types'",v='["image/jpeg","image/png"]')
+                accepted=await client.post(endpoint,files=parts(name="Mixed accepted"))
+                assert accepted.json()["data"]["phase"]=="queued", accepted.text
+            import psycopg
+            with psycopg.connect(dsn, autocommit=True) as c:
+                for val in ('[]','["image/png","image/png"]','["video/webm"]','"image/png"','{}'):
+                    with pytest.raises(psycopg.errors.CheckViolation):
+                        c.execute("UPDATE workbench.common_configs SET config_value=%s::jsonb WHERE config_key='image_file_types'",(val,))
+        finally:
+            await db.dispose()
+    asyncio.run(scenario())
+
+def test_operator_policy_seed_does_not_overwrite_existing_dba_values(dsn):
+    import psycopg
+    alembic(dsn, "upgrade", "0020_runtime_policies")
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("UPDATE workbench.common_configs SET config_value='12'::jsonb,updated_by='dba' WHERE config_key='image_max_mb'")
+        c.execute("UPDATE workbench.job_runtime_config SET max_active=5,updated_by='dba' WHERE scope='global'")
+    alembic(dsn, "upgrade", "head")
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT config_value,updated_by FROM workbench.common_configs WHERE config_key='image_max_mb'").fetchone()==(12,"dba")
+        assert c.execute("SELECT max_active,updated_by FROM workbench.job_runtime_config WHERE scope='global'").fetchone()==(5,"dba")
+        assert c.execute("SELECT config_value,is_active FROM workbench.common_configs WHERE config_key='image_video_max_dispatch_retries'").fetchone()==(3,True)
+        for key,value in (("text_max_dispatch_retries",1),("text_dispatch_retry_base_seconds",60),("text_dispatch_retry_max_seconds",60),("text_generation_timeout_seconds",1800)):
+            assert c.execute("SELECT config_value,is_active FROM workbench.common_configs WHERE config_key=%s",(key,)).fetchone()==(value,True)
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE config_key IN ('reconcile_after_seconds','reconcile_interval_seconds','busy_base_seconds','busy_max_seconds') AND NOT is_active").fetchone()[0]==4
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE is_active AND config_group IN ('workbench_policy','job_policy','maintenance')").fetchone()[0]==30
+        assert c.execute("SELECT count(*) FROM workbench.common_configs WHERE is_active AND config_group IN ('workbench_policy','job_policy','maintenance') AND (remark IS NULL OR btrim(remark)='')").fetchone()[0]==0

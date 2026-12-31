@@ -18,13 +18,13 @@ from workshop_api.db import (
 )
 
 
-def test_fresh_migrate_exact_124_and_readiness(dsn):
+def test_fresh_migrate_exact_125_and_readiness(dsn):
     with ThreadPoolExecutor(max_workers=2) as pool:
         for future in [pool.submit(alembic, dsn, "upgrade", "head") for _ in range(2)]:
             future.result()
     with psycopg.connect(dsn) as conn:
         assert conn.execute("""SELECT count(DISTINCT table_name),count(*) FROM information_schema.columns
-            WHERE table_schema='workbench'""").fetchone() == (10, 124)
+            WHERE table_schema='workbench'""").fetchone() == (10, 125)
         assert conn.execute("SELECT to_regnamespace('workbench_archive_0013') IS NULL").fetchone() == (True,)
         assert conn.execute("SELECT version_num FROM public.alembic_version").fetchone() == (
             WORKBENCH_REVISION,

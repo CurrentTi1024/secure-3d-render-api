@@ -108,7 +108,7 @@ docker compose down
 
 ### Prompt Check 等待設定
 
-`.env` 中 `WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS=300`；Gateway 與前端環境變數留空時分別自動採用 API + 60 秒與 Gateway + 30 秒。可顯式設定 `WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS`、`WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS` 覆蓋，Web 將檢查範圍與先後順序，前端 runtime-config 只含公開數值、不含憑證。變更後以 `docker compose up -d --force-recreate api web`，不需重新 build。外部公司 Ingress 必須至少達到配置的 Gateway 值。詳細界限及安全回復見 [Text2CAD runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md)。
+`.env` 中 `WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS=300`；為一次性 migration seed；上線後修改 PG，前端讀 access/context 有效 transport timeout。本機 fixture Gateway 預設 960 秒；公司 Ingress 需預先覆蓋最大支援處理預算，無需跟每次 DB 更新同步重新部署。詳細界限及安全回復見 [Text2CAD runbook](../../docs/v2.4/Text2CAD_V24_Deployment_Runbook.md)。
 
 ### 每 AP PG 連線池
 

@@ -34,7 +34,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..access_policy import POLICY_GROUP
-from ..job_policy_defaults import busy_intervals
+from ..job_policy_defaults import scoped_dispatch_keys
 from ..media_policy import read_media_policy
 from ..model_names import normalize_name, normalized_key
 from ..preview_views import ORTHOGONAL_VIEWS, PREVIEW_VIEWS, available_views
@@ -42,7 +42,12 @@ from ..protected_png import validate_png_container, validate_provider_preview
 from ..render_response import valid_number, validate_render_data
 from ..robot_library_import import _detect
 from ..robot_validation import InvalidRobotUpload
-from ..runtime_policy import JOB_TIMINGS, feature_enabled, read_interactive_retry_base
+from ..runtime_policy import (
+    JOB_TIMINGS,
+    feature_enabled,
+    read_browser_transport_limits,
+    read_interactive_retry_base,
+)
 from .identity import (
     Principal,
     fresh_identity,
@@ -363,17 +368,18 @@ def validate_config_value(group, key, value):
             if type(value) is not int or not 1 <= value <= JOB_TIMINGS[key][1]:
                 failure(422, "Invalid runtime timing policy.")
             return value
-        if key == "max_dispatch_retries":
+        keys_by_scope = [scoped_dispatch_keys(scope) for scope in ("image_video", "text")]
+        if key in {keys["max_dispatch_retries"] for keys in keys_by_scope}:
             if type(value) is not int or not 0 <= value <= 10:
                 failure(422, "Invalid dispatch retry limit.")
             return value
         if (
             key
             not in {
-                "busy_base_seconds",
-                "busy_max_seconds",
                 "busy_alert_seconds",
                 "busy_cooldown_seconds",
+                *(keys["busy_base_seconds"] for keys in keys_by_scope),
+                *(keys["busy_max_seconds"] for keys in keys_by_scope),
             }
             or type(value) is not int
             or not 1 <= value <= 86400
@@ -839,6 +845,7 @@ def create_metadata_router(
             multi_enabled = await feature_enabled(tx, "multi_image_enabled", multi_image_limits is not None and p.can_edit)
             cut = await feature_enabled(tx, "surface_edit_enabled", surface_cut_enabled and p.can_edit)
             retry_base = await read_interactive_retry_base(tx)
+            transport = await read_browser_transport_limits(tx)
         effective_multi = media.multi_limits(multi_enabled)
         return success(
             {
@@ -861,6 +868,7 @@ def create_metadata_router(
                 },
                 "libraryAdmin": bool(p.is_admin and p.can_read),
                 "mediaLimits": {**media.describe(), "interactiveRetryBaseSeconds": retry_base},
+                "runtimeLimits": transport,
                 "features": {
                     "surfaceCut": cut,
                     "multiImageGeneration": multi_enabled,
@@ -969,33 +977,23 @@ def create_metadata_router(
                 ident = body.requestId
             value = validate_config_value(body.group, key, body.value)
             if body.group == "job_policy":
-                interval_keys = {"busy_base_seconds", "busy_max_seconds"}
-                overrides = {}
-                current = (
-                    (
-                        await tx.execute(
-                            text(
-                                "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active"
-                            )
-                        )
-                    )
-                    .mappings()
-                    .all()
-                )
-                for item in current:
-                    if item["config_key"] in interval_keys:
-                        overrides[item["config_key"]] = item["config_value"]
-                if key in interval_keys:
+                for scope in ("image_video", "text"):
+                    scoped = scoped_dispatch_keys(scope)
+                    interval_keys = {scoped["busy_base_seconds"], scoped["busy_max_seconds"]}
+                    if key not in interval_keys:
+                        continue
+                    current = (await tx.execute(text(
+                        "SELECT config_key, config_value FROM workbench.common_configs "
+                        "WHERE config_group='job_policy' AND is_active"
+                    ))).mappings().all()
+                    values = {item["config_key"]: item["config_value"] for item in current}
                     if body.active:
-                        overrides[key] = value
+                        values[key] = value
                     else:
-                        overrides.pop(key, None)
-                effective = busy_intervals(overrides)
-                if (
-                    any(type(v) is not int for v in effective.values())
-                    or effective["busy_base_seconds"] > effective["busy_max_seconds"]
-                ):
-                    failure(422, "Busy base interval cannot exceed the maximum interval.")
+                        values.pop(key, None)
+                    base, cap = (values.get(scoped[k]) for k in ("busy_base_seconds", "busy_max_seconds"))
+                    if type(base) is not int or type(cap) is not int or base > cap:
+                        failure(422, "Busy base interval cannot exceed the maximum interval.")
             if body.id is None:
                 existing = (
                     (

@@ -72,9 +72,9 @@ def verify(local):
     assert not (set(api["environment"]) & MIGRATION_ONLY)
     assert api["environment"]["WORKSHOP_PG_POOL_SIZE"] == "4"
     assert api["environment"]["WORKSHOP_PG_MAX_OVERFLOW"] == "2"
-    assert web["environment"]["WORKSHOP_PROMPT_CHECK_TIMEOUT_SECONDS"] == "300"
-    assert not web["environment"]["WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS"]
-    assert not web["environment"]["WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS"]
+    assert not (set(web["environment"]) & MIGRATION_ONLY)
+    assert web["environment"]["WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS"] == "960"
+    assert "WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS" not in web["environment"]
     assert web["environment"]["WORKSHOP_USER_NT_HEADER"] == "X-User-NT"
     assert web["environment"]["WORKSHOP_USER_NAME_HEADER"] == "X-User-Name"
     assert web["environment"]["WORKSHOP_USER_ID_HEADER"] == "X-User-ID"

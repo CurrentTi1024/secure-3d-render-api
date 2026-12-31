@@ -286,7 +286,7 @@ class CallbackWorkerBase:
                 # dispatch retry policy; a bad DBA setting must not strand it.
                 if selected["execution_id"] is None:
                     try:
-                        cfg.update(await job_policy(c))
+                        cfg.update(await job_policy(c, self.scope))
                         await read_generation_timeouts(c, self.scope)
                     except HTTPException:
                         cfg["invalid_dispatch_policy"] = True
@@ -304,7 +304,7 @@ class CallbackWorkerBase:
                     return None
             else:
                 try:
-                    cfg.update(await job_policy(c))
+                    cfg.update(await job_policy(c, self.scope))
                     await read_generation_timeouts(c, self.scope)
                 except HTTPException:
                     logging.getLogger(__name__).warning("Invalid generation dispatch policy. Admission paused.")

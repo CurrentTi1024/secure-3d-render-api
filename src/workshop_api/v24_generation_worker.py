@@ -92,7 +92,7 @@ class GenerationV24Worker(CallbackWorkerBase):
             invalid_policy = False
             if current["execution_id"] is None:
                 try:
-                    cfg = await job_policy(c)
+                    cfg = await job_policy(c, self.scope)
                     await read_generation_timeouts(c, self.scope)
                 except HTTPException:
                     invalid_policy = True

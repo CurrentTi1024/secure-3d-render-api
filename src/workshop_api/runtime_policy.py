@@ -10,7 +10,7 @@ LOG = logging.getLogger(__name__)
 
 GENERATION_TIMEOUTS = {
     "image_generation_timeout_seconds": (600, 3600),
-    "text_generation_timeout_seconds": (900, 3600),
+    "text_generation_timeout_seconds": (1800, 3600),
     "delivery_timeout_seconds": (120, 3600),
     "reconcile_grace_seconds": (60, 300),
 }
@@ -75,13 +75,12 @@ async def read_interactive_retry_base(conn):
     key = "interactive_retry_base_seconds"
     values = await _read(conn, "job_policy", (key,))
     value = values.get(key)
-    # Preserve access to unrelated pages when a browser retry policy is
-    # absent or invalid; retry count stays capped and the safe old default
-    # is used until the DBA fixes the row.
+    # Keep unrelated pages available, but never substitute an unseen
+    # business value when the DBA policy is absent or invalid.
     if type(value) is int and 1 <= value <= JOB_TIMINGS[key][1]:
         return value
-    LOG.warning("Interactive retry policy is missing or invalid; using the existing 10 second fallback.")
-    return JOB_TIMINGS[key][0]
+    LOG.warning("Interactive retry policy is missing or invalid; interactive retries are unavailable.")
+    return None
 
 
 async def read_editor_timeout(conn, *, foreground):
@@ -96,3 +95,26 @@ async def feature_enabled(conn, key, capability, *, lock=False):
     # Missing, inactive or malformed flag disables that feature; other unrelated
     # actions remain available. DB can never override a deployment capability.
     return (await _read(conn, "workbench_policy", (key,), lock=lock)).get(key) is True
+
+
+async def read_browser_transport_limits(conn):
+    """Report effective per-request transport windows, never a second business timeout.
+
+    The backend owns processing deadlines. Additional time is transport/storage
+    headroom only. An invalid individual DB row is null, not a wider fallback.
+    """
+    job = await _read(conn, "job_policy", ("prompt_check_timeout_seconds",))
+    editor = await _read(conn, "workbench_policy", EDITOR_TIMINGS)
+
+    def budget(values, key, policies, grace, *, fractional=False):
+        value = values.get(key)
+        numeric = (int, float) if fractional else (int,)
+        if type(value) not in numeric or not 1 <= value <= policies[key][1]:
+            return None
+        return int((value + grace) * 1000)
+
+    return {
+        "promptCheckTimeoutMs": budget(job, "prompt_check_timeout_seconds", JOB_TIMINGS, 90),
+        "editorFrameTimeoutMs": budget(editor, "editor_frame_timeout_seconds", EDITOR_TIMINGS, 15, fractional=True),
+        "editorSaveTimeoutMs": budget(editor, "editor_save_timeout_seconds", EDITOR_TIMINGS, 150, fractional=True),
+    }

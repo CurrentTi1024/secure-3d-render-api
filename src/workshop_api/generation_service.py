@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from .access_policy import global_read_only
 from .generation_input import canonical, digest, name_suffix, pack_multi_image, validate_image
-from .job_policy_defaults import busy_intervals
+from .job_policy_defaults import scoped_dispatch_keys
 from .media_policy import read_media_policy
 from .platform.file_ops import source_material_keys
 from .platform.identity import has_current_admin_role
@@ -117,32 +117,27 @@ async def verified_same(old, reauthorize, *, write=False):
     return current
 
 
-async def job_policy(conn):
-    defaults = {
-        "max_dispatch_retries": 3,
-        **busy_intervals({}),
-        "busy_alert_seconds": 300,
-        "busy_cooldown_seconds": 60,
-    }
+async def job_policy(conn, source_scope):
+    # Only the selected source's values govern admission and retry. Unrelated
+    # bad settings must not pause another source or invalidate a granted job.
+    keys = {**scoped_dispatch_keys(source_scope),
+            "busy_alert_seconds": "busy_alert_seconds",
+            "busy_cooldown_seconds": "busy_cooldown_seconds"}
     configs = await rows(
         conn,
         "SELECT config_key,config_value FROM workbench.common_configs WHERE config_group='job_policy' AND is_active",
     )
-    busy_overrides = {}
-    for item in configs:
-        k = item["config_key"]
-        value = item["config_value"]
-        if k in defaults:
-            low, high = (0, 10) if k == "max_dispatch_retries" else (1, 86400)
-            if type(value) is not int or not low <= value <= high:
-                raise err(503, "Generation policy is invalid.")
-            defaults[k] = value
-            if k in ("busy_base_seconds", "busy_max_seconds"):
-                busy_overrides[k] = value
-    defaults.update(busy_intervals(busy_overrides))
-    if defaults["busy_base_seconds"] > defaults["busy_max_seconds"]:
+    values = {item["config_key"]: item["config_value"] for item in configs}
+    policy = {}
+    for internal, key in keys.items():
+        value = values.get(key)
+        low, high = (0, 10) if internal == "max_dispatch_retries" else (1, 86400)
+        if type(value) is not int or not low <= value <= high:
+            raise err(503, "Generation policy is invalid.")
+        policy[internal] = value
+    if policy["busy_base_seconds"] > policy["busy_max_seconds"]:
         raise err(503, "Generation policy is invalid.")
-    return defaults
+    return policy
 
 
 def err(code, message):
@@ -412,15 +407,23 @@ class GenerationService:
                 pack_multi_image, meta, multi_files or (), media.multi_limits(enabled), self.spool_dir,
             )
             try:
+                # These names are produced by pack_multi_image from decoded image
+                # formats, not supplied filenames, MIME headers or extension guesses.
+                media_types = tuple(
+                    "image/png" if v["fileName"].endswith(".png") else "image/jpeg"
+                    for v in meta.selection["views"]
+                ) if meta.multi_image else ()
+                media.check_image_types(media_types)
                 return await self._store_upload(
-                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, duration_us,
+                    scope, reservation, meta, packed, size, "zip", "application/zip", reauthorize, sizes, duration_us, media_types,
                 )
             finally:
                 packed.close()
         ext, mime = await asyncio.to_thread(validate_image, file, meta.selection)
-        return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us)
+        media.check_image_types((mime,))
+        return await self._store_upload(scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us, (mime,))
 
-    async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us):
+    async def _store_upload(self, scope, reservation, meta, file, size, ext, mime, reauthorize, sizes, duration_us, media_types):
         # Reserve path using original persisted date. No PG transaction spans external I/O.
         async with self.db.transaction() as c:
             await self.check_scope(c, scope, write=True)
@@ -487,6 +490,7 @@ class GenerationService:
             current_media = await read_media_policy(c, lock=True)
             current_media.check_upload(meta.source_type, sizes, multi=meta.multi_image,
                                        enabled=await self.multi_enabled(c, lock=True), duration_us=duration_us)
+            current_media.check_image_types(media_types)
             await lock_names(c, scope.team_id)
             await assert_name_available(
                 c, scope.team_id, "SINGLE-" + meta.name, skip_job=reservation.job_id

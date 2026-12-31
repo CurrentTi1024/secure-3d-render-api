@@ -3,7 +3,7 @@
   "info": {
     "title": "Robotic 3D Workbench Internal API",
     "version": "2.4",
-    "description": "Canonical current Workbench contract; external producer definitions remain frozen. Workspace model names share one normalization and conflict policy across generation, imports, rename and editor save: NFKC, trimmed, case-insensitive collapsed whitespace comparison of the full displayed name. SINGLE-/ASSEMBLY- prefixes are assigned solely by Workbench; duplicate live names return 409. Workbench dispatch (Image/Video/Text): max_dispatch_retries=3 by default (0..10); one initial plus three retries for ungranted BUSY/expired dispatch; DISPATCH_RETRY_EXHAUSTED on exhaustion, DISPATCH_REJECTED for explicit permanent ungranted rejection. Granted jobs never redispatch; manual retry creates a new attempt. No wire field changes. Platform absolute deadline: Image 600s, Text 900s, delivering max 120s and final grace 60s; missing terminal after final receipt check fails the attempt and releases only Workbench logical quota; stale callbacks rejected; new manual attempt has independent keys. Provider physical stop remains separately required. 12/30整改：平台超時從現有 common_configs 動態讀取，新 claim 快照；Provider 硬截止仍獨立配置。交付靜態 PNG 不要求固定尺寸／色彩，完整解碼及既有安全預算、七視角與 SHA/key 完整性不變。"
+    "description": "Canonical current Workbench contract; external producer definitions remain frozen. Workspace model names share one normalization and conflict policy across generation, imports, rename and editor save: NFKC, trimmed, case-insensitive collapsed whitespace comparison of the full displayed name. SINGLE-/ASSEMBLY- prefixes are assigned solely by Workbench; duplicate live names return 409. Workbench scoped dispatch: Image/Video defaults to three retries (30/60/90s); Text defaults to one retry (60s) after initial ungranted BUSY/expired dispatch; per-source DB policy; DISPATCH_RETRY_EXHAUSTED on exhaustion, DISPATCH_REJECTED for explicit permanent ungranted rejection. Granted jobs never redispatch; manual retry creates a new attempt. No wire field changes. Platform absolute deadline: Image 600s, Text 1800s, delivering max 120s and final grace 60s; missing terminal after final receipt check fails the attempt and releases only Workbench logical quota; stale callbacks rejected; new manual attempt has independent keys. Provider physical stop remains separately required. 12/30整改：平台超時從現有 common_configs 動態讀取，新 claim 快照；Provider 硬截止仍獨立配置。交付靜態 PNG 不要求固定尺寸／色彩，完整解碼及既有安全預算、七視角與 SHA/key 完整性不變。"
   },
   "servers": [
     {
@@ -4313,20 +4313,119 @@
                 "description": "DB video_max_seconds, seconds, default180; client prechecks local metadata, server decodes independently."
               },
               "interactiveRetryBaseSeconds": {
-                "type": "integer",
+                "type": ["integer", "null"],
                 "minimum": 1,
                 "maximum": 30,
-                "description": "DB job_policy.interactive_retry_base_seconds; default 10; new interactive operation snapshots"
+                "description": "DB job_policy.interactive_retry_base_seconds; seed 10; null when absent/invalid; new interactive operation snapshots"
+              },
+              "imageFileTypes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "mimeType",
+                    "extensions"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "mimeType": {
+                      "type": "string"
+                    },
+                    "extensions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "description": "Effective DBA-enabled original media MIME and extension aliases (imageFileTypes); same source for picker and validation."
+              },
+              "videoFileTypes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "mimeType",
+                    "extensions"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "mimeType": {
+                      "type": "string"
+                    },
+                    "extensions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "description": "Effective DBA-enabled original media MIME and extension aliases (videoFileTypes); same source for picker and validation."
               }
             },
             "required": [
               "imageMaxBytes",
               "videoMaxBytes",
               "videoMaxSeconds",
-              "interactiveRetryBaseSeconds"
+              "interactiveRetryBaseSeconds",
+              "imageFileTypes",
+              "videoFileTypes"
             ],
             "additionalProperties": false,
             "description": "Authoritative current Workbench business limits; always returned; Provider A has separate hard caps."
+          },
+          "runtimeLimits": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "promptCheckTimeoutMs": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Server-derived HTTP transport budget in ms; null means invalid or missing authoritative policy."
+              },
+              "editorFrameTimeoutMs": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Server-derived HTTP transport budget in ms; null means invalid or missing authoritative policy."
+              },
+              "editorSaveTimeoutMs": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Server-derived HTTP transport budget in ms; null means invalid or missing authoritative policy."
+              }
+            },
+            "required": [
+              "promptCheckTimeoutMs",
+              "editorFrameTimeoutMs",
+              "editorSaveTimeoutMs"
+            ]
           }
         },
         "required": [
@@ -4344,7 +4443,8 @@
           "actorUserId",
           "actorDepartmentId",
           "actorDepartmentName",
-          "mediaLimits"
+          "mediaLimits",
+          "runtimeLimits"
         ],
         "additionalProperties": false
       },

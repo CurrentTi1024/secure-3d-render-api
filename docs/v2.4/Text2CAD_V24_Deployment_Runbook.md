@@ -24,22 +24,22 @@ Do not execute this CLI merely because a Pod restarted or HTTP timed out. Existi
 
 新 Text 任務固定 URDF ZIP。平台設定 `TEXT_CAD_PROMPT_CHECK_URL` 對應可信私網 Text2CAD origin，且新任務必須使用 TEXT_CAD_PROTOCOL=callback_v24；未配置、不可用或仍 receipt_v23 時新 Text 任務 fail closed，原已受理精確重放保留。開放前驗證真實上游 prompt-check 及 execute，設定整體期限 300s、Gateway text-create route ≥360s、前端390s；檢查持有獨立有界 HTTP pool，不持有 PG connection 或生成 permit。每輪由前端送完整 messages，平台驗證短期對話與歷史摘要後才呼叫無狀態私網服務；question/confirm 只回 code0 stage/feedback，不建立 Job。僅可信 confirm+Y+passed 原子建立 Job。關閉 Text admission、排空在途舊品質檢查及舊 Text 佇列、執行 migration0009，並同步發布前端、API、Text2CAD upstream 新契約後再啟用，避免混用舊單次 PromptCheck 及 feedback 陣列。舊 GLB 受理資料保留原格式，不重寫歷史收據；逾期未完成對話需重新開始。正式聯調未完成不宣稱上線。
 
-### Prompt Check 超時環境變數（V2.4 現行）
+### Prompt Check 超時與傳輸預算（V2.4 現行）
 
-| 變數（秒） | 預設 | 可配置範圍 |
+| 配置 | 預設 | 意義 |
 |---|---:|---|
-| `common_configs.job_policy.prompt_check_timeout_seconds` | 300 | 1–900；API 單調邏輯期限，包含上游 connect/read；Gateway/Frontend ceiling 獨立 |
-| `WORKSHOP_PROMPT_CHECK_GATEWAY_TIMEOUT_SECONDS` | API + 60 = 360 | 1–1200，至少 API + 30；僅 `POST /api/workbench/v1/job/text-create` |
-| `WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS` | Gateway + 30 = 390 | 1–1500，至少 Gateway + 15；Nginx runtime-config，無需重新建置 |
+| `common_configs.job_policy.prompt_check_timeout_seconds` | 300 秒 | API 實際處理 deadline，修改 DB 即生效 |
+| `access/context.runtimeLimits.promptCheckTimeoutMs` | 390000 ms | API 依 DB 數值加 90 秒傳輸裕量；前端直接使用，不另配置 |
+| 外部 OAuth2 Gateway / Ingress | 至少 960 秒 | 一次配置覆蓋已支援的最高 900 秒處理預算，非業務限制；本機 fixture 預設 960 秒 |
 
-在 Compose 的 `.env` 可只修改第一個值，另外兩個留空自動派生；`docker compose up -d --force-recreate api web` 讓更新值生效。公司 K8s 須同步變更 API/Web 環境變數及該路由外部 Ingress 等待設定，逐步排空現行請求再重啟。網站自行整合前端可使用 `VITE_WORKSHOP_PROMPT_CHECK_FRONTEND_TIMEOUT_SECONDS`（Vite build/dev fallback），正式 runtime config 優先。無全域放寬其他 route 的 HTTP deadline。等待中顯示不可重新整理或離開的提醒，並在瀏覽器 reload/close 前顯示原生離開確認，期間無 DB 連線或生成 permit 等待；超時仍 fail closed，不建立生成 job。
+無需因一般 DB 值變更重建或重啟 Web。公司外部 Gateway 仍須部署上述 route 期限；若現行公司 Gateway 較短，不能只改 PG 就期待更長請求成功。等待中仍提示勿離開；超時 fail closed，不建立生成 job。
 
 API 的 Docker `WORKSHOP_API_STOP_GRACE_PERIOD` 預設 `420s`；K8s 範例 `terminationGracePeriodSeconds: 420`。如調高 300s provider deadline，請同步保留 API 關機緩衝，且先停止接新請求再 drain；意外斷線仍只能以同 requestId 重試或查既有 Job，不可繞過 Prompt Check。
 
 
 ### 生成派送上限與卡住任務的安全處理（2026-12-29）
 
-正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（線性、無抖動，尊重較長的 retryAfterSeconds），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+正式生成派送（Image/Video 與 Text 分開配置）：`workbench.common_configs` 的 `job_policy` 下 Image/Video：`image_video_max_dispatch_retries=3`、`image_video_dispatch_retry_base_seconds=30`、`image_video_dispatch_retry_max_seconds=90`；Text：`text_max_dispatch_retries=1`、`text_dispatch_retry_base_seconds=60`、`text_dispatch_retry_max_seconds=60`。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90 秒（線性、無抖動，尊重較長的 retryAfterSeconds），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或盲目釋放，僅核對精確 receipt 或等待權威回呼。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 查看真實 DB：
 
@@ -54,8 +54,8 @@ SELECT j.source_type,e.id AS request_id,e.job_id,e.state,e.dispatch_retry_count,
 
 ### 2026-12-30 平台逾時兜底
 
-12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
 
 ## Provider 實體容量驗收（12/30）
-Provider 強制邊界（需雙方實機驗收）：取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video 600s；Text 900s）。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
+Provider 強制邊界（需雙方實機驗收）：取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video 600s；Text 1800s）。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。

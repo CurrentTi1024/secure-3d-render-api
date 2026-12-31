@@ -1,7 +1,7 @@
 # Robotic 3D Workbench — PostgreSQL DB Schema 獨立設計規格
 
-**2026-12-29（資產來源保留與清理隔離增量）｜0014 基線與現行增量設計；未於公司環境執行。**
-資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 124 欄**（含 generated、3 個 audit 欄），少 121 欄、約 49.4%。數字不是效能實測，也不是為減欄犧牲安全。
+**2026-12-31（統一配置種子、remark 與來源獨立退避）｜0014 基線與現行增量設計；未於公司環境執行。**
+資料庫 `robotic-3d-workbench`，schema `workbench`。基準：API `feat/workbench-20261227-ap-prefix-rbac` @ `aa26f5f56ffc50f38a67a4a095d65e87556ba270`，Alembic 0013。原 11 表 245 欄是歷史 migration 靜態清點，非正式資料庫查詢；目標 **10 表 125 欄**（含 generated、3 個 audit 欄），少 120 欄、約 49.0%。數字不是效能實測，也不是為減欄犧牲安全。
 
 本稿取代全部先前提案。維持 Image2CAD、Text2CAD 已約定的 V2.4 API（完整 schema、routes、bucket/key、requestId/dispatchId/executionId、claim 和 callback）不變。Workbench 自有 API、SQLAlchemy model、前端和 worker 的內部欄位須同步。不得操作公司電腦、正式 DB；實施經測試後按已約定日期分支交付。
 
@@ -18,10 +18,10 @@
 | `team_assets` | 0 | 5 | 隊伍與資產關聯；現在一資產僅一隊 |
 | `file_ops` | 27 | 16 | 已提交的檔案寫入／清理工作；不保存草稿 |
 | `robot_library_assets` | 39 | 17 | 共享 Robot Library；與使用者資產隔離 |
-| `common_configs` | 15 | 9 | 通用字典與可調整政策；配置項為資料列 |
+| `common_configs` | 15 | 10 | 通用字典與可調整政策；配置項為資料列 |
 | prompt_check_conversations | 12 | 0 | 前端歷史與通過判斷，不落 PG |
 | surface_cut_intents | 12 | 0 | stateless preview；正式保存時查 revision 並重新執行 |
-| **總計** | **245** | **124** | **11 → 10 表** |
+| **總計** | **245** | **125** | **11 → 10 表** |
 
 原 asset_write_ops 改名統一為 file_ops。未新增 grant、roster、文件逐檔、草稿、版本、assembly_items、GC 日誌、dispatch log、逾時表。job_execute_log 保留為 durable 執行控制資料，不是 console log。
 
@@ -183,6 +183,7 @@ erDiagram
     timestamptz created_at
     timestamptz updated_at
     text updated_by
+    text remark
   }
 ```
 實線：實體 FK（資產/隊伍唯一 owner）；虛線：file_ops 多型對象，由交易檢查存在與授權。作業資料保留期間不得硬刪其 target，除非經確認的全關聯清理。runtime 與 role 是政策查詢，不是假 FK。新資產 staging 與 team_assets 同一交易建立。
@@ -371,7 +372,7 @@ erDiagram
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
 
-### 3.10 common_configs（9 欄） — 通用配置
+### 3.10 common_configs（10 欄） — 通用配置
 
 每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。
 
@@ -386,6 +387,7 @@ erDiagram
 | `created_at` | timestamptz DEFAULT now() | 是 | 建立時間，UTC instant | `2026-12-28T00:00:00+00:00` | 建立時間；不與狀態變更時間混用 |
 | `updated_at` | timestamptz DEFAULT now() | 是 | 應用業務或執行狀態最近更新；GC 純技術清理不刷新 | `2026-12-28T00:00:00+00:00` | 最後業務/執行轉移；刪除稽核及 GC 選取依據 |
 | `updated_by` | text | 是 | 實際更新 NT 或 service actor | `user01` | 最後實際更新 actor；保留更新人稽核 |
+| `remark` | text NULL | 否 | 參數用途、單位與真實取值邊界 | `Text 未取得 claim 的自動重派次數；0–10，不含首次派送` | 唯一實際值仍是 config_value；備註不參與執行判斷 |
 
 ### 3.11 結構化 JSON 示例
 
@@ -603,7 +605,7 @@ erDiagram
 - 容易誤判為重複但不可刪：admission 與 lease 識別、dispatch 與 execution ID、admitted/claimed/released 時點、busy 起始與最近、前端與 provider fingerprint、計畫 keys 與已驗證 manifest、source/kind/format、state/soft-delete/參賽 flag、created_by/updated_by、audit 三欄。各欄的相異語義見資料字典。
 - 唯二可推導的 generated 常量 vendor_group/category_group 保留以讓 PG 本身強制 typed FK，不需人工維護；不是為了查詢而新增冗餘資料。
 - 額外安全判斷：`lease_token` 與 `lease_until` 同時為空或非空；已授權的 `execution_id` 應對應 `claimed_at`；終態 `due_at=NULL`；成功已保存資產 manifest 非空；source_material 若有值須符合 J5A 且為 AI 資產；`is_competition_registered=true` 僅 saved assembly 且 is_deleted=false；`file_ops` asset/library write command 的 request_id 與 request_fingerprint 在合適類型時同時存在。目標 DB 以 CHECK 或交易層落實跨表規則。生成／輸入／檔案狀態的可空不是 UI 選填。
-- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 124 欄；角色名稱與優先權為獨立概念。
+- 不新增 GC 日誌、版本或全量事件歷史。已保存邏輯刪除資產無 purge。維持 10 表 125 欄；角色名稱與優先權為獨立概念。
 
 ## 4. 身分、唯讀、模型與元資料
 
@@ -720,10 +722,10 @@ stateDiagram-v2
 | heartbeat_seconds | 30 秒 | AP env JOB_WORKER_HEARTBEAT_SECONDS |
 | dispatch_grant_window_seconds | 45 秒 | AP env JOB_DISPATCH_GRANT_WINDOW_SECONDS |
 | execute_deadline_seconds | 40 秒 | Worker 現行固定值 |
-| max_dispatch_retries | 3 次（0–10） | common_configs.job_policy；不包含首次派送 |
-| busy_base_seconds / busy_max_seconds | 30 / 90 秒 | common_configs.job_policy |
+| image_video_max_dispatch_retries / text_max_dispatch_retries | 3 / 1 次（0–10） | common_configs.job_policy；不包含首次派送 |
+| image_video_dispatch_retry_base_seconds / image_video_dispatch_retry_max_seconds；text_dispatch_retry_base_seconds / text_dispatch_retry_max_seconds | 30/90；60/60 秒 | common_configs.job_policy，來源獨立 |
 | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒 | common_configs.job_policy |
-| 正式生成／交付／確認寬限 | Image 600s / Text 900s / 交付120s / 寬限60s，claim 時快照 | common_configs.job_policy：image_generation_timeout_seconds / text_generation_timeout_seconds / delivery_timeout_seconds / reconcile_grace_seconds |
+| 正式生成／交付／確認寬限 | Image 600s / Text 1800s / 交付120s / 寬限60s，claim 時快照 | common_configs.job_policy：image_generation_timeout_seconds / text_generation_timeout_seconds / delivery_timeout_seconds / reconcile_grace_seconds |
 
 目前 lease/heartbeat/grant/execute/poll 固定於 Worker；併發與 admissionOpen 由 job_runtime_config，退避與重試政策由 common_configs。startup 驗證 2*heartbeat < lease、execute deadline < grant window；用 PG clock 判斷 persisted deadline。一次 admission 的 Worker UUID 在程序啟動時生成，記錄並發額度歸屬；lease_token 每次取得／接管重新生成，即使同一 Worker 重領也有不同 token。AI claim 後可清除 Worker lease，而算力額度保留。HTTP 超時後未授權的 D1 必須到 grant window 後原子證明未 claim、撤銷才能換 D2；成功 claim 的 G1 不得因 deadline/lease 超時換 dispatch。已授權的同 executionId 同 claim 在未 release 時仍可重放 grant。Busy 兩時間欄分別表達持續區間、近期觀察；若兩次 Busy 超過觀察窗口，重置起始時間。只有至少 2 個近期 Busy Job、觀察期無成功 claim 且達門檻才 cooldown，非單 Job 異常導致全來源停派。
 
@@ -765,8 +767,8 @@ PG bucket、key 仍分開，不改既有 V2.4。每個指標包含最新完整 v
 | maintenance | discarded_retention_days | 90；未曾保存且已廢棄的生成輸出保留；禁止作用於邏輯刪除的已保存資產 |
 | maintenance | job_input_retry_hours | 24；失敗 Job 暫留輸入供使用者 retry；不是檔案寫入 expires_at |
 | maintenance | gc_last_success_date | 系統寫入成功日期；不新增 scheduler table |
-| job_policy | max_dispatch_retries | 3；0–10；只計未授權自動重派，不計正常排隊 |
-| job_policy | busy_base_seconds / busy_max_seconds | 30 / 90；線性、無抖動退避起始與上限，預設值；較長的服務 retryAfterSeconds 優先 |
+| job_policy | image_video_max_dispatch_retries / text_max_dispatch_retries | 3 / 1；0–10；只計未授權自動重派，不計正常排隊 |
+| job_policy | image_video_dispatch_retry_base_seconds / image_video_dispatch_retry_max_seconds；text_dispatch_retry_base_seconds / text_dispatch_retry_max_seconds | 30 / 90；60 / 60 秒，來源獨立線性退避；較長 retryAfterSeconds 優先 |
 | job_policy | reconcile_after_seconds / reconcile_interval_seconds | 舊設定，不再用於新固定兜底期限；由 job_policy generation/delivery/grace 動態秒數取代 |
 | job_policy | busy_alert_seconds / busy_cooldown_seconds | 300 / 60 秒，沿用現行 V2.4 規格預設；部署前依 AI capacity & 延遲測試調整 |
 | workbench_policy | global_read_only | false；普通使用者是否允許寫入 |
@@ -814,7 +816,7 @@ stale writing 另用 partial (updated_at,id) where state='writing'；失敗時�
 | 3 重送、異步及並發 | 重複 request UUID/fingerprint、attempt 變更錯欄、timeout 盲重派、額度提前 release | 第一筆 Job fingerprint 一份；retry UUID = attempt ID；AI claim digest 是另一個既有協議義務。自動重派不新增 attempt，epoch/lease CAS，權威 callback ledger；permit 由權威終態／delivering 或平台固定兜底終止交易單次 release；source/global row locks。Readonly 及當前角色／成員於首次 claim 重驗；未知在固定最終截止前保留邏輯額度，不代表實際算力停止。 |
 | 4 交易、MinIO 保存與清理 | 重複 bucket 語義、草稿、GC full scan、過期欄、人為清理後更新时间被污染 | bucket/key 不改外約；candidate+atomic pointer swap；cleanup_keys exact；無 expires_at/gc_after，daily once、orphan grace 共用；不刪 active 及任何邏輯刪除已保存資產、typed indexed owner join；partial delete retry，stdout log，不落 GC stats。 |
 | 5 安全及業務相容 | admin 例外可能越權、跨隊 FK 消失、報名 freeze 假成功、PromptCheck 混安全功能 | Team_asset owner 唯一、同交易授權；管理員即時重驗，已報名不可改，官網正式結果需 CAS/補償；PromptCheck 不落 PG，明確產品前端 gate；provider API 及 format allowlist 不改，真實舊六視角保留。 |
-| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 124 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
+| 6 反向核對、遷移與效能 | 遺失欄位後舊 code 仍引用、未終態、舊 shared keys、刪除身份導致重送復活 | 每個刪除欄都有替代或實際無用理由；10 表 125 欄總數核對。migration preflight/backfill/constraints/comment、舊 worker drain、真 PG/MinIO callback & UI E2E；保持三倉同 branch，不合 main 直到驗收。 |
 
 **審查結論：可作為實施定稿。** 六輪是對最新設計、現有 source evidence 的桌面推演和修正，不等於六次已跑 migration 或實機壓測。重點不是欄位越少越好，而是**同一事實只有一個權威來源，任何欄位都能指向真實業務或故障處理機制**。仍需正式上線驗收。
 
@@ -846,7 +848,7 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 
 0014 已有 `user_roles.nt` 小寫 CHECK 與唯一 PK、team_workspaces.members 小寫正規化 CHECK，因此不新增冗餘 index；SQL 對查詢 NT 參數執行 lower()，角色 PK 及 roster GIN 仍可使用。既有欄位與關聯維持不變。身份／隊伍授權用 SQL lower() 查詢並於後續交易重檢；個人帳號仍在服務端正規化。
 
-### 0016 — 媒體業務上限（無新增欄位）
+### 0016／0018／0021 — 媒體業務政策（無新增欄位）
 
 `workbench.common_configs` / `workbench_policy`：
 
@@ -856,15 +858,17 @@ WHERE config_group = 'robot_library_link' AND config_key = 'fanuc';
 | video_max_mb | 200 | 1..200 | 前置影片原件大小（瀏覽器預檢及 Provider 真實解碼），同上 |
 | video_max_seconds | 180 | 1..180 | 前置影片真實解碼長度；正式生成核對最後選定 PTS，秒 |
 | multi_image_max_count | 16 | 2..16 | 多角度照片數量 |
+| image_file_types | `["image/jpeg","image/png"]` | 已部署圖像解碼能力內非空唯一 MIME 清單 | 原件圖像格式；API 提供 JPG/JPEG/PNG 副檔名別名 |
+| video_file_types | `["video/mp4","video/webm"]` | 已部署影片解碼能力內非空唯一 MIME 清單 | 原始影片格式；API 提供 MP4/WebM 副檔名別名 |
 
-有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。接入時刷新 context、分割前客戶端檢查，提交時 Workbench 重新讀取配置、驗證真實圖像檔與影片影格配對及最後選定 PTS（不重解碼原影片），最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。
+有效多圖總量 = min(image_max_mb×1,000,000×multi_image_max_count,104857600)。業務配置與 Provider 獨立安全硬限制分離。DBA 直接更新 JSONB 整數或 MIME array，無 CRUD UI、無重啟；例如 `UPDATE workbench.common_configs SET config_value='12'::jsonb, updated_at=clock_timestamp(), updated_by='approved_operator' WHERE config_group='workbench_policy' AND config_key='image_max_mb';`。每次進入生成頁先取得 context，前端依返回值渲染及檢查，不另設政策範圍；提交時 Workbench 重新讀取配置、驗證真實圖像檔與影片影格配對及最後選定 PTS（不重解碼原影片），最終提交交易鎖定配置列；未找到/錯誤配置則拒絕提交。
 
 
 ### 0017 — 資產來源保存：assets.source_material（新增一個 nullable JSONB 欄位）
 
 - 生成成功回調：確認 job source type，text 取正式 job 最終 prompt；image／video 從已驗證原件（單圖、內部多圖 ZIP 或16張影片影格 ZIP）及 selection 複製各圖片與其正式配對 mask 至資產專屬候選 `source/` 路徑，按原始順序記錄 descriptor（0018 的配對保存）。驗證完整性後，以既有 file_ops／交易 fence 同步提交資產指標與 pending_review、attempt succeeded；任何複製/驗證失敗不得先宣告成功，舊回調不得覆寫已提交來源，重送冪等。新增驗證與資料庫約束，不改 claim/callback 外層 wire；影片正式輸入改為 16 組影格／mask。
 - 正式保存、改名、裁切、模型覆蓋、邏輯刪除維持同一 source_material（歷史原始輸入不隨模型工作內容更動）。來源不混入 file_manifest，不進一般退休模型檔清單；GC 必須保護仍被 asset source_material 引用的精確 keys，包括邏輯刪除資產，不掃 MinIO 全桶。一般瀏覽器 API 不回傳原始儲存 keys。
-- 成功但未決定的 pending_review 候選保留模型、預覽與來源，可回工作台續用；正式輸入 ZIP／selection 在來源原子保存後按每日 GC 安全期清理。關頁不取消正式 Job，失敗仍可重試期間保護必要輸入。明確廢棄的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳 ZIP、selection／mask、失敗候選依原政策清理；保留的最終 source 圖及 mask 不列為 retired keys。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 124 欄。
+- 成功但未決定的 pending_review 候選保留模型、預覽與來源，可回工作台續用；正式輸入 ZIP／selection 在來源原子保存後按每日 GC 安全期清理。關頁不取消正式 Job，失敗仍可重試期間保護必要輸入。明確廢棄的 discarded 資產依既有 90 日留存及安全期清除 source_material、登記精確 keys 同筆交易處理；中間 Job 上傳 ZIP、selection／mask、失敗候選依原政策清理；保留的最終 source 圖及 mask 不列為 retired keys。舊 text 可用有效的正式 prompt 回填；已清除的歷史圖像留 NULL，無法復原。無新表／欄位分拆／長期對話紀錄，僅 10 表 125 欄。
 
 三輪設計核對：① 最小資料粒度與欄位互斥，僅一個 tagged JSONB；② 儲存失敗、回調重送及 GC 的原子性/精確 key 保護；③ 向前相容、隊伍權限與隱私，外部影片輸入明確同版切換、不曝光 object key，舊圖像缺失明確記錄。以上為設計核對，實際 migration、真 PG/MinIO 與回調壓測以測試報告為準。
 
@@ -875,7 +879,7 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 
 ### 12/30 平台期限快照
 
-12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（common_configs.job_policy.image_generation_timeout_seconds／text_generation_timeout_seconds）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證沿用 claim 快照中的 delivery_timeout_seconds（預設120秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
 ### 0019 — 正式生成派送線性退避
 
@@ -884,12 +888,12 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 
 ### 0020 — 營運策略動態化（無新增表／欄位）
 
-使用現有 `workbench.common_configs`，維持十張表、124 欄。各值是 JSONB scalar；DBA 修改後新操作生效，不需重啟。既有有效配置不覆寫。部署遷移 Job 須提供現有自訂 timeout env 供一次性搬移，並於上線前比對；舊 claim 使用既有 callback_receipt.timing，不隨配置更改重新計算。Provider 仍有獨立硬截止，需共同調整。
+使用現有 `workbench.common_configs`，維持十張表、125 欄。各值是 JSONB typed value（整數、布爾、MIME array 等）；DBA 修改後新操作生效，不需重啟。既有有效配置不覆寫。部署遷移 Job 須提供現有自訂 timeout env 供一次性搬移，並於上線前比對；舊 claim 使用既有 callback_receipt.timing，不隨配置更改重新計算。Provider 仍有獨立硬截止，需共同調整。
 
 | group | key | 預設 | 單位／生效 |
 |---|---|---:|---|
 | job_policy | image_generation_timeout_seconds | 600 | 秒；新 claim |
-| job_policy | text_generation_timeout_seconds | 900 | 秒；新 claim |
+| job_policy | text_generation_timeout_seconds | 1800 | 秒；新 claim |
 | job_policy | delivery_timeout_seconds | 120 | 秒；新 claim；不延長原生成截止 |
 | job_policy | reconcile_grace_seconds | 60 | 秒；新 claim；有限次對帳 |
 | job_policy | prompt_check_timeout_seconds | 300 | 秒；新 promptCheck 請求；transport ceiling 另配置 |
@@ -900,3 +904,7 @@ Migration `0018_multi_image_count`：不增加欄位或資料表；擴大 common
 | workbench_policy | multi_image_enabled | true | boolean；同事多圖能力經驗收、部署 capability 開啟後才可執行 |
 
 硬安全预算、gateway 和 native capacity、API keys / URL / CA、SSO 均非 DB 頻繁業務配置。不新增維護 API；以既有 config 寫入或 DBA 更新行，維持 updated_at/updated_by。已授權任務之終態與逾時回復不依新配置。
+
+### 0021 — 支援檔案類型及有效瀏覽器策略
+
+新增 common_configs.remark 一欄及完整基礎資料列，無新表；預設不縮減既有格式。舊的 20 MB、200 MB、180 秒、16 張為 Provider／解析器硬能力；與 DBA 業務值分開，前端不再複算上限。PromptCheck、editor frame/open、save/import/library upload 的有效 HTTP 等待由 access/context 回傳，避免固定前端 timeout 提早終止。

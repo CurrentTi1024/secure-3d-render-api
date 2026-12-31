@@ -128,7 +128,7 @@ def test_real_claim_and_replay_use_live_pg_policy_on_new_attempt_only(dsn):
             claim, event, ids = await dispatch(worker_a,first_job)
             ack = await apply_callback(db,event,source_scope="text")
             before = await read_attempt(claim)
-            assert (before["due_at"]-before["claimed_at"]).total_seconds() == 900
+            assert (before["due_at"]-before["claimed_at"]).total_seconds() == 1800
             async with db.transaction() as tx:
                 await run(tx,"UPDATE workbench.common_configs SET config_value='0' WHERE config_key='text_generation_timeout_seconds'")
                 # Bad text config doesn't stop image scope.
@@ -217,7 +217,7 @@ def test_live_policy_read_fails_only_the_affected_scope():
             with pytest.raises(HTTPException):
                 await read_generation_timeouts(conn, scope)
         assert await read_prompt_check_timeout(conn) == 400
-        assert await read_interactive_retry_base(conn) == 10
+        assert await read_interactive_retry_base(conn) is None
         conn.data["interactive_retry_base_seconds"] = 30
         assert await read_interactive_retry_base(conn) == 30
 

@@ -1,17 +1,11 @@
-"""Shared formal-generation dispatch defaults (not interactive retry policy)."""
+"""Source-specific formal dispatch policy keys (not interactive retry policy)."""
 
-BUSY_BASE_SECONDS = 30
-BUSY_MAX_SECONDS = 90
-
-
-def busy_intervals(overrides):
-    """An explicit interval is never silently clamped; only defaults may adapt.
-
-    Preserve a DBA's valid smaller maximum even when the base row is absent or
-    inactive. Both explicit rows are validated by the callers.
-    """
-    maximum = overrides.get("busy_max_seconds", BUSY_MAX_SECONDS)
-    base = overrides.get("busy_base_seconds", BUSY_BASE_SECONDS)
-    if "busy_base_seconds" not in overrides and type(maximum) is int:
-        base = min(base, maximum)
-    return {"busy_base_seconds": base, "busy_max_seconds": maximum}
+def scoped_dispatch_keys(scope):
+    """DB keys by worker scope, mapped to the established internal names."""
+    if scope not in ("image_video", "text"):
+        raise ValueError("Unknown generation scope.")
+    return {
+        "max_dispatch_retries": f"{scope}_max_dispatch_retries",
+        "busy_base_seconds": f"{scope}_dispatch_retry_base_seconds",
+        "busy_max_seconds": f"{scope}_dispatch_retry_max_seconds",
+    }

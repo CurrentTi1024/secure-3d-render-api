@@ -341,10 +341,11 @@ async def collect_asset_garbage(db, storage):
                 async with db.transaction() as s:
                     await s.execute(
                         text("""
-                        INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by)
-                        VALUES(gen_random_uuid(),'maintenance','gc_last_success_date',CAST(:day AS jsonb),'gc')
+                        INSERT INTO workbench.common_configs(id,config_group,config_key,config_value,updated_by,remark)
+                        VALUES(gen_random_uuid(),'maintenance','gc_last_success_date',CAST(:day AS jsonb),'gc',
+                          '系統狀態：最近完成每日 GC 巡檢的日期，含部分失敗待次日重試；非人工配置。')
                         ON CONFLICT(config_group,config_key) DO UPDATE SET
-                        config_value=EXCLUDED.config_value,updated_at=clock_timestamp(),updated_by='gc',is_active=true
+                        config_value=EXCLUDED.config_value,updated_at=clock_timestamp(),updated_by='gc',is_active=true,remark=coalesce(workbench.common_configs.remark,EXCLUDED.remark)
                     """),
                         {"day": json.dumps(today)},
                     )

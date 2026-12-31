@@ -112,6 +112,7 @@ WORKBENCH_COLUMNS = {
         "created_at",
         "updated_at",
         "updated_by",
+        "remark",
     ),
     "robot_library_assets": (
         "id",

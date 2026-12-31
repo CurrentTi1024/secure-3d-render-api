@@ -1,11 +1,11 @@
 # Image2CAD 开发接口规范 · V2.4
 2026-12-29 ｜ HTTP API v1 ｜ 平台设计确认／联合开发契约（未切换正式服务）
 
-**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 900 秒（PG common_configs.job_policy 的 image_generation_timeout_seconds／text_generation_timeout_seconds，新 claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有快照中的 delivery_timeout_seconds（預設 120 秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
+**2026-12-30 平台兜底終止：** 12/30 現行 Workbench 自身終止契約（Image/Video 與 Text 共用）：正式 claim 時以 PG 時鐘固定 generationDeadlineAt，Image/Video 預設 600 秒、Text 1800 秒（PG common_configs.job_policy 的 image_generation_timeout_seconds／text_generation_timeout_seconds，新 claim 取快照）；排隊、BUSY、execute HTTP 不計。delivering 不延長期限，最多為 min(原期限, delivering 時間+delivery_timeout_seconds（預設120）)。首次到 deadline 查精確 receipt，缺失／不合法到固定 deadline+reconcile_grace_seconds（預設60） 再查一次（單次讀取整體10秒；Worker 掃描、PG/儲存中斷或重啟可能造成延後）。有效終態依原流程；最終仍無有效 receipt，PG 鎖下原子 failed、釋放 Workbench 邏輯名額、清 lease/due_at、discard staging 資產、記錄 callback_receipt.platformTimeout；GENERATION_TIMEOUT（未 release）或 DELIVERY_TIMEOUT（已 release）。成功回呼後交付驗證另有快照中的 delivery_timeout_seconds（預設 120 秒）。禁止逾時終態後任何 stale callback/claim 更改結果；手動 retry 建立新 attempt 和獨立資產路徑。服務仍應在自己的硬截止停止推理及寫檔，Workbench 兜底僅撤銷平台授權，不能證明遠端物理 GPU/API call 已停止；Image 本地每 Pod 原子鎖，Text 實際 API key 容量節制依 provider。晚到匹配的終態 callback 對舊模型及七視角嘗試即時精確刪除（5 秒預算，失敗以原 file_ops 兜底），無 callback 則每日 GC 依 existing orphan grace 清理並於 receipt retention 窗口重新檢查同一組 keys；逾窗口若晚到 callback 仍可重登。receipt 依既有 retention 保存。無新增表欄位、無外部 wire 變更。
 
-**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設 Image/Video 600s；Text 900s）；目前 claim ACK 未帶截止時間，Workbench DB 值與 Provider 硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
+**Provider 強制邊界（需雙方實機驗收）：** 取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行 Provider 本地配置期限（預設 Image/Video 600s；Text 1800s）；目前 claim ACK 未帶截止時間，Workbench DB 值與 Provider 硬期限需雙方協調，不會自動同步。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
 
-**2026-12-29 派送終止規則：** 正式生成派送（Image/Video/Text 共用）：`workbench.common_configs` 的 `job_policy/max_dispatch_retries` 預設 3（0–10），僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；初次加三次最多四次 execute，退避預設 30/60/90 秒（`job_policy/busy_base_seconds=30`、`busy_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
+**2026-12-29 派送終止規則：** 正式生成派送（Image/Video 與 Text 分開配置）：`workbench.common_configs` 的 `job_policy` 下 Image/Video：`image_video_max_dispatch_retries=3`、`image_video_dispatch_retry_base_seconds=30`、`image_video_dispatch_retry_max_seconds=90`；Text：`text_max_dispatch_retries=1`、`text_dispatch_retry_base_seconds=60`、`text_dispatch_retry_max_seconds=60`。 僅未取得 PG claim 的 BUSY 或逾期未授權派送可重派；Image/Video Image/Video 初次加三次最多四次 execute；Text 初次加一次最多兩次 execute，退避預設 30/60/90 秒（`job_policy/busy_base_seconds=30`、`busy_max_seconds=90`，線性、無抖動，尊重較長的 retryAfterSeconds；0019 遷移生效），Worker 空閒掃描每 60 秒。逾限以 DISPATCH_RETRY_EXHAUSTED 終止、原子釋放暫佔名額、失敗 staging 資產不發布；明確不可重試的 HTTP／業務 400/401/403/404/405/413/415/422 未授權時直接 DISPATCH_REJECTED。未授權舊 claim 拒絕；已授權的任何異常不得再次 execute 或提前釋放；僅在固定截止與寬限內核對精確 receipt 或接收權威回呼，最終仍缺有效終態時平台原子撤銷邏輯授權並標失敗。手動 retry 同 Job 新 attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、欄位或外部 wire 變更。
 
 **结论：沿用 V2.3 完整规范，生成链路改为非同步 Callback。** 现为 13 个 POST：Image2CAD 6 个（5 个公开互動、1 个私網 execute），Workshop 7 个（含内部 callback）。Image2CAD 不连接 PG，不要求 Pod 间共享内存，不假设固定副本数。Workshop PG 是生成任务状态、分发授权和逻辑并发的唯一权威。模型服务负责单 Pod 实际推理限额、真实输出及完成事件。本稿是现行 V2.4 契约；三仓已有 V2.4 实现与本机、远端 CI 验收，正式上游／部署联调仍未完成。旧设计由 Git 历史提供，不在当前工作树维护。
 
@@ -40,7 +40,7 @@ Image2CAD 将用户选定的图片或视频目标重建为 GLB；在工作台通
 | 执行重建 | Image Worker ＋ Image2CAD | 平台授予执行权、异步回调、八个指定对象和一个私有回执 |
 | 结果审核 | Workshop Backend | 七视角 PNG、保存或废弃、团队资产可见性 |
 
-**不新增獨立隊列服務、Redis 或消息隊列。** Workbench API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一 Workbench Deployment 的三個容器，每 Pod 一組（Compose 為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 [8 AP 架構](Workbench_8AP_Architecture.md)。現行 PG 為 10 表／124 欄（0019），`generation_jobs` 為業務任務，`job_execute_log` 每行一次正式 attempt，`job_runtime_config` 管活躍名額與 admission；`common_configs` 管有限退避，不新增分發表、不使用歷史滾動速率窗口或 provider_protocol 欄位。Image2CAD、Text2CAD、Render 仍為獨立服務，現行 runtime 僅 callback_v24，正式服務需聯合驗收。
+**不新增獨立隊列服務、Redis 或消息隊列。** Workbench API、Image Worker、Text Worker 為三個邏輯 AP；現行 K8s 部署範例為同一 Workbench Deployment 的三個容器，每 Pod 一組（Compose 為獨立服務），不能將邏輯 AP 數當作實際 Deployment 數；架構詳見 [8 AP 架構](Workbench_8AP_Architecture.md)。現行 PG 為 10 表／125 欄（0019），`generation_jobs` 為業務任務，`job_execute_log` 每行一次正式 attempt，`job_runtime_config` 管活躍名額與 admission；`common_configs` 管有限退避，不新增分發表、不使用歷史滾動速率窗口或 provider_protocol 欄位。Image2CAD、Text2CAD、Render 仍為獨立服務，現行 runtime 僅 callback_v24，正式服務需聯合驗收。
 
 ### 1.2 HTTP、路径与调用通道
 
@@ -109,7 +109,7 @@ Axios 拦截器：HTTP 非 200 → error，优先使用安全可显示的 HTTP r
 
 最多 4 次 HTTP 嘗試（初次 + 3 次重試），每一重試延遲獨立 jitter，預設共等待約 60–60.75 秒，另計實際請求耗時。不得在 Axios 通用攔截器對所有 429／503 自動重試；僅此四個操作的精確 BUSY 在重試期間抑制 warning，最終仍 BUSY 一次性提示。重試前確認原操作及 AbortSignal 有效；切換圖片／影片、修改點選、離頁、取消時立即停止尚未發出的退避重試，丟棄過時回應。前端保留本次不可變 file/points/prompts/videoId/propagationId 及 requestId（如接口具有）；重送不修改 payload 或產生新 requestId。Segment 無 requestId 的純計算依既有契約重送相同快照。
 
-互動退避設定由前端 runtime `IMAGE_CAD_INTERACTIVE_RETRY_BASE_SECONDS`（整數秒1..30，預設10，啟動時驗證）控制，線性 base × 重試次數，保留 0–250ms jitter；不是 PG job_policy。
+互動退避設定由 Workbench PG `common_configs.job_policy.interactive_retry_base_seconds`（預設10）經 `access/context` 回傳控制，線性 base × 重試次數，保留 0–250ms jitter；獨立於正式 job 派發重試設定。
 
 `video/upload`、`job/create`、其他 Workbench/Text2CAD/Render 接口均不適用此自動重試；正式生成的 Worker BUSY 流程、PG 任務計數、retry/dispatch/attempt 一律不變。互動 BUSY 不建立任務、無 PG 寫入、不加入自動 Job 重試。模型端應將互動與生成的容量限制分開並在共享 GPU 使用時尊重實際容量，拒絕未受理的互動請求，而不干擾已受理正式任務。部署需實測真實多 Pod 的忙碌與錯誤分流；此文件規範並不等於模型端已完成。
 
@@ -222,7 +222,7 @@ sequenceDiagram
 使用者可選 2–16 張同一物體不同角度的 JPEG/PNG（非不同物體，不是多模型）。每張獨立使用既有 `image/segment`，傳該圖片、完整正負點及自己的 requestId；只有精確的未受理 BUSY 可退避三次。圖片和 mask 結果由瀏覽器按各自不可變快照保留；單張重選或改點只失效該張結果，移除後保持其他圖片的加入順序（前端無額外重排按鈕）；不存 provider GPU/session，不增加圖片合併或批次推理端點。所有圖片均已分割並由使用者確認後，送出一次正式 `job/create`、一筆 `sourceType=image` 的 Job。不能用少數已完成結果靜默提交。
 
 - 單圖模式完全沿用 `file`、scalar `mediaSha256`、`selection={width,height,maskBase64}`。影片改為 §1.7.2 的 16 組影格／mask；多圖模式改為 `selection={views:[{mediaSha256,width,height,maskBase64},...]}` 及重複 `file` multipart part，metadata 在所有 file 前，**無頂層 mediaSha256**；其順序必須相符，2–16 張。單／多混合、重複 file SHA、檔數不符、錯序或任一實際 SHA/格式/尺寸/二值非空 mask 不符均拒絕；使用者不可直接上傳 ZIP。
-- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=16`（2–16）；MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖16張/合計104,857,600 bytes（不可同時使用16張10MB）；前端在呼叫 A 之前讀最新 context 政策；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 在 Workbench 重新讀取目前 DB；圖照依圖照業務上限，影片影格依獨立硬上限與最後選定 PTS 核對 video_max_seconds；原片實際大小／時長由前置 Provider 與瀏覽器檢查，Workbench 不接收原片。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
+- 每張原件真實流式 SHA-256、EXIF 方向校正、格式及完整解碼校驗，校正尺寸對應其原尺寸二值非空 8-bit 灰度 PNG。業務上限由 Workbench `common_configs` 的 `workbench_policy` 四個整數 key 和兩個 MIME array 設定管理：`image_max_mb=10`（1–20）、`video_max_mb=200`（1–200）、`video_max_seconds=180`（1–180）、`multi_image_max_count=16`（2–16）；另 `image_file_types=["image/jpeg","image/png"]`、`video_file_types=["video/mp4","video/webm"]`。MB 為十進位 ×1,000,000 bytes。DB 欄位不是新 Provider API，資料庫管理員直接調整，不增加 CRUD。`access/context.data.mediaLimits={imageMaxBytes,videoMaxBytes,videoMaxSeconds,imageFileTypes,videoFileTypes,interactiveRetryBaseSeconds}` 一律提供；`features.multiImageGeneration` 一律 bool，啟用才回 `multiImageMaxImages`（DB count）、`multiImageMaxBytes=min(imageMaxBytes×count,104857600)`。預設每張10,000,000 bytes、影片200,000,000 bytes／180s、多圖16張/合計104,857,600 bytes（不可同時使用16張10MB）；前端進入生成頁先讀 context，格式與容量檢查單一來源；每種格式由 API 提供 mimeType 與 extensions，前端不另設業務上限；影片須等待瀏覽器讀取本地可識別 metadata（實際大小與有限、正值 duration），超出 videoMaxBytes/videoMaxSeconds 不送 video/upload。正式 job/create 在 Workbench 重新讀取目前 DB；圖照依圖照業務上限，影片影格依獨立硬上限與最後選定 PTS 核對 video_max_seconds；原片實際大小／時長由前置 Provider 與瀏覽器檢查，Workbench 不接收原片。Provider 不連 PG；A 單張獨立硬上限20,000,000 bytes、影片200,000,000 bytes，正式 bundle 原件總量固定硬上限100MiB，禁止靠 Provider 作業務上限。解碼面積初始≤67,108,864 pixels（硬上限134,217,728）、每張≤16,777,216 pixels；單 Mask 解碼≤2MiB、multipart/metadata/ZIP 開銷獨立。`WORKSHOP_MULTI_IMAGE_ENABLED` 預設0；保留內部安全像素配置，不使用重複的尺寸／數量 env。上游未證明支持多張影像融合不開啟正式環境；回退先關新提交並排空已接受的多圖任務，關閉期間 Worker 禁止派送尚未執行的多圖 Job，已授權工作按原 callback 排空/對帳。SAM3D Objects 原生單張圖+Mask，多視角融合須模型團隊實作驗證。
 - DBA 可直接更新數字配置，無須重啟或部署；下一次 context 與正式 job/create 依現行 DB 值。`0016` 種子與 `0018` DB 約束保護範圍；政策缺列、停用或異常型別時 fail-closed，不默認放行或回退較寬上限。更新其他三個 key 同樣使用 JSONB 整數（非字串），不要改 group/key 或停用。
 
 ```sql
@@ -1953,14 +1953,14 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | workerMaxActive | Image/Video 每 Worker 进程当前保留的名额上限，不适用于 Text | 1或2，按部署 配置；不是每个 Pod 内含多少 Python thread |
 | busyBaseSeconds / busyMaxSeconds / busyAlertSeconds / busyCooldownSeconds | common_configs.job_policy：平台共用退避与异常告警及冷却 | 30 / 90 / 300 / 60；預設三次退避 30/60/90 秒，无 jitter；max(服务 retryAfterSeconds，min(base×次数, max))，服务较长值优先 |
 | executeDeadlineSeconds / dispatchGrantWindowSeconds | 单次HTTP执行请求整体时限／PG分发授权窗口 | 40s / 45s，connect5s，claim私网调用短时限；不是生成时限 |
-| AP generation timeout / reconcile grace | 已授权但无进展的异常补偿 | Image 600s、Text 900s；最終60s 寬限；截止後平台撤銷邏輯授權 |
+| AP generation timeout / reconcile grace | 已授权但无进展的异常补偿 | Image 600s、Text 1800s；最終60s 寬限；截止後平台撤銷邏輯授權 |
 | leaseSeconds / heartbeatSeconds | Worker DB 处理租约，用于故障接管和核验 | 240s / 30s 沿用V2.3；不当成模型任务生命周期 |
 
 全域 cap 可取两类合计预算，也可更小；可设0 暂停新分发。运行中将 cap 降至当前占用以下时仅禁止新增、等待自然排空，不强制结束正在生成的任务。假设4个 Workshop Pod、4个 Image Pod、global4、image4、每 Worker1，四个并发领取事务最多各授权1，合计4。8个 Workshop Pod 或2个 AI Pod 情况均不凭 Pod 数推导新额度；若模型资源忙，按 BUSY 退避，并调配实际部署/运行配置。Text 使用同一 global 名额及自己的类别资源；当前两类均采用 callback_v24。
 
 ### 6.2 PG 设计：现行10张业务表，不新增分发表
 
-以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0019，10 表 / 124 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
+以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0021，10 表 / 125 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
 
 | 表 | 现行责任 |
 |---|---|
@@ -1970,7 +1970,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | common_configs | job_policy 的最大自动重派次数、线性退避、BUSY 告警及 cooldown；与前端互动重试分离。 |
 | assets / team_assets / file_ops | staging、pending_review、saved/discarded；独立 owner 关系，经过八对象实际验证才发布。清理仅 exact keys，保护已保存资产及新 attempt。 |
 
-事务锁顺序为全域只读配置（首次 claim/admission）→ global runtime → source runtime → Job → 当前 attempt；必要时重验 team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 claim 时重派；已授权任务按 Image 600s／Text 900s 生成期限、最多 120s（不延長原期限）的交付、最终 60s 对账宽限及成功 callback 后 120s 验证期限处理。两个 receipt 精确读取均失败时，PG 原子终止并释放逻辑名额，不能视为物理算力停止。回调与 timeout 同一 PG 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API 与消息格式不变。
+事务锁顺序为全域只读配置（首次 claim/admission）→ global runtime → source runtime → Job → 当前 attempt；必要时重验 team/member/admin（未授权首个 claim）及资产写入。Worker 只在无 claim 时重派；已授权任务按 Image 600s／Text 1800s 生成期限、最多 120s（不延長原期限）的交付、最终 60s 对账宽限及成功 callback 后 120s 验证期限处理。两个 receipt 精确读取均失败时，PG 原子终止并释放逻辑名额，不能视为物理算力停止。回调与 timeout 同一 PG 锁按先提交者决定终态；已 platformTimeout 禁止复活。晚到匹配终态仅清理旧 attempt 分配的结果对象，失败由每日 GC 兜底。既有 AI API 与消息格式不变。
 
 无效 job_policy 暂停新派送；未送出的 reservation 或已过授权窗口且未 claim 的旧派送，可安全以 DISPATCH_POLICY_INVALID 终止。已授权任务的 callback、对账和固定截止终止不依赖该退避配置。
 
@@ -1986,7 +1986,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 | execute ACK 丢失，未授权 | 先读 PG claim，授予窗口到期且同锁下证明无 grant→独立于旧 Worker lease 原子撤销旧 epoch 并使 fence 失效、释放和重排；晚到旧 claim 拒绝 |
 | execute ACK 丢失，已授权 | 真实执行可能已经开始，固定截止前保留名额，严禁重派 |
 | Callback ACK 丢失 | 模型重送同 event，PG 幂等 ACK；不重复生成/释放/创建资产 |
-| 已授权长时间无回调 | 仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。Image 600s／Text 900s 或更早交付期限首次檢查，60s 寬限後最後檢查；有效終態照常，否則平台逾時 failed/release |
+| 已授权长时间无回调 | 仅异常 reconciliation 才按 PG 记录的 receipt_key GET 单个私有 JSON（不列 bucket，不扫全部正常运行任务）。Image 600s／Text 1800s 或更早交付期限首次檢查，60s 寬限後最後檢查；有效終態照常，否則平台逾時 failed/release |
 | Pod/Worker 重启或只读网络 | Worker lease 可接管 dispatch/verify/reconcile；**不能**以 Ready=false、租约超时或进程重启单独证明 GPU 停止。截止前若運維要提前回收，已授权无回执由同事核对确已终止、不再写（实际执行实例/Pod UID、进程及推理资源证据），再由受限运维 CLI/runbook 调用同一状态转移函数，记录操作者、证据ID、attempt/execution、人工来源和结果至现有 callback_state／受限结构化审计日志；人工核对先读取精确 receipt_key，有效终态优先，事务内重新核对并保证重复操作无效，拒绝矛盾迟到回调；须独立证明原计算进程及最终写入均不再继续，禁止随意 SQL 置 failed 或释放 |
 | MinIO 暂不可用 | 不返回假成功，不展示半套文件。已实际释放可报告 delivering；如确定终止交付，权威 failed，恢复安全后清理 |
 | PG 不可用 | 不受理/不发 grant/不重复执行；模型本地已授权任务可完成，重送 callback/终态 marker。PG 恢复后再对账 |

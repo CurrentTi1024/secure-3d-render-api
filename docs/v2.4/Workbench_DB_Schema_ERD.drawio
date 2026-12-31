@@ -5,7 +5,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 124 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
+        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 125 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
           <mxGeometry x="65" y="34" width="1600" height="65" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="實線＝FK　｜　虛線＝file_ops 多型關聯、執行時授權檢查　｜　詳細頁可編輯每個欄位、型別、必填與說明。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -17,7 +17,7 @@
         <mxCell id="o_user_roles" value="&lt;b style=&quot;font-size:17px&quot;&gt;user_roles　·　6 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#1E40AF&quot;&gt;管理員權限&lt;/font&gt;&lt;br&gt;&lt;br&gt;role=admin；priority=0 超級管理員、1 普通管理員；一般使用者無記錄。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DBEAFE;strokeColor=#1E40AF;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="65" y="460" width="340" height="155" as="geometry" />
         </mxCell>
-        <mxCell id="o_common_configs" value="&lt;b style=&quot;font-size:17px&quot;&gt;common_configs　·　9 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#075985&quot;&gt;通用配置&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
+        <mxCell id="o_common_configs" value="&lt;b style=&quot;font-size:17px&quot;&gt;common_configs　·　10 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#075985&quot;&gt;通用配置&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="65" y="765" width="340" height="155" as="geometry" />
         </mxCell>
         <mxCell id="o_generation_jobs" value="&lt;b style=&quot;font-size:17px&quot;&gt;generation_jobs　·　12 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;生成任務&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列為一次使用者發起的生成需求；保存原始業務名稱、隊伍與最終輸入。一個 Job 可以多次正式執行。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
@@ -79,7 +79,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 124 欄 · 2026-12-28" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
+        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 125 欄 · 2026-12-28" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
           <mxGeometry x="60" y="25" width="4000" height="68" as="geometry" />
         </mxCell>
         <mxCell id="d_legend" value="PK / FK / UQ 於型別列標示；「是」= NOT NULL（可由 DEFAULT 產生）；「否」= 可空；「生成」= generated；虛線為多型關聯，非實體 FK。每格均為可編輯 Draw.io 元件。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=17;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -272,9 +272,9 @@
           <mxGeometry x="510" y="354" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_common_configs" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="60" y="1147" width="900" height="534" as="geometry" />
+          <mxGeometry x="60" y="1147" width="900" height="577" as="geometry" />
         </mxCell>
-        <mxCell id="head_common_configs" value="&lt;b&gt;common_configs  ·  9 欄&lt;/b&gt;　通用配置" style="rounded=0;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#075985;align=left;spacingLeft=10;" vertex="1" parent="grp_common_configs">
+        <mxCell id="head_common_configs" value="&lt;b&gt;common_configs  ·  10 欄&lt;/b&gt;　通用配置" style="rounded=0;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#075985;align=left;spacingLeft=10;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
         </mxCell>
         <mxCell id="purpose_common_configs" value="每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_common_configs">
@@ -399,6 +399,18 @@
         </mxCell>
         <mxCell id="f_common_configs_updated_by_3" value="實際更新 NT 或 service actor" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
           <mxGeometry x="510" y="491" width="390" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="f_common_configs_remark_0" value="remark" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+          <mxGeometry x="0" y="534" width="255" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="f_common_configs_remark_1" value="text NULL" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+          <mxGeometry x="255" y="534" width="190" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="f_common_configs_remark_2" value="否" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+          <mxGeometry x="445" y="534" width="65" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="f_common_configs_remark_3" value="參數用途、單位與真實取值邊界" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#FFFFFF;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_common_configs">
+          <mxGeometry x="510" y="534" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_generation_jobs" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
           <mxGeometry x="1085" y="170" width="900" height="655" as="geometry" />

@@ -248,7 +248,7 @@ try{
   assert(who.activeTeamId&&who.permissions.canEdit);
   assert.equal(who.features.multiImageGeneration,true);
   assert.equal(who.features.surfaceCut,true);
-  assert.deepEqual(who.mediaLimits,{imageMaxBytes:10000000,videoMaxBytes:200000000,videoMaxSeconds:180,interactiveRetryBaseSeconds:10});
+  assert.deepEqual(who.mediaLimits,{imageMaxBytes:10000000,videoMaxBytes:200000000,videoMaxSeconds:180,interactiveRetryBaseSeconds:10,imageFileTypes:[{mimeType:"image/jpeg",extensions:[".jpg",".jpeg"]},{mimeType:"image/png",extensions:[".png"]}],videoFileTypes:[{mimeType:"video/mp4",extensions:[".mp4"]},{mimeType:"video/webm",extensions:[".webm"]}]});
   assert.equal(who.features.multiImageMaxImages,16);
   assert.equal(who.features.multiImageMaxBytes,104857600);
   record("Signed OAuth session and real roster/capability lookup");
