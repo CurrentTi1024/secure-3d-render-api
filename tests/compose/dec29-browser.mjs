@@ -576,6 +576,39 @@ try{
   const discarded=await read(discardEvent,"actual retry result discard");assert.equal(discarded.state,"discarded");
   assert.equal(sql(`SELECT state FROM workbench.assets WHERE id='${discarded.assetId}'`),"discarded");
   record("Real provider fail-once, queue retry UI, same-job exact replay with two PG attempts, discard cancel/confirm and retained state");
+  // Explicit task removal: a terminal discarded candidate disappears from the
+  // real OAuth2 browser while durable IDs remain for callback fencing/GC.
+  await go(p,"/tasks");
+  const discardedRow=p.locator("tr").filter({hasText:prefix+"-Retry"});
+  await discardedRow.locator(".task-center-danger-icon").click({timeout});
+  await shot(p,"real-task-delete-confirm");
+  const deletedEvent=post(p,"job/delete");
+  await p.getByTestId("queue-task-action-confirm").click({timeout});
+  assert.equal((await read(deletedEvent,"actual task delete")).deleted,true);
+  await discardedRow.waitFor({state:"detached",timeout});
+  assert.equal(sql(`SELECT is_deleted FROM workbench.generation_jobs WHERE id='${failId}'`),"t");
+  assert.equal(sql(`SELECT count(*) FROM workbench.job_execute_log WHERE job_id='${failId}'`),"2");
+  await call(member,"job/detail",{jobId:failId},404);
+  // Paused admission makes cancellation deterministic without ever sending
+  // work to the provider. Restore the isolated fixture's previous policy.
+  const admission=sql("SELECT admission_open FROM workbench.job_runtime_config WHERE scope='text'");
+  sql("UPDATE workbench.job_runtime_config SET admission_open=false WHERE scope='text'");
+  try{
+    const queued=await call(member,"job/text-create",{requestId:randomUUID(),name:prefix+"-Cancel",prompt:"Synthetic queued cancellation",options:{format:"urdf"}});
+    await go(p,"/tasks");
+    const cancelRow=p.locator("tr").filter({hasText:prefix+"-Cancel"});
+    await cancelRow.locator(".task-center-danger-icon").click({timeout});
+    await shot(p,"real-queue-cancel-confirm");
+    const cancelledEvent=post(p,"job/cancel");
+    await p.getByTestId("queue-task-action-confirm").click({timeout});
+    assert.equal((await read(cancelledEvent,"actual queued cancellation")).cancelled,true);
+    await cancelRow.getByText("已取消",{exact:true}).waitFor({timeout});
+    assert.equal(sql(`SELECT (state='failed' AND execution_id IS NULL AND admitted_at IS NULL AND error_code='QUEUE_CANCELLED') FROM workbench.job_execute_log WHERE job_id='${queued.jobId}'`),"t");
+    assert.equal((await call(member,"job/detail",{jobId:queued.jobId})).canRetry,false);
+  }finally{
+    sql("UPDATE workbench.job_runtime_config SET admission_open="+(admission==="t"?"true":"false")+" WHERE scope='text'");
+  }
+  record("Real OAuth2 task removal and ungranted queued cancellation, retained durable IDs, PG state verified");
 
   const ext=await importBox(member,true,prefix+"-Extended");
   const dimension=p.locator(".stage-assembly-editor .axes input").first();

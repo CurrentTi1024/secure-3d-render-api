@@ -44,7 +44,7 @@ paths = doc["paths"]
 health = {"/health/live", "/health/ready"}
 assert set(paths) == set(mounted["paths"]) | health
 public = {p for p in paths if p.startswith("/api/workbench/v1/") and "/internal/" not in p}
-assert len(public) == 37
+assert len(public) == 39
 assert all(set(paths[p]) == {"post"} for p in set(paths)-health)
 assert all(set(paths[p]) == {"get"} for p in health)
 
@@ -121,4 +121,4 @@ request("job/text-create", {"requestId": uid, "name": "Fixture", "prompt": "fixt
                             "options": {"format": "urdf"}})
 check({"$ref": "#/components/schemas/PromptVerdict"}, {"stage": "passed", "passed": True, "feedback": ""})
 check({"$ref": "#/components/schemas/PromptVerdict"}, {"stage": "passed", "passed": True, "feedback": "bad"}, False)
-print("PASS: 37 public POST, private callback, two private GET and runtime request schema parity.")
+print("PASS: 39 public POST, private callback, two private GET and runtime request schema parity.")

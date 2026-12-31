@@ -1,11 +1,11 @@
 # V2.4 Image/Video callback deployment and operational recovery
 
-Current release requires Alembic head `0024_db_multi_image` and `IMAGE_CAD_PROTOCOL=callback_v24`. Only callback_v24 is supported; no `receipt_v23` runtime, rolling start ledger or provider_protocol column. Do not run legacy API/Worker binaries on the current schema.
+Current release requires Alembic head `0025_job_delete` and `IMAGE_CAD_PROTOCOL=callback_v24`. Only callback_v24 is supported; no `receipt_v23` runtime, rolling start ledger or provider_protocol column. Do not run legacy API/Worker binaries on the current schema.
 
 ## Controlled rollout and rollback
 
 1. Stop new user submissions, drain queued/accepted work with the compatible old workers, then close admission and stop old API/Worker writers. Closing admission stops dispatching queued work; preserve any undrained work, do not falsely mark it drained. Verify backup, identity/storage mapping, and physical completion for unknown grants.
-2. Apply `alembic upgrade head` with the pinned release and dedicated migration principal. Verify `0024_db_multi_image` (10 tables / 133 columns) in preflight. 0021 seeds missing runtime policies, preserves existing DBA values, splits Image/Video and Text retry policies.
+2. Apply `alembic upgrade head` with the pinned release and dedicated migration principal. Verify `0025_job_delete` (10 tables / 134 columns) in preflight. 0021 seeds missing runtime policies, preserves existing DBA values, splits Image/Video and Text retry policies.
 3. Upgrade **all Render replicas first** with /api/render/v1/preview-views. Deploy API and frontend together. While mixed old Render replicas exist, set WORKSHOP_SEVEN_VIEWS=0 and restart all API replicas before admitting user-editor preview writes. Only enable the default 1 after all Render replicas pass the seven-view gate. AI callback generation independently allocates seven views; old AI receipt attempts remain six.
 4. Ensure the colleague's Image/Video workload enforces one real compute slot per Pod, immutable MinIO writes, and private callbacks. Keep `image_video.admission_open=false` during coordinated service rollout. Set `IMAGE_CAD_PROTOCOL=callback_v24`, verify readiness, compare actual PG timeout policy against Provider local hard stop (claim ACK carries no deadline), then restore intended global/source/per-Image-worker capacities and open admission through authorized runtime/update. No providerProtocol or start-rate window update exists in the current API.
 5. Rollback: drain and stop writers and use approved backup/restore with the matched prior release; 0021/0020 are forward-only. Unknown granted work cannot be treated as physically drained solely by expiry.

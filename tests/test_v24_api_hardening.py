@@ -393,7 +393,7 @@ def test_composed_canonical_route_inventory_matches_current_contract():
         for p, methods in app.openapi()["paths"].items()
         if p.startswith("/api/workbench/v1/")
     }
-    assert len(routes) == len(expected) == 38
+    assert len(routes) == len(expected) == 40
     assert set(routes) == expected
     assert all(set(methods) == {"post"} for methods in routes.values())
 

@@ -52,6 +52,8 @@ def test_summary_hides_uncommitted_or_deleted():
         created_at=now,
         last_update=now,
         can_retry=False,
+        can_delete=True,
+        can_cancel=False,
         file_manifest={"views": manifest},
         is_deleted=False,
     )

@@ -244,6 +244,24 @@ def generation_router(
             )
         )
 
+    @router.post("/delete")
+    async def delete_job(request: Request):
+        member = await scope(request, True)
+        body = fields(await json_body(request), ("jobId", "expectedAttemptNo", "expectedPhase"))
+        if body["expectedPhase"] not in ("upload_failed", "failed", "pending_review", "saved", "discarded"):
+            raise invalid()
+        return ok(await service.remove_task(member, job_id(body["jobId"]),
+                                            bounded(body["expectedAttemptNo"], 0, 2147483647), body["expectedPhase"]))
+
+    @router.post("/cancel")
+    async def cancel_job(request: Request):
+        member = await scope(request, True)
+        body = fields(await json_body(request), ("jobId", "expectedAttemptNo", "expectedPhase"))
+        if body["expectedPhase"] != "queued":
+            raise invalid()
+        return ok(await service.remove_task(member, job_id(body["jobId"]),
+                                            bounded(body["expectedAttemptNo"], 1, 2147483647), body["expectedPhase"], cancel=True))
+
     @router.post("/preview")
     async def preview(request: Request):
         member = await scope(request)

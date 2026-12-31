@@ -179,6 +179,8 @@ def make_summary(r, detail=False):
         createdAt=ts(r["created_at"]),
         updatedAt=ts(r["last_update"]),
         canRetry=bool(r["can_retry"]),
+        canDelete=bool(r["can_delete"]),
+        canCancel=bool(r["can_cancel"]),
         executionState=r["execution_state"],
         paused=bool(r["paused"]),
         updatedBy=r["updated_by"],
@@ -207,14 +209,21 @@ _VIEW = """SELECT j.id,j.team_id,coalesce(a.name,j.name) name,j.source_type,j.cr
  AND (EXISTS(SELECT 1 FROM workbench.team_workspaces w WHERE w.team_id=j.team_id AND w.read_only)
  OR coalesce((SELECT (config_value#>>'{}')::boolean FROM workbench.common_configs WHERE config_group='workbench_policy' AND config_key='global_read_only' AND is_active),true))))) paused,
  CASE WHEN coalesce(a.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(e.updated_at,j.created_at),coalesce(op.updated_at,j.created_at)) THEN coalesce(a.updated_by,j.updated_by) WHEN coalesce(e.updated_at,j.created_at)>=greatest(j.updated_at,coalesce(op.updated_at,j.created_at)) THEN coalesce(e.updated_by,j.updated_by) WHEN coalesce(op.updated_at,j.created_at)>=j.updated_at THEN coalesce(op.updated_by,j.updated_by) ELSE j.updated_by END updated_by,
- (coalesce(e.state='failed',false) AND j.input_state='ready' AND NOT (j.source_type='video' AND coalesce(j.input_payload->>'mediaContentType','')<>'application/zip') AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>coalesce((SELECT config_value#>>'{}' FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)::int,24)))) can_retry,
+ (coalesce(e.state='failed',false) AND e.error_code IS DISTINCT FROM 'QUEUE_CANCELLED' AND j.input_state='ready' AND NOT (j.source_type='video' AND coalesce(j.input_payload->>'mediaContentType','')<>'application/zip') AND (j.source_type='text' OR e.updated_at>clock_timestamp()-make_interval(hours=>coalesce((SELECT config_value#>>'{}' FROM workbench.common_configs WHERE config_group='maintenance' AND config_key='job_input_retry_hours' AND is_active)::int,24)))) can_retry,
+ (coalesce(e.state IN ('failed','succeeded'),op.state='failed',false)
+   AND NOT EXISTS(SELECT 1 FROM workbench.job_execute_log dx WHERE dx.job_id=j.id AND dx.state NOT IN ('failed','succeeded'))
+   AND NOT EXISTS(SELECT 1 FROM workbench.file_ops f WHERE f.target_type='job_input' AND f.target_id=j.id AND f.state='writing')
+   AND NOT EXISTS(SELECT 1 FROM workbench.assets da JOIN workbench.job_execute_log de ON de.id=da.attempt_id
+       WHERE de.job_id=j.id AND (da.is_competition_registered OR EXISTS(SELECT 1 FROM workbench.file_ops f
+       WHERE f.target_type='asset' AND f.target_id=da.id AND f.state='writing')))) can_delete,
+ coalesce(e.state='queued' AND e.execution_id IS NULL AND e.dispatch_id IS NULL AND e.admitted_at IS NULL AND e.lease_token IS NULL,false) can_cancel,
  a.id asset_id,a.bucket,a.file_manifest,a.revision,
  coalesce(a.is_deleted,false) is_deleted,a.state asset_state,e.id attempt_id
  FROM workbench.generation_jobs j
  LEFT JOIN LATERAL (SELECT * FROM workbench.job_execute_log e1 WHERE e1.job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
  LEFT JOIN LATERAL (SELECT state,error_code,error_message,updated_at,updated_by FROM workbench.file_ops f WHERE f.target_type='job_input' AND f.target_id=j.id AND f.candidate_prefix IS NOT NULL ORDER BY f.created_at DESC,f.id DESC LIMIT 1) op ON true
  LEFT JOIN workbench.assets a ON a.attempt_id=e.id
- WHERE j.team_id=:workspace"""
+ WHERE j.team_id=:workspace AND NOT j.is_deleted"""
 
 
 class GenerationService:
@@ -325,6 +334,8 @@ class GenerationService:
             if job["request_fingerprint"] != meta.fingerprint:
                 raise err(409, "Request ID is already associated with different input.")
             jid = job["id"]
+            if job["is_deleted"]:
+                raise err(410, "This generation task was deleted.")
             if job["input_state"] != "pending":
                 v = await self.get_view(c, scope, jid)
                 return Reservation(
@@ -683,7 +694,7 @@ class GenerationService:
     async def text_create_replay(self, c, scope, request_id, fingerprints):
         exists = await row(
             c,
-            """SELECT j.source_type,j.request_fingerprint,e.attempt_no,j.id job_id
+            """SELECT j.source_type,j.request_fingerprint,e.attempt_no,j.id job_id,j.is_deleted,e.error_code
             FROM workbench.generation_jobs j LEFT JOIN workbench.job_execute_log e
               ON e.job_id=j.id AND e.attempt_no=1
             WHERE j.team_id=:w AND j.created_by=lower(:actor) AND j.request_id=:rid""",
@@ -695,8 +706,12 @@ class GenerationService:
             return None
         if exists["source_type"] != "text" or exists["request_fingerprint"] not in fingerprints:
             raise err(409, "Request ID is already associated with different input.")
+        if exists["is_deleted"]:
+            raise err(410, "This generation task was deleted.")
         if exists["attempt_no"] is None:
             raise err(503, "Generation receipt is temporarily unavailable.")
+        if exists["error_code"] == "QUEUE_CANCELLED":
+            return snapshot(exists["job_id"], exists["attempt_no"], "failed", "QUEUE_CANCELLED")
         return snapshot(exists["job_id"], exists["attempt_no"], "queued")
 
     async def get_view(self, conn, scope, jid):
@@ -756,6 +771,8 @@ class GenerationService:
                 "text" if item["sourceType"] == "text" else "image_video"
             ) in timing_paused:
                 item["paused"] = True
+            if not scope.can_edit:
+                item["canDelete"] = item["canCancel"] = False
             if not scope.can_edit or (item["sourceType"] == "text" and not self.text_enabled):
                 item["canRetry"] = False
         return {
@@ -774,6 +791,8 @@ class GenerationService:
         result = make_summary(v, True)
         if timing_paused:
             result["paused"] = True
+        if not scope.can_edit:
+            result["canDelete"] = result["canCancel"] = False
         if not scope.can_edit or (result["sourceType"] == "text" and not self.text_enabled):
             result["canRetry"] = False
         return result
@@ -908,7 +927,7 @@ class GenerationService:
     async def retry_snapshot(self, c, scope, rid, jid, fingerprint):
         existing = await row(
             c,
-            """SELECT e.job_id,e.attempt_no,e.created_by,j.team_id FROM workbench.job_execute_log e
+            """SELECT e.job_id,e.attempt_no,e.created_by,j.team_id,j.is_deleted,e.error_code FROM workbench.job_execute_log e
            JOIN workbench.generation_jobs j ON j.id=e.job_id WHERE e.id=:rid""",
             rid=rid,
         )
@@ -922,6 +941,10 @@ class GenerationService:
                 != fingerprint
             ):
                 raise err(409, "Request ID is already associated with different input.")
+            if existing["is_deleted"]:
+                raise err(410, "This generation task was deleted.")
+            if existing["error_code"] == "QUEUE_CANCELLED":
+                return snapshot(jid, existing["attempt_no"], "failed", "QUEUE_CANCELLED")
             return snapshot(jid, existing["attempt_no"], "queued")
         return None
 
@@ -953,6 +976,7 @@ class GenerationService:
                 actor=scope.actor,
             )
             if replay:
+                await self.get_view(c, scope, jid)
                 decision = replay["decision"]
                 if decision["fingerprint"] != fingerprint:
                     raise err(409, "Request ID is already associated with different input.")
@@ -1002,6 +1026,75 @@ class GenerationService:
                 ),
             )
             return result
+
+    async def remove_task(self, scope, jid, expected, expected_phase, *, cancel=False):
+        """Delete terminal task or cancel a genuinely ungranted queued attempt.
+        Neither operation calls or claims to stop remote compute.
+        """
+        async with self.db.transaction() as c:
+            await self.check_scope(c, scope, write=True)
+            await lock_names(c, scope.team_id)
+            hint = await row(c, "SELECT source_type FROM workbench.generation_jobs WHERE id=:id AND team_id=:w",
+                             id=jid,w=scope.team_id)
+            if not hint:
+                raise err(404, "Job not found.")
+            source = "text" if hint["source_type"] == "text" else "image_video"
+            await self.lock_source_protocol(c, source)
+            job = await row(c,"SELECT * FROM workbench.generation_jobs WHERE id=:id AND team_id=:w FOR UPDATE",
+                            id=jid,w=scope.team_id)
+            attempts = await rows(c,"SELECT * FROM workbench.job_execute_log WHERE job_id=:id ORDER BY attempt_no DESC FOR UPDATE",id=jid)
+            latest = attempts[0] if attempts else None
+            if (latest["attempt_no"] if latest else 0) != expected:
+                raise err(409, "Generation attempt changed. Refresh and try again.")
+            if job["is_deleted"]:
+                if cancel:
+                    raise err(410, "This generation task was deleted.")
+                return {"jobId":str(jid), "deleted":True}
+            if cancel:
+                if latest and latest["state"] == "failed" and latest["error_code"] == "QUEUE_CANCELLED":
+                    return {"jobId":str(jid),"attemptNo":expected,"cancelled":True}
+                if (not latest or latest["state"] != "queued" or latest["execution_id"] is not None
+                        or latest["dispatch_id"] is not None or latest["admitted_at"] is not None
+                        or latest["lease_token"] is not None):
+                    raise err(409,"Only a queued, ungranted task can be cancelled.")
+                await run(c,"""UPDATE workbench.job_execute_log SET state='failed',due_at=NULL,
+                    error_code='QUEUE_CANCELLED',error_message='Generation cancelled before dispatch.',
+                    updated_at=clock_timestamp(),updated_by=:actor WHERE id=:id""",
+                    actor=scope.actor,id=latest["id"])
+                await run(c,"""UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp(),
+                    updated_by=:actor WHERE attempt_id=:id AND state='staging'""",actor=scope.actor,id=latest["id"])
+                return {"jobId":str(jid),"attemptNo":expected,"cancelled":True}
+            if (await self.get_view(c, scope, jid))["phase"] != expected_phase:
+                raise err(409, "Generation phase changed. Refresh and confirm deletion again.")
+            if any(a["state"] not in ("succeeded","failed") for a in attempts):
+                raise err(409,"Generation is active. Wait until it finishes or cancel queued work.")
+            if await row(c,"SELECT id FROM workbench.file_ops WHERE target_type='job_input' AND target_id=:id AND state='writing' FOR UPDATE",id=jid):
+                raise err(409,"Upload is active. Wait until it finishes.")
+            if not latest:
+                view = await self.get_view(c,scope,jid)
+                if view["phase"] != "upload_failed":
+                    raise err(409,"Upload is not yet terminal.")
+            assets = await rows(c,"""SELECT a.* FROM workbench.assets a JOIN workbench.job_execute_log e
+                      ON e.id=a.attempt_id WHERE e.job_id=:id ORDER BY a.id FOR UPDATE OF a""",id=jid)
+            for asset in assets:
+                if asset["is_competition_registered"]:
+                    raise err(403,"Registered models cannot be deleted.")
+                if await row(c,"SELECT id FROM workbench.file_ops WHERE target_type='asset' AND target_id=:id AND state='writing' FOR UPDATE",id=asset["id"]):
+                    raise err(409,"This model is currently being saved.")
+            for asset in assets:
+                if asset["state"] == "saved":
+                    # Retain all saved model files and provenance, even with a hidden task.
+                    await run(c,"""UPDATE workbench.assets SET is_deleted=true,revision=revision+1,
+                        updated_at=clock_timestamp(),updated_by=:actor WHERE id=:id AND NOT is_deleted""",
+                        actor=scope.actor,id=asset["id"])
+                elif asset["state"] != "discarded":
+                    await run(c,"""UPDATE workbench.assets SET state='discarded',updated_at=clock_timestamp(),
+                        updated_by=:actor WHERE id=:id""",actor=scope.actor,id=asset["id"])
+            await run(c,"""UPDATE workbench.generation_jobs SET is_deleted=true,
+                input_payload=CASE WHEN source_type='text' THEN '{}'::jsonb ELSE input_payload END,
+                input_state=CASE WHEN source_type='text' THEN 'deleted' ELSE input_state END,
+                updated_at=clock_timestamp(),updated_by=:actor WHERE id=:id""",actor=scope.actor,id=jid)
+            return {"jobId":str(jid),"deleted":True}
 
     async def preview(self, scope, jid, attempt, view, reauthorize=None):
         async with self.db.transaction() as c:
@@ -1126,7 +1219,7 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
             JOIN LATERAL (SELECT state,updated_at FROM workbench.job_execute_log
               WHERE job_id=j.id ORDER BY attempt_no DESC LIMIT 1) e ON true
             WHERE j.source_type IN ('image','video') AND j.input_state='ready'
-             AND (e.state='succeeded' OR e.state='failed' AND e.updated_at<=clock_timestamp()-make_interval(hours=>:hours))""",
+             AND (e.state='succeeded' OR e.state='failed' AND (j.is_deleted OR e.updated_at<=clock_timestamp()-make_interval(hours=>:hours)))""",
             hours=retry_hours,
         )
     for item in items:
@@ -1146,7 +1239,7 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
             if (
                 j["input_state"] != "ready"
                 or not e
-                or not (e["state"] == "succeeded" or e["state"] == "failed" and e["old"])
+                or not (e["state"] == "succeeded" or e["state"] == "failed" and (j["is_deleted"] or e["old"]))
             ):
                 continue
             payload = j["input_payload"]
@@ -1168,12 +1261,12 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
         attempts = await rows(
             c,
             """SELECT e.id,e.job_id FROM workbench.job_execute_log e
-            LEFT JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.state IN ('succeeded','failed')
+            JOIN workbench.generation_jobs j ON j.id=e.job_id LEFT JOIN workbench.assets a ON a.attempt_id=e.id WHERE e.state IN ('succeeded','failed')
             AND e.released_at IS NOT NULL AND e.reserved_output_keys IS NOT NULL
             AND ((e.updated_at<=clock_timestamp()-make_interval(days=>:receipt)
                     AND (NOT (e.callback_receipt ? 'receiptRetired')
                         OR (a.id IS NULL AND e.state='failed' AND NOT (e.callback_receipt ? 'outputRetired'))))
-                 OR (a.state='discarded' AND a.updated_at<=clock_timestamp()-make_interval(days=>:discarded)
+                 OR (a.state='discarded' AND (j.is_deleted OR a.updated_at<=clock_timestamp()-make_interval(days=>:discarded))
                      AND NOT (e.callback_receipt ? 'outputRetired'))
                  OR (e.callback_receipt ? 'platformTimeout' AND (NOT (e.callback_receipt ? 'receiptRetired') OR e.updated_at>clock_timestamp()-make_interval(days=>:receipt))))""",
             receipt=receipt_days,
@@ -1181,9 +1274,9 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
         )
     for item in attempts:
         async with db.transaction() as c:
-            await row(
+            job = await row(
                 c,
-                "SELECT id FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
+                "SELECT id,is_deleted FROM workbench.generation_jobs WHERE id=:id FOR UPDATE",
                 id=item["job_id"],
             )
             e = await row(
@@ -1225,7 +1318,7 @@ async def schedule_generation_gc(db, *, retry_hours, receipt_days, discarded_day
                 or a is not None
                 and a["state"] == "discarded"
                 and not a["is_deleted"]
-                and a["old"]
+                and (a["old"] or job["is_deleted"])
             ) and not ledger.get("outputRetired"):
                 keys = [out["modelKey"], *out["views"].values()]
                 await schedule(c, "job_output", e["id"], "discarded", out["bucket"], keys)

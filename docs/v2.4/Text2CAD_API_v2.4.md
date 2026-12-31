@@ -18,7 +18,7 @@
 | 描述品质 | 无强制检查 | 多輪 PromptCheck 問答／整理／明確確認；只有 Y 且 passed 才建立 Job |
 | 容量 | PG 全局/来源/Worker 约束 | Text 仅以 PG 的来源总量为业务容量上限；保留平台 global 安全上限與有界派送，Worker 技术 I/O 有界但不绑定 provider Pod |
 | Provider | 独立同事服务；无确认的公开 API | 固定私网 POST contract；不要求 provider PG 或一 Pod 一任务 |
-| PG | 九张业务表 | 現行 10 表 / 133 欄；共用 attempt/callback/配額字段。不新增對話或分發表 |
+| PG | 九张业务表 | 現行 10 表 / 134 欄；共用 attempt/callback/配額字段。不新增對話或分發表 |
 
 设计原则：最小必要设计，生产级可靠性。只新增对安全、一致性、故障恢复、真实业务有必要的接口或字段；代码与文档、真实测试必须保持一致。
 
@@ -1228,7 +1228,7 @@ flowchart LR
 
 ### 6.2 PG 设计：现行10张业务表，不新增分发表
 
-以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0023，10 表 / 133 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
+以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0023，10 表 / 134 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
 
 | 表 | 现行责任 |
 |---|---|
@@ -1310,3 +1310,10 @@ flowchart LR
 ## 整合實測補充（2026-12-24）
 
 已在本機真 HTTP／PG／MinIO／Render 使用合成 Checker 完成 12 秒等待、品質不符與失敗不入列、實際逾時同 ID 重試、固定 URDF ZIP 與七圖驗收；完整 API Release Gate 290/290（零失敗／跳過）。真實 built Chromium 完成 10 秒檢查動畫、建議修正與遺失實際收據後安全重放。此證據不是正式生成上游、SSO 或 K8s 驗收，部署前仍須確認雙閘門、Ingress timeout 及容量。
+
+
+### 工作台任務刪除與排隊取消（Workbench-only）
+
+- `POST /api/workbench/v1/job/delete` JSON：`{"jobId":"<UUID>","expectedAttemptNo":1,"expectedPhase":"pending_review"}`；上傳失敗可填 0。回傳 data `{"jobId":"<UUID>","deleted":true}`。僅終態（upload_failed、failed、pending_review、saved、discarded），須隊伍寫入權限；已報名資產不可刪。成功立即自任務清單隱藏，保留 PG tombstone、request/attempt IDs 及 callback fence。重送同一刪除不復活。未保存的候選與中間檔交由現有 GC 精確 key 清理，顯式刪除不等待普通 90 日候選保留期但仍遵守 orphan grace；receipt 保持既有留存。已保存資產僅邏輯刪除，檔案及來源保留，組裝獨立 pinned 檔不受影響。
+- `POST /api/workbench/v1/job/cancel` 同 JSON（attemptNo >=1，expectedPhase 必須 queued）；回傳 data `{"jobId":"<UUID>","attemptNo":1,"cancelled":true}`。只取消尚未獲得派送許可的 queued，標記 failed/QUEUE_CANCELLED、不可重試；可隨後刪除。對正在 dispatching/running/verifying 的工作不提供停止，無新增 Provider wire。競爭狀態、attempt 或 expectedPhase 不匹配回 409，已刪除原提交 requestId 不會新建任務。
+- job/list、job/detail 的 `canDelete`、`canCancel` boolean 由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。

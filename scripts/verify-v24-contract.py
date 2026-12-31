@@ -39,7 +39,7 @@ sha=hashlib.sha256(json.dumps(canon,sort_keys=True,separators=(",",":"),ensure_a
 assert sha==callback["claim"]["value"]["requestSha256"]
 keys=[execute["output"]["modelKey"],*execute["output"]["views"].values(),execute["output"]["receiptKey"]]
 assert len(set(keys))==9
-assert len(doc["paths"])==13
+assert len(doc["paths"])==15
 # Keep descriptions aligned with the current Markdown execution contract, not
 # the historical 1/2/4-second backoff or indefinite permit retention.
 info = doc["info"]["description"]

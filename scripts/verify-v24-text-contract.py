@@ -29,7 +29,7 @@ for path,methods in doc["paths"].items():
             for ex in ([c["example"]] if "example" in c else [])+[x["value"] for x in c.get("examples",{}).values() if "value" in x]:
                 assert v.is_valid(ex),(path,mime,[x.message for x in v.iter_errors(ex)])
                 count+=1
-assert len(doc["paths"])==9
+assert len(doc["paths"])==11
 execute=doc["paths"]["/api/text2cad/v1/generation/execute"]["post"]["requestBody"]["content"]["application/json"]["example"]
 callback=doc["paths"]["/api/workbench/v1/internal/job-callback"]["post"]["requestBody"]["content"]["application/json"]["examples"]
 canon={k:v for k,v in execute.items() if k!="dispatchId"}

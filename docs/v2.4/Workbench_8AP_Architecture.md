@@ -1,6 +1,6 @@
 # Robotic 3D Workbench — 8 AP 架構與技術重點
 
-**2026-12-30｜V2.4 callback 模式，現行分支源碼核對；10 表 / 133 欄 PG 設計（0024；0023 增加八個 Job policy 欄位）。**
+**2026-12-30｜V2.4 callback 模式，現行分支源碼核對；10 表 / 134 欄 PG 設計（0025；0023 八個 Job policy 欄位、0025 一個任務邏輯刪除欄）。**
 12/30 凌晨已驗證的 main 基線（不代表後續最新提交）：API `60c0bb1`、Render `63a29ea`、FE `699aa0b`。2026-12-29 已修訂 Image2CAD V2.4 無狀態影片交互（五條公開 A，私網 execute 不變）；Text2CAD 契約保持不變，正式 callback mode 必須完成雙方切換驗收。8 AP 含 OAuth2 Proxy；PG、MinIO、SSO 為基礎設施或既有外部系統，非 AP 計數。AP 表示邏輯服務；現行 K8s 範例將 Workbench API、Image Worker、Text Worker 放在同一 Deployment 的三個容器（每 Pod 一組），Compose 則為獨立服務。前端靜態伺服器可用 Nginx 基底，但不另建 Nginx 反向代理 Pod。
 
 ## 核心痛點及設計
@@ -9,7 +9,7 @@
 |---|---|---|
 | 原始幾何不可暴露 | 私有 MinIO + Backend 讀檔 + Render CPU offscreen + Canvas 2D PNG | 瀏覽器不取得原始 GLB／URDF |
 | AI 生成耗時、Pod 動態變化 | Worker PG 原子占額、claim epoch、異步 callback、例外對帳 | 不長掛生成 HTTP；Image 每 Pod 一任務，Text 按實際 API key 容量；平台名額到固定截止及寬限後兜底釋放 |
-| 多人共用隊伍與多檔保存 | 10 表／133 欄 ERD，team_assets、revision CAS、候選→原子 pointer swap | 無半套檔案；資產邏輯刪除不 purge，GC 僅回收未採納或退休中間檔 |
+| 多人共用隊伍與多檔保存 | 10 表／134 欄 ERD，team_assets、revision CAS、候選→原子 pointer swap | 無半套檔案；資產邏輯刪除不 purge，GC 僅回收未採納或退休中間檔 |
 | 場景面數及載入相容性 | URDF 原生 FK、靜態 GLB LOD、有限解壓與 mesh 解碼 | 原模型保留，顯示按場景預算；拒絕無法安全載入的格式 |
 
 **Worker 與 Provider 的終止邊界：** Provider 強制邊界（需雙方實機驗收）：取得 claim grant 前先原子預留真實容量，容量不足回明確未受理 BUSY；只有 grant ACK 才啟動一次。自 grant 後使用單調時鐘執行同一配置期限（Image/Video 600s；Text 1800s）。到截止立即取消可取消的計算、禁止新的推理／LLM 呼叫及後續模型或預覽寫入；無法硬中止的 GPU kernel／外部 API 呼叫仍佔用實體容量直至實際停止，繼續拒絕超量請求，不冒發 delivering／權威 failed。確認計算與寫入不再進行後，依既有 callback/receipt 發 failed（GENERATION_TIMEOUT）；若平台已終止，此回呼只按遲到回呼規則處理，不得翻轉狀態。不得自行重跑已授權的 executionId。Workbench 的邏輯 permit 與 Provider 真實容量是不同層；60 秒後僅由平台有限對帳兜底，不保證遠端硬終止，不新增 wire 欄位。
@@ -75,7 +75,7 @@ Image A-only：`image/segment`、`video/upload`、`video/segment`、`video/propa
 
 - 匯入 hotfix 在原分支，Render 354 通過、8 套既有 vendor URDF fixture 可解析；合法 optional 材質擴充 fallback 保留核心幾何/貼圖與原始檔，特殊 extension shading 不保證等效。
 - API 真 HTTP + VTK 驗證 GLB 及 URDF ZIP/7z（GLB visual＋STL collision）七圖與拒絕危險輸入；真 PostgreSQL 16.2 + Alembic + Moto S3-compatible HTTP + VTK 持久化案例通過。此非原生 MinIO 或公司實際失敗檔案的驗證。
-- 12/30 上午 main 的三倉 CI 已通過（API `468d095`、Render `2c60fd2`、FE `9a9364c`）：真 PG／MinIO／Render 與隔離 OAuth2 瀏覽器驗收，CAD 為合成 provider。10 表／133 欄現行 schema 仍須在公司環境部署驗證；公司正式 SSO/AI、gateway 及容量不等同已驗收。日常交付以當日 fix 經 CI 後合併 main 為準。
+- 12/30 上午 main 的三倉 CI 已通過（API `468d095`、Render `2c60fd2`、FE `9a9364c`）：真 PG／MinIO／Render 與隔離 OAuth2 瀏覽器驗收，CAD 為合成 provider。10 表／134 欄現行 schema 仍須在公司環境部署驗證；公司正式 SSO/AI、gateway 及容量不等同已驗收。日常交付以當日 fix 經 CI 後合併 main 為準。
 
 ### 來源
 - [V2.4 系統架構與 PG](Workshop_V2.4_Architecture_and_PG.md)

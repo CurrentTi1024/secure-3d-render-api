@@ -1960,7 +1960,7 @@ K8s Service 处理网络分流，不保证了解 GPU 忙碌或严格均匀；Wor
 
 ### 6.2 PG 设计：现行10张业务表，不新增分发表
 
-以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0023，10 表 / 133 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
+以 [Workbench_PG_Schema.md](Workbench_PG_Schema.md)（0023，10 表 / 134 欄）为权威。`generation_jobs.id` 是业务 Job；`request_id` 是前端提交幂等 ID；`job_execute_log.id` 是正式 attempt，兼为生成服务 `requestId`。自动重派不新增 attempt（仅在无 claim 时更新 `dispatch_id`、`dispatch_retry_count`）；手动重试才新增 attempt 和独立储存键。
 
 | 表 | 现行责任 |
 |---|---|
@@ -2041,7 +2041,7 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 
 | # | 验收场景 | 期望 |
 |---|---|---|
-| 01 | 13 POST、A5/B1/C6/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
+| 01 | 15 POST、A5/B1/C8/D1，无 GET | A 獨立公開 browser key＋OAuth2 Proxy；B/D 私網 X-API-Key；C Bearer；D 校驗來源且不公開 |
 | 02 | 跨队伪造、Admin、旧 attempt、伪造 callback | 业务 scope 与实际授权一致；禁止代报名/跨队下载，D 回调不能修改其他任务 |
 | 03 | 图片点选/纠正、正点、尺寸、Mask/MIME/SHA | 保留 V2.3 校验 |
 | 04 | 視頻跨 Pod、完整 prompts、propagationId、16幀、PTS/VFR、MP4 preview、expiry | 不可變共享資料、條件 create、故障／重試／owner 驗證，詳見 §1.7.3 |
@@ -2070,3 +2070,10 @@ V2.4 保持 V2.3 ARM/7z/GLB 降面/完整性重试等已通过的功能；不更
 联合验收时输出：双方部署版本/commit、真实副本数量、每 Pod CPU/GPU/Memory/实际锁上限、PG runtime config 快照、事件/名额审计、实际 P95/错误码及失败恢复结果。不得在文档状态为“候选”时声称已实现或部署。
 
 **V2.4 安全加固補充：** 公開 Workshop API 可選擇 `X-Expected-Workspace-Id`（canonical、非 nil、全小寫 UUID），僅在不提供 `X-Workspace-Id` 的隱式隊伍範圍使用；兩者並存／重複／非法為403，有效 UUID 與官方當前預設隊伍不一致（含無可用隊伍）為409，要求重新取得 access/context。此標頭只檢查，不授權、不切換隊伍。JSON body 以20秒總接收期限、公共16／私有 callback 4 個接收槽控制慢速／不完整請求，超時 HTTP408，容量滿 HTTP429；接收槽於實際 handler 執行前釋放，與生成任務或長 I/O 無關。新 Text/Image 交付的靜態 PNG 不限制固定寬高或 RGB/RGBA 色彩模式；每張 ≤8 MiB、每軸 ≤8192、總像素 ≤16,777,216（沿用 Gallery 既有解碼預算），任務驗收與已儲存 AI 資產檢視共用實際解碼規則：拒絕 APNG、CRC 不符及 IEND 後殘留內容；原本私有 Render request-aware frame 規範不放寬。
+
+
+### 工作台任務刪除與排隊取消（Workbench-only）
+
+- `POST /api/workbench/v1/job/delete` JSON：`{"jobId":"<UUID>","expectedAttemptNo":1,"expectedPhase":"pending_review"}`；上傳失敗可填 0。回傳 data `{"jobId":"<UUID>","deleted":true}`。僅終態（upload_failed、failed、pending_review、saved、discarded），須隊伍寫入權限；已報名資產不可刪。成功立即自任務清單隱藏，保留 PG tombstone、request/attempt IDs 及 callback fence。重送同一刪除不復活。未保存的候選與中間檔交由現有 GC 精確 key 清理，顯式刪除不等待普通 90 日候選保留期但仍遵守 orphan grace；receipt 保持既有留存。已保存資產僅邏輯刪除，檔案及來源保留，組裝獨立 pinned 檔不受影響。
+- `POST /api/workbench/v1/job/cancel` 同 JSON（attemptNo >=1，expectedPhase 必須 queued）；回傳 data `{"jobId":"<UUID>","attemptNo":1,"cancelled":true}`。只取消尚未獲得派送許可的 queued，標記 failed/QUEUE_CANCELLED、不可重試；可隨後刪除。對正在 dispatching/running/verifying 的工作不提供停止，無新增 Provider wire。競爭狀態、attempt 或 expectedPhase 不匹配回 409，已刪除原提交 requestId 不會新建任務。
+- job/list、job/detail 的 `canDelete`、`canCancel` boolean 由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。

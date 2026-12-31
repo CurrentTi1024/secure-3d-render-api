@@ -549,7 +549,9 @@
                             "createdAt": "2026-12-23T01:20:00Z",
                             "updatedAt": "2026-12-23T01:25:00Z",
                             "canRetry": false,
-                            "availableViews": []
+                            "availableViews": [],
+                            "canDelete": false,
+                            "canCancel": false
                           },
                           {
                             "jobId": "J000",
@@ -562,7 +564,9 @@
                             "createdAt": "2026-12-23T01:19:00Z",
                             "updatedAt": "2026-12-23T01:25:00Z",
                             "canRetry": false,
-                            "availableViews": []
+                            "availableViews": [],
+                            "canDelete": false,
+                            "canCancel": false
                           }
                         ]
                       }
@@ -739,7 +743,9 @@
                         "canRetry": true,
                         "errorCode": "GENERATION_TIMEOUT",
                         "errorMessage": "Model generation timed out.",
-                        "availableViews": []
+                        "availableViews": [],
+                        "canDelete": true,
+                        "canCancel": false
                       }
                     }
                   },
@@ -1745,6 +1751,263 @@
           }
         ]
       }
+    },
+    "/api/workbench/v1/job/delete": {
+      "post": {
+        "operationId": "job_delete",
+        "summary": "Remove terminal task",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedAttemptNo": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  "expectedPhase": {
+                    "enum": [
+                      "upload_failed",
+                      "failed",
+                      "pending_review",
+                      "saved",
+                      "discarded"
+                    ]
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "expectedAttemptNo",
+                  "expectedPhase"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "jobId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "deleted": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "jobId",
+                            "deleted"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/workbench/v1/job/cancel": {
+      "post": {
+        "operationId": "job_cancel",
+        "summary": "Cancel ungranted queued generation",
+        "security": [
+          {
+            "WorkshopBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedAttemptNo": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "expectedPhase": {
+                    "enum": [
+                      "queued"
+                    ]
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "expectedAttemptNo",
+                  "expectedPhase"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "jobId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "attemptNo": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "cancelled": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "jobId",
+                            "attemptNo",
+                            "cancelled"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID. Explicit authorized selection, never identity. Do not combine with X-Expected-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "X-Expected-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Canonical non-nil lowercase workspace UUID, only for implicit default scope. Non-authorizing guard: 409 if official default changed or unavailable. Omit on access/context rediscovery. Never combine with X-Workspace-Id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2374,6 +2637,12 @@
                 "iso"
               ]
             ]
+          },
+          "canDelete": {
+            "type": "boolean"
+          },
+          "canCancel": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2386,7 +2655,9 @@
           "createdAt",
           "updatedAt",
           "canRetry",
-          "availableViews"
+          "availableViews",
+          "canDelete",
+          "canCancel"
         ],
         "additionalProperties": false,
         "allOf": [
@@ -2693,6 +2964,12 @@
                 "iso"
               ]
             ]
+          },
+          "canDelete": {
+            "type": "boolean"
+          },
+          "canCancel": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2705,7 +2982,9 @@
           "createdAt",
           "updatedAt",
           "canRetry",
-          "availableViews"
+          "availableViews",
+          "canDelete",
+          "canCancel"
         ],
         "additionalProperties": false,
         "allOf": [

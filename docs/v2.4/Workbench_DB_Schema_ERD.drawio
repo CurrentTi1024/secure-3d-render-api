@@ -5,7 +5,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 133 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
+        <mxCell id="title" value="&lt;b&gt;Robotic 3D Workbench&lt;/b&gt;　PostgreSQL ERD｜10 表 · 134 欄" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=29;fontColor=#0F172A;align=left;verticalAlign=middle;" vertex="1" parent="1">
           <mxGeometry x="65" y="34" width="1600" height="65" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="實線＝FK　｜　虛線＝file_ops 多型關聯、執行時授權檢查　｜　詳細頁可編輯每個欄位、型別、必填與說明。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=15;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -20,7 +20,7 @@
         <mxCell id="o_common_configs" value="&lt;b style=&quot;font-size:17px&quot;&gt;common_configs　·　10 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#075985&quot;&gt;通用配置&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列一個 typed config 項；支援廠商／分類 CRUD、排序及可調整的 job/maintenance/workbench 政策。不存 secret。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#E0F2FE;strokeColor=#075985;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="65" y="765" width="340" height="155" as="geometry" />
         </mxCell>
-        <mxCell id="o_generation_jobs" value="&lt;b style=&quot;font-size:17px&quot;&gt;generation_jobs　·　12 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;生成任務&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列為一次使用者發起的生成需求；保存原始業務名稱、隊伍與最終輸入。一個 Job 可以多次正式執行。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
+        <mxCell id="o_generation_jobs" value="&lt;b style=&quot;font-size:17px&quot;&gt;generation_jobs　·　13 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;生成任務&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列為一次使用者發起的生成需求；保存原始業務名稱、隊伍與最終輸入。一個 Job 可以多次正式執行。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
           <mxGeometry x="480" y="210" width="340" height="155" as="geometry" />
         </mxCell>
         <mxCell id="o_job_execute_log" value="&lt;b style=&quot;font-size:17px&quot;&gt;job_execute_log　·　26 欄&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#166534&quot;&gt;執行記錄及調度&lt;/font&gt;&lt;br&gt;&lt;br&gt;每列是一次正式 attempt。Worker Busy/未授權重派不增列；人工重新生成才增列。同時負責派送權、配額、狀態及回調去重。" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;fontSize=13;fontColor=#0F172A;spacing=12;align=left;verticalAlign=top;shadow=0;" vertex="1" parent="1">
@@ -75,11 +75,11 @@
     </mxGraphModel>
   </diagram>
   <diagram id="c574bfcc24b9" name="02 完整 ERD 與資料字典">
-    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="4140" pageHeight="3300" math="0" shadow="0" background="#F8FAFC">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="4140" pageHeight="3400" math="0" shadow="0" background="#F8FAFC">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 133 欄 · 2026-12-31" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
+        <mxCell id="d_title" value="&lt;b&gt;完整資料字典 ERD&lt;/b&gt;　10 張表 · 134 欄 · 2026-12-31" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=32;fontColor=#0F172A;align=left;" vertex="1" parent="1">
           <mxGeometry x="60" y="25" width="4000" height="68" as="geometry" />
         </mxCell>
         <mxCell id="d_legend" value="PK / FK / UQ 於型別列標示；「是」= NOT NULL（可由 DEFAULT 產生）；「否」= 可空；「生成」= generated；虛線為多型關聯，非實體 FK。每格均為可編輯 Draw.io 元件。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontSize=17;fontColor=#475569;align=left;" vertex="1" parent="1">
@@ -413,9 +413,9 @@
           <mxGeometry x="510" y="534" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_generation_jobs" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="1085" y="170" width="900" height="655" as="geometry" />
+          <mxGeometry x="1085" y="170" width="900" height="707" as="geometry" />
         </mxCell>
-        <mxCell id="head_generation_jobs" value="&lt;b&gt;generation_jobs  ·  12 欄&lt;/b&gt;　生成任務" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_generation_jobs">
+        <mxCell id="head_generation_jobs" value="&lt;b&gt;generation_jobs  ·  13 欄&lt;/b&gt;　生成任務" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_generation_jobs">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
         </mxCell>
         <mxCell id="purpose_generation_jobs" value="每列為一次使用者發起的生成需求；保存原始業務名稱、隊伍與最終輸入。一個 Job 可以多次正式執行。" style="rounded=0;html=1;fillColor=#FFFFFF;strokeColor=#CBD5E1;whiteSpace=wrap;fontSize=12;fontColor=#334155;align=left;spacingLeft=8;" vertex="1" parent="grp_generation_jobs">
@@ -578,7 +578,7 @@
           <mxGeometry x="510" y="612" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_job_execute_log" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="1085" y="895" width="900" height="1348" as="geometry" />
+          <mxGeometry x="1085" y="947" width="900" height="1348" as="geometry" />
         </mxCell>
         <mxCell id="head_job_execute_log" value="&lt;b&gt;job_execute_log  ·  26 欄&lt;/b&gt;　執行記錄及調度" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_job_execute_log">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
@@ -911,7 +911,7 @@
           <mxGeometry x="510" y="1305" width="390" height="43" as="geometry" />
         </mxCell>
         <mxCell id="grp_job_runtime_config" value="" style="group;html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;" vertex="1" parent="1">
-          <mxGeometry x="1085" y="2313" width="900" height="899" as="geometry" />
+          <mxGeometry x="1085" y="2365" width="900" height="899" as="geometry" />
         </mxCell>
         <mxCell id="head_job_runtime_config" value="&lt;b&gt;job_runtime_config  ·  16 欄&lt;/b&gt;　正式 Job 執行配置" style="rounded=0;html=1;fillColor=#DCFCE7;strokeColor=#166534;strokeWidth=1.5;whiteSpace=wrap;fontSize=18;fontColor=#166534;align=left;spacingLeft=10;" vertex="1" parent="grp_job_runtime_config">
           <mxGeometry x="0" y="0" width="900" height="45" as="geometry" />
@@ -1923,6 +1923,18 @@
         </mxCell>
         <mxCell id="f_job_runtime_config_dispatch_retry_max_seconds_3" value="image_video 90／text 60 秒；退避上限" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_job_runtime_config">
           <mxGeometry x="510" y="847" width="390" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_generation_jobs_is_deleted_0" value="is_deleted" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=13;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_generation_jobs">
+          <mxGeometry x="0" y="655" width="255" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_generation_jobs_is_deleted_1" value="boolean DEFAULT false" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_generation_jobs">
+          <mxGeometry x="255" y="655" width="190" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_generation_jobs_is_deleted_2" value="是" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=center;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_generation_jobs">
+          <mxGeometry x="445" y="655" width="65" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="f_generation_jobs_is_deleted_3" value="任務邏輯刪除；保留 request/attempt 防重與 GC 身份" style="rounded=0;whiteSpace=wrap;html=1;overflow=hidden;strokeColor=#D4DEE8;fillColor=#F8FAFC;fontColor=#0F172A;fontSize=12;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="grp_generation_jobs">
+          <mxGeometry x="510" y="655" width="390" height="52" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

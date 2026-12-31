@@ -1,4 +1,4 @@
-"""Authoritative runtime column inventory through migration 0024."""
+"""Authoritative runtime column inventory through migration 0025."""
 
 WORKBENCH_COLUMNS = {
     "team_workspaces": (
@@ -24,6 +24,7 @@ WORKBENCH_COLUMNS = {
         "created_at",
         "updated_at",
         "updated_by",
+        "is_deleted",
     ),
     "job_execute_log": (
         "id",

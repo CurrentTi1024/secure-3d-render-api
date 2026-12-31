@@ -4070,6 +4070,243 @@
           }
         ]
       }
+    },
+    "/api/workbench/v1/job/delete": {
+      "post": {
+        "operationId": "job_delete",
+        "summary": "Remove terminal task",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedAttemptNo": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  "expectedPhase": {
+                    "enum": [
+                      "upload_failed",
+                      "failed",
+                      "pending_review",
+                      "saved",
+                      "discarded"
+                    ]
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "expectedAttemptNo",
+                  "expectedPhase"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "jobId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "deleted": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "jobId",
+                            "deleted"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "parameters": [
+          {
+            "name": "X-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Expected-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/workbench/v1/job/cancel": {
+      "post": {
+        "operationId": "job_cancel",
+        "summary": "Cancel ungranted queued generation",
+        "security": [
+          {
+            "WorkbenchBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedAttemptNo": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "expectedPhase": {
+                    "enum": [
+                      "queued"
+                    ]
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "expectedAttemptNo",
+                  "expectedPhase"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success or business error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": 0
+                        },
+                        "message": {
+                          "const": "Success"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "jobId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "attemptNo": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "cancelled": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "jobId",
+                            "attemptNo",
+                            "cancelled"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "data"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workshop Jobs"
+        ],
+        "parameters": [
+          {
+            "name": "X-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Expected-Team-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -9175,6 +9412,12 @@
                 "type": "null"
               }
             ]
+          },
+          "canDelete": {
+            "type": "boolean"
+          },
+          "canCancel": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9190,7 +9433,9 @@
           "canRetry",
           "executionState",
           "paused",
-          "availableViews"
+          "availableViews",
+          "canDelete",
+          "canCancel"
         ],
         "additionalProperties": false
       },

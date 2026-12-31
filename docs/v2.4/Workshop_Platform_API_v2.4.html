@@ -297,7 +297,7 @@ attempt，自動計數歸零。正常排隊不增加次數；沒有新增表、�
 <p>唯一現行 Workbench 契約：同名 <a
 href="Workshop_Platform_API_v2.4.openapi.json">OpenAPI</a>。<a
 href="Workbench_8AP_Architecture.md">8 AP 架構</a>，<a
-href="Workbench_PG_Schema.md">10 表 133 欄完整 PG 字典</a>，<a
+href="Workbench_PG_Schema.md">10 表 134 欄完整 PG 字典</a>，<a
 href="Workbench_PG_ERD.png">ERD</a>，<a
 href="Workbench_PG_0014_Migration.md">0014 遷移門檻</a>。Image2CAD
 影片正式生成輸入改為16組影格／mask，其他路由及 Text2CAD
@@ -624,6 +624,16 @@ descriptor 缺 mask／已清理來源不偽造資料。</li>
 <td>Bearer</td>
 </tr>
 <tr class="odd">
+<td><code>/api/workbench/v1/job/delete</code></td>
+<td>POST</td>
+<td>Bearer</td>
+</tr>
+<tr class="even">
+<td><code>/api/workbench/v1/job/cancel</code></td>
+<td>POST</td>
+<td>Bearer</td>
+</tr>
+<tr class="odd">
 <td><code>/api/workbench/v1/job/preview</code></td>
 <td>POST</td>
 <td>Bearer</td>
@@ -708,5 +718,28 @@ DB 處理預算加傳輸裕量（90／15／150 秒）在 API 計算，前端不�
 操作暫停，其他頁面不受影響）；前端每次操作固定快照，正式生成 BUSY
 派發獨立於互動退避；Image/Video 30/60/90 秒與三次上限，Text 60
 秒與一次上限。</p>
+<h3
+id="工作台任務刪除與排隊取消workbench-only">工作台任務刪除與排隊取消（Workbench-only）</h3>
+<ul>
+<li><code>POST /api/workbench/v1/job/delete</code>
+JSON：<code>{"jobId":"&lt;UUID&gt;","expectedAttemptNo":1,"expectedPhase":"pending_review"}</code>；上傳失敗可填
+0。回傳 data
+<code>{"jobId":"&lt;UUID&gt;","deleted":true}</code>。僅終態（upload_failed、failed、pending_review、saved、discarded），須隊伍寫入權限；已報名資產不可刪。成功立即自任務清單隱藏，保留
+PG tombstone、request/attempt IDs 及 callback
+fence。重送同一刪除不復活。未保存的候選與中間檔交由現有 GC 精確 key
+清理，顯式刪除不等待普通 90 日候選保留期但仍遵守 orphan grace；receipt
+保持既有留存。已保存資產僅邏輯刪除，檔案及來源保留，組裝獨立 pinned
+檔不受影響。</li>
+<li><code>POST /api/workbench/v1/job/cancel</code> 同 JSON（attemptNo
+&gt;=1，expectedPhase 必須 queued）；回傳 data
+<code>{"jobId":"&lt;UUID&gt;","attemptNo":1,"cancelled":true}</code>。只取消尚未獲得派送許可的
+queued，標記 failed/QUEUE_CANCELLED、不可重試；可隨後刪除。對正在
+dispatching/running/verifying 的工作不提供停止，無新增 Provider
+wire。競爭狀態、attempt 或 expectedPhase 不匹配回 409，已刪除原提交
+requestId 不會新建任務。</li>
+<li>job/list、job/detail 的
+<code>canDelete</code>、<code>canCancel</code> boolean
+由後端依即時狀態、資產及寫入權限決定；前端顯示前述操作，正式呼叫仍在交易內重新檢查。</li>
+</ul>
 </body>
 </html>
